@@ -182,6 +182,9 @@ pub const MAX_TRANSVERSE_SELECTOR_LEN: usize = 256;
 /// Maximum serialized target map passed to one Obscura evaluation script.
 pub const MAX_TRANSVERSE_TARGETS_JSON_BYTES: usize = 1024 * 1024;
 
+// Bound the page-supplied JSON string before deserializing it into a viewport snapshot.
+const MAX_VIEWPORT_SNAPSHOT_BYTES: usize = 1024 * 1024;
+
 fn escape_js_string(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('\'', "\\'")
@@ -3929,9 +3932,9 @@ impl ObscuraBridge {
             )
             .await?;
             Self::wait_for_load(&mut ws, &session_id, Duration::from_secs(15)).await?;
-            let at_load = Self::read_hook_snapshot(&mut ws, &session_id, read_js).await?;
+            let at_load = Self::read_hook_snapshot(&mut ws, &session_id, read_js, None).await?;
             tokio::time::sleep(observe).await;
-            let after = Self::read_hook_snapshot(&mut ws, &session_id, read_js).await?;
+            let after = Self::read_hook_snapshot(&mut ws, &session_id, read_js, None).await?;
             Ok(serde_json::json!({"at_load": at_load, "after": after}))
         }
         .await;
@@ -3946,6 +3949,9 @@ impl ObscuraBridge {
     /// `(width, height)` apply `Emulation.setDeviceMetricsOverride` (mobile), let the layout
     /// settle and evaluate `read_js` (a JSON string). Returns one snapshot per viewport, in
     /// order. Spec §7.2 (13.9): `matchMedia` and layout follow the override on Obscura 0.2.4.
+    ///
+    /// # Errors
+    /// Fails on CDP errors, invalid snapshot JSON, or a snapshot larger than 1 MiB.
     pub async fn observe_viewports(
         &self,
         url: &str,
@@ -4027,7 +4033,15 @@ impl ObscuraBridge {
                 )
                 .await?;
                 tokio::time::sleep(Duration::from_millis(500)).await;
-                snapshots.push(Self::read_hook_snapshot(&mut ws, &session_id, read_js).await?);
+                snapshots.push(
+                    Self::read_hook_snapshot(
+                        &mut ws,
+                        &session_id,
+                        read_js,
+                        Some(MAX_VIEWPORT_SNAPSHOT_BYTES),
+                    )
+                    .await?,
+                );
             }
             Ok(snapshots)
         }
@@ -4040,6 +4054,7 @@ impl ObscuraBridge {
         ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>,
         session_id: &str,
         read_js: &str,
+        max_bytes: Option<usize>,
     ) -> Result<serde_json::Value, String> {
         let evaluated = Self::cdp_send_session(
             ws,
@@ -4048,10 +4063,22 @@ impl ObscuraBridge {
             serde_json::json!({"expression": read_js, "returnByValue": true}),
         )
         .await?;
+        Self::decode_hook_snapshot(&evaluated, max_bytes)
+    }
+
+    fn decode_hook_snapshot(
+        evaluated: &serde_json::Value,
+        max_bytes: Option<usize>,
+    ) -> Result<serde_json::Value, String> {
         let text = evaluated
             .pointer("/result/value")
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| "hook probe read script returned no string".to_string())?;
+        if let Some(max_bytes) = max_bytes {
+            if text.len() > max_bytes {
+                return Err(format!("hook probe snapshot exceeds {max_bytes} bytes"));
+            }
+        }
         serde_json::from_str::<serde_json::Value>(text)
             .map_err(|e| format!("hook probe returned invalid JSON: {e}"))
     }
@@ -4463,6 +4490,24 @@ impl Drop for ObscuraBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn viewport_snapshot_checks_byte_limit_before_decoding_json() {
+        let at_limit = format!("{{}}{}", " ".repeat(MAX_VIEWPORT_SNAPSHOT_BYTES - 2));
+        let over_limit = format!("{at_limit}x");
+        let response = |value| serde_json::json!({"result": {"value": value}});
+        let limit = Some(MAX_VIEWPORT_SNAPSHOT_BYTES);
+        assert_eq!(
+            ObscuraBridge::decode_hook_snapshot(&response(at_limit), limit),
+            Ok(serde_json::json!({}))
+        );
+        assert_eq!(
+            ObscuraBridge::decode_hook_snapshot(&response(over_limit), limit),
+            Err(format!(
+                "hook probe snapshot exceeds {MAX_VIEWPORT_SNAPSHOT_BYTES} bytes"
+            ))
+        );
+    }
 
     #[test]
     fn network_capture_serializes_requests_and_cookie_metadata() {
