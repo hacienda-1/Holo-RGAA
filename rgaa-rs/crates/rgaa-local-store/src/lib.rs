@@ -87,6 +87,12 @@ pub enum StorageError {
     ResearchPlanNotFound(String),
 }
 
+fn liste_json(colonne: usize, json: &str) -> rusqlite::Result<Vec<String>> {
+    serde_json::from_str(json).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(colonne, rusqlite::types::Type::Text, Box::new(e))
+    })
+}
+
 pub struct Storage {
     conn: Connection,
 }
@@ -408,8 +414,8 @@ impl Storage {
                 description: row.get(4)?,
                 marche: row.get(5)?,
                 langue: row.get(6)?,
-                concurrents: serde_json::from_str(&concurrents).unwrap_or_default(),
-                seeds: serde_json::from_str(&seeds).unwrap_or_default(),
+                concurrents: liste_json(7, &concurrents)?,
+                seeds: liste_json(8, &seeds)?,
                 pages_cibles: row.get(9)?,
                 requetes_ciblees: row.get(10)?,
                 estimation_cout: row.get(11)?,
@@ -459,8 +465,8 @@ impl Storage {
             description: row.get(4)?,
             marche: row.get(5)?,
             langue: row.get(6)?,
-            concurrents: serde_json::from_str(&concurrents).unwrap_or_default(),
-            seeds: serde_json::from_str(&seeds).unwrap_or_default(),
+            concurrents: liste_json(7, &concurrents)?,
+            seeds: liste_json(8, &seeds)?,
             pages_cibles: row.get(9)?,
             requetes_ciblees: row.get(10)?,
             estimation_cout: row.get(11)?,
@@ -626,8 +632,8 @@ impl Storage {
                 id: row.get(0)?,
                 plan_id: row.get(1)?,
                 requete_principale: row.get(2)?,
-                requetes: serde_json::from_str(&requetes).unwrap_or_default(),
-                pages_communes: serde_json::from_str(&pages_communes).unwrap_or_default(),
+                requetes: liste_json(3, &requetes)?,
+                pages_communes: liste_json(4, &pages_communes)?,
                 impressions: row.get(5)?,
                 cible: row.get(6)?,
                 org_id: row.get(7)?,
@@ -709,6 +715,12 @@ mod tests {
             .expect("make fixture directory permissive before storage opens it");
         let path = directory.path().join("audits.db");
         (directory, path)
+    }
+
+    #[test]
+    fn a_corrupt_stored_list_is_an_error_not_an_empty_list() {
+        assert_eq!(liste_json(0, r#"["a"]"#).expect("list"), vec!["a"]);
+        assert!(liste_json(0, "[").is_err());
     }
 
     /// A stored audit holds every crawled URL, page titles and the full

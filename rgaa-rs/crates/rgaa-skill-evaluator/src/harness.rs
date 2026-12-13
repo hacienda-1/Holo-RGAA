@@ -99,7 +99,7 @@ impl SkillEvaluatorHarness {
         skill_dir: &Path,
         catalog_path: &Path,
     ) -> Result<crate::Tier2Result, anyhow::Error> {
-        crate::tier2::run_tier2(skill_dir, catalog_path).await
+        crate::tier2::run_tier2(skill_dir, catalog_path, self.config.tier2_overlap_threshold).await
     }
 
     /// Run Tier 3 evaluation

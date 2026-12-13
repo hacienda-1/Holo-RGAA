@@ -94,7 +94,7 @@ impl PluginCatalog {
     /// The whole front matter is parsed as YAML so that `tests`, `models` and
     /// `tools` lists are preserved — the previous hand-rolled parser discarded
     /// them, which made cross-skill overlap detection impossible.
-    fn parse_skill(skill_md: &Path) -> Result<SkillSpec, anyhow::Error> {
+    pub(crate) fn parse_skill(skill_md: &Path) -> Result<SkillSpec, anyhow::Error> {
         let content = std::fs::read_to_string(skill_md).context("Failed to read SKILL.md")?;
 
         let rest = content.strip_prefix("---").unwrap_or(&content);

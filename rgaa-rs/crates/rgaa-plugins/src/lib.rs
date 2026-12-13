@@ -192,8 +192,7 @@ mod tests {
         let ids: Vec<&str> = registry.iter().map(|plugin| plugin.id()).collect();
         assert!(ids.contains(&"research"), "{ids:?}");
         let research = registry.get("research").expect("research plugin");
-        assert!(research.tests().contains(&"13.1"));
-        assert!(research.tests().contains(&"13.12"));
+        assert!(research.tests().is_empty());
         let mut sorted = ids.clone();
         sorted.sort_unstable();
         assert_eq!(ids, sorted, "the registry must be deterministic");

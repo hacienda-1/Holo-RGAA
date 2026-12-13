@@ -285,6 +285,8 @@ impl BenchmarkRunner {
         };
 
         if let Some(d) = domaine {
+            // 0: the certificate or HTTP read failed.
+            metrics.securite_mesuree = d.http_status != 0;
             metrics.tls_valide = d.tls_valide;
             metrics.spf_present = d.dns_spf;
             metrics.dmarc_present = d.dns_dmarc;

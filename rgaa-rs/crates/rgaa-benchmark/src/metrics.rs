@@ -34,6 +34,8 @@ pub struct SiteMetrics {
     pub temps_chargement_p95: u64,
 
     // Sécurité
+    /// `false`: not collected, so left out of the score and the comparisons.
+    pub securite_mesuree: bool,
     pub tls_valide: bool,
     pub spf_present: bool,
     pub dmarc_present: bool,
@@ -97,8 +99,10 @@ impl SiteMetrics {
         }
         // Six flags × 5 points can exceed the 25-point weight of this
         // category; cap it so the documented 0-100 range holds.
-        score += sec_score.min(25);
-        poids += 25;
+        if self.securite_mesuree {
+            score += sec_score.min(25);
+            poids += 25;
+        }
 
         // SEO (15%)
         if let Some(robots) = self.robots_txt_present {
@@ -170,7 +174,8 @@ pub struct DomaineStatsSummary {
     pub dns_mx: bool,
     pub tls_valide: bool,
     pub http_status: u16,
-    pub nb_redirections: usize,
+    /// `None`: the collector does not record the redirect chain.
+    pub nb_redirections: Option<usize>,
     pub hsts: bool,
     pub csp: bool,
 }
@@ -241,7 +246,7 @@ impl ComparisonReport {
                     dns_mx: d.dns_mx,
                     tls_valide: d.tls_valide,
                     http_status: d.http_status,
-                    nb_redirections: d.redirections.len(),
+                    nb_redirections: Some(d.redirections.len()).filter(|n| *n > 0),
                     hsts: d
                         .en_tetes_securite
                         .contains_key("strict-transport-security"),
@@ -330,7 +335,7 @@ impl ComparisonReport {
                 impact_estime: "Amélioration Core Web Vitals, taux de conversion".into(),
             });
         }
-        if !principal.metriques.tls_valide {
+        if principal.metriques.securite_mesuree && !principal.metriques.tls_valide {
             recommandations.push(RecommandationBenchmark {
                 priorite: 1,
                 categorie: "Sécurité".into(),
@@ -338,7 +343,7 @@ impl ComparisonReport {
                 impact_estime: "Confiance utilisateur, SEO".into(),
             });
         }
-        if !principal.metriques.hsts_present {
+        if principal.metriques.securite_mesuree && !principal.metriques.hsts_present {
             recommandations.push(RecommandationBenchmark {
                 priorite: 2,
                 categorie: "Sécurité".into(),
@@ -346,7 +351,7 @@ impl ComparisonReport {
                 impact_estime: "Protection MITM, conformité".into(),
             });
         }
-        if !principal.metriques.csp_present {
+        if principal.metriques.securite_mesuree && !principal.metriques.csp_present {
             recommandations.push(RecommandationBenchmark {
                 priorite: 2,
                 categorie: "Sécurité".into(),
@@ -395,33 +400,41 @@ impl ComparisonReport {
         }
 
         // Sécurité
-        if p.tls_valide && !c.tls_valide {
-            forts.push(format!("TLS valide vs {}", concurrent_url));
-        }
-        if !p.tls_valide && c.tls_valide {
-            faibles.push(format!("TLS invalide vs {}", concurrent_url));
-        }
-        if p.hsts_present && !c.hsts_present {
-            forts.push(format!("HSTS présent vs {}", concurrent_url));
-        }
-        if !p.hsts_present && c.hsts_present {
-            faibles.push(format!("HSTS absent vs {}", concurrent_url));
-        }
-        if p.csp_present && !c.csp_present {
-            forts.push(format!("CSP présente vs {}", concurrent_url));
-        }
-        if !p.csp_present && c.csp_present {
-            faibles.push(format!("CSP absente vs {}", concurrent_url));
+        if p.securite_mesuree && c.securite_mesuree {
+            if p.tls_valide && !c.tls_valide {
+                forts.push(format!("TLS valide vs {}", concurrent_url));
+            }
+            if !p.tls_valide && c.tls_valide {
+                faibles.push(format!("TLS invalide vs {}", concurrent_url));
+            }
+            if p.hsts_present && !c.hsts_present {
+                forts.push(format!("HSTS présent vs {}", concurrent_url));
+            }
+            if !p.hsts_present && c.hsts_present {
+                faibles.push(format!("HSTS absent vs {}", concurrent_url));
+            }
+            if p.csp_present && !c.csp_present {
+                forts.push(format!("CSP présente vs {}", concurrent_url));
+            }
+            if !p.csp_present && c.csp_present {
+                faibles.push(format!("CSP absente vs {}", concurrent_url));
+            }
         }
 
         // Structure
-        if p.pages_avec_title == p.pages_total && c.pages_avec_title < c.pages_total {
+        if p.pages_total > 0
+            && p.pages_avec_title == p.pages_total
+            && c.pages_avec_title < c.pages_total
+        {
             forts.push(format!(
                 "Toutes les pages ont un title vs {}",
                 concurrent_url
             ));
         }
-        if p.pages_avec_title < p.pages_total && c.pages_avec_title == c.pages_total {
+        if c.pages_total > 0
+            && p.pages_avec_title < p.pages_total
+            && c.pages_avec_title == c.pages_total
+        {
             faibles.push(format!("Pages sans title vs {}", concurrent_url));
         }
     }
@@ -457,6 +470,7 @@ mod tests {
             pages_total: 10,
             pages_avec_title: 10,
             temps_chargement_median_ms: 1500,
+            securite_mesuree: true,
             tls_valide: true,
             spf_present: true,
             dmarc_present: true,
@@ -476,6 +490,7 @@ mod tests {
             pages_total: 10,
             pages_avec_title: 10,
             temps_chargement_median_ms: 1500,
+            securite_mesuree: true,
             tls_valide: true,
             spf_present: true,
             dmarc_present: true,
@@ -501,6 +516,7 @@ mod tests {
             pages_total: 10,
             pages_avec_title: 5,
             temps_chargement_median_ms: 5000,
+            securite_mesuree: true,
             tls_valide: false,
             ..Default::default()
         };
