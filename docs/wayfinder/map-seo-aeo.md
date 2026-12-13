@@ -1,7 +1,7 @@
 # Wayfinder Map — SEO technique et lisibilité IA (AEO)
 
 > Label: `wayfinder:map` · Tracker: GitHub (`#626` parent, issues d'exécution liées ci-dessous)
-> Source: `docs/strategy/PRD-holo-plateforme.md` §5.2 et §8.3, snapshot applicatif audité `master` @ `430801a93355c2ea9277cd544462526d5504c592`; `master` vérifié le 2026-12-12 à `e59a6c7b` (#838) ne change que `scripts/smoke-mcp-http.sh`. Issues #626/#827/#835–#837; worktrees Orca vérifiés le 2026-12-12.
+> Source: `docs/strategy/PRD-holo-plateforme.md` §5.2 et §8.3, snapshot applicatif audité `master` @ `e59a6c7b` (#838). PR #839 @ `8c9d5802` porte la livraison candidate; vérification GitHub le 2026-12-13.
 
 ## Destination
 
@@ -10,12 +10,12 @@ Un domaine `seo` intégrable au cycle d'audit qui expose des preuves techniques 
 ## Notes
 
 - Domaine: famille Visibilité, exigence F-VISD-4. Le terme AEO désigne ici la lisibilité mesurable d'un site pour les moteurs de réponse, pas sa position dans leurs réponses.
-- Snapshot `master` vérifié: `e59a6c7b` (#838); il n'inclut pas encore la tranche SEO/AEO. PR #839 branche robots IA, sitemap, HTML brut/rendu, JSON-LD et `llms.txt` au résultat d'audit, mais reste non fusionnée. Le travail local de #827 ajoute l'import JSON Search Console authentifié; l'adaptateur réutilise le rapport du connecteur OAuth.
-- Briques utilisées: `rgaa-audit-lisibilite-ia`, `rgaa-collecteur-domaine`, `rgaa-spider` et le helper sitemap de `rgaa-orchestrator/src/sitemap_links.rs`; PR #839 les branche au cycle d'audit. L'import GSC est exposé par `POST /v1/research/search-console/import`, avec les mêmes contrôles d'accès de recherche et une limite de corps.
-- Backlog: #626 reste l'issue parent ouverte. #827 consomme les observations SEO **et** l'export GSC haché. L'import et le pseudonymat des requêtes sont implémentés localement; la confirmation d'un gap reste conditionnée aux preuves complètes de page, statut et robot autorisé. Les autres dépendances (#746 et #742) sont fusionnées.
-- Vérification GitHub du 2026-12-12 : #626, #827 et #835–#837 sont ouvertes; les cases d'acceptation de #835–#837 restent décochées. Le corps de #626 a été aligné le 2026-12-12 sur la comparaison exacte champ par champ sans seuil agrégé. La mise à jour a réussi via `gh` après le refus 403 de l'intégration GitHub. Les issues #836 et #837 ont également reçu les contrats détaillés de leur spec locale.
+- Snapshot `master` vérifié: `e59a6c7b` (#838); il n'inclut pas encore la tranche SEO/AEO. La PR #839 (`8c9d5802`) branche robots IA, HEAD sitemap/pages auditées, HTML brut/rendu, JSON-LD, `llms.txt`, import JSON Search Console et le croisement initial #827 au résultat d'audit. Elle reste ouverte et non fusionnée.
+- Briques utilisées: `rgaa-audit-lisibilite-ia`, `rgaa-collecteur-domaine`, `rgaa-spider` et le helper sitemap de `rgaa-orchestrator/src/sitemap_links.rs`; PR #839 les branche au cycle d'audit. L'import GSC est exposé par `POST /v1/research/search-console/import`; `POST /v1/research/search-console/audits/:audit_id/cross-check` croise l'export exact avec l'audit persisté du même tenant, sous les mêmes couches d'authentification/licence et le plafond de 8 Mio.
+- Backlog: #626 reste l'issue parent ouverte. Le chemin technique de #827 est dans la PR #839: il croise l'export GSC haché avec les observations SEO persistées du même tenant. Seule une ligne query/page avec statut HTTP complet et preuve d'un robot autorisé peut confirmer un gap; query seul, preuve absente/incomplète ou robot inconnu reste à revoir. Les requêtes brutes restent en mémoire et les réponses n'exposent que leur hash. #827 reste toutefois incomplet: règles SEO TOML appliquées à l'exécution, offre/levier validés, et sélection/désactivation tenant-scoped ne sont pas raccordés au croisement. Les dépendances #746 et #742 sont fusionnées.
+- Vérification GitHub du 2026-12-13 : #626, #827 et #835–#837 restent ouvertes. PR #839 est ouverte, sans revues formelles ni commentaires en ligne; Format, Clippy, Build & Test, navigateur E2E, Security audit et autres contrôles sont verts, mais « Windows catalogue reparse guard » est encore actif. Localement, les crates recherche/collecteur/API/orchestrateur passent 315 tests (8 ignorés) et Clippy. Ne fermer aucune issue avant revue et fusion.
 - État revérifié dans Orca le 2026-12-12: le worktree `SERP` est toujours sur `jamon8888/SERP` à `df50ba0a9fceef3efd8c91466f10e394328eef60`, avec des modifications locales non commitées dans Core, API/recherche, stockages, connecteurs, opportunités, rapport et plugins; trois crates non suivis sont présents (`rgaa-analysis-research`, `rgaa-benchmark`, `rgaa-skill-evaluator`). L'agent OpenCode de revue PRD est encore actif. Aucun de ces changements n'est compté comme livré sur `master` ni comme livraison AEO.
-- #626 reste ouverte; #835–#837 sont dans PR #839, non fusionnée. #827 est en cours localement: import JSON et adaptateur de rapport OAuth ajoutés, mais la tranche n'est pas déclarée livrée tant que la confirmation et le raccordement des preuves SEO/robots ne sont pas achevés. La carte distingue `master`, la PR et le travail local.
+- #626, #827 et #835–#837 restent ouvertes; la PR #839 est non fusionnée. #835–#837 et la partie import/croisement de #827 sont implémentées dans la branche, mais pas livrées sur `master`. Les critères catalogue/règles et configuration tenant de #827 restent à développer/valider. La carte distingue `master`, la PR et les critères d'acceptation encore ouverts.
 
 ### Décisions de cadrage
 
@@ -42,9 +42,9 @@ Un domaine `seo` intégrable au cycle d'audit qui expose des preuves techniques 
 | 1 | Intégrer robots IA, vérification sitemap et statuts/redirections dans le domaine `seo` | #626 (parent), [#835](https://github.com/hacienda-1/Holo-RGAA/issues/835) | Réutilise #746 et `sitemap_links`; débloque l'intégration aval de #827 |
 | 2 | Comparer HTML brut/rendu et exposer les données structurées utiles | [#836](https://github.com/hacienda-1/Holo-RGAA/issues/836) | Réutilise le HTML borné du spider et les observations Obscura; verdicts déterministes |
 | 3 | Lire `llms.txt` avec limites et preuve | [#837](https://github.com/hacienda-1/Holo-RGAA/issues/837) | Collecte lecture seule indépendante; raccord au résultat commun après #835 |
-| 4 | Importer les preuves Search Console et croiser les gaps avec l’état SEO/robots | #827 | L'API locale importe le JSON haché et l'adaptateur accepte le rapport OAuth; après #835, confirmer seulement avec des preuves SEO/robots complètes, sinon needs_review |
+| 4 | Importer les preuves Search Console et croiser les gaps avec l’état SEO/robots | #827 | Import JSON haché et adaptateur OAuth; endpoint de croisement sur observations du tenant; query/page, statut complet et robot autorisé requis, sinon needs_review |
 
-## Map status: LOCAL SCOPE CLOSED — périmètre, ordre et exclusions sont décidés dans la carte et la spec. GITHUB CONTRACT ALIGNMENT CLOSED — #626 et #827 suivent le contrat produit. DELIVERY IN PROGRESS — PR #839 contient #835–#837, sans fusion; import GSC et adaptateur OAuth sont en cours localement sous #827, dont la confirmation des gaps via preuves SEO/robots reste à achever.
+## Map status: LOCAL SCOPE CLOSED — périmètre, ordre et exclusions sont décidés dans cette carte et dans la Wayfinder principale. GITHUB CONTRACT ALIGNMENT CLOSED — #626 et #827 suivent le contrat produit. DELIVERY IN PROGRESS — PR #839 contient #835–#837, sans fusion; le raccordement #827 est en cours dans le worktree et reste à vérifier avant de cocher ou fermer les issues.
 
 ## Out of scope
 

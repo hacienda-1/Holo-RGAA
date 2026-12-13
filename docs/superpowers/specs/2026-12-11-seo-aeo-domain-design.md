@@ -2,7 +2,7 @@
 
 ## Statut
 
-La PR #839 porte l'implémentation #835–#837 mais reste non fusionnée. Le travail local #827 ajoute l'import JSON via l'API de recherche (8 Mio max, authentifié/licencié) et l'adaptateur du rapport OAuth existant; il reste à raccorder les preuves SEO/robots complètes pour confirmer les gaps. Rien n'est déclaré livré sur `master`.
+La PR #839 (`8c9d5802`) porte #835–#837 et le chemin initial #827 (import GSC + croisement des preuves) mais reste non fusionnée. Le croisement utilise les observations SEO de l'audit persisté du même tenant, exige un statut complet et un robot explicitement autorisé; les lignes query-only et les preuves manquantes/incomplètes restent à revoir. L'adaptateur OAuth converge avec l'import JSON dans la crate de recherche. #827 reste incomplet: ses règles TOML SEO ne sont pas appliquées au croisement, l'offre et le levier du catalogue ne sont pas validés, et aucun choix/désactivation de règle par tenant n'est raccordé. Le 2026-12-13, CI est verte sauf le job Windows catalogue encore actif; tests locaux: 315 passés, 8 ignorés, Clippy passe. Rien n'est déclaré livré sur `master`.
 
 ## Overview
 
@@ -100,6 +100,8 @@ Lire uniquement `<origine>/llms.txt` via le collecteur HTTP public, avec redirec
 - [ ] Les constats et clusters d'un export complet gardent les mêmes résultats entre OAuth et import JSON; l'analyse sémantique peut utiliser les requêtes en mémoire, mais les rapports ne contiennent que leurs empreintes.
 - [ ] Un export tronqué ou invalide ne produit aucun constat confirmé; il reste incomplet/à revue.
 - [ ] #827 ne confirme un gap qu'avec preuve GSC complète, état SEO de la page candidate et autorisation du robot cible; les preuves absentes ou ambiguës restent à revue.
+- [ ] #827 charge et valide les règles SEO versionnées au point d'usage, vérifie leurs références catalogue/leviers, et ne rend une offre citable que si l'offre et son levier ont passé la validation prévue; aucun prix ou statut de revue n'est inventé.
+- [ ] #827 applique le choix ou la désactivation des règles par tenant depuis une configuration liée à l'organisation authentifiée, jamais depuis une variable d'environnement globale partagée entre agences.
 - [ ] La sortie ne contient ni score AEO ni classement d'assistants et explique les constats par des preuves traçables.
 
 ## Implementation order
