@@ -94,9 +94,11 @@ impl LlmCoverage {
 /// `off` and `byok` are the two Souverain modes (no third-party agent
 /// required); `managed` is the Confort gateway. The default is `off` when no
 /// provider is configured, `byok` otherwise.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum LlmMode {
     /// No model call at all.
+    #[default]
     Off,
     /// Client's own key, or a local model: Souverain.
     Byok,
