@@ -139,6 +139,42 @@ fn only_three_test_routes_remain_complete_after_decision_4() {
     );
 }
 
+/// La carte de couverture du plugin (`generate-coverage-map.py`) lit uniquement
+/// `engine_plan.json` : un critère sans résiduel y est annoncé « conforming » (le silence
+/// vaut conformité). Il ne doit donc avoir que des routes `complete` — sinon la carte
+/// contredit le registre (2.1, 10.14, 11.1 et 11.4 l'ont fait après la décision 4).
+#[test]
+fn requalified_criteria_are_not_called_conforming_by_the_plan() {
+    // Périmètre : les six critères requalifiés par la décision 4 (l'écart existe aussi
+    // ailleurs, ex. 4.10, hors périmètre).
+    const REQUALIFIED: [&str; 6] = ["2.1", "4.3", "10.2", "10.14", "11.1", "11.4"];
+    for route in rgaa_core::TestRoutePlan::builtin()
+        .routes()
+        .iter()
+        .filter(|route| REQUALIFIED.contains(&route.criterion_id.as_str()))
+    {
+        let Some(entry) = rgaa_core::EnginePlan::get(&route.criterion_id) else {
+            continue;
+        };
+        let residual = !entry.holo.trim().is_empty() || !entry.human_residual.trim().is_empty();
+        if matches!(
+            entry.primary,
+            rgaa_core::PlanEngine::Holo | rgaa_core::PlanEngine::Human
+        ) || residual
+        {
+            continue;
+        }
+        assert_eq!(
+            route.coverage,
+            rgaa_core::CoverageLevel::Complete,
+            "{}.{} est partielle mais engine_plan.json n'y déclare aucun résiduel : \
+             la carte du plugin la dirait « conforming »",
+            route.criterion_id,
+            route.test_key
+        );
+    }
+}
+
 fn route_data() -> serde_json::Value {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../rgaa-core/data/rgaa-4.1.2/test_routes.json");
