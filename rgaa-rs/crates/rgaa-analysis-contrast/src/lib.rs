@@ -77,8 +77,13 @@ fn subject_of(selecteur: &str, xpath: &str, bbox: Option<rgaa_analysis::Rect>) -
     }
 }
 
-fn text_proof(node: &TextNode, page: &PageCapture<'_>, etat: Etat) -> Result<(String, Preuve)> {
-    let measurement = css::measure_text(node, etat, page);
+fn text_proof(
+    node: &TextNode,
+    page: &PageCapture<'_>,
+    etat: Etat,
+    budget: &mut pixels::PixelBudget,
+) -> Result<(String, Preuve)> {
+    let measurement = css::measure_text_bounded(node, etat, page, budget);
     let key = format!("text\0{}\0{}", node.selecteur, node.xpath);
     let node_json = serde_json::to_string(node).map_err(|error| {
         analysis_error("contrast", format!("nœud textuel sérialisable : {error}"))
@@ -96,8 +101,9 @@ fn component_proof(
     node: &ComponentNode,
     page: &PageCapture<'_>,
     etat: Etat,
+    budget: &mut pixels::PixelBudget,
 ) -> Result<(String, Preuve)> {
-    let measurement = components::measure_component(node, etat, page);
+    let measurement = components::measure_component_bounded(node, etat, page, budget);
     let key = format!("component\0{}\0{}", node.selecteur, node.xpath);
     let node_json = serde_json::to_string(node)
         .map_err(|error| analysis_error("contrast", format!("composant sérialisable : {error}")))?;
@@ -133,19 +139,27 @@ impl AnalysisPlugin for ContrastPlugin {
             serde_json::from_str(&page.dom_snapshot.json).map_err(|error| {
                 analysis_error("contrast", format!("DOM snapshot illisible : {error}"))
             })?;
-        let etat = snapshot.etat.unwrap_or_default();
-        // IndexMap keeps DOM order for proofs, including across replayed states.
-        let mut grouped: IndexMap<String, Vec<Preuve>> = IndexMap::new();
-        for node in &snapshot.texts {
-            let (key, proof) = text_proof(node, page, etat)?;
-            grouped.entry(key).or_default().push(proof);
-        }
-        for node in &snapshot.components {
-            let (key, proof) = component_proof(node, page, etat)?;
-            grouped.entry(key).or_default().push(proof);
-        }
-        Ok(grouped.into_values().flatten().collect())
+        analyze_snapshot(&snapshot, page, &mut pixels::PixelBudget::default())
     }
+}
+
+fn analyze_snapshot(
+    snapshot: &Snapshot,
+    page: &PageCapture<'_>,
+    budget: &mut pixels::PixelBudget,
+) -> Result<Vec<Preuve>> {
+    let etat = snapshot.etat.unwrap_or_default();
+    // IndexMap keeps DOM order for proofs, including across replayed states.
+    let mut grouped: IndexMap<String, Vec<Preuve>> = IndexMap::new();
+    for node in &snapshot.texts {
+        let (key, proof) = text_proof(node, page, etat, budget)?;
+        grouped.entry(key).or_default().push(proof);
+    }
+    for node in &snapshot.components {
+        let (key, proof) = component_proof(node, page, etat, budget)?;
+        grouped.entry(key).or_default().push(proof);
+    }
+    Ok(grouped.into_values().flatten().collect())
 }
 
 #[cfg(test)]
@@ -158,6 +172,62 @@ mod tests {
         assert_eq!(plugin.id(), "contrast");
         assert_eq!(plugin.tests(), CONTRAST_TESTS);
         assert_eq!(plugin.version(), CONTRAST_VERSION);
+    }
+
+    #[test]
+    fn pixel_and_artifact_limits_preserve_partial_results() {
+        let dom = rgaa_analysis::DomSnapshot::new(
+            r##"{
+            "texts": [
+                {"target":"p.one","bbox":{"x":0,"y":0,"width":2,"height":2},"color":"#000","issues":["background-image"]},
+                {"target":"p.two","bbox":{"x":0,"y":0,"width":2,"height":2},"color":"#000","issues":["background-image"]},
+                {"target":"p.three","bbox":{"x":0,"y":0,"width":2,"height":2},"color":"#000","issues":["background-image"]},
+                {"target":"p.css","color":"#000","layers":["#fff"]}
+            ],
+            "components":[
+                {"target":"input","bbox":{"x":0,"y":0,"width":1,"height":1},"color":"#000","kind":"border"}
+            ]
+        }"##,
+        );
+        let snapshot = serde_json::from_str(&dom.json).expect("test snapshot");
+        let resources = rgaa_analysis::NoopResourceFetcher;
+        let image = rgaa_analysis::RgbaImage {
+            width: 2,
+            height: 2,
+            pixels: [[0, 0, 0, 255], [255; 4], [255; 4], [255; 4]].concat(),
+        };
+        let page = PageCapture {
+            url: "https://example.test",
+            dom_snapshot: &dom,
+            ax_tree: None,
+            screenshot: Some(&image),
+            dpr: 1.0,
+            resources: &resources,
+            lang_declared: None,
+        };
+        let baseline = analyze_snapshot(&snapshot, &page, &mut pixels::PixelBudget::default())
+            .expect("baseline proofs");
+        let one_thumbnail = baseline[0].artefacts[0]
+            .contenu_base64
+            .as_ref()
+            .expect("thumbnail payload")
+            .len();
+        // Leave just under enough space for another identical PNG.
+        let mut budget = pixels::PixelBudget::new(8, 2 * one_thumbnail - 4);
+        let limited = analyze_snapshot(&snapshot, &page, &mut budget).expect("limited proofs");
+
+        assert_eq!(limited.len(), baseline.len());
+        assert_eq!(limited[0].artefacts.len(), 1);
+        assert_eq!(limited[1].mesures, baseline[1].mesures);
+        assert!(limited[1].artefacts.is_empty());
+        for proof in [&limited[2], &limited[4]] {
+            assert!(proof.mesures["ratio"].is_null());
+            assert_eq!(proof.mesures["raison"], pixels::PIXEL_LIMIT_REASON);
+            assert_eq!(proof.portee, rgaa_analysis::Portee::Estimee);
+            assert!(proof.artefacts.is_empty());
+        }
+        assert_eq!(limited[3].mesures, baseline[3].mesures);
+        assert_eq!(limited[3].portee, rgaa_analysis::Portee::Mesuree);
     }
 
     #[test]
