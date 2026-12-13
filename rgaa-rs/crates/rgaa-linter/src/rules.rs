@@ -168,8 +168,26 @@ pub fn lint_document(
     config: &LintConfig,
     profile: Profile,
 ) -> Vec<Finding> {
-    let label_targets = collect_label_targets(document);
     let mut findings = Vec::new();
+    let result = try_for_each_finding(document, config, profile, |mut finding| {
+        finding.file = file.to_owned();
+        findings.push(finding);
+        Ok::<_, std::convert::Infallible>(())
+    });
+    match result {
+        Ok(()) => findings,
+        Err(never) => match never {},
+    }
+}
+
+/// Evaluates findings one by one, leaving the file label for the caller to fill in.
+pub(crate) fn try_for_each_finding<E>(
+    document: &Document<'_>,
+    config: &LintConfig,
+    profile: Profile,
+    mut emit: impl FnMut(Finding) -> Result<(), E>,
+) -> Result<(), E> {
+    let label_targets = collect_label_targets(document);
 
     for (index, element) in document.elements.iter().enumerate() {
         // A JSX component is opaque: `<Button />` may render anything. Only
@@ -180,28 +198,22 @@ pub fn lint_document(
         if element.has_spread {
             continue;
         }
-        if let Some(finding) = check_img_alt(document, element, config, profile, file) {
-            findings.push(finding);
+        if let Some(finding) = check_img_alt(document, element, config, profile) {
+            emit(finding)?;
         }
-        if let Some(finding) = check_form_label(
-            document,
-            index,
-            element,
-            &label_targets,
-            config,
-            profile,
-            file,
-        ) {
-            findings.push(finding);
+        if let Some(finding) =
+            check_form_label(document, index, element, &label_targets, config, profile)
+        {
+            emit(finding)?;
         }
-        if let Some(finding) = check_button_name(document, index, element, config, profile, file) {
-            findings.push(finding);
+        if let Some(finding) = check_button_name(document, index, element, config, profile) {
+            emit(finding)?;
         }
-        if let Some(finding) = check_link_name(document, index, element, config, profile, file) {
-            findings.push(finding);
+        if let Some(finding) = check_link_name(document, index, element, config, profile) {
+            emit(finding)?;
         }
     }
-    findings
+    Ok(())
 }
 
 fn is_intrinsic(element: &Element) -> bool {
@@ -225,7 +237,6 @@ fn check_img_alt(
     element: &Element,
     config: &LintConfig,
     profile: Profile,
-    file: &str,
 ) -> Option<Finding> {
     let severity = enabled(config, RuleId::ImgAlt)?;
     if element.name != "img" {
@@ -244,7 +255,6 @@ fn check_img_alt(
         RuleId::ImgAlt,
         severity,
         profile,
-        file,
         "this <img> has no alt attribute, so assistive technology announces its file name \
          or nothing at all"
             .to_string(),
@@ -269,7 +279,6 @@ fn check_form_label(
     label_targets: &[String],
     config: &LintConfig,
     profile: Profile,
-    file: &str,
 ) -> Option<Finding> {
     let severity = enabled(config, RuleId::FormLabel)?;
     if !matches!(element.name.as_str(), "input" | "select" | "textarea") {
@@ -311,7 +320,6 @@ fn check_form_label(
         RuleId::FormLabel,
         severity,
         profile,
-        file,
         format!(
             "this <{}> has no label: no <label for>, no enclosing <label>, and no aria-label, \
              aria-labelledby or title",
@@ -332,7 +340,6 @@ fn check_button_name(
     element: &Element,
     config: &LintConfig,
     profile: Profile,
-    file: &str,
 ) -> Option<Finding> {
     let severity = enabled(config, RuleId::ButtonName)?;
     if element.name != "button" {
@@ -347,7 +354,6 @@ fn check_button_name(
         RuleId::ButtonName,
         severity,
         profile,
-        file,
         "this <button> has no accessible name: no text content and no aria-label, \
          aria-labelledby or title"
             .to_string(),
@@ -365,7 +371,6 @@ fn check_link_name(
     element: &Element,
     config: &LintConfig,
     profile: Profile,
-    file: &str,
 ) -> Option<Finding> {
     let severity = enabled(config, RuleId::LinkName)?;
     // An `<a>` without href is not a link and exposes no name requirement.
@@ -381,7 +386,6 @@ fn check_link_name(
         RuleId::LinkName,
         severity,
         profile,
-        file,
         "this link has no accessible name: no text content, no image with alt text, and no \
          aria-label, aria-labelledby or title"
             .to_string(),
@@ -534,7 +538,6 @@ fn finding(
     rule: RuleId,
     severity: Severity,
     profile: Profile,
-    file: &str,
     message: String,
     fix_hint: FixHint,
 ) -> Finding {
@@ -542,7 +545,7 @@ fn finding(
     Finding {
         rule,
         severity,
-        file: file.to_string(),
+        file: String::new(),
         line,
         column,
         offset: element.start,

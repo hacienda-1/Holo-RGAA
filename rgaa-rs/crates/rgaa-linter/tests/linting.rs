@@ -9,7 +9,7 @@
 
 use rgaa_linter::{
     lint_paths, lint_sources, Language, LintConfig, LintError, LintOptions, Profile, RuleId,
-    Severity, Source,
+    Severity, Source, MAX_INLINE_LABEL_BYTES,
 };
 use std::path::{Path, PathBuf};
 
@@ -338,6 +338,40 @@ fn a_missing_source_file_aborts_the_run_instead_of_shrinking_the_report() {
     let error = lint_paths(&[fixture("does-not-exist.tsx")], &default_options())
         .expect_err("must fail loudly");
     assert!(matches!(error, LintError::SourceNotFound(_)), "{error:?}");
+}
+
+#[test]
+fn inline_label_limit_counts_utf8_bytes_and_preserves_accepted_labels() {
+    let path = format!("{}.html", "é".repeat((MAX_INLINE_LABEL_BYTES - 5) / 2));
+    let mut source = Source {
+        path: format!("x{path}"),
+        content: "<img>".into(),
+    };
+    let options = default_options();
+    let report = lint_sources(std::slice::from_ref(&source), &options).expect("label at limit");
+    assert_eq!(report.findings[0].file, source.path);
+    assert_eq!(report.files[0].path, source.path);
+
+    source.path.insert(0, 'é');
+    assert!(matches!(
+        lint_sources(&[source], &options),
+        Err(LintError::InlineLabelTooLong)
+    ));
+}
+
+#[test]
+fn inline_diagnostic_budget_is_shared_across_sources() {
+    let source = Source {
+        path: format!("{}.html", "x".repeat(MAX_INLINE_LABEL_BYTES - 5)),
+        content: "<img>\n".repeat(200),
+    };
+    let options = default_options();
+    let report = lint_sources(std::slice::from_ref(&source), &options).expect("one source fits");
+    assert_eq!(report.findings.len(), 200);
+    assert!(matches!(
+        lint_sources(&[source.clone(), source], &options),
+        Err(LintError::DiagnosticBudgetExceeded)
+    ));
 }
 
 #[test]
