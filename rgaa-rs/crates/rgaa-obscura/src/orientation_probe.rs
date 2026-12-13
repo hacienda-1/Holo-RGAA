@@ -11,6 +11,7 @@
 //! plus a "rotate your device" message. Text hidden by `overflow` clipping is not
 //! detectable by computed style and is out of scope; an empty diff proves nothing.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -124,13 +125,14 @@ impl OrientationDiff {
     }
 }
 
-/// Diffs two renderings by visible text.
+/// Diffs two renderings by visible text, retaining the order and duplicates of missing entries.
 #[must_use]
 pub fn diff(portrait: &Rendering, landscape: &Rendering) -> OrientationDiff {
     let missing = |a: &Rendering, b: &Rendering| -> Vec<String> {
+        let present: HashSet<&str> = b.texts.iter().map(String::as_str).collect();
         a.texts
             .iter()
-            .filter(|t| !b.texts.contains(t))
+            .filter(|t| !present.contains(t.as_str()))
             .cloned()
             .collect()
     };
@@ -262,6 +264,16 @@ mod tests {
         );
         assert_eq!(d.lost_in_landscape, ["Menu"]);
         assert!(d.is_suspect());
+    }
+
+    #[test]
+    fn missing_text_keeps_input_order_and_duplicates() {
+        let portrait = rendering(&["z", "shared", "a", "z", "shared"], false);
+        let landscape = rendering(&["y", "shared", "b", "y"], false);
+        let d = diff(&portrait, &landscape);
+
+        assert_eq!(d.lost_in_landscape, ["z", "a", "z"]);
+        assert_eq!(d.lost_in_portrait, ["y", "b", "y"]);
     }
 
     #[test]
