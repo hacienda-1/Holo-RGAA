@@ -118,11 +118,11 @@ impl AnalysisPlugin for LayoutPlugin {
             page,
         )?);
         proofs.push(to_proof(landmarks::analyze(&snapshot, page.ax_tree), page)?);
-        proofs.push(to_proof(order::reading_measurement(&snapshot, rtl), page)?);
+        proofs.push(to_proof(order::reading_measurement(&snapshot, rtl)?, page)?);
         for mesure in tables::header_measurements(&snapshot) {
             proofs.push(to_proof(mesure, page)?);
         }
-        for mesure in tables::linearisation_measurements(&snapshot, rtl) {
+        for mesure in tables::linearisation_measurements(&snapshot, rtl)? {
             proofs.push(to_proof(mesure, page)?);
         }
         proofs.push(to_proof(sensory::analyze(&snapshot, lang), page)?);
