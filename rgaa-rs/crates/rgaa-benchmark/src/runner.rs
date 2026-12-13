@@ -301,7 +301,7 @@ impl BenchmarkRunner {
     }
 }
 
-/// Données d'une page crawlée.
+/// Données d'une page crawlée (only fields used for metrics).
 struct PageData {
     title: Option<String>,
     html_size: usize,
