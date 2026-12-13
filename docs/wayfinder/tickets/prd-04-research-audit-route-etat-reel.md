@@ -2,7 +2,7 @@
 
 - Label: `wayfinder:research` (AFK)
 - Status: closed · Assignee: research agent
-- Blocks: Capacité d'exécution (lot A2)
+- Historical blocker: capacité d'exécution (lot A2), resolved in code by `master` `430801a9` (2026-12-11); see dated reconciliation below.
 - Blocked by: (none — frontier)
 
 ## Question
@@ -26,3 +26,16 @@ Resolution comment + context pointer in the map's Decisions-so-far.
 - Tests : aucun test /audit côté rgaa-api ; aucun test SSRF dans le workspace.
 - Test minimal CA-14 (auth 401 + cibles internes refusées) proposé, non écrit.
 - Détail : `docs/wayfinder/research/prd-04-audit-route.md`.
+
+## Rapprochement sur master (2026-12-11)
+
+La résolution ci-dessus décrit un ancien état du code et ne doit plus servir de constat courant. Vérifié sur le snapshot applicatif `master` `430801a93355c2ea9277cd544462526d5504c592` :
+
+- `rgaa-api/src/main.rs` : `LISTEN_ADDR` vaut `127.0.0.1:3000` par défaut ; une surcharge reste possible.
+- `rgaa-api/src/lib.rs` : `/audit` et `/audit/:id` passent par `auth_middleware`.
+- `rgaa-api/src/routes.rs` et `rgaa-orchestrator/src/egress.rs` : `run_audit` valide l'URL ; `rgaa-api/src/batch.rs` applique la même validation à chaque URL de batch.
+- `plugins/rgaa-consultant/.mcp.json` expose `rgaa-mcp` en stdio, pas `rgaa-api`.
+- Depuis la vérification précédente `6f276184`, #785 ajoute `compte_id` aux requêtes et à la persistance d'audit/bundle/batch dans `routes.rs`, `batch.rs` et le pipeline; `main.rs`, l'authentification, la validation d'URL et `.mcp.json` restent inchangés. Cela ne valide pas le comportement des redirections/DNS en exécution.
+- Le contrôle de sécurité A2 décrit par cette recherche est donc livré au niveau du code courant. La sécurité face aux redirections/résolutions DNS changeantes n'a pas été validée en exécution dans cette revue.
+- Le test minimal proposé ci-dessus est historique ; les tests présents dans le code doivent être relus si une preuve d'exécution est requise.
+La tête actuelle de `master`, `e59a6c7b` (#838), ne modifie que `scripts/smoke-mcp-http.sh`; les constats applicatifs de ce ticket restent inchangés.

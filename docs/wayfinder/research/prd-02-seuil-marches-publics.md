@@ -34,3 +34,13 @@ Source : ugap.fr, page « Devenir éditeur de logiciel référencé UGAP » (mis
 - Décision du Conseil d'État sur le décret : existence signalée par un titre, référence et portée non vérifiées.
 - UGAP : délais, frais ou commission, critères de sélection financiers chiffrés non publiés sur la page ; rôle exact de SCC non détaillé ; l'UGAP, centrale d'achat, applique ses propres règles de mise en concurrence en amont, et un acheteur qui commande via l'UGAP n'a pas à relancer de mise en concurrence (principe du CCP, art. L. 2113-2 et suivants : à confirmer, non lu ici). Le marché multi-éditeur est un accord-cadre ; la fenêtre d'ouverture aux nouveaux candidats est inconnue.
 - Seuils européens et seuil de dématérialisation : non étudiés.
+
+## Addendum de vérification officielle (2026-12-11)
+
+La vérification initiale du 24/11 est conservée comme trace historique. Lecture directe des sources officielles :
+
+- L'article [R. 2122-8 du code de la commande publique](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000053222294) en vigueur depuis le 1er avril 2026 fixe le seuil à 60 000 € HT pour les fournitures/services et à 100 000 € HT pour les travaux. Il impose de choisir une offre pertinente, de bien utiliser les deniers publics et de ne pas contracter systématiquement avec le même opérateur quand plusieurs offres répondent au besoin.
+- Le [décret n° 2025-1386](https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000053202072) confirme les seuils et l'entrée en vigueur; son article 4 vise les consultations engagées ou avis publiés à compter de cette date.
+- Le [Conseil d'État, n° 513188, 19 octobre 2026](https://www.legifrance.gouv.fr/ceta/id/CETATEXT000055002187), rejette la requête demandant l'annulation des décrets n° 2025-1383 et 2025-1386. La contestation signalée dans la première recherche n'a donc pas annulé le seuil.
+
+Le seuil et la décision du Conseil d'État ne sont plus incertains. La méthode d'évaluation du besoin/unité fonctionnelle pour une offre récurrente ou pluriannuelle reste à examiner selon R. 2121-1 à R. 2121-8; ne pas présenter le seuil comme un plafond de dépense annuelle ou un moyen d'éviter la mise en concurrence par fractionnement. Les informations UGAP et les frais/délais non publiés restent inchangés.

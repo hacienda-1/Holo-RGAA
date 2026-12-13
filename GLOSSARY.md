@@ -80,6 +80,14 @@ _Avoid_ : offre locale, offre on-premise, version gratuite
 L'offre dans laquelle l'audit et la remédiation sont guidés dans les agents du client, avec l'IA fournie et refacturée par nous ; des données partent vers l'éditeur de l'agent et vers le fournisseur du modèle.
 _Avoid_ : offre SaaS, offre cloud, offre premium
 
+**Segment de marché prioritaire** :
+Le groupe de clients que le produit choisit d'abord pour son positionnement et son développement commercial. Il peut différer des organisations choisies pour évaluer un pilote.
+_Avoid_ : cible pilote
+
+**Cohorte pilote** :
+Les organisations sélectionnées pour éprouver le produit et mesurer ses critères de succès. Leur choix peut privilégier la capacité à évaluer le produit plutôt que le segment commercial prioritaire.
+_Avoid_ : segment de marché prioritaire
+
 **Crédit** :
 L'unité prépayée qu'un client achète et que chaque appel de modèle débite. Un solde épuisé arrête les appels.
 _Avoid_ : jeton, token, quota
@@ -145,6 +153,9 @@ _Avoid_ : module, add-on, extension, MCP métier
 **Preuve** :
 Ce qu'un plugin d'analyse rend sur un sujet (élément, média, page) : des mesures et des artefacts, avec leur portée. Une preuve **mesurée** est un calcul exact sur une entrée fiable ; une preuve **estimée** vient d'un échantillonnage ou d'un modèle et mène toujours à une revue.
 _Avoid_ : résultat, finding, constat, verdict
+
+**Observation de domaine** : fait relevé sur un actif par un domaine d'analyse, avec sa source, sa portée, sa date et l'état de complétude de la collecte. Une observation décrit un état technique ou une preuve; elle n'est pas un verdict de conformité RGAA et ne contribue pas aux taux RGAA.
+_Avoid_ : finding, constat, verdict RGAA
 
 ### Comptes clients des agences
 
