@@ -2,7 +2,7 @@
 
 | Critère | Intitulé | Moteur | WCAG 2.1 |
 |---|---|---|---|
-| 11.1 | Chaque champ de formulaire a-t-il une étiquette ? | axe-core | 1.3.1, 2.4.6, 3.3.2, 4.1.2 |
+| 11.1 | Chaque champ de formulaire a-t-il une étiquette ? | Contrôles déterministes | 1.3.1, 2.4.6, 3.3.2, 4.1.2 |
 | 11.2 | Chaque étiquette associée à un champ de formulaire est-elle pertinente (hors cas particuliers) ? | Preuve + IA (revue humaine) | 2.4.6, 2.5.3, 3.3.2 |
 | 11.3 | Dans chaque formulaire, chaque étiquette associée à un champ de formulaire ayant la même fonction et répétée plusieurs fois dans une même page ou dans un ensemble de pages est-elle cohérente ? | Contrôles déterministes | 3.2.4 |
 | 11.4 | Dans chaque formulaire, chaque étiquette de champ et son champ associé sont-ils accolés (hors cas particuliers) ? | Contrôles déterministes | 3.3.2 |
