@@ -209,17 +209,23 @@ jobs:
           # return 403 and make apt-get update fail. Golden replay needs only
           # Ubuntu packages, so disable that optional source during installation.
           disabled_sources=()
+          disabled_backups=()
           restore_sources() {
-            for source in "${disabled_sources[@]}"; do
-              sudo mv "$source.disabled" "$source"
+            for ((i=${#disabled_sources[@]} - 1; i >= 0; i--)); do
+              sudo mv -- "${disabled_backups[i]}" "${disabled_sources[i]}"
             done
           }
           trap restore_sources EXIT
-          for source in /etc/apt/sources.list.d/*; do
+          for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
             [ -f "$source" ] || continue
             if grep -qi 'packages\.microsoft\.com' "$source"; then
-              sudo mv "$source" "$source.disabled"
+              backup="$(sudo mktemp "${source}.disabled.XXXXXX")"
+              if ! sudo mv -- "$source" "$backup"; then
+                sudo rm -f -- "$backup"
+                exit 1
+              fi
               disabled_sources+=("$source")
+              disabled_backups+=("$backup")
             fi
           done
           sudo apt-get update

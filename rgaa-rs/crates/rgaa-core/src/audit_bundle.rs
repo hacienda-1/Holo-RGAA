@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AuditResult, AuditType, CheckpointResult, CrawlConfig, CriterionResult, CriterionStatus,
-    Finding, NonConformity, PageError, RgaaError, UserImpact, Violation,
+    DomainObservation, Finding, NonConformity, PageError, RgaaError, UserImpact, Violation,
 };
 
 pub const CURRENT_SCHEMA_VERSION: &str = "1.0";
@@ -97,6 +97,9 @@ pub struct AuditBundle {
     /// Defaults to empty so bundles persisted before this field existed still load.
     #[serde(default)]
     pub site_criteria: Vec<CriterionResult>,
+    /// SEO/AEO evidence, kept separate from RGAA criteria and summary counts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub domain_observations: Vec<DomainObservation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub controls: Vec<ControlResult>,
     pub findings: Vec<Finding>,
@@ -119,6 +122,7 @@ impl AuditBundle {
             config,
             pages: Vec::new(),
             site_criteria: Vec::new(),
+            domain_observations: Vec::new(),
             controls: Vec::new(),
             findings: Vec::new(),
             non_conformities: Vec::new(),
@@ -374,6 +378,7 @@ impl TryFrom<AuditResult> for AuditBundle {
             },
             pages: page_audits,
             site_criteria: result.site_criteria,
+            domain_observations: result.domain_observations,
             controls: Vec::new(),
             findings,
             non_conformities: Vec::new(),
@@ -640,9 +645,37 @@ mod tests {
         assert_eq!(bundle.summary.failed, 5);
         assert_eq!(bundle.summary.needs_review, 0);
         assert_eq!(bundle.audit_complete, Some(false));
+        assert!(bundle.domain_observations.is_empty());
         // Existing page-processing semantics remain independent from verdict coverage.
         assert!(bundle.pages[0].completed);
         assert_eq!(bundle.summary.completed_pages, 1);
+    }
+
+    #[test]
+    fn domain_observations_survive_conversion_and_old_bundles_default_empty() {
+        let mut result = sample_audit_result();
+        result.domain_observations.push(crate::DomainObservation {
+            domain: crate::AuditDomain::Seo,
+            subject_url: "https://example.test/page".into(),
+            source: "spider HTTP response".into(),
+            state: crate::DomainObservationState::Observed,
+            detail: serde_json::json!({"http_status": 200}),
+            observed_at: "2026-12-13T00:00:00Z".into(),
+            complete: true,
+            evidence_sha256: Some("a".repeat(64)),
+        });
+        let bundle = AuditBundle::try_from(result).unwrap();
+        assert_eq!(bundle.domain_observations.len(), 1);
+        assert_eq!(bundle.summary.passed, 100);
+        assert_eq!(bundle.summary.failed, 5);
+
+        let mut legacy = serde_json::to_value(bundle).unwrap();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("domain_observations");
+        let decoded: AuditBundle = serde_json::from_value(legacy).unwrap();
+        assert!(decoded.domain_observations.is_empty());
     }
 
     #[test]
