@@ -261,20 +261,21 @@ fn collect_types(value: &Value, output: &mut Vec<String>, seen: &mut HashSet<Str
             }
         }
         Value::Object(object) => {
-            if let Some(type_value) = object.get("@type") {
-                let values: Vec<&str> = match type_value {
-                    Value::String(value) => vec![value],
-                    Value::Array(values) => values.iter().filter_map(Value::as_str).collect(),
-                    _ => Vec::new(),
-                };
-                for value in values {
-                    if seen.insert(value.to_owned()) {
-                        output.push(value.to_owned());
+            for (key, child) in object {
+                if key == "@type" {
+                    let values: Vec<&str> = match child {
+                        Value::String(value) => vec![value],
+                        Value::Array(values) => values.iter().filter_map(Value::as_str).collect(),
+                        _ => Vec::new(),
+                    };
+                    for value in values {
+                        if seen.insert(value.to_owned()) {
+                            output.push(value.to_owned());
+                        }
                     }
+                } else {
+                    collect_types(child, output, seen);
                 }
-            }
-            for child in object.values() {
-                collect_types(child, output, seen);
             }
         }
         _ => {}
@@ -349,5 +350,13 @@ mod tests {
         assert!(summary.blocks[0].valid);
         assert!(!summary.blocks[1].valid);
         assert!(summary.blocks[1].parse_error.is_some());
+    }
+
+    #[test]
+    fn json_ld_types_follow_document_member_order_and_deduplicate() {
+        let summary = extract_json_ld_bodies(&[
+            r#"{"nested":{"@type":"Nested"},"@type":"Root","again":{"@type":"Nested"}}"#.into(),
+        ]);
+        assert_eq!(summary.types, ["Nested", "Root"]);
     }
 }
