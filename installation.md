@@ -290,10 +290,19 @@ cd Holo-RGAA
 
 ### 5.1 Configuration `.env`
 
+Le CLI, le TUI, les serveurs MCP et `rgaa-api` ignorent le `.env` du projet
+par défaut. Utilisez la configuration utilisateur (voir ci-dessous) ou
+l'environnement de lancement (pour `rgaa-api`, utilisez l'environnement).
+Pour un projet de confiance, vérifiez le premier `.env` du répertoire courant
+ou de ses parents et les exécutables qu'il désigne, puis activez la lecture
+pour ce lancement avec `RGAA_TRUST_PROJECT_ENV=1`. Pour MCP, cette variable
+doit être fournie par le client ou le service qui lance le serveur.
+
 ```bash
 cp .env.example .env
 chmod 600 .env
 $EDITOR .env
+RGAA_TRUST_PROJECT_ENV=1 rgaa
 ```
 
 Seules les variables du LLM sont nécessaires pour un audit complet :
@@ -313,7 +322,7 @@ l'environnement (systemd, CI) l'emporte sur `.env`.
 ### 5.2 Configuration des secrets
 
 `rgaa-mcp` (stdio, lancé par Claude Code ou Claude Desktop) charge le premier
-`.env` trouvé dans le répertoire courant ou ses parents, puis, dans
+`.env` du projet uniquement avec l’option décrite ci-dessus, puis, dans
 `$XDG_CONFIG_HOME/rgaa` (par défaut `~/.config/rgaa`), `llm.env`, `compte.env`
 et enfin `.env` pour compatibilité, puis l'ancien `~/.rgaa/env` du TUI. **La
 première valeur rencontrée gagne** :
@@ -367,10 +376,10 @@ Sans identifiant, il essaie le trousseau puis les fichiers.
 
 | Binaire | Source de la clé / configuration vérifiée dans le code |
 |---|---|
-| `rgaa` (TUI/audit) et `rgaa-cli` (hors serveur MCP) | Variables du processus, puis `.env` du projet (répertoire courant ou parent), puis `~/.config/rgaa/.env`; l’environnement déjà défini garde la priorité. Le TUI n'utilise pas l'entrée de trousseau pour les audits. |
-| `rgaa-mcp` (stdio) | Clé : variable du processus (générique ou native du fournisseur actif), trousseau `rgaa/myia_api_key` pour MyIA seulement, puis fichiers : `.env` du projet, `llm.env`, `compte.env`, `.env` sous `$XDG_CONFIG_HOME/rgaa`, puis `~/.rgaa/env` historique pour `MYIA_API_KEY`. |
-| `rgaa-api` | Variables du processus et `.env` du répertoire courant ou d’un parent; licence via `RGAA_LICENSE_KEY` ou `~/.config/rgaa/license.toml`. |
-| `rgaa-mcp-http` (inclut `rgaa mcp-server`) | Clé : variable du processus (générique ou native du fournisseur actif), `LoadCredential=llm_api_key`, trousseau `rgaa/myia_api_key` pour MyIA seulement, puis fichiers dans le même ordre que `rgaa-mcp`, avec `~/.rgaa/env` en dernier pour `MYIA_API_KEY`. Les autres réglages lisent aussi `.env` du projet et les fichiers utilisateur listés ci-dessus. |
+| `rgaa` (TUI/audit) et `rgaa-cli` (hors serveur MCP) | Variables du processus, puis `.env` du projet (si activé), puis `~/.config/rgaa/.env`; l’environnement déjà défini garde la priorité. Le TUI n'utilise pas l'entrée de trousseau pour les audits. |
+| `rgaa-mcp` (stdio) | Clé : variable du processus (générique ou native du fournisseur actif), trousseau `rgaa/myia_api_key` pour MyIA seulement, puis fichiers : `.env` du projet (si activé), `llm.env`, `compte.env`, `.env` sous `$XDG_CONFIG_HOME/rgaa`, puis `~/.rgaa/env` historique pour `MYIA_API_KEY`. |
+| `rgaa-api` | Variables du processus et `.env` du projet (si activé); licence via `RGAA_LICENSE_KEY` ou `~/.config/rgaa/license.toml`. |
+| `rgaa-mcp-http` (inclut `rgaa mcp-server`) | Clé : variable du processus (générique ou native du fournisseur actif), `LoadCredential=llm_api_key`, trousseau `rgaa/myia_api_key` pour MyIA seulement, puis fichiers dans le même ordre que `rgaa-mcp`, avec `~/.rgaa/env` en dernier pour `MYIA_API_KEY`. Les autres réglages lisent aussi `.env` du projet (si activé) et les fichiers utilisateur listés ci-dessus. |
 
 **Rotation** : créez une nouvelle clé chez le fournisseur, remplacez la valeur
 dans `llm.env` (ou dans la source d’environnement du service), redémarrez le

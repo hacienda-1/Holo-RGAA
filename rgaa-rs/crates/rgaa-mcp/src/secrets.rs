@@ -51,7 +51,10 @@ pub unsafe fn load_mcp_secrets(use_systemd_credential: bool) -> Result<()> {
                     .map(|value| (*name, value))
             })
             .collect();
-        load_project_env()?;
+        // Decide from the launch environment before reading any dotenv file.
+        if std::env::var("RGAA_TRUST_PROJECT_ENV").as_deref() == Ok("1") {
+            load_project_env()?;
+        }
         if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
             load_secret_files([
                 dir.join("llm.env"),
@@ -357,7 +360,7 @@ fn check_secret_directories(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn load_project_env() -> Result<()> {
+fn load_project_env() -> Result<()> {
     for dir in std::env::current_dir()?.ancestors() {
         let path = dir.join(".env");
         match std::fs::metadata(&path) {
