@@ -36,6 +36,7 @@ pub(crate) enum HtmlFieldState {
     RenduSeulement,
     BrutSeulement,
     Different,
+    NeedsReview,
     AbsentDesDeux,
 }
 
@@ -52,6 +53,7 @@ pub(crate) struct HtmlComparison {
     pub fields: Vec<HtmlFieldComparison>,
     pub needs_review: bool,
     pub raw_truncated: bool,
+    pub rendered_truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +61,7 @@ pub(crate) struct JsonLdBlock {
     /// One-based index in document order.
     pub index: usize,
     pub valid: bool,
+    pub truncated: bool,
     pub types: Vec<String>,
     pub parse_error: Option<String>,
 }
@@ -67,6 +70,7 @@ pub(crate) struct JsonLdBlock {
 pub(crate) struct JsonLdSummary {
     pub blocks: Vec<JsonLdBlock>,
     pub valid_blocks: usize,
+    pub truncated_blocks: usize,
     pub types: Vec<String>,
 }
 
@@ -155,10 +159,18 @@ pub(crate) fn rendered_page_content(value: &Value) -> Option<PageContent> {
     })
 }
 
+pub(crate) fn rendered_main_text_truncated(value: &Value) -> bool {
+    value
+        .get("main_text_truncated")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 pub(crate) fn compare_page_content(
     raw: Option<PageContent>,
     raw_truncated: bool,
     rendered: Option<PageContent>,
+    rendered_truncated: bool,
 ) -> HtmlComparison {
     let raw_capture_missing = raw.is_none();
     let rendered_capture_missing = rendered.is_none();
@@ -183,12 +195,16 @@ pub(crate) fn compare_page_content(
     ]
     .into_iter()
     .map(|(field, raw, rendered)| {
-        let state = match (&raw, &rendered) {
-            (Some(raw), Some(rendered)) if raw == rendered => HtmlFieldState::Identique,
-            (Some(_), Some(_)) => HtmlFieldState::Different,
-            (None, Some(_)) => HtmlFieldState::RenduSeulement,
-            (Some(_), None) => HtmlFieldState::BrutSeulement,
-            (None, None) => HtmlFieldState::AbsentDesDeux,
+        let state = if field == "main_text" && (raw_truncated || rendered_truncated) {
+            HtmlFieldState::NeedsReview
+        } else {
+            match (&raw, &rendered) {
+                (Some(raw), Some(rendered)) if raw == rendered => HtmlFieldState::Identique,
+                (Some(_), Some(_)) => HtmlFieldState::Different,
+                (None, Some(_)) => HtmlFieldState::RenduSeulement,
+                (Some(_), None) => HtmlFieldState::BrutSeulement,
+                (None, None) => HtmlFieldState::AbsentDesDeux,
+            }
         };
         HtmlFieldComparison {
             field: field.into(),
@@ -204,34 +220,45 @@ pub(crate) fn compare_page_content(
     HtmlComparison {
         fields,
         needs_review: raw_truncated
+            || rendered_truncated
             || all_absent
             || raw_capture_missing
             || rendered_capture_missing,
         raw_truncated,
+        rendered_truncated,
     }
 }
 
-pub(crate) fn extract_json_ld_bodies(bodies: &[String]) -> JsonLdSummary {
+pub(crate) fn extract_json_ld_bodies(bodies: &[(String, bool)]) -> JsonLdSummary {
     let mut seen = HashSet::new();
     let mut all_types = Vec::new();
     let blocks: Vec<JsonLdBlock> = bodies
         .iter()
         .enumerate()
         .map(
-            |(index, element)| match serde_json::from_str::<Value>(element) {
+            |(index, (element, truncated))| match serde_json::from_str::<Value>(element) {
                 Ok(value) => {
                     let mut types = Vec::new();
                     collect_types(&value, &mut types, &mut HashSet::new());
                     JsonLdBlock {
                         index: index + 1,
-                        valid: true,
+                        valid: !truncated,
+                        truncated: *truncated,
                         types,
                         parse_error: None,
                     }
                 }
+                Err(_) if *truncated => JsonLdBlock {
+                    index: index + 1,
+                    valid: false,
+                    truncated: true,
+                    types: Vec::new(),
+                    parse_error: None,
+                },
                 Err(error) => JsonLdBlock {
                     index: index + 1,
                     valid: false,
+                    truncated: false,
                     types: Vec::new(),
                     parse_error: Some(error.to_string()),
                 },
@@ -246,9 +273,11 @@ pub(crate) fn extract_json_ld_bodies(bodies: &[String]) -> JsonLdSummary {
         })
         .collect();
     let valid_blocks = blocks.iter().filter(|block| block.valid).count();
+    let truncated_blocks = blocks.iter().filter(|block| block.truncated).count();
     JsonLdSummary {
         blocks,
         valid_blocks,
+        truncated_blocks,
         types: all_types,
     }
 }
@@ -325,13 +354,13 @@ mod tests {
             }],
             main_text: Some("Rendu".into()),
         };
-        let comparison = compare_page_content(Some(raw), true, Some(rendered));
+        let comparison = compare_page_content(Some(raw), true, Some(rendered), false);
         assert_eq!(comparison.fields[0].state, HtmlFieldState::Identique);
         assert_eq!(comparison.fields[1].state, HtmlFieldState::RenduSeulement);
-        assert_eq!(comparison.fields[2].state, HtmlFieldState::Different);
+        assert_eq!(comparison.fields[2].state, HtmlFieldState::NeedsReview);
         assert!(comparison.needs_review && comparison.raw_truncated);
 
-        let missing = compare_page_content(None, false, None);
+        let missing = compare_page_content(None, false, None, false);
         assert!(missing.needs_review);
         assert!(missing
             .fields
@@ -340,12 +369,36 @@ mod tests {
     }
 
     #[test]
+    fn rendered_truncation_never_becomes_a_definitive_content_difference() {
+        let raw = PageContent {
+            main_text: Some("x".repeat(16_001)),
+            ..PageContent::default()
+        };
+        let rendered = PageContent {
+            main_text: Some("x".repeat(16_000)),
+            ..PageContent::default()
+        };
+
+        let comparison = compare_page_content(Some(raw), false, Some(rendered), true);
+
+        assert_eq!(comparison.fields[2].state, HtmlFieldState::NeedsReview);
+        assert!(comparison.needs_review);
+        assert!(comparison.rendered_truncated);
+        assert!(!comparison.raw_truncated);
+    }
+
+    #[test]
     fn parse_json_ld_recursif_et_conserve_erreurs_par_bloc() {
         let summary = extract_json_ld_bodies(&[
-            r#"{"@graph":[{"@type":"Organization"},{"@type":["WebSite","Organization"]}]}"#.into(),
-            "{malformed".into(),
+            (
+                r#"{"@graph":[{"@type":"Organization"},{"@type":["WebSite","Organization"]}]}"#
+                    .into(),
+                false,
+            ),
+            ("{malformed".into(), false),
         ]);
         assert_eq!(summary.valid_blocks, 1);
+        assert_eq!(summary.truncated_blocks, 0);
         assert_eq!(summary.types, ["Organization", "WebSite"]);
         assert!(summary.blocks[0].valid);
         assert!(!summary.blocks[1].valid);
@@ -353,10 +406,24 @@ mod tests {
     }
 
     #[test]
+    fn json_ld_truncation_is_incomplete_not_a_source_parse_error() {
+        let full = format!(r#"{{"description":"{}"}}"#, "x".repeat(8_001));
+        let captured = full.chars().take(8_000).collect::<String>();
+        let summary = extract_json_ld_bodies(&[(captured, true)]);
+
+        assert_eq!(summary.valid_blocks, 0);
+        assert_eq!(summary.truncated_blocks, 1);
+        assert!(!summary.blocks[0].valid);
+        assert!(summary.blocks[0].truncated);
+        assert!(summary.blocks[0].parse_error.is_none());
+    }
+
+    #[test]
     fn json_ld_types_follow_document_member_order_and_deduplicate() {
-        let summary = extract_json_ld_bodies(&[
+        let summary = extract_json_ld_bodies(&[(
             r#"{"nested":{"@type":"Nested"},"@type":"Root","again":{"@type":"Nested"}}"#.into(),
-        ]);
+            false,
+        )]);
         assert_eq!(summary.types, ["Nested", "Root"]);
     }
 }

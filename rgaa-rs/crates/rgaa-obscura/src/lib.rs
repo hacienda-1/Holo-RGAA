@@ -3211,15 +3211,22 @@ impl ObscuraBridge {
       }
       return normalizeAeo(parts.join(' '));
     };
-    const seoContent = __RGAA_SEO_CAPTURE__ ? (() => ({
-      title: normalizeAeo(title).slice(0, 2000),
-      headings: Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
-        .slice(0, 80).map(h => ({ level: Number(h.tagName[1]), text: aeoText(h).slice(0, 1000) })),
-      main_text: aeoText(aeoMain).slice(0, 16000),
-      jsonld: Array.from(document.querySelectorAll('script[type]'))
-        .filter(s => s.getAttribute('type').trim().toLowerCase() === 'application/ld+json')
-        .slice(0, 10).map(s => (s.textContent || '').slice(0, 8000))
-    }))() : undefined;
+    const seoContent = __RGAA_SEO_CAPTURE__ ? (() => {
+      const mainText = aeoText(aeoMain);
+      return {
+        title: normalizeAeo(title).slice(0, 2000),
+        headings: Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
+          .slice(0, 80).map(h => ({ level: Number(h.tagName[1]), text: aeoText(h).slice(0, 1000) })),
+        main_text: mainText.slice(0, 16000),
+        main_text_truncated: mainText.length > 16000,
+        jsonld: Array.from(document.querySelectorAll('script[type]'))
+          .filter(s => s.getAttribute('type').trim().toLowerCase() === 'application/ld+json')
+          .slice(0, 10).map(s => {
+            const text = s.textContent || '';
+            return { text: text.slice(0, 8000), truncated: text.length > 8000 };
+          })
+      };
+    })() : undefined;
     const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6'))
       .map(h => ({ level: parseInt(h.tagName[1]), text: h.textContent.trim() }));
     // `table` and `role=table` are part of the landmark capture: the na
@@ -4900,6 +4907,8 @@ mod tests {
         assert!(script.contains("slice(0, 10)"));
         assert!(script.contains("slice(0, 8000)"));
         assert!(script.contains("slice(0, 16000)"));
+        assert!(script.contains("main_text_truncated: mainText.length > 16000"));
+        assert!(script.contains("truncated: text.length > 8000"));
         let a11y_script = script.replace("__RGAA_SEO_CAPTURE__", "false");
         assert!(a11y_script.contains("const seoContent = false ?"));
     }
