@@ -134,7 +134,7 @@ impl AnalysisPlugin for LayoutPlugin {
         if matches!(
             &status.mesures,
             Mesures::Status { messages, actions_ignorees }
-                if !messages.is_empty() || *actions_ignorees > 0
+                if !messages.is_empty() || *actions_ignorees > 0 || status.portee == rgaa_analysis::Portee::Estimee
         ) {
             proofs.push(to_proof(status, page)?);
         }
