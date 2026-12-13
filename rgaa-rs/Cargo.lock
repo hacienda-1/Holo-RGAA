@@ -8426,6 +8426,7 @@ dependencies = [
  "rgaa-collecteur-depot",
  "rgaa-collecteur-domaine",
  "rgaa-core",
+ "rgaa-leviers",
  "rgaa-license",
  "rgaa-obscura",
  "rgaa-opportunites",
