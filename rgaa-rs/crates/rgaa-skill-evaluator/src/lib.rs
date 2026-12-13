@@ -216,6 +216,15 @@ impl SkillEvaluator {
                     .await
                 {
                     Ok(tier3_result) => {
+                        // Check if Tier 3 returned an error status (e.g., MCP server failure)
+                        // before moving tier3_result into result
+                        let is_error = matches!(tier3_result.status, SandboxStatus::Error);
+                        if is_error {
+                            result.passed = false;
+                            // Clone the error if present, otherwise use default message
+                            result.error = tier3_result.error.clone()
+                                .or_else(|| Some("Tier 3 evaluation failed".to_string()));
+                        }
                         result.tier3 = Some(tier3_result);
                     }
                     Err(e) => {
