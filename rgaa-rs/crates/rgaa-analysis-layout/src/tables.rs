@@ -5,6 +5,7 @@ use crate::order;
 use crate::snapshot::Snapshot;
 use rgaa_analysis::color::{delta_e_2000, parse_color};
 use rgaa_analysis::Portee;
+use std::collections::HashSet;
 
 /// 5.6 — a `td` of the first row or column styled like a header, without `th`
 /// or `scope`. The colour distance uses the canonical CIEDE2000 of P-00.
@@ -74,29 +75,30 @@ pub fn header_measurements(snapshot: &Snapshot) -> Vec<Measurement> {
 /// is linearised: compare cell order in the DOM with their visual order.
 #[must_use]
 pub fn linearisation_measurements(snapshot: &Snapshot, rtl: bool) -> Vec<Measurement> {
+    if !snapshot.tables.iter().any(|table| table.presentation) {
+        return Vec::new();
+    }
     let visual = order::visual_order(&snapshot.nodes, rtl);
+    let ranks = order::visual_ranks(snapshot.nodes.len(), &visual);
     let mut measurements = Vec::new();
     for table in &snapshot.tables {
         if !table.presentation {
             continue;
         }
+        let mut seen = HashSet::new();
         let dom = table
             .rows
             .iter()
             .flatten()
             .map(|cell| cell.node)
-            .filter(|index| {
-                snapshot
-                    .nodes
-                    .get(*index)
-                    .is_some_and(|node| node.bbox.is_some() && node.has_text() && node.is_visible())
+            .filter(|&index| {
+                // Each visible DOM node has one visual rank. Ignore stale
+                // references and count duplicate references only once.
+                ranks.get(index).is_some_and(Option::is_some) && seen.insert(index)
             })
             .collect::<Vec<_>>();
-        let visuel = visual
-            .iter()
-            .copied()
-            .filter(|index| dom.contains(index))
-            .collect::<Vec<_>>();
+        let mut visuel = dom.clone();
+        visuel.sort_unstable_by_key(|&index| ranks[index]);
         let (tau, inversions) = order::kendall_tau(&dom, &visuel);
         let selecteur_of = |index: &usize| {
             snapshot

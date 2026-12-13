@@ -9,6 +9,7 @@ use rgaa_analysis::Portee;
 #[must_use]
 pub fn analyze(snapshot: &Snapshot, max_actions: usize) -> Measurement {
     let allowed = bounded(0..snapshot.actions.len(), max_actions);
+    let ax_by_node = snapshot.first_ax_by_node();
     let mut messages = Vec::new();
     let mut ignored = 0usize;
     let mut non_restitues = 0usize;
@@ -30,7 +31,7 @@ pub fn analyze(snapshot: &Snapshot, max_actions: usize) -> Measurement {
             if !node.is_visible() || !node.has_text() {
                 continue;
             }
-            let ax = snapshot.ax.iter().find(|ax| ax.node == message_index);
+            let ax = ax_by_node[message_index];
             let region_live = node
                 .aria_live
                 .clone()
