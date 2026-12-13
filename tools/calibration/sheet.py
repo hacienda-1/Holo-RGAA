@@ -45,36 +45,52 @@ button.sec{background:transparent;color:var(--ac)}
 input[type=radio]:focus-visible,button:focus-visible,input[type=text]:focus-visible{outline:3px solid var(--ac);outline-offset:2px}"""
 
 JS = """const KEY=%(key)r, N=%(n)d, MIN=%(min)d;
-const st=()=>{try{return JSON.parse(localStorage.getItem(KEY)||"{}")}catch(e){return {}}},
-      save=o=>{try{localStorage.setItem(KEY,JSON.stringify(o))}catch(e){}};
+const VERDICTS=["pertinent","non_pertinent","ne_sait_pas"];
+function st(){
+ // Les qid du lot sont des clés de données, jamais des propriétés héritées.
+ const s=Object.create(null);
+ try{const raw=JSON.parse(localStorage.getItem(KEY));
+  if(raw && typeof raw==="object" && !Array.isArray(raw))Object.assign(s,raw);
+ }catch(e){}
+ return s;
+}
+const save=o=>{try{localStorage.setItem(KEY,JSON.stringify(o))}catch(e){}};
+function answer(s,q){
+ const r=s[q];
+ if(!r || typeof r!=="object" || Array.isArray(r))return {v:null,c:""};
+ return {v:Object.hasOwn(r,"v") && VERDICTS.includes(r.v)?r.v:null,
+         c:Object.hasOwn(r,"c") && typeof r.c==="string"?r.c:""};
+}
+const labeler=s=>typeof s._who==="string"?s._who:"";
 function render(){const s=st();let n=0,t=0;
- document.querySelectorAll("article").forEach(a=>{const q=a.dataset.qid,v=(s[q]||{}).v,c=(s[q]||{}).c||"";
+ document.querySelectorAll("article").forEach(a=>{const {v,c}=answer(s,a.dataset.qid);
   a.querySelectorAll("input[type=radio]").forEach(r=>r.checked=(r.value===v));
   a.querySelector("input[type=text]").value=c;
   const ok=!!v&&c.trim().length>=MIN; if(ok)n++;
   const started=!ok&&(!!v||!!c.trim()); if(started)t++;
   a.classList.toggle("todo",started);});
- document.getElementById("who").value=s._who||"";
+ document.getElementById("who").value=labeler(s);
  document.getElementById("prog").textContent=n+" / "+N;
  document.getElementById("todo").textContent=(n<N)?("\\u26a0 "+(N-n)+" carte(s) incomplete(s)"+(t?" dont "+t+" entamee(s)":"")):"\\u2713 complet";}
 document.addEventListener("change",e=>{const s=st(),t=e.target;
  if(t.id==="who"){s._who=t.value;save(s);return;}
  const a=t.closest("article"); if(!a)return;
- const q=a.dataset.qid; s[q]=s[q]||{};
- if(t.type==="radio")s[q].v=t.value; else s[q].c=t.value;
- save(s);render();});
+ const q=a.dataset.qid,r=answer(s,q);
+ if(t.type==="radio")r.v=t.value; else r.c=t.value;
+ s[q]=r;save(s);render();});
 document.getElementById("exp").onclick=()=>{const s=st();
- const labels=[...document.querySelectorAll("article")].map(a=>{const q=a.dataset.qid;
-   return{qid:q,verdict:(s[q]||{}).v||null,comment:(s[q]||{}).c||""}});
+ const labels=[...document.querySelectorAll("article")].map(a=>{const q=a.dataset.qid,{v,c}=answer(s,q);
+   return{qid:q,verdict:v,comment:c}});
  const bad=labels.filter(l=>!l.verdict||l.comment.trim().length<MIN);
  if(bad.length){const el=[...document.querySelectorAll("article")].find(a=>a.dataset.qid===bad[0].qid);
   alert(bad.length+" carte(s) incomplete(s). Il faut un verdict ET une justification d'au moins "+MIN+
         " caracteres sur chacune, verdict favorable compris. Je vous emmene a la premiere.");
   el.scrollIntoView({block:"center"}); return;}
- const b=new Blob([JSON.stringify({sheet:KEY,labeler:s._who||"",exported_at:new Date().toISOString(),labels},null,1)],
+ const who=labeler(s);
+ const b=new Blob([JSON.stringify({sheet:KEY,labeler:who,exported_at:new Date().toISOString(),labels},null,1)],
    {type:"application/json"});
  const u=URL.createObjectURL(b),l=document.createElement("a");
- l.href=u; l.download="etiquettes-"+KEY+(s._who?"-"+s._who.replace(/[^A-Za-z0-9_-]+/g,"_"):"")+".json";
+ l.href=u; l.download="etiquettes-"+KEY+(who?"-"+who.replace(/[^A-Za-z0-9_-]+/g,"_"):"")+".json";
  l.click(); URL.revokeObjectURL(u);};
 document.getElementById("rst").onclick=()=>{if(confirm("Effacer toutes vos reponses ?")){localStorage.removeItem(KEY);render();}};
 render();"""
@@ -99,7 +115,10 @@ def esc(t):
 def build(items, lot_dir, key, title, rubric):
     cache, cards = {}, []
     for x in items:
-        x = {**x, "qid": esc(str(x["qid"]))}
+        qid = str(x["qid"])
+        if qid == "_who":
+            sys.exit("identifiant de carte réservé : _who")
+        x = {**x, "qid": esc(qid)}
         img = x.get("image")
         if img and img not in cache:
             cache[img] = b64(os.path.join(lot_dir, img))
