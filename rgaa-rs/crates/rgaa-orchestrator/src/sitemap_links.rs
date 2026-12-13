@@ -6,7 +6,8 @@
 //! because whether the map is representative (test 1) stays a human judgement.
 #![allow(dead_code)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
+use std::net::IpAddr;
 use std::time::Duration;
 
 use rgaa_core::CriterionStatus;
@@ -164,20 +165,101 @@ pub(crate) fn link_client_with_timeout(
 ) -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder()
         .no_proxy()
-        .dns_resolver(std::sync::Arc::new(PublicResolver))
+        .dns_resolver(std::sync::Arc::new(PublicResolver::default()))
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("rgaa-rs-linkcheck")
         .build()
 }
 
-struct PublicResolver;
+/// A client that respects configured proxies while guarding direct connections.
+///
+/// Direct and `NO_PROXY` destinations are checked when connected. Proxied target
+/// URLs are checked by the caller before sending; the configured proxy is trusted
+/// to enforce its own destination policy because it performs the target lookup.
+pub(crate) fn audit_link_client() -> Result<reqwest::Client, reqwest::Error> {
+    audit_link_client_with_timeout(Duration::from_secs(10))
+}
+
+pub(crate) fn audit_link_client_with_timeout(
+    timeout: Duration,
+) -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .dns_resolver(std::sync::Arc::new(
+            PublicResolver::with_configured_proxies(),
+        ))
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("rgaa-rs-linkcheck")
+        .build()
+}
+
+#[derive(Default)]
+struct PublicResolver {
+    trusted_proxy_hosts: HashSet<String>,
+}
+
+impl PublicResolver {
+    fn with_configured_proxies() -> Self {
+        let no_proxy = std::env::var("NO_PROXY")
+            .or_else(|_| std::env::var("no_proxy"))
+            .unwrap_or_default();
+        let trusted_proxy_hosts = [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ]
+        .into_iter()
+        .filter_map(|key| std::env::var(key).ok())
+        .filter_map(|proxy| proxy_hostname(&proxy))
+        .filter(|host| !proxy_host_bypassed(host, &no_proxy))
+        .collect();
+        Self {
+            trusted_proxy_hosts,
+        }
+    }
+
+    fn trusts_proxy_host(&self, host: &str) -> bool {
+        self.trusted_proxy_hosts.contains(host)
+    }
+
+    fn allows_address(&self, host: &str, address: IpAddr) -> bool {
+        self.trusts_proxy_host(host) || !rgaa_spider::is_forbidden_ip(address)
+    }
+}
+
+fn proxy_host_bypassed(host: &str, no_proxy: &str) -> bool {
+    no_proxy.split(',').any(|entry| {
+        let entry = entry.trim();
+        if entry == "*" {
+            return true;
+        }
+        let Some(entry_host) = proxy_hostname(entry.strip_prefix('.').unwrap_or(entry)) else {
+            return false;
+        };
+        host == entry_host || host.ends_with(&format!(".{entry_host}"))
+    })
+}
+
+fn proxy_hostname(proxy: &str) -> Option<String> {
+    let proxy = proxy.trim();
+    let url = if proxy.contains("://") {
+        reqwest::Url::parse(proxy).ok()?
+    } else {
+        reqwest::Url::parse(&format!("http://{proxy}")).ok()?
+    };
+    url.host_str().map(str::to_owned)
+}
 
 impl reqwest::dns::Resolve for PublicResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_owned();
+        let trusted_proxy = self.trusts_proxy_host(&host);
         Box::pin(async move {
-            if rgaa_spider::forbidden_domain(&host) {
+            if !trusted_proxy && rgaa_spider::forbidden_domain(&host) {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
                     "forbidden host",
@@ -187,7 +269,7 @@ impl reqwest::dns::Resolve for PublicResolver {
             let addresses = tokio::net::lookup_host((host.as_str(), 0)).await?;
             let mut public = Vec::new();
             for address in addresses {
-                if rgaa_spider::is_forbidden_ip(address.ip()) {
+                if !trusted_proxy && rgaa_spider::is_forbidden_ip(address.ip()) {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::PermissionDenied,
                         "forbidden address",
@@ -309,6 +391,33 @@ mod tests {
             same_host_links("https://a.test/plan", &links),
             vec!["https://a.test/x".to_string()]
         );
+    }
+
+    #[test]
+    fn proxy_resolver_allows_private_addresses_only_for_configured_proxy_hosts() {
+        let resolver = PublicResolver {
+            trusted_proxy_hosts: HashSet::from(["proxy.internal".into()]),
+        };
+        let private = IpAddr::from([10, 2, 3, 4]);
+        let public = IpAddr::from([93, 184, 216, 34]);
+
+        assert!(resolver.allows_address("proxy.internal", private));
+        assert!(!resolver.allows_address("site.example", private));
+        assert!(resolver.allows_address("site.example", public));
+    }
+
+    #[test]
+    fn configured_proxy_host_parser_accepts_urls_and_host_port_values() {
+        assert_eq!(
+            proxy_hostname("http://user:secret@proxy.internal:8080"),
+            Some("proxy.internal".into())
+        );
+        assert_eq!(
+            proxy_hostname("proxy.internal:8080"),
+            Some("proxy.internal".into())
+        );
+        assert!(proxy_host_bypassed("proxy.internal", ".internal"));
+        assert!(!proxy_host_bypassed("proxy.internal", "other.internal"));
     }
 
     #[test]
