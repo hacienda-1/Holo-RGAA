@@ -315,6 +315,63 @@ fn evidence_store_writes_content_hashes_and_replays_deterministically() {
     std::fs::remove_dir_all(root).expect("remove test evidence");
 }
 
+#[cfg(unix)]
+#[test]
+fn evidence_store_requires_private_storage_before_writing_or_reusing() {
+    use std::fs;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let root = std::env::temp_dir().join(format!("rgaa-private-{}", uuid::Uuid::new_v4()));
+    let evidence_dir = root.join("test");
+    let store = EvidenceStore::new(&evidence_dir);
+    let artifact = EvidenceArtifact::new("tree", b"synthetic tree".to_vec());
+    let evidence = store
+        .write(artifact.clone())
+        .expect("write private evidence");
+
+    for path in [&root, &evidence_dir] {
+        let mode = fs::metadata(path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "directory must be owner-only");
+    }
+    let file = PathBuf::from(evidence.path);
+    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o077, 0);
+    assert_eq!(fs::read(&file).unwrap(), artifact.bytes);
+
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(matches!(
+        store.write(artifact.clone()),
+        Err(ObscuraError::Evidence(_))
+    ));
+    fs::remove_file(&file).unwrap();
+
+    fs::set_permissions(&evidence_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(
+        store.write(artifact.clone()),
+        Err(ObscuraError::Evidence(_))
+    ));
+    assert_eq!(fs::read_dir(&evidence_dir).unwrap().count(), 0);
+
+    fs::remove_dir(&evidence_dir).unwrap();
+    let target = root.join("target");
+    fs::create_dir(&target).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o700)).unwrap();
+    symlink(&target, &evidence_dir).unwrap();
+    assert!(matches!(
+        store.write(artifact.clone()),
+        Err(ObscuraError::Evidence(_))
+    ));
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+
+    fs::remove_file(&evidence_dir).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(matches!(
+        store.write(artifact),
+        Err(ObscuraError::Evidence(_))
+    ));
+    assert!(!evidence_dir.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn guided_result_defaults_to_incomplete_without_completion() {
     let result = GuidedRunResult::default();
