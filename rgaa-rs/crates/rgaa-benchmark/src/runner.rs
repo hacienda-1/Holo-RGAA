@@ -5,8 +5,6 @@
 
 use crate::metrics::ComparisonReport as MetricsComparisonReport;
 use crate::{BenchmarkConfig, BenchmarkError, SiteBenchmarkResult};
-use rgaa_collecteur_domaine::CollecteurDomaine;
-use rgaa_spider::SpiderTool;
 use rig_core::tool::portable::PortableTool;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -264,7 +262,7 @@ impl BenchmarkRunner {
         })
     }
 
-    async fn collecte_gsc(&self, url: &str) -> Result<crate::GscStats, BenchmarkError> {
+    async fn collecte_gsc(&self, _url: &str) -> Result<crate::GscStats, BenchmarkError> {
         // TODO: Intégrer rgaa-connecteurs quand disponible
         Err(BenchmarkError::ConfigInvalide(
             "GSC non encore implémenté".into(),
@@ -297,9 +295,8 @@ impl BenchmarkRunner {
             metrics.mx_present = d.dns_mx;
             metrics.hsts_present = d
                 .en_tetes_securite
-                .get("strict-transport-security")
-                .is_some();
-            metrics.csp_present = d.en_tetes_securite.get("content-security-policy").is_some();
+                .contains_key("strict-transport-security");
+            metrics.csp_present = d.en_tetes_securite.contains_key("content-security-policy");
         }
 
         metrics

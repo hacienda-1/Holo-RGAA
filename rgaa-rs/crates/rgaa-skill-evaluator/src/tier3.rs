@@ -5,10 +5,9 @@
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::process::Stdio;
 use tokio::process::Command as TokioCommand;
-use tokio::time::{timeout, Duration};
-use toml;
+use tokio::time::Duration;
 
 /// Tier 3 evaluation result
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,8 +186,13 @@ async fn start_mcp_server(
         }
     }
 
-    cmd.stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
+    // Undrained pipes can fill up and block the child forever. We only need a
+    // liveness check, so discard the output. `kill_on_drop` makes sure an
+    // earlier server is terminated when a later `start_mcp_server` fails and
+    // `?` unwinds through `run_tier3`.
+    cmd.stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
         .spawn()
         .with_context(|| format!("Failed to start MCP server: {}", name))
 }
@@ -199,11 +203,11 @@ async fn check_server_health(name: &str, handle: &mut tokio::process::Child) -> 
     match handle.try_wait() {
         Ok(None) => true, // Still running
         Ok(Some(status)) => {
-            eprintln!("MCP server {} exited with status: {}", name, status);
+            tracing::warn!(server = name, %status, "MCP server exited during health check");
             false
         }
         Err(e) => {
-            eprintln!("Error checking MCP server {}: {}", name, e);
+            tracing::warn!(server = name, error = %e, "MCP server health check failed");
             false
         }
     }
@@ -212,48 +216,13 @@ async fn check_server_health(name: &str, handle: &mut tokio::process::Child) -> 
 async fn run_evaluation_tasks(
     skill_dir: &std::path::Path,
 ) -> Result<Vec<TaskResult>, anyhow::Error> {
-    // This is a placeholder - in reality, this would invoke SkillEvaluator Python package
-    // to run evaluation tasks with and without the skill
-    let mut tasks = Vec::new();
-
-    // Look for test files in the skill directory
-    let test_dir = skill_dir.join("tests");
-    if test_dir.exists() {
-        let entries = std::fs::read_dir(test_dir)?;
-        for entry in entries.flatten() {
-            if entry.path().extension().and_then(|s| s.to_str()) == Some("py") {
-                let task_id = entry.file_name().to_string_lossy().to_string();
-                tasks.push(TaskResult {
-                    task_id: task_id.clone(),
-                    task_name: task_id,
-                    with_skill: true,
-                    without_skill: false,
-                    skill_contribution: true,
-                    quality_with: Some(0.85),
-                    quality_without: Some(0.65),
-                    latency_ms: Some(150),
-                    error: None,
-                });
-            }
-        }
-    }
-
-    // If no test files found, create a dummy task
-    if tasks.is_empty() {
-        tasks.push(TaskResult {
-            task_id: "default".to_string(),
-            task_name: "Default evaluation task".to_string(),
-            with_skill: true,
-            without_skill: false,
-            skill_contribution: true,
-            quality_with: Some(0.80),
-            quality_without: Some(0.60),
-            latency_ms: Some(100),
-            error: None,
-        });
-    }
-
-    Ok(tasks)
+    // The real SkillEvaluator Python runner is not wired up yet. Emitting
+    // plausible-looking scores here would let a skill pass a CI gate on
+    // fabricated data, so fail explicitly until a runner is available.
+    Err(anyhow::anyhow!(
+        "Tier 3 sandbox evaluation is not implemented for {} (no SkillEvaluator runner configured)",
+        skill_dir.display()
+    ))
 }
 
 fn calculate_quality_delta(tasks: &[TaskResult]) -> Option<f32> {

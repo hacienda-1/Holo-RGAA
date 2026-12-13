@@ -1,8 +1,11 @@
 //! Python runner for SkillEvaluator integration
 
 use anyhow::{Context, Result};
-use std::path::PathBuf;
 use tokio::process::Command as TokioCommand;
+
+/// Python module name of the installed SkillEvaluator package.
+/// Every invocation must use this single source of truth.
+pub const SKILL_EVALUATOR_MODULE: &str = "skillevaluator";
 
 /// Python runner for executing SkillEvaluator
 pub struct PythonRunner {
@@ -77,17 +80,9 @@ impl PythonRunner {
     /// Run SkillEvaluator CLI with arguments
     pub async fn run_skill_evaluator(&self, args: &[&str]) -> Result<String, anyhow::Error> {
         let mut cmd = tokio::process::Command::new(&self.python_path);
-        cmd.arg("-m");
-        cmd.arg("skillevaluator");
-        cmd.args(args);
+        cmd.arg("-m").arg(SKILL_EVALUATOR_MODULE).args(args);
 
-        let output = tokio::process::Command::new(&self.python_path)
-            .arg("-m")
-            .arg("skillevaluator")
-            .args(args)
-            .output()
-            .await
-            .context("Failed to run SkillEvaluator")?;
+        let output = cmd.output().await.context("Failed to run SkillEvaluator")?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -161,49 +156,28 @@ print(json.dumps(result.to_dict()))
         Ok(output)
     }
 
-    async fn run_tier2(
+    pub async fn run_tier2(
         &self,
         _catalog_path: &std::path::Path,
         _skill_id: &str,
         _threshold: f32,
     ) -> Result<String, anyhow::Error> {
-        let script = r#"
-import sys
-import json
-
-catalog_path = sys.argv[1]
-skill_id = sys.argv[2]
-threshold = float(sys.argv[3])
-
-# Load catalog
-import toml
-with open(catalog_path) as f:
-    catalog = toml.load(f)
-
-# Find skill
-skill = None
-for s in catalog.get('plugins', []):
-    if s == skill_id:
-        # Found skill
-        break
-
-# Compute overlaps
-# ... implementation
-
-print(json.dumps({"overlaps": [], "critical_overlaps": False}))
-"#;
-
-        Ok(String::new())
+        // Returning an empty string used to look like a successful evaluation.
+        // Fail explicitly until the Python-side overlap analysis exists.
+        Err(anyhow::anyhow!(
+            "Python SkillEvaluator Tier 2 overlap analysis is not implemented"
+        ))
     }
 
-    async fn run_tier3(
+    pub async fn run_tier3(
         &self,
         _skill_dir: &std::path::Path,
         _mcp_servers_toml: Option<&std::path::Path>,
         _timeout_secs: u64,
     ) -> Result<String, anyhow::Error> {
-        let output = format!("Tier 3 not yet implemented for Python runner");
-        Ok(output)
+        Err(anyhow::anyhow!(
+            "Python SkillEvaluator Tier 3 sandbox evaluation is not implemented"
+        ))
     }
 }
 

@@ -23,10 +23,8 @@ pub use tier1::{
 pub use tier2::{run_tier2, OverlapSeverity, OverlapType, SkillOverlap, Tier2Result};
 pub use tier3::{run_tier3, SandboxStatus, TaskResult, Tier3Result};
 
-use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use thiserror::Error;
 
@@ -201,6 +199,7 @@ impl SkillEvaluator {
                         result.tier2 = Some(tier2_result);
                     }
                     Err(e) => {
+                        result.passed = false;
                         result.error = Some(format!("Tier 2 evaluation failed: {}", e));
                     }
                 }
@@ -215,6 +214,7 @@ impl SkillEvaluator {
                         result.tier3 = Some(tier3_result);
                     }
                     Err(e) => {
+                        result.passed = false;
                         result.error = Some(format!("Tier 3 evaluation failed: {}", e));
                     }
                 }

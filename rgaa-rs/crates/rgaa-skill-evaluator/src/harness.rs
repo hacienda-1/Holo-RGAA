@@ -1,6 +1,6 @@
 //! SkillEvaluator Harness - orchestrates evaluation harness for skills
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tokio::process::Command as TokioCommand;
@@ -96,13 +96,6 @@ pub enum PluginKind {
     Sidecar,
 }
 
-/// Skill specification loaded from SKILL.md
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SkillInfo {
-    pub id: String,
-    pub path: PathBuf,
-}
-
 /// Plugin catalog for skill discovery
 pub struct PluginCatalog {
     skills_dir: PathBuf,
@@ -180,7 +173,7 @@ impl PythonRunner {
             .unwrap_or(std::path::Path::new("python3"));
         let output = TokioCommand::new(python)
             .arg("-m")
-            .arg("skill_evaluator")
+            .arg(crate::python::SKILL_EVALUATOR_MODULE)
             .args(args)
             .output()
             .await?;

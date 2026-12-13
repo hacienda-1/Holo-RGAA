@@ -8,6 +8,7 @@ use walkdir::WalkDir;
 
 /// Skill specification loaded from SKILL.md
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct SkillSpec {
     pub id: String,
     pub version: String,
@@ -83,84 +84,61 @@ impl PluginCatalog {
         Ok(())
     }
 
-    /// Parse skill metadata from SKILL.md
+    /// Parse skill metadata from SKILL.md front matter.
+    ///
+    /// The whole front matter is parsed as YAML so that `tests`, `models` and
+    /// `tools` lists are preserved — the previous hand-rolled parser discarded
+    /// them, which made cross-skill overlap detection impossible.
     fn parse_skill(skill_md: &Path) -> Result<SkillSpec, anyhow::Error> {
         let content = std::fs::read_to_string(skill_md).context("Failed to read SKILL.md")?;
 
-        // Parse front matter (simplified YAML-like parsing)
-        let mut id = String::new();
-        let mut version = String::new();
-        let mut description = String::new();
-        let mut tests: Vec<String> = Vec::new();
-        let mut models: Vec<ModelSpec> = Vec::new();
-        let mut tools: Vec<String> = Vec::new();
-        let mut commande = None;
-        let mut kind = PluginKind::Natif;
-        let mut in_front_matter = false;
+        let rest = content.strip_prefix("---").unwrap_or(&content);
+        let rest = rest.trim_start_matches(|c| c == '\r' || c == '\n');
+        let Some(end) = rest.find("---") else {
+            return Ok(SkillSpec::default());
+        };
+        let mut front: serde_yaml::Value = serde_yaml::from_str(&rest[..end])
+            .with_context(|| format!("Failed to parse front matter in {:?}", skill_md))?;
 
-        for line in content.lines() {
-            let line = line.trim();
-            if line == "---" {
-                if in_front_matter {
-                    break; // End of front matter
-                }
-                in_front_matter = true;
-                continue;
+        let Some(map) = front.as_mapping_mut() else {
+            return Ok(SkillSpec::default());
+        };
+
+        // Normalise the aliases used in SKILL.md files onto SkillSpec fields.
+        let name_key = serde_yaml::Value::String("name".into());
+        let id_key = serde_yaml::Value::String("id".into());
+        if !map.contains_key(&id_key) {
+            if let Some(name) = map.get(&name_key).cloned() {
+                map.insert(id_key, name);
             }
-            if in_front_matter {
-                if let Some((key, value)) = line.split_once(':') {
-                    let key = key.trim();
-                    let value = value.trim();
-                    match key {
-                        "name" | "id" => id = value.to_string(),
-                        "version" => version = value.to_string(),
-                        "description" => description = value.to_string(),
-                        "tests" => {
-                            // Parse array
-                        }
-                        "models" => {
-                            // Parse models array
-                        }
-                        "tools" => {
-                            // Parse tools array
-                        }
-                        "commande" | "command" => commande = Some(value.to_string()),
-                        "kind" => {
-                            kind = match value.trim().to_lowercase().as_str() {
-                                "sidecar" => PluginKind::Sidecar,
-                                _ => PluginKind::Natif,
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+        }
+        let command_key = serde_yaml::Value::String("command".into());
+        let commande_key = serde_yaml::Value::String("commande".into());
+        if !map.contains_key(&commande_key) {
+            if let Some(command) = map.get(&command_key).cloned() {
+                map.insert(commande_key, command);
             }
         }
 
-        let skill_dir = skill_md.parent().unwrap_or_else(|| Path::new("."));
+        let mut spec: SkillSpec = serde_yaml::from_value(front)
+            .with_context(|| format!("Failed to decode SkillSpec from {:?}", skill_md))?;
 
-        Ok(SkillSpec {
-            id: if id.is_empty() {
-                skill_dir
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("unknown")
-                    .to_string()
-            } else {
-                id
-            },
-            version: if version.is_empty() {
-                "0.1.0".to_string()
-            } else {
-                version
-            },
-            description,
-            tests: vec![],
-            models: vec![],
-            tools: vec![],
-            commande: None,
-            kind: PluginKind::Natif,
-        })
+        // `name: "foo"` must not leave stray quotes in the identity used by
+        // Tier 2 to match the skill directory name.
+        spec.id = spec.id.trim_matches(|c| c == '"' || c == '\'').to_owned();
+        if spec.id.is_empty() {
+            spec.id = skill_md
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or("unknown")
+                .to_owned();
+        }
+        if spec.version.is_empty() {
+            spec.version = "0.1.0".to_owned();
+        }
+
+        Ok(spec)
     }
 
     /// Get all skills in the catalog
@@ -207,5 +185,44 @@ kind: natif
         assert_eq!(skills.len(), 1);
         assert_eq!(skills[0].id, "test_skill");
         assert_eq!(skills[0].kind, PluginKind::Natif);
+    }
+
+    #[test]
+    fn front_matter_lists_are_preserved() {
+        let dir = tempdir().unwrap();
+        let skill_dir = dir.path().join("overlap_skill");
+        std::fs::create_dir(&skill_dir).unwrap();
+
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            r#"---
+name: "overlap_skill"
+version: 2.0.0
+tests:
+  - "1.1"
+  - "13.12"
+tools:
+  - axe-core
+models:
+  - nom: local-model
+    licence: MIT
+    present: true
+command: rgaa-mcp
+kind: sidecar
+---
+# Skill body
+"#,
+        )
+        .unwrap();
+
+        let catalog = PluginCatalog::load(dir.path()).unwrap();
+        let skill = &catalog.list_skills().unwrap()[0];
+        assert_eq!(skill.id, "overlap_skill");
+        assert_eq!(skill.tests, vec!["1.1", "13.12"]);
+        assert_eq!(skill.tools, vec!["axe-core"]);
+        assert_eq!(skill.models.len(), 1);
+        assert_eq!(skill.models[0].nom, "local-model");
+        assert_eq!(skill.commande.as_deref(), Some("rgaa-mcp"));
+        assert_eq!(skill.kind, PluginKind::Sidecar);
     }
 }

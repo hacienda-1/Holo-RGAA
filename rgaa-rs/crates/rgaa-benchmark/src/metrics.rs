@@ -91,7 +91,9 @@ impl SiteMetrics {
         if self.csp_present {
             sec_score += 5;
         }
-        score += sec_score;
+        // Six flags × 5 points can exceed the 25-point weight of this
+        // category; cap it so the documented 0-100 range holds.
+        score += sec_score.min(25);
         poids += 25;
 
         // SEO (15%)
@@ -105,8 +107,11 @@ impl SiteMetrics {
         score += seo_score;
         poids += 15;
 
-        // Accessibilité (15%)
-        let a11y_score = if self.violations_a11y_total == 0 {
+        // Accessibilité (15%) — never award a perfect score when nothing was
+        // crawled (a failed benchmark must not look like a clean site).
+        let a11y_score = if self.pages_total == 0 {
+            0
+        } else if self.violations_a11y_total == 0 {
             15
         } else if self.violations_a11y_total < 5 {
             10
@@ -237,9 +242,8 @@ impl ComparisonReport {
                     nb_redirections: d.redirections.len(),
                     hsts: d
                         .en_tetes_securite
-                        .get("strict-transport-security")
-                        .is_some(),
-                    csp: d.en_tetes_securite.get("content-security-policy").is_some(),
+                        .contains_key("strict-transport-security"),
+                    csp: d.en_tetes_securite.contains_key("content-security-policy"),
                 }),
                 gsc_stats: r.gsc_stats.as_ref().map(|g| GscStatsSummary {
                     requetes_total: g.requetes_total,
@@ -277,7 +281,7 @@ impl ComparisonReport {
         principal: &SiteBenchmarkSummary,
         concurrents: &[SiteBenchmarkSummary],
     ) -> ComparaisonDetaillee {
-        let mut positions = BTreeMap::new();
+        let positions = BTreeMap::new();
         let mut ecarts_score = Vec::new();
         let mut points_forts = Vec::new();
         let mut points_faibles = Vec::new();
@@ -450,28 +454,57 @@ mod tests {
 
     #[test]
     fn score_global_calcul_correct() {
-        let mut m = SiteMetrics::default();
-        m.pages_total = 10;
-        m.pages_avec_title = 10;
-        m.temps_chargement_median_ms = 1500;
-        m.tls_valide = true;
-        m.spf_present = true;
-        m.dmarc_present = true;
-        m.mx_present = true;
-        m.hsts_present = true;
-        m.csp_present = true;
-        m.robots_txt_present = true;
-        m.pages_indexables = 8;
+        let m = SiteMetrics {
+            pages_total: 10,
+            pages_avec_title: 10,
+            temps_chargement_median_ms: 1500,
+            tls_valide: true,
+            spf_present: true,
+            dmarc_present: true,
+            mx_present: true,
+            hsts_present: true,
+            csp_present: true,
+            robots_txt_present: true,
+            pages_indexables: 8,
+            ..Default::default()
+        };
         assert!(m.score_global() > 80);
     }
 
     #[test]
+    fn score_global_reste_dans_0_100() {
+        let m = SiteMetrics {
+            pages_total: 10,
+            pages_avec_title: 10,
+            temps_chargement_median_ms: 1500,
+            tls_valide: true,
+            spf_present: true,
+            dmarc_present: true,
+            mx_present: true,
+            hsts_present: true,
+            csp_present: true,
+            robots_txt_present: true,
+            pages_indexables: 8,
+            ..Default::default()
+        };
+        assert!(m.score_global() <= 100);
+    }
+
+    #[test]
+    fn score_global_sans_crawl_nest_pas_parfait() {
+        let m = SiteMetrics::default();
+        assert!(m.score_global() < 50);
+    }
+
+    #[test]
     fn score_global_penalise_erreurs() {
-        let mut m = SiteMetrics::default();
-        m.pages_total = 10;
-        m.pages_avec_title = 5;
-        m.temps_chargement_median_ms = 5000;
-        m.tls_valide = false;
+        let m = SiteMetrics {
+            pages_total: 10,
+            pages_avec_title: 5,
+            temps_chargement_median_ms: 5000,
+            tls_valide: false,
+            ..Default::default()
+        };
         assert!(m.score_global() < 50);
     }
 }

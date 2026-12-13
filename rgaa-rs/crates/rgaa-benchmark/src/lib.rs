@@ -8,19 +8,16 @@
 mod competitor;
 mod metrics;
 mod runner;
-pub use competitor::{CompetitorConfig, CompetitorSource};
+pub use competitor::{
+    charger_registre, sauvegarder_registre, CompetitorConfig, CompetitorRegistry, CompetitorSource,
+};
 pub use metrics::{ComparisonReport, MetriqueBenchmark, SiteMetrics};
 pub use runner::BenchmarkRunner;
 
-use rgaa_collecteur_domaine::CollecteurDomaine;
-use rgaa_core::{AuditConfig, CrawlConfig};
-use rgaa_research::{EtatPlan, PlanRecherche};
-use rgaa_spider::SpiderTool;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
-use uuid::Uuid;
 
 /// Erreurs du benchmark.
 #[derive(Debug, Error)]
@@ -118,29 +115,6 @@ pub struct GscStats {
     pub clics_total: u64,
     pub position_moyenne: f64,
     pub pages_indexees: usize,
-}
-
-/// Données d'une page crawlée.
-struct PageData {
-    url: String,
-    status: u16,
-    title: Option<String>,
-    html_size: usize,
-    load_time_ms: Option<u64>,
-    headers: BTreeMap<String, String>,
-}
-
-/// Extrait le title du HTML.
-fn extract_title(html: &str) -> Option<String> {
-    let start = html.find("<title>")?;
-    let end = html[start..].find("</title>")?;
-    let title = &html[start + 7..start + end];
-    let title = title.trim();
-    if title.is_empty() {
-        None
-    } else {
-        Some(title.to_string())
-    }
 }
 
 #[cfg(test)]

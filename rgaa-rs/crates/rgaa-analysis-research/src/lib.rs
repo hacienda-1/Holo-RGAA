@@ -1,16 +1,17 @@
 //! Auto Research analysis plugin (F-AR) — clusters GSC queries, detects SEO opportunities,
 //! integrates content audit obsolescence/doublons, and produces opportunities for rgaa_opportunites.
 
-use rgaa_analysis::{models, types::Portee, PageCapture, PluginOptions, Preuve, Result};
-use rgaa_audit_contenu::{ContenuAuditor, Page};
+use rgaa_analysis::{
+    analysis_error, types::Portee, AnalysisPlugin, PageCapture, PluginOptions, Preuve, Result,
+};
+use rgaa_audit_contenu::Page;
 use rgaa_audit_lisibilite_ia::{LisibiliteIaAuditor, Verdict};
 use rgaa_collecteur_domaine::CollecteRobots;
-use rgaa_core::types::CriterionStatus;
-use rgaa_leviers::Registre;
-use rgaa_opportunites::{evaluate, Constat, OrigineConstat};
-use rgaa_research::{clusteriser, detecter, regles_par_defaut, LigneGsc, ReglesClustering, Seuils};
+use rgaa_opportunites::Constat;
+use rgaa_research::{clusteriser, detecter, LigneGsc, ReglesClustering, Seuils};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::pin::Pin;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -26,8 +27,6 @@ pub enum ResearchError {
     #[error("Lisibilite IA error: {0}")]
     Lisibilite(#[from] rgaa_audit_lisibilite_ia::AuditError),
 }
-
-const RESEARCH_VERSION: &str = "0.1.0";
 
 /// Tests RGAA covered by the research plugin.
 /// These correspond to SEO criteria that the research plugin can evaluate.
@@ -45,6 +44,7 @@ const RESEARCH_TESTS: &[&str] = &[
 /// Research analysis plugin implementing the AnalysisPlugin trait.
 pub struct ResearchPlugin;
 
+#[async_trait::async_trait]
 impl rgaa_analysis::AnalysisPlugin for ResearchPlugin {
     fn id(&self) -> &'static str {
         "research"
@@ -77,17 +77,17 @@ impl rgaa_analysis::AnalysisPlugin for ResearchPlugin {
 
     async fn analyze(
         &self,
-        page: &rgaa_analysis::PageCapture<'_>,
-        options: &rgaa_analysis::PluginOptions,
-    ) -> rgaa_analysis::Result<Vec<rgaa_analysis::Preuve>> {
-        // Parse options for research configuration
-        let gsc_data = options
-            .extra
-            .get("gsc_data")
+        page: &PageCapture<'_>,
+        options: &PluginOptions,
+    ) -> Result<Vec<Preuve>> {
+        // Parse options for research configuration. `extra` is optional, so
+        // every lookup has to go through `as_ref()` first.
+        let extra = options.extra.as_ref();
+        let gsc_data = extra
+            .and_then(|e| e.get("gsc_data"))
             .and_then(|v| serde_json::from_value::<Vec<LigneGsc>>(v.clone()).ok());
-        let recherche_config = options
-            .extra
-            .get("recherche_config")
+        let recherche_config = extra
+            .and_then(|e| e.get("recherche_config"))
             .and_then(|v| serde_json::from_value::<ResearchConfig>(v.clone()).ok());
 
         let mut toutes_preuves = Vec::new();
@@ -132,27 +132,29 @@ impl rgaa_analysis::AnalysisPlugin for ResearchPlugin {
             }
         }
 
-        // 2. Content audit (obsolescence, doublons) if page content available
-        if let Some(html_content) = &page.html {
+        // 2. Content audit (obsolescence, doublons) from the captured DOM snapshot.
+        // `PageCapture` exposes no raw HTML field; the serialised DOM snapshot is
+        // the only captured text available to plugins.
+        {
             let page_obj = Page {
-                url: page.url.clone(),
-                texte: html_content.clone(),
+                url: page.url.to_owned(),
+                texte: page.dom_snapshot.json.clone(),
             };
             let annee_reference = 2026; // Could be configurable
-            let constats_contenu = rgaa_research::constats_contenu(&[page_obj], annee_reference)?;
+            let constats_contenu = rgaa_research::constats_contenu(&[page_obj], annee_reference)
+                .map_err(|e| analysis_error("research", e.to_string()))?;
             for constat in constats_contenu {
                 toutes_preuves.push(convert_constat_to_preuve(constat, page.url)?);
             }
         }
 
         // 3. Lisibilité IA (robots.txt for AI bots) if URL provided
-        if let Some(robots_data) = options
-            .extra
-            .get("robots_data")
+        if let Some(robots_data) = extra
+            .and_then(|e| e.get("robots_data"))
             .and_then(|v| serde_json::from_value::<CollecteRobots>(v.clone()).ok())
         {
-            let rapport_lisibilite =
-                rgaa_audit_lisibilite_ia::LisibiliteIaAuditor::auditer_robots(&robots_data)?;
+            let rapport_lisibilite = LisibiliteIaAuditor::auditer(&robots_data)
+                .map_err(|e| analysis_error("research", e.to_string()))?;
             for verdict in rapport_lisibilite.verdicts.values() {
                 let preuve = verdict_to_preuve(verdict, page.url)?;
                 toutes_preuves.push(preuve);
@@ -178,10 +180,7 @@ pub struct SeuilsLisibilite {
 }
 
 /// Convert a SEO constat to Preuve
-fn convert_constat_to_preuve(
-    constat: Constat,
-    page_url: String,
-) -> rgaa_analysis::Result<rgaa_analysis::Preuve> {
+fn convert_constat_to_preuve(constat: Constat, page_url: &str) -> Result<Preuve> {
     let empreinte = format!(
         "sha256:{}",
         constat
@@ -247,10 +246,7 @@ fn convert_constat_to_preuve(
 }
 
 /// Convert a cluster to Preuve
-fn cluster_to_preuve(
-    cluster: &rgaa_research::Cluster,
-    page_url: String,
-) -> rgaa_analysis::Result<rgaa_analysis::Preuve> {
+fn cluster_to_preuve(cluster: &rgaa_research::Cluster, page_url: &str) -> Result<Preuve> {
     let empreinte = format!("sha256:cluster_{}", cluster.requete_principale);
 
     let cible_str = match cluster.cible {
@@ -281,10 +277,7 @@ fn cluster_to_preuve(
 }
 
 /// Convert lisibilite verdict to Preuve
-fn verdict_to_preuve(
-    verdict: &Verdict,
-    page_url: String,
-) -> rgaa_analysis::Result<rgaa_analysis::Preuve> {
+fn verdict_to_preuve(verdict: &Verdict, page_url: &str) -> Result<Preuve> {
     let (acces, motif) = match verdict.controle.as_str() {
         "autorise" => ("autorise", "autorisé par robots.txt"),
         "bloque" => ("bloque", "bloqué par robots.txt"),
@@ -343,8 +336,8 @@ mod tests {
 #[cfg(test)]
 mod integration_tests {
     use super::*;
+    use rgaa_analysis::capture::{AxTree, DomSnapshot, NoopResourceFetcher, RgbaImage};
     use rgaa_analysis::{AnalysisPlugin, PageCapture, PluginOptions};
-    use rgaa_analysis::capture::{DomSnapshot, AxTree, RgbaImage, NoopResourceFetcher};
     use std::collections::HashMap;
 
     #[tokio::test]
