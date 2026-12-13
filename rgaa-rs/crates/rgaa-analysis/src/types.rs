@@ -119,6 +119,10 @@ pub struct PluginOptions {
     /// P-05: how long the page is observed, in seconds (`None` → 10 s).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duree_s: Option<u64>,
+    /// Extra plugin-specific options (free-form key-value pairs).
+    /// Used by plugins like research to pass custom configuration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra: Option<serde_json::Value>,
 }
 
 /// Native or sidecar plugin (the orchestrator makes no distinction).

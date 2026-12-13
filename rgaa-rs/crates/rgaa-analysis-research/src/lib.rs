@@ -236,7 +236,7 @@ fn convert_constat_to_preuve(
         plugin: "research".to_owned(),
         version_plugin: "0.1.0".to_owned(),
         version_modele: None,
-        tests: constat.controle_rgaa.unwrap_or_default(),
+        tests: vec![constat.controle_rgaa.unwrap_or_default()],
         sujet: rgaa_analysis::types::Subject::Page,
         portee,
         mesures,
@@ -285,10 +285,10 @@ fn verdict_to_preuve(
     verdict: &Verdict,
     page_url: String,
 ) -> rgaa_analysis::Result<rgaa_analysis::Preuve> {
-    let (acces, motif) = match verdict.acces {
-        rgaa_audit_lisibilite_ia::Acces::Autorise => ("autorise", "autorisé par robots.txt"),
-        rgaa_audit_lisibilite_ia::Acces::Bloque => ("bloque", "bloqué par robots.txt"),
-        rgaa_audit_lisibilite_ia::Acces::Inconnu => ("inconnu", "accès non déterminé"),
+    let (acces, motif) = match verdict.controle.as_str() {
+        "autorise" => ("autorise", "autorisé par robots.txt"),
+        "bloque" => ("bloque", "bloqué par robots.txt"),
+        _ => ("inconnu", "accès non déterminé"),
     };
 
     Ok(rgaa_analysis::Preuve {
@@ -316,6 +316,7 @@ fn verdict_to_preuve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rgaa_analysis::AnalysisPlugin;
 
     #[test]
     fn research_plugin_id_and_version() {
@@ -342,20 +343,26 @@ mod tests {
 #[cfg(test)]
 mod integration_tests {
     use super::*;
-    use rgaa_analysis::{PageCapture, PluginOptions};
+    use rgaa_analysis::{AnalysisPlugin, PageCapture, PluginOptions};
+    use rgaa_analysis::capture::{DomSnapshot, AxTree, RgbaImage, NoopResourceFetcher};
     use std::collections::HashMap;
 
     #[tokio::test]
     async fn research_plugin_analyzes_empty_page() {
         let plugin = ResearchPlugin;
         let page = PageCapture {
-            url: "https://example.test".to_owned(),
-            html: None,
-            title: None,
-            status: 200,
+            url: "https://example.test",
+            dom_snapshot: &DomSnapshot {
+                json: "<html><body></body></html>".to_owned(),
+            },
+            ax_tree: None,
+            screenshot: None,
+            dpr: 1.0,
+            resources: &NoopResourceFetcher,
+            lang_declared: None,
         };
         let options = PluginOptions {
-            extra: HashMap::new(),
+            extra: None,
             ..Default::default()
         };
 

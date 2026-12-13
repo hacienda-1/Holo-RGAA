@@ -1,3 +1,46 @@
+# CodeRabbit Configuration
+# This file configures automatic code reviews for pull requests
+
 reviews:
   auto_review:
-    drafts: true
+    # Run auto-review on all PRs (default: only draft PRs)
+    run_on: "*"
+    
+    # Enable review of draft PRs
+    include_drafts: true
+    
+    # Minimum number of approvals needed before merge
+    # min_approvals: 1
+    
+    # Skip auto-review on PRs with existing reviews
+    # skip_if_reviewed: false
+    
+    # Focus on specific directories or file types
+    # paths: []
+    
+    # Enable suggested changes auto-application
+    # auto_apply_suggestions: false
+    
+    # Code quality checks to include
+    checks:
+      - style
+      - security
+      - correctness
+      - perf
+      - complexity
+    
+    # Ignore specific anti-patterns or issues
+    # ignored_lints: []
+    
+    # Custom review guidelines
+    # guidelines: |
+    #   - Follow the project's coding conventions
+    #   - Ensure all errors are handled properly
+    #   - Write clear commit messages
+    
+    # Draft PR settings
+    drafts:
+      # Run auto-review on draft PRs
+      enabled: true
+      # Publish draft PR after review
+      # publish_after_review: false
