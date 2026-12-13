@@ -345,6 +345,13 @@ contenir `RGAA_LICENSE_KEY`. Les serveurs MCP stdio et HTTP lisent ces fichiers
 après les sources plus prioritaires; les autres binaires reçoivent leurs
 variables selon le tableau ci-dessous.
 
+Pour les outils Compte, configurez `RGAA_COMPTE_BASE_URL` et
+`RGAA_COMPTE_API_KEY` dans l’environnement de lancement ou dans le fichier
+privé `compte.env`. Les serveurs MCP ignorent ces deux variables dans le
+`.env` du projet. Les fichiers utilisateur sont interprétés avant d'appliquer
+les variables du projet, qui gardent la priorité pour les autres réglages.
+Le client Compte se connecte directement à l’API, sans proxy automatique.
+
 Pour enregistrer la clé avec `rgaa config set api-key`, le TUI utilise l'entrée
 du trousseau système `rgaa` / `myia_api_key`. Les serveurs MCP lisent cette même
 entrée. Une entrée absente ou un trousseau verrouillé n'arrête pas le serveur :
