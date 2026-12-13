@@ -1896,110 +1896,123 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                             observed_at: observed_at.clone(), complete: complete && status == 200,
                             evidence_sha256: None,
                         });
-                        if status == 200 {
-                            let robots_file = collection.as_ref().and_then(|collection| {
-                                collection.preuve.fichiers.iter().find(|file| {
-                                    url::Url::parse(&file.url)
-                                        .ok()
-                                        .zip(url::Url::parse(&sitemap_url).ok())
-                                        .is_some_and(|(a, b)| a.origin() == b.origin())
-                                })
-                            });
-                            let robots_policy_known =
-                                robots_file.is_some_and(|file| match &file.reponse {
-                                    rgaa_collecteur_domaine::Lecture::Lue(response) => {
-                                        (200..300).contains(&response.statut) && !response.tronque
-                                            || matches!(response.statut, 404 | 410)
-                                    }
-                                    _ => false,
-                                });
-                            let robots = robots_file.and_then(|file| match &file.reponse {
-                                rgaa_collecteur_domaine::Lecture::Lue(response)
-                                    if (200..300).contains(&response.statut)
-                                        && !response.tronque =>
-                                {
-                                    Some(response.contenu.as_str())
+                        // A missing sitemap must not suppress status checks for
+                        // pages already collected by the crawler.
+                        let robots_file = collection.as_ref().and_then(|collection| {
+                            collection.preuve.fichiers.iter().find(|file| {
+                                url::Url::parse(&file.url)
+                                    .ok()
+                                    .zip(url::Url::parse(&sitemap_url).ok())
+                                    .is_some_and(|(a, b)| a.origin() == b.origin())
+                            })
+                        });
+                        let robots_policy_known =
+                            robots_file.is_some_and(|file| match &file.reponse {
+                                rgaa_collecteur_domaine::Lecture::Lue(response) => {
+                                    (200..300).contains(&response.statut) && !response.tronque
+                                        || matches!(response.statut, 404 | 410)
                                 }
-                                _ => None,
+                                _ => false,
                             });
-                            let same_host_links =
-                                sitemap_links::same_host_links(&sitemap_url, &links);
-                            let link_cap = sitemap_links::link_cap_from_env();
-                            let mut public_links = Vec::with_capacity(link_cap);
-                            for link in same_host_links.iter().take(link_cap) {
-                                if robots_policy_known
-                                    && rgaa_spider::public_http_url(link)
-                                    && crate::egress::validate_audit_url(link).await.is_ok()
-                                {
-                                    public_links.push(link.clone());
-                                }
-                            }
-                            let skipped_policy_unknown = if !robots_policy_known {
-                                same_host_links.len().min(link_cap)
-                            } else {
-                                0
-                            };
-                            let skipped_egress = if robots_policy_known {
-                                same_host_links
-                                    .len()
-                                    .min(link_cap)
-                                    .saturating_sub(public_links.len())
-                            } else {
-                                0
-                            };
-                            let check = sitemap_links::check_links(
-                                &client,
-                                &sitemap_url,
-                                &public_links,
-                                link_cap,
-                                robots,
-                            )
-                            .await;
-                            for (link, http_status, location) in check.statuses {
-                                let redirect_target =
-                                    cible_redirection_http(&link, http_status, location.as_deref());
-                                let final_url = if est_redirection_http(http_status) {
-                                    redirect_target.clone()
-                                } else if http_status == 0 {
-                                    None
-                                } else {
-                                    Some(link.clone())
-                                };
-                                let detail = serde_json::json!({ "start_url": link, "final_url": final_url, "http_status": http_status, "redirect_chain": redirect_target.into_iter().collect::<Vec<_>>(), "sitemap_url": sitemap_url });
-                                let complete =
-                                    statut_http_complet(http_status, final_url.as_deref());
-                                observations.push(DomainObservation {
-                                    domain: AuditDomain::Seo,
-                                    subject_url: link.clone(),
-                                    source: "sitemap link HEAD".into(),
-                                    state: if matches!(http_status, 404 | 410) {
-                                        "issue"
-                                    } else if http_status == 0 || (500..600).contains(&http_status)
-                                    {
-                                        "needs_review"
-                                    } else {
-                                        "observed"
-                                    }
-                                    .into(),
-                                    detail: detail.clone(),
-                                    observed_at: observed_at.clone(),
-                                    complete,
-                                    evidence_sha256: complete.then(|| empreinte_detail(&detail)),
-                                });
-                            }
-                            if !complete
-                                || skipped_egress > 0
-                                || skipped_policy_unknown > 0
-                                || check.checked + check.skipped_by_robots
-                                    < check.candidates.min(check.cap)
+                        let robots = robots_file.and_then(|file| match &file.reponse {
+                            rgaa_collecteur_domaine::Lecture::Lue(response)
+                                if (200..300).contains(&response.statut) && !response.tronque =>
                             {
-                                observations.push(DomainObservation {
+                                Some(response.contenu.as_str())
+                            }
+                            _ => None,
+                        });
+                        // Prioritize audited pages so their GSC status and
+                        // redirect evidence is available to the bounded
+                        // Search Console cross-check. Sitemap discoveries
+                        // share the same request cap.
+                        let same_host_links =
+                            sitemap_links::prioritized_links(&sitemap_url, urls, &links);
+                        let link_cap = sitemap_links::link_cap_from_env();
+                        let mut public_links = Vec::with_capacity(link_cap);
+                        for link in same_host_links.iter().take(link_cap) {
+                            if robots_policy_known
+                                && rgaa_spider::public_http_url(link)
+                                && crate::egress::validate_audit_url(link).await.is_ok()
+                            {
+                                public_links.push(link.clone());
+                            }
+                        }
+                        let skipped_policy_unknown = if !robots_policy_known {
+                            same_host_links.len().min(link_cap)
+                        } else {
+                            0
+                        };
+                        let skipped_egress = if robots_policy_known {
+                            same_host_links
+                                .len()
+                                .min(link_cap)
+                                .saturating_sub(public_links.len())
+                        } else {
+                            0
+                        };
+                        let check = sitemap_links::check_links(
+                            &client,
+                            &sitemap_url,
+                            &public_links,
+                            link_cap,
+                            robots,
+                        )
+                        .await;
+                        for (link, http_status, location) in check.statuses {
+                            let page_auditee = urls.iter().any(|url| url == &link);
+                            let redirect_target =
+                                cible_redirection_http(&link, http_status, location.as_deref());
+                            let final_url = if est_redirection_http(http_status) {
+                                redirect_target.clone()
+                            } else if http_status == 0 {
+                                None
+                            } else {
+                                Some(link.clone())
+                            };
+                            let detail = serde_json::json!({
+                                "start_url": link,
+                                "final_url": final_url,
+                                "http_status": http_status,
+                                "redirect_chain": redirect_target.into_iter().collect::<Vec<_>>(),
+                                "sitemap_url": (!page_auditee).then_some(&sitemap_url),
+                            });
+                            let complete = statut_http_complet(http_status, final_url.as_deref());
+                            observations.push(DomainObservation {
+                                domain: AuditDomain::Seo,
+                                subject_url: link.clone(),
+                                source: if page_auditee {
+                                    "audit page HEAD"
+                                } else {
+                                    "sitemap link HEAD"
+                                }
+                                .into(),
+                                state: if matches!(http_status, 404 | 410) {
+                                    "issue"
+                                } else if http_status == 0 || (500..600).contains(&http_status) {
+                                    "needs_review"
+                                } else {
+                                    "observed"
+                                }
+                                .into(),
+                                detail: detail.clone(),
+                                observed_at: observed_at.clone(),
+                                complete,
+                                evidence_sha256: complete.then(|| empreinte_detail(&detail)),
+                            });
+                        }
+                        if !complete
+                            || skipped_egress > 0
+                            || skipped_policy_unknown > 0
+                            || check.checked + check.skipped_by_robots
+                                < check.candidates.min(check.cap)
+                        {
+                            observations.push(DomainObservation {
                                     domain: AuditDomain::Seo, subject_url: sitemap_url.clone(),
                                     source: "sitemap link check".into(), state: "needs_review".into(),
                                     detail: serde_json::json!({ "candidate_count": same_host_links.len().min(link_cap), "checked": check.checked, "skipped_by_robots": check.skipped_by_robots, "skipped_by_egress": skipped_egress, "skipped_policy_unknown": skipped_policy_unknown, "cap": check.cap }),
                                     observed_at: observed_at.clone(), complete: false, evidence_sha256: None,
                                 });
-                            }
                         }
                     } else {
                         observations.push(DomainObservation {
