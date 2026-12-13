@@ -14,29 +14,45 @@ const MAX_REDIRECTIONS: usize = 10;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EtatLlmsTxt {
+    /// Le corps complet a été lu et son empreinte calculée.
     Lu,
+    /// La limite de taille a été dépassée; seul le préfixe est conservé.
     Incomplet,
+    /// La ressource est absente ou sa lecture a échoué.
     Echec,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreuveLlmsTxt {
+    /// URL `/llms.txt` construite depuis l'origine.
     pub url_demandee: String,
+    /// URL finale après redirections autorisées.
     pub url_finale: Option<String>,
+    /// Statut HTTP final, si reçu.
     pub statut_http: Option<u16>,
+    /// En-tête HTTP `Content-Length`, s'il existe.
     pub content_length: Option<u64>,
+    /// Taille exacte du corps décodé lorsque la lecture atteint EOF.
     pub taille_decodee_octets: Option<u64>,
+    /// Borne inférieure de taille décodée lorsque le corps dépasse la limite.
     pub taille_decodee_minimale_octets: Option<u64>,
+    /// Nombre d'octets conservés et hachés.
     pub octets_conserves: usize,
+    /// SHA-256 des octets conservés.
     pub sha256: Option<String>,
+    /// Indique si le corps complet a été lu.
     pub complete: bool,
+    /// Résultat de la lecture bornée.
     pub etat: EtatLlmsTxt,
+    /// Motif d'absence, d'échec ou d'incomplétude.
     pub raison: Option<String>,
+    /// Horodatage UTC de la collecte.
     pub lue_le: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CollecteLlmsTxt {
+    /// Preuve de lecture de `/llms.txt`.
     pub preuve: PreuveLlmsTxt,
 }
 
@@ -44,6 +60,11 @@ pub struct CollecteLlmsTxt {
 ///
 /// Le flux est lu après décompression HTTP jusqu'à 262 145 octets au maximum.
 /// Un dépassement conserve et hache uniquement le préfixe de 262 144 octets.
+///
+/// # Errors
+///
+/// Retourne une erreur si l'origine ou une redirection est refusée, ou si le transport échoue.
+#[must_use = "les erreurs de collecte doivent être traitées"]
 pub async fn collecter_llms_txt(origine: &str) -> Result<CollecteLlmsTxt, CollecteError> {
     let client = http::client_public_decoded()?;
     collecter_llms_txt_avec(origine, &client, rgaa_spider::public_http_url).await
