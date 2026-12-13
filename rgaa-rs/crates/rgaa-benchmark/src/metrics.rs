@@ -43,10 +43,12 @@ pub struct SiteMetrics {
 
     // SEO
     pub pages_indexables: usize,
-    pub robots_txt_present: bool,
+    /// `None`: not collected, so the SEO category is left out of the score.
+    pub robots_txt_present: Option<bool>,
 
     // Accessibilité (échantillon)
-    pub violations_a11y_total: usize,
+    /// `None`: no accessibility check ran.
+    pub violations_a11y_total: Option<usize>,
     pub violations_a11y_par_severite: BTreeMap<String, usize>,
 }
 
@@ -63,13 +65,15 @@ impl SiteMetrics {
         }
         poids += 20;
 
-        // Performance (25%)
-        if self.temps_chargement_median_ms > 0 && self.temps_chargement_median_ms < 2500 {
-            score += 25;
-        } else if self.temps_chargement_median_ms < 4000 {
-            score += 15;
+        // Performance (25%) — 0 ms means not measured.
+        if self.temps_chargement_median_ms > 0 {
+            if self.temps_chargement_median_ms < 2500 {
+                score += 25;
+            } else if self.temps_chargement_median_ms < 4000 {
+                score += 15;
+            }
+            poids += 25;
         }
-        poids += 25;
 
         // Sécurité (25%)
         let mut sec_score = 0;
@@ -97,29 +101,27 @@ impl SiteMetrics {
         poids += 25;
 
         // SEO (15%)
-        let mut seo_score = 0;
-        if self.robots_txt_present {
-            seo_score += 8;
+        if let Some(robots) = self.robots_txt_present {
+            if robots {
+                score += 8;
+            }
+            if self.pages_indexables > 0 {
+                score += 7;
+            }
+            poids += 15;
         }
-        if self.pages_indexables > 0 {
-            seo_score += 7;
-        }
-        score += seo_score;
-        poids += 15;
 
-        // Accessibilité (15%) — never award a perfect score when nothing was
-        // crawled (a failed benchmark must not look like a clean site).
-        let a11y_score = if self.pages_total == 0 {
-            0
-        } else if self.violations_a11y_total == 0 {
-            15
-        } else if self.violations_a11y_total < 5 {
-            10
-        } else {
-            5
-        };
-        score += a11y_score;
-        poids += 15;
+        // Accessibilité (15%) — only when a check ran on crawled pages.
+        if let Some(violations) = self.violations_a11y_total {
+            if self.pages_total > 0 {
+                score += match violations {
+                    0 => 15,
+                    1..=4 => 10,
+                    _ => 5,
+                };
+            }
+            poids += 15;
+        }
 
         ((score as f64 / poids as f64) * 100.0).round() as u8
     }
@@ -352,14 +354,11 @@ impl ComparisonReport {
                 impact_estime: "Protection XSS".into(),
             });
         }
-        if principal.metriques.violations_a11y_total > 0 {
+        if let Some(violations @ 1..) = principal.metriques.violations_a11y_total {
             recommandations.push(RecommandationBenchmark {
                 priorite: 1,
                 categorie: "Accessibilité".into(),
-                description: format!(
-                    "{} violations d'accessibilité détectées",
-                    principal.metriques.violations_a11y_total
-                ),
+                description: format!("{violations} violations d'accessibilité détectées"),
                 impact_estime: "Conformité RGAA, inclusion".into(),
             });
         }
@@ -464,7 +463,7 @@ mod tests {
             mx_present: true,
             hsts_present: true,
             csp_present: true,
-            robots_txt_present: true,
+            robots_txt_present: Some(true),
             pages_indexables: 8,
             ..Default::default()
         };
@@ -483,7 +482,7 @@ mod tests {
             mx_present: true,
             hsts_present: true,
             csp_present: true,
-            robots_txt_present: true,
+            robots_txt_present: Some(true),
             pages_indexables: 8,
             ..Default::default()
         };

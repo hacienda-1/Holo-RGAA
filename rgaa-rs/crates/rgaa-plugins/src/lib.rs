@@ -62,7 +62,7 @@ pub fn default_registry() -> rgaa_analysis::Result<Registry> {
 
     #[cfg(feature = "plugin-research")]
     {
-        builder = builder.with(rgaa_analysis_research::ResearchPlugin);
+        builder = builder.with(Box::new(rgaa_analysis_research::ResearchPlugin));
     }
 
     for sidecar in rgaa_analysis::sidecar::discover_default() {

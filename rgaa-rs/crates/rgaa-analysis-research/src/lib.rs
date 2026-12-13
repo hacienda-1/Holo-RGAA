@@ -1,17 +1,14 @@
 //! Auto Research analysis plugin (F-AR) — clusters GSC queries, detects SEO opportunities,
 //! integrates content audit obsolescence/doublons, and produces opportunities for rgaa_opportunites.
 
-use rgaa_analysis::{
-    analysis_error, types::Portee, AnalysisPlugin, PageCapture, PluginOptions, Preuve, Result,
-};
+use rgaa_analysis::{analysis_error, types::Portee, PageCapture, PluginOptions, Preuve, Result};
 use rgaa_audit_contenu::Page;
-use rgaa_audit_lisibilite_ia::{LisibiliteIaAuditor, Verdict};
+use rgaa_audit_lisibilite_ia::{Acces, LisibiliteIaAuditor, Verdict};
 use rgaa_collecteur_domaine::CollecteRobots;
 use rgaa_opportunites::Constat;
 use rgaa_research::{clusteriser, detecter, LigneGsc, ReglesClustering, Seuils};
 use serde_json::json;
-use std::future::Future;
-use std::pin::Pin;
+use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -110,24 +107,10 @@ impl rgaa_analysis::AnalysisPlugin for ResearchPlugin {
             }
 
             // Cluster queries
-            let clusters = clusteriser(
-                &gsc_lines
-                    .iter()
-                    .map(|l| rgaa_research::Observation {
-                        requete: l.requete.clone(),
-                        pages: l
-                            .page
-                            .as_ref()
-                            .map(|p| std::iter::once(p.clone()).collect())
-                            .unwrap_or_default(),
-                        impressions: l.impressions,
-                    })
-                    .collect::<Vec<_>>(),
-                &regles_clustering,
-            );
+            let clusters = clusteriser(&observations(&gsc_lines), &regles_clustering);
 
             for cluster in clusters {
-                let preuve = cluster_to_preuve(&cluster, page.url)?;
+                let preuve = cluster_to_preuve(&cluster)?;
                 toutes_preuves.push(preuve);
             }
         }
@@ -177,6 +160,27 @@ pub struct ResearchConfig {
 pub struct SeuilsLisibilite {
     pub flesch_min: Option<f64>,
     pub mots_min: Option<usize>,
+}
+
+/// GSC returns one row per (query, page) while `clusteriser` expects one
+/// observation per query.
+fn observations(lignes: &[LigneGsc]) -> Vec<rgaa_research::Observation> {
+    let mut par_requete: BTreeMap<&str, (BTreeSet<String>, u64)> = BTreeMap::new();
+    for ligne in lignes {
+        let (pages, impressions) = par_requete.entry(&ligne.requete).or_default();
+        pages.extend(ligne.page.clone());
+        *impressions = impressions.saturating_add(ligne.impressions);
+    }
+    par_requete
+        .into_iter()
+        .map(
+            |(requete, (pages, impressions))| rgaa_research::Observation {
+                requete: requete.to_owned(),
+                pages,
+                impressions,
+            },
+        )
+        .collect()
 }
 
 /// Convert a SEO constat to Preuve
@@ -235,7 +239,7 @@ fn convert_constat_to_preuve(constat: Constat, page_url: &str) -> Result<Preuve>
         plugin: "research".to_owned(),
         version_plugin: "0.1.0".to_owned(),
         version_modele: None,
-        tests: vec![constat.controle_rgaa.unwrap_or_default()],
+        tests: constat.controle_rgaa.into_iter().collect(),
         sujet: rgaa_analysis::types::Subject::Page,
         portee,
         mesures,
@@ -246,7 +250,7 @@ fn convert_constat_to_preuve(constat: Constat, page_url: &str) -> Result<Preuve>
 }
 
 /// Convert a cluster to Preuve
-fn cluster_to_preuve(cluster: &rgaa_research::Cluster, page_url: &str) -> Result<Preuve> {
+fn cluster_to_preuve(cluster: &rgaa_research::Cluster) -> Result<Preuve> {
     let empreinte = format!("sha256:cluster_{}", cluster.requete_principale);
 
     let cible_str = match cluster.cible {
@@ -272,17 +276,20 @@ fn cluster_to_preuve(cluster: &rgaa_research::Cluster, page_url: &str) -> Result
         }),
         indice: None,
         artefacts: vec![],
-        empreinte_entree: format!("sha256:{}", empreinte),
+        empreinte_entree: empreinte,
     })
 }
 
 /// Convert lisibilite verdict to Preuve
 fn verdict_to_preuve(verdict: &Verdict, page_url: &str) -> Result<Preuve> {
-    let (acces, motif) = match verdict.controle.as_str() {
-        "autorise" => ("autorise", "autorisé par robots.txt"),
-        "bloque" => ("bloque", "bloqué par robots.txt"),
-        _ => ("inconnu", "accès non déterminé"),
+    // `verdict.controle` is a control id; the access decision is per page.
+    let decision = verdict.pages.iter().find(|p| p.url == page_url);
+    let acces = match decision.map(|p| p.acces) {
+        Some(Acces::Autorise) => "autorise",
+        Some(Acces::Bloque) => "bloque",
+        Some(Acces::Inconnu) | None => "inconnu",
     };
+    let motif = decision.map_or("page absente de la collecte robots.txt", |p| &p.motif);
 
     Ok(rgaa_analysis::Preuve {
         plugin: "research".to_owned(),
@@ -323,6 +330,22 @@ mod tests {
         let plugin = ResearchPlugin;
         assert!(plugin.tests().contains(&"13.1"));
         assert!(plugin.tests().contains(&"13.12"));
+    }
+
+    #[test]
+    fn une_requete_vue_sur_deux_pages_ne_fait_qu_une_observation() {
+        let ligne = |page: &str| LigneGsc {
+            requete: "audit".into(),
+            page: Some(page.into()),
+            appareil: None,
+            impressions: 10,
+            clics: 0,
+            position: 3.0,
+        };
+        let obs = observations(&[ligne("/a"), ligne("/b")]);
+        assert_eq!(obs.len(), 1);
+        assert_eq!(obs[0].pages.len(), 2);
+        assert_eq!(obs[0].impressions, 20);
     }
 
     #[test]

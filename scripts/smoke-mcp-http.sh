@@ -100,6 +100,7 @@ trap cleanup EXIT INT TERM
 # ── Expected tools, derived from the #[tool(...)] attributes ────────────────
 # Handles both the single-line and the multi-line attribute spelling; the
 # crate currently uses the multi-line one because the descriptions are long.
+# shortcut: `explore` n'existe qu'avec la feature dev-explore, absente des binaires testés ; parser les #[cfg] si d'autres outils sont gatés. (hors du $(...) : bash 3.2 / macOS lit les apostrophes d'un commentaire comme des quotes)
 expected_tools="$(
     awk '
         /#\[tool\(/ { in_tool = 1 }
@@ -111,7 +112,6 @@ expected_tools="$(
             in_tool = 0
         }
     ' "$SOURCE" | sort | grep -vx explore
-    # shortcut: `explore` n'existe qu'avec la feature dev-explore, absente des binaires testés ; parser les #[cfg] si d'autres outils sont gatés.
 )"
 
 if [ -z "$expected_tools" ]; then
@@ -231,16 +231,15 @@ echo
 echo "== tools/call for every registered tool =="
 failures=0
 id=100
+# Filter kept in a variable: bash 3.2 (macOS) mis-parses quotes inside $(...) in this loop.
+call_filter='{jsonrpc:"2.0",id:$i,method:"tools/call",params:{name:$n,arguments:{}}}'
 while IFS= read -r tool; do
     [ -n "$tool" ] || continue
     id=$((id + 1))
-    req="$(jq -cn --arg n "$tool" --argjson i "$id" \
-        '{jsonrpc:"2.0",id:$i,method:"tools/call",params:{name:$n,arguments:{}}}')"
+    req="$(jq -cn --arg n "$tool" --argjson i "$id" "$call_filter")"
     body="$(rpc "$req")"
     classify "$tool" "$body" || failures=$((failures + 1))
-done <<EOF
-$live_tools
-EOF
+done < <(printf '%s\n' "$live_tools")
 
 echo
 if [ "$failures" -ne 0 ]; then

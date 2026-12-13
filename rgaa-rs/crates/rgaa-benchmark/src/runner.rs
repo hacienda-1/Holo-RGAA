@@ -178,12 +178,8 @@ impl BenchmarkRunner {
                 pages_valides += 1;
                 taille_totale += page.html.len() as u64;
                 pages_data.push(PageData {
-                    url: page.url,
-                    status: page.status_code,
                     title: extract_title(&page.html),
                     html_size: page.html.len(),
-                    load_time_ms: None,
-                    headers: Default::default(),
                 });
             } else {
                 pages_erreur += 1;
@@ -305,12 +301,8 @@ impl BenchmarkRunner {
 
 /// Données d'une page crawlée.
 struct PageData {
-    url: String,
-    status: u16,
     title: Option<String>,
     html_size: usize,
-    load_time_ms: Option<u64>,
-    headers: std::collections::BTreeMap<String, String>,
 }
 
 /// Extrait le title du HTML.
@@ -323,30 +315,5 @@ fn extract_title(html: &str) -> Option<String> {
         None
     } else {
         Some(title.to_string())
-    }
-}
-
-/// Calcul du percentile.
-fn percentile(values: &[u64], p: u8) -> u64 {
-    if values.is_empty() {
-        return 0;
-    }
-    let mut sorted = values.to_vec();
-    sorted.sort_unstable();
-    // Nearest-rank method: index = ceil(p/100 * n) - 1 (0-indexed), clamped to valid range
-    let n = sorted.len() as f64;
-    let idx = ((p as f64 / 100.0 * n).ceil() - 1.0).max(0.0) as usize;
-    sorted[idx.min(sorted.len() - 1)]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn percentile_calcul() {
-        let values = vec![10, 20, 30, 40, 50];
-        assert_eq!(percentile(&values, 50), 30);
-        assert_eq!(percentile(&values, 95), 50);
     }
 }

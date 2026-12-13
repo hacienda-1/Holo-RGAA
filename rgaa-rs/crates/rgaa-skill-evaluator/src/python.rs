@@ -3,9 +3,9 @@
 use anyhow::{Context, Result};
 use tokio::process::Command as TokioCommand;
 
-/// Python module name of the installed SkillEvaluator package.
+/// The package has no `__main__`: run its `skillevaluator.cli:cli` entry point.
 /// Every invocation must use this single source of truth.
-pub const SKILL_EVALUATOR_MODULE: &str = "skillevaluator";
+pub const SKILL_EVALUATOR_ENTRY_POINT: &str = "from skillevaluator.cli import cli; cli()";
 
 /// Python runner for executing SkillEvaluator
 pub struct PythonRunner {
@@ -80,7 +80,7 @@ impl PythonRunner {
     /// Run SkillEvaluator CLI with arguments
     pub async fn run_skill_evaluator(&self, args: &[&str]) -> Result<String, anyhow::Error> {
         let mut cmd = tokio::process::Command::new(&self.python_path);
-        cmd.arg("-m").arg(SKILL_EVALUATOR_MODULE).args(args);
+        cmd.arg("-c").arg(SKILL_EVALUATOR_ENTRY_POINT).args(args);
 
         let output = cmd.output().await.context("Failed to run SkillEvaluator")?;
 
@@ -132,28 +132,6 @@ impl PythonRunner {
         }
 
         Ok(())
-    }
-
-    /// Run SkillEvaluator Tier 1 checks
-    pub async fn run_tier1(&self, skill_dir: &std::path::Path) -> Result<String, anyhow::Error> {
-        let script = r#"
-import sys
-sys.path.insert(0, '.')
-from skillevaluator import Tier1Evaluator
-
-import json
-import sys
-
-skill_dir = sys.argv[1]
-evaluator = Tier1Evaluator()
-result = evaluator.evaluate(skill_dir)
-print(json.dumps(result.to_dict()))
-"#;
-
-        let output = self
-            .run_script(script, &[&skill_dir.to_string_lossy()])
-            .await?;
-        Ok(output)
     }
 
     pub async fn run_tier2(

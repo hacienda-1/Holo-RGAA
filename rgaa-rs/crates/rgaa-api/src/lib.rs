@@ -349,14 +349,9 @@ pub fn build_app_with_api_keys(
 
     // Auto Research (#749, F-AR-1) : plans de recherche, même porte de
     // licence (`Feature::Research`, D16) et même contexte de tenant que
-    // `/v1/comptes`. La création part en `pending_approval` : l'API crée et
-    // lit, elle n'approuve jamais (R10/D7).
-    let research_routes = Router::new()
-        .route(
-            "/v1/research/plans",
-            post(research::create_plan).get(research::list_plans),
-        )
-        .route("/v1/research/plans/:id", get(research::get_plan))
+    // `/v1/comptes`. La création part en `pending_approval` ; la décision
+    // exige en plus `admin:*` (R10/D7, voir `research`).
+    let research_routes = research::research_router()
         .route_layer(middleware::from_fn_with_state(
             license_layer.clone(),
             enforce,

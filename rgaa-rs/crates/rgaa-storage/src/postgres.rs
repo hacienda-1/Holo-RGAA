@@ -624,7 +624,7 @@ impl Storage for PostgresStorage {
         org_id: Uuid,
         plan: &ResearchPlanRow,
     ) -> Result<String, StorageError> {
-        sqlx::query(
+        let written = sqlx::query(
             r#"
             INSERT INTO research_plans
                 (id, org_id, compte_id, statut, description, marche, langue,
@@ -662,6 +662,10 @@ impl Storage for PostgresStorage {
         .bind(plan.completed_at)
         .execute(&self.pool)
         .await?;
+        // Aucune ligne écrite : l'id appartient à une autre organisation.
+        if written.rows_affected() == 0 {
+            return Err(StorageError::NotFound(plan.id.to_string()));
+        }
         Ok(plan.id.to_string())
     }
 

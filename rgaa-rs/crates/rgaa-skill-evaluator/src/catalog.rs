@@ -18,6 +18,9 @@ pub struct SkillSpec {
     pub tools: Vec<String>,
     pub commande: Option<String>,
     pub kind: PluginKind,
+    /// Directory holding the SKILL.md; tells homonymous skills apart.
+    #[serde(skip)]
+    pub dir: PathBuf,
 }
 
 /// Model specification for a skill
@@ -47,7 +50,7 @@ pub struct CatalogSkill {
 /// Plugin catalog for skill discovery and metadata
 pub struct PluginCatalog {
     skills_dir: PathBuf,
-    skills: BTreeMap<String, SkillSpec>,
+    skills: BTreeMap<PathBuf, SkillSpec>,
 }
 
 impl PluginCatalog {
@@ -71,14 +74,16 @@ impl PluginCatalog {
         }
 
         for entry in WalkDir::new(&self.skills_dir)
-            .max_depth(2)
+            // <root>/<plugin>/skills/<skill>/SKILL.md
+            .max_depth(4)
             .into_iter()
             .filter_map(Result::ok)
         {
             let path = entry.path();
             if path.file_name() == Some(std::ffi::OsStr::new("SKILL.md")) {
-                let skill = Self::parse_skill(path)?;
-                self.skills.insert(skill.id.clone(), skill);
+                let mut skill = Self::parse_skill(path)?;
+                skill.dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                self.skills.insert(skill.dir.clone(), skill);
             }
         }
         Ok(())
@@ -93,7 +98,7 @@ impl PluginCatalog {
         let content = std::fs::read_to_string(skill_md).context("Failed to read SKILL.md")?;
 
         let rest = content.strip_prefix("---").unwrap_or(&content);
-        let rest = rest.trim_start_matches(|c| c == '\r' || c == '\n');
+        let rest = rest.trim_start_matches(['\r', '\n']);
         let Some(end) = rest.find("---") else {
             return Ok(SkillSpec::default());
         };
@@ -148,12 +153,12 @@ impl PluginCatalog {
 
     /// Get a specific skill by ID
     pub fn get_skill(&self, id: &str) -> Option<SkillSpec> {
-        self.skills.get(id).cloned()
+        self.skills.values().find(|s| s.id == id).cloned()
     }
 
     /// Get skill directory path
     pub fn skill_dir(&self, id: &str) -> Option<PathBuf> {
-        self.skills.get(id).map(|s| self.skills_dir.join(&s.id))
+        self.get_skill(id).map(|s| s.dir)
     }
 }
 
@@ -185,6 +190,18 @@ kind: natif
         assert_eq!(skills.len(), 1);
         assert_eq!(skills[0].id, "test_skill");
         assert_eq!(skills[0].kind, PluginKind::Natif);
+    }
+
+    #[test]
+    fn multi_plugin_layout_keeps_homonyms() {
+        let dir = tempdir().unwrap();
+        for plugin in ["a", "b"] {
+            let skill = dir.path().join(plugin).join("skills").join("audit");
+            std::fs::create_dir_all(&skill).unwrap();
+            std::fs::write(skill.join("SKILL.md"), "---\nname: audit\n---\n").unwrap();
+        }
+        let catalog = PluginCatalog::load(dir.path()).unwrap();
+        assert_eq!(catalog.list_skills().unwrap().len(), 2);
     }
 
     #[test]

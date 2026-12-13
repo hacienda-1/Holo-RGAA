@@ -39,8 +39,4 @@ reviews:
     #   - Write clear commit messages
     
     # Draft PR settings
-    drafts:
-      # Run auto-review on draft PRs
-      enabled: true
-      # Publish draft PR after review
-      # publish_after_review: false
+    drafts: true

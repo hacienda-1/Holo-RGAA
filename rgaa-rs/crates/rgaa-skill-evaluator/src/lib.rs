@@ -25,7 +25,7 @@ pub use tier3::{run_tier3, SandboxStatus, TaskResult, Tier3Result};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 /// SkillEvaluator version pinned per ADR 0006
@@ -117,6 +117,7 @@ pub enum SkillEvaluatorError {
 pub type SkillEvaluatorResult<T> = Result<T, SkillEvaluatorError>;
 
 /// SkillEvaluator harness for running evaluations
+#[derive(Default)]
 pub struct SkillEvaluator {
     config: SkillEvaluatorConfig,
 }
@@ -125,11 +126,6 @@ impl SkillEvaluator {
     /// Create a new SkillEvaluator with the given configuration
     pub fn new(config: SkillEvaluatorConfig) -> Self {
         Self { config }
-    }
-
-    /// Create a SkillEvaluator with default configuration
-    pub fn default() -> Self {
-        Self::new(SkillEvaluatorConfig::default())
     }
 
     /// Get the current configuration
@@ -155,7 +151,7 @@ impl SkillEvaluator {
     /// Run evaluation for a single skill
     pub async fn evaluate_skill(
         &self,
-        skill_dir: &PathBuf,
+        skill_dir: &Path,
     ) -> SkillEvaluatorResult<SkillEvaluationResult> {
         let skill_id = skill_dir
             .file_name()
@@ -165,7 +161,7 @@ impl SkillEvaluator {
 
         let mut result = SkillEvaluationResult {
             skill_id: skill_id.clone(),
-            skill_path: skill_dir.clone(),
+            skill_path: skill_dir.to_path_buf(),
             tier1: None,
             tier2: None,
             tier3: None,
@@ -175,7 +171,7 @@ impl SkillEvaluator {
 
         // Run Tier 1 (always run if tier >= 1)
         if self.config.tier >= 1 {
-            match run_tier1(skill_dir).await {
+            match self.with_timeout(run_tier1(skill_dir)).await {
                 Ok(tier1_result) => {
                     let tier1_passed = tier1_result.quality_passed;
                     result.tier1 = Some(tier1_result);
@@ -194,7 +190,7 @@ impl SkillEvaluator {
         // Run Tier 2 (if tier >= 2)
         if self.config.tier >= 2 && result.passed {
             if let Some(catalog_path) = &self.config.catalog_path {
-                match run_tier2(skill_dir, catalog_path).await {
+                match self.with_timeout(run_tier2(skill_dir, catalog_path)).await {
                     Ok(tier2_result) => {
                         result.tier2 = Some(tier2_result);
                     }
@@ -209,7 +205,10 @@ impl SkillEvaluator {
         // Run Tier 3 (if tier >= 3)
         if self.config.tier >= 3 && result.passed {
             if let Some(mcp_path) = &self.config.mcp_servers_path {
-                match run_tier3(skill_dir, Some(mcp_path.as_path())).await {
+                match self
+                    .with_timeout(run_tier3(skill_dir, Some(mcp_path.as_path())))
+                    .await
+                {
                     Ok(tier3_result) => {
                         result.tier3 = Some(tier3_result);
                     }
@@ -222,6 +221,17 @@ impl SkillEvaluator {
         }
 
         Ok(result)
+    }
+
+    /// Apply `timeout_seconds`; scanner processes are killed when dropped.
+    async fn with_timeout<T>(
+        &self,
+        tier: impl std::future::Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let limit = std::time::Duration::from_secs(self.config.timeout_seconds);
+        tokio::time::timeout(limit, tier)
+            .await
+            .map_err(|_| anyhow::anyhow!("timed out after {}s", self.config.timeout_seconds))?
     }
 
     /// Discover skill directories in the skills directory
