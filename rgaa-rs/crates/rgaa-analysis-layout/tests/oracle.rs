@@ -388,6 +388,33 @@ async fn a_presentation_table_is_linearised_against_visual_order() {
 }
 
 #[tokio::test]
+async fn a_presentation_table_measures_each_cell_once_across_rows() {
+    let proofs = analyze(
+        r##"{
+            "nodes":[
+              {"selecteur":"td.a","text":"A","bbox":{"x":100,"y":0,"width":50,"height":20}},
+              {"selecteur":"td.b","text":"B","bbox":{"x":0,"y":0,"width":50,"height":20}}
+            ],
+            "tables":[{"presentation":true,"rows":[[{"node":0}],[{"node":1},{"node":0}]]}]
+        }"##,
+        Some("fr"),
+        20,
+    )
+    .await;
+    let linear = proof(&proofs, "linearisation");
+    assert_eq!(
+        linear.mesures["ordre_dom"],
+        serde_json::json!(["td.a", "td.b"])
+    );
+    assert_eq!(
+        linear.mesures["ordre_visuel"],
+        serde_json::json!(["td.b", "td.a"])
+    );
+    assert_eq!(linear.mesures["inversions"], 1);
+    assert!(suspect(linear));
+}
+
+#[tokio::test]
 async fn une_cellule_cachee_est_exclue_de_la_linearisation() {
     let proofs = analyze(
         r##"{
