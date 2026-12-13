@@ -13,7 +13,9 @@ const FORMAT_GSC_VERSION: u8 = 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceGsc {
+    /// Données issues du connecteur OAuth Search Console.
     Api,
+    /// Fichier JSON exporté puis importé hors ligne.
     Fichier,
 }
 
@@ -29,10 +31,15 @@ pub struct ExportGsc {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "presence", rename_all = "snake_case")]
+/// État HTTP observé pour une page candidate issue de Search Console.
 pub enum EtatPageCandidate {
+    /// La page n'a pas été trouvée pendant la collecte.
     Absente,
+    /// Un statut HTTP a été collecté pour la page.
     Http {
+        /// Statut HTTP observé.
         statut: u16,
+        /// URL finale lorsqu'une redirection a été prouvée.
         url_finale: Option<String>,
     },
 }
@@ -40,29 +47,47 @@ pub enum EtatPageCandidate {
 /// Preuve du crawl pour une URL candidate liée à une requête GSC pseudonymisée.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CandidatSeo {
+    /// Empreinte pseudonymisée de la requête Search Console.
     pub requete_sha256: String,
+    /// URL de page associée dans Search Console.
     pub url: String,
+    /// Source de la preuve SEO.
     pub source_preuve: String,
+    /// État HTTP prouvé pour la page.
     pub etat_page: EtatPageCandidate,
+    /// Identifiant du robot vérifié.
     pub robot_cible: String,
+    /// Décision d'accès au robot; `None` signifie inconnu.
     pub robot_autorise: Option<bool>,
+    /// Indique si toutes les preuves requises sont complètes.
     pub complet: bool,
+    /// Empreinte SHA-256 des preuves SEO.
     pub preuve_sha256: String,
 }
 
+/// Gap de couverture confirmé à partir des preuves Search Console et SEO.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GapConfirme {
+    /// Empreinte pseudonymisée de la requête Search Console.
     pub requete_sha256: String,
+    /// URL de page associée dans Search Console.
     pub url: String,
+    /// Collecte SEO ayant fourni le statut de page.
     pub source_seo: String,
+    /// Statut HTTP observé, absent pour une page manquante.
     pub statut_http: Option<u16>,
+    /// Destination de la redirection lorsqu'elle est prouvée.
     pub url_finale: Option<String>,
+    /// Robot IA dont l'accès est autorisé.
     pub robot_cible: String,
+    /// Empreinte du fichier Search Console exact.
     pub preuve_gsc_sha256: String,
+    /// Empreinte des preuves SEO combinées.
     pub preuve_seo_sha256: String,
 }
 
 impl GapConfirme {
+    /// Convertit le gap en constat pseudonymisé pour le moteur d'opportunités.
     pub fn constat(&self) -> rgaa_opportunites::Constat {
         let mut preuve = Sha256::new();
         preuve.update(self.preuve_gsc_sha256.as_bytes());
@@ -73,6 +98,11 @@ impl GapConfirme {
 }
 
 /// Confirme seulement les gaps appuyés par GSC complet, une page candidate et robots autorisé.
+///
+/// # Returns
+///
+/// Retourne `None` lorsque l'export est incomplet ou que son empreinte est invalide.
+#[must_use = "les gaps confirmés doivent être traités"]
 pub fn confirmer_gaps(
     export: &ExportGsc,
     candidats: &[CandidatSeo],
@@ -143,26 +173,32 @@ fn est_url_http_valide(value: &str) -> bool {
 }
 
 impl ExportGsc {
+    /// Retourne la source de l'export.
     pub fn source(&self) -> SourceGsc {
         self.source
     }
 
+    /// Retourne l'empreinte SHA-256 du fichier JSON exact, si importé.
     pub fn empreinte_sha256(&self) -> &str {
         &self.empreinte_sha256
     }
 
+    /// Retourne le nombre de lignes normalisées.
     pub fn nombre_lignes(&self) -> usize {
         self.nombre_lignes
     }
 
+    /// Indique si toutes les lignes de la collecte ont été importées.
     pub fn complet(&self) -> bool {
         self.complet
     }
 
+    /// Emprunte les lignes pseudonymisées.
     pub fn lignes(&self) -> &[LigneGsc] {
         &self.lignes
     }
 
+    /// Consomme l'export et retourne ses lignes pseudonymisées.
     pub fn into_lignes(self) -> Vec<LigneGsc> {
         self.lignes
     }
@@ -225,6 +261,11 @@ struct FichierGsc {
 }
 
 /// Importe le rapport déjà collecté par le connecteur OAuth.
+///
+/// # Errors
+///
+/// Retourne une erreur si les dimensions, les lignes ou les preuves du rapport sont invalides.
+#[must_use = "les erreurs d'import doivent être traitées"]
 pub fn depuis_rapport(
     rapport: RapportRechercheComplet,
     dimensions: &[String],
@@ -234,6 +275,11 @@ pub fn depuis_rapport(
 
 /// Importe le JSON versionné produit à partir d'un export Search Console.
 /// L'empreinte porte sur les octets exacts du fichier fourni.
+///
+/// # Errors
+///
+/// Retourne une erreur si le JSON, sa version, ses dimensions ou ses lignes sont invalides.
+#[must_use = "les erreurs d'import doivent être traitées"]
 pub fn importer_json(bytes: &[u8]) -> Result<ExportGsc, ErreurImportGsc> {
     let fichier: FichierGsc = serde_json::from_slice(bytes).map_err(|_| ErreurImportGsc::Format)?;
     if fichier.version != FORMAT_GSC_VERSION {
@@ -398,6 +444,27 @@ mod tests {
         assert!(!export.complet);
         assert!(export.constats(&Seuils::default()).is_none());
         assert!(confirmer_gaps(&export, &[], &Seuils::default()).is_none());
+    }
+
+    #[test]
+    fn oauth_et_import_json_produisent_les_memes_lignes_pseudonymisees() {
+        let dimensions = ["query".into(), "page".into()];
+        let api = depuis_rapport(rapport_page(), &dimensions).unwrap();
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "version": FORMAT_GSC_VERSION,
+            "dimensions": dimensions,
+            "rapport": rapport_page(),
+        }))
+        .unwrap();
+        let fichier = importer_json(&bytes).unwrap();
+
+        let ligne_api = &api.lignes[0];
+        let ligne_fichier = &fichier.lignes[0];
+        assert_eq!(ligne_api.requete_sha256, ligne_fichier.requete_sha256);
+        assert_eq!(ligne_api.page, ligne_fichier.page);
+        assert_eq!(ligne_api.impressions, ligne_fichier.impressions);
+        assert_eq!(ligne_api.position, ligne_fichier.position);
+        assert_ne!(ligne_api.preuve_sha256, ligne_fichier.preuve_sha256);
     }
 
     #[test]
