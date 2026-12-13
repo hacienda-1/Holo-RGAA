@@ -6,9 +6,8 @@ use rgaa_audit_contenu::Page;
 use rgaa_audit_lisibilite_ia::{Acces, LisibiliteIaAuditor, Verdict};
 use rgaa_collecteur_domaine::CollecteRobots;
 use rgaa_opportunites::Constat;
-use rgaa_research::{clusteriser, detecter, LigneGsc, ReglesClustering, Seuils};
+use rgaa_research::{ReglesClustering, Seuils};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -80,9 +79,13 @@ impl rgaa_analysis::AnalysisPlugin for ResearchPlugin {
         // Parse options for research configuration. `extra` is optional, so
         // every lookup has to go through `as_ref()` first.
         let extra = options.extra.as_ref();
-        let gsc_data = extra
+        // `gsc_data` is the versioned Search Console export: the importer of
+        // `rgaa_research` validates it and pseudonymises the queries.
+        let export_gsc = extra
             .and_then(|e| e.get("gsc_data"))
-            .and_then(|v| serde_json::from_value::<Vec<LigneGsc>>(v.clone()).ok());
+            .map(|v| rgaa_research::importer_json(v.to_string().as_bytes()))
+            .transpose()
+            .map_err(|e| analysis_error("research", e.to_string()))?;
         let recherche_config = extra
             .and_then(|e| e.get("recherche_config"))
             .and_then(|v| serde_json::from_value::<ResearchConfig>(v.clone()).ok());
@@ -90,28 +93,22 @@ impl rgaa_analysis::AnalysisPlugin for ResearchPlugin {
         let mut toutes_preuves = Vec::new();
 
         // 1. Process GSC data if provided
-        if let Some(gsc_lines) = gsc_data {
+        if let Some(export) = export_gsc {
             let seuils = recherche_config
                 .as_ref()
-                .map(|c| c.seuils.clone())
+                .map(|c| c.seuils)
                 .unwrap_or_default();
             let regles_clustering = recherche_config
                 .as_ref()
-                .map(|c| c.regles_clustering.clone())
+                .map(|c| c.regles_clustering)
                 .unwrap_or_default();
 
-            // Detect SEO opportunities (striking distance, cannibalisation, gap)
-            let constats_seo = detecter(&gsc_lines, &seuils);
-            for constat in constats_seo {
+            // Both are `None` for a truncated export: no partial conclusion.
+            for constat in export.constats(&seuils).unwrap_or_default() {
                 toutes_preuves.push(convert_constat_to_preuve(constat, page.url)?);
             }
-
-            // Cluster queries
-            let clusters = clusteriser(&observations(&gsc_lines), &regles_clustering);
-
-            for cluster in clusters {
-                let preuve = cluster_to_preuve(&cluster)?;
-                toutes_preuves.push(preuve);
+            for cluster in export.clusters(&regles_clustering).unwrap_or_default() {
+                toutes_preuves.push(cluster_to_preuve(&cluster)?);
             }
         }
 
@@ -160,27 +157,6 @@ pub struct ResearchConfig {
 pub struct SeuilsLisibilite {
     pub flesch_min: Option<f64>,
     pub mots_min: Option<usize>,
-}
-
-/// GSC returns one row per (query, page) while `clusteriser` expects one
-/// observation per query.
-fn observations(lignes: &[LigneGsc]) -> Vec<rgaa_research::Observation> {
-    let mut par_requete: BTreeMap<&str, (BTreeSet<String>, u64)> = BTreeMap::new();
-    for ligne in lignes {
-        let (pages, impressions) = par_requete.entry(&ligne.requete).or_default();
-        pages.extend(ligne.page.clone());
-        *impressions = impressions.saturating_add(ligne.impressions);
-    }
-    par_requete
-        .into_iter()
-        .map(
-            |(requete, (pages, impressions))| rgaa_research::Observation {
-                requete: requete.to_owned(),
-                pages,
-                impressions,
-            },
-        )
-        .collect()
 }
 
 /// Convert a SEO constat to Preuve
@@ -251,8 +227,6 @@ fn convert_constat_to_preuve(constat: Constat, page_url: &str) -> Result<Preuve>
 
 /// Convert a cluster to Preuve
 fn cluster_to_preuve(cluster: &rgaa_research::Cluster) -> Result<Preuve> {
-    let empreinte = format!("sha256:cluster_{}", cluster.requete_principale);
-
     let cible_str = match cluster.cible {
         rgaa_research::Cible::MajPage => "maj_page",
         rgaa_research::Cible::NouvellePage => "nouvelle_page",
@@ -276,7 +250,7 @@ fn cluster_to_preuve(cluster: &rgaa_research::Cluster) -> Result<Preuve> {
         }),
         indice: None,
         artefacts: vec![],
-        empreinte_entree: empreinte,
+        empreinte_entree: cluster.requete_principale.clone(),
     })
 }
 
@@ -333,22 +307,6 @@ mod tests {
     }
 
     #[test]
-    fn une_requete_vue_sur_deux_pages_ne_fait_qu_une_observation() {
-        let ligne = |page: &str| LigneGsc {
-            requete: "audit".into(),
-            page: Some(page.into()),
-            appareil: None,
-            impressions: 10,
-            clics: 0,
-            position: 3.0,
-        };
-        let obs = observations(&[ligne("/a"), ligne("/b")]);
-        assert_eq!(obs.len(), 1);
-        assert_eq!(obs[0].pages.len(), 2);
-        assert_eq!(obs[0].impressions, 20);
-    }
-
-    #[test]
     fn models_optional() {
         let plugin = ResearchPlugin;
         assert!(plugin.models_optional());
@@ -386,5 +344,51 @@ mod integration_tests {
         assert!(result.is_ok());
         let preuves = result.unwrap();
         assert!(preuves.is_empty());
+    }
+
+    #[tokio::test]
+    async fn une_requete_sur_deux_pages_donne_une_seule_cible_sans_requete_brute() {
+        let ligne = |page: &str| {
+            serde_json::json!({"cles": ["requete privee", page], "clicks": 0.0,
+                "impressions": 120.0, "ctr": 0.0, "position": 8.0})
+        };
+        let options = PluginOptions {
+            extra: Some(serde_json::json!({"gsc_data": {
+                "version": 1,
+                "dimensions": ["query", "page"],
+                "rapport": {
+                    "lignes": [ligne("/a"), ligne("/b")],
+                    "preuve_sha256": "abc", "nombre_lignes": 2,
+                    "nombre_appels": 1, "tronque": false
+                }
+            }})),
+            ..Default::default()
+        };
+        let page = PageCapture {
+            url: "https://example.test",
+            dom_snapshot: &DomSnapshot {
+                json: "<html><body></body></html>".to_owned(),
+            },
+            ax_tree: None,
+            screenshot: None,
+            dpr: 1.0,
+            resources: &NoopResourceFetcher,
+            lang_declared: None,
+        };
+
+        let preuves = ResearchPlugin
+            .analyze(&page, &options)
+            .await
+            .expect("analyse");
+
+        let clusters: Vec<_> = preuves
+            .iter()
+            .filter(|p| p.mesures["type"] == "cluster")
+            .collect();
+        assert_eq!(clusters.len(), 1);
+        assert_eq!(clusters[0].mesures["cible"], "consolidation");
+        assert!(preuves
+            .iter()
+            .all(|p| !p.mesures.to_string().contains("requete privee")));
     }
 }

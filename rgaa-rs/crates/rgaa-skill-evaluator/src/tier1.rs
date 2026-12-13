@@ -65,7 +65,7 @@ pub async fn run_tier1(skill_dir: &Path) -> Result<Tier1Result, anyhow::Error> {
     checks.insert("license".to_string(), license_check);
 
     // Check 3: PII detection
-    let pii_check = check_pii(&skill_dir).await?;
+    let pii_check = check_pii(skill_dir).await?;
     total_score += pii_check.score.unwrap_or(0) as u16;
     check_count += 1;
     checks.insert("pii".to_string(), pii_check);
@@ -89,11 +89,7 @@ pub async fn run_tier1(skill_dir: &Path) -> Result<Tier1Result, anyhow::Error> {
     checks.insert("fixture_schema".to_string(), fixture_check);
 
     // Compute overall score
-    let quality_score = if check_count > 0 {
-        (total_score / check_count) as u8
-    } else {
-        0
-    };
+    let quality_score = total_score.checked_div(check_count).unwrap_or(0) as u8;
 
     // The average alone would let a failed required check (F-EVAL-5) pass.
     let required_passed = ["schema", "pii", "security", "harness"]
@@ -154,7 +150,7 @@ fn parse_front_matter(
     let Some(rest) = content.strip_prefix("---") else {
         return Ok(serde_json::Map::new());
     };
-    let rest = rest.trim_start_matches(|c| c == '\r' || c == '\n');
+    let rest = rest.trim_start_matches(['\r', '\n']);
     let Some(end_idx) = rest.find("---") else {
         return Ok(serde_json::Map::new());
     };

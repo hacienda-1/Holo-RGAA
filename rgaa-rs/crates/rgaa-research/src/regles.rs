@@ -192,7 +192,7 @@ pub fn detecter_robots_ia(
         }
         if ligne.page.as_deref().filter(|p| !p.is_empty()).is_none() {
             // Gap de couverture
-            gaps.insert(ligne.requete.as_str(), ligne);
+            gaps.insert(ligne.requete_sha256.as_str(), ligne);
         }
     }
 
@@ -206,14 +206,22 @@ pub fn detecter_robots_ia(
                 if !gaps.is_empty() {
                     // Au moins un gap existe et le robot est autorisé : opportunity
                     for ligne in gaps.values() {
-                        ajouter(MECANISME_ROBOTS_IA, &ligne.requete, &ligne.preuve_sha256);
+                        ajouter(
+                            MECANISME_ROBOTS_IA,
+                            &format!("sha256:{}", ligne.requete_sha256),
+                            &ligne.preuve_sha256,
+                        );
                     }
                 }
             } else if page_acces.acces == Acces::Bloque {
                 // Le robot est bloqué : constat d'information
                 let mecanisme_blocage = "seo:robots-ia-blocage";
                 for ligne in gaps.values() {
-                    ajouter(mecanisme_blocage, &ligne.requete, &ligne.preuve_sha256);
+                    ajouter(
+                        mecanisme_blocage,
+                        &format!("sha256:{}", ligne.requete_sha256),
+                        &ligne.preuve_sha256,
+                    );
                 }
             }
         }
