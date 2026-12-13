@@ -16,7 +16,6 @@ use rgaa_rules::{AxeMapper, GapFixRules};
 use rgaa_spider::{CrawlSiteArgs, SpiderTool};
 use rgaa_storage::Storage;
 use rig_core::tool::PortableTool;
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -1907,7 +1906,7 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                     .await
                     .is_ok()
             {
-                if let Ok(client) = sitemap_links::link_client() {
+                if let Ok(client) = sitemap_links::audit_link_client() {
                     if let Ok(response) = client.get(&sitemap_url).send().await {
                         let status = response.status().as_u16();
                         let redirect = response
@@ -2064,7 +2063,7 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
         .count();
     let cap = sitemap_links::link_cap_from_env().saturating_sub(already_checked);
     if cap > 0 {
-        if let (Some(root), Ok(client)) = (urls.first(), sitemap_links::link_client()) {
+        if let (Some(root), Ok(client)) = (urls.first(), sitemap_links::audit_link_client()) {
             if let Ok(root_url) = url::Url::parse(root) {
                 let robots_file = collection.as_ref().and_then(|collection| {
                     collection.preuve.fichiers.iter().find(|file| {
@@ -2528,12 +2527,9 @@ async fn discover_rgaa_sample_pages(
     base_url: &str,
     config: &CrawlConfig,
 ) -> Result<Vec<String>, String> {
-    // Preserve deployment-configured HTTP proxies for sample discovery. The
-    // egress guard below validates every probe before the request.
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(5))
-        .build()
+    // Preserve configured proxies; direct and NO_PROXY connections use the
+    // public-address resolver, while proxy destinations are checked preflight.
+    let client = sitemap_links::audit_link_client_with_timeout(Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
 
     let base = base_url.trim_end_matches('/');
@@ -3232,7 +3228,10 @@ mod routing_tests {
             )
             .expect("a refusal should be retained");
 
-            assert_eq!(observation.state, "needs_review");
+            assert_eq!(
+                observation.state,
+                rgaa_core::DomainObservationState::NeedsReview
+            );
             assert!(!observation.complete);
             assert_eq!(observation.detail["reason"], reason);
         }
