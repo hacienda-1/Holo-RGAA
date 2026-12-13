@@ -108,17 +108,6 @@ impl Storage for TenantStorage {
             .get(&(org_id, id.to_string()))
             .cloned())
     }
-    async fn save_review_decision(
-        &self,
-        org_id: Uuid,
-        decision: &ReviewDecision,
-    ) -> Result<Uuid, StorageError> {
-        self.review_decisions
-            .lock()
-            .unwrap()
-            .push((org_id, decision.clone()));
-        Ok(Uuid::new_v4())
-    }
     async fn list_audits_for_org(
         &self,
         org_id: Uuid,
@@ -288,6 +277,7 @@ impl BatchRunner for IdleRunner {
     async fn run(
         &self,
         _org_id: uuid::Uuid,
+        _compte_id: Option<uuid::Uuid>,
         _urls: Vec<String>,
         _config: CrawlConfig,
         _on_url: rgaa_orchestrator::BatchObserver,

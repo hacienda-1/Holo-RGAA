@@ -8,7 +8,7 @@
 //! - Harness Check (agent compatibility)
 //! - Fixture schema validation
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -143,21 +143,27 @@ pub async fn check_json_schema(skill_md: &Path) -> Result<Tier1Check, anyhow::Er
 fn parse_front_matter(
     content: &str,
 ) -> Result<serde_json::Map<String, serde_json::Value>, anyhow::Error> {
-    // Simple front matter parser for YAML between ---
-    if let Some(start) = content.strip_prefix("---") {
-        if let Some(end_idx) = start[3..].find("---") {
-            let yaml_str = &start[3..3 + end_idx];
-            let value: serde_yaml::Value = serde_yaml::from_str(yaml_str)?;
-            if let serde_yaml::Value::Mapping(map) = value {
-                let mut json_map = serde_json::Map::new();
-                for (k, v) in map {
-                    if let Some(key) = k.as_str() {
-                        json_map.insert(key.to_string(), serde_json::to_value(v)?);
-                    }
-                }
-                return Ok(json_map);
+    // Simple front matter parser for YAML between `---` delimiters.
+    // `strip_prefix` already removed the opening delimiter: skipping another
+    // three bytes here used to eat the start of the first key (`name:` -> `me:`)
+    // and panicked on files shorter than six bytes.
+    let Some(rest) = content.strip_prefix("---") else {
+        return Ok(serde_json::Map::new());
+    };
+    let rest = rest.trim_start_matches(|c| c == '\r' || c == '\n');
+    let Some(end_idx) = rest.find("---") else {
+        return Ok(serde_json::Map::new());
+    };
+    let yaml_str = &rest[..end_idx];
+    let value: serde_yaml::Value = serde_yaml::from_str(yaml_str)?;
+    if let serde_yaml::Value::Mapping(map) = value {
+        let mut json_map = serde_json::Map::new();
+        for (k, v) in map {
+            if let Some(key) = k.as_str() {
+                json_map.insert(key.to_string(), serde_json::to_value(v)?);
             }
         }
+        return Ok(json_map);
     }
     Ok(serde_json::Map::new())
 }
@@ -194,8 +200,8 @@ async fn check_pii(skill_dir: &Path) -> Result<Tier1Check, anyhow::Error> {
     ) -> Result<(), anyhow::Error> {
         if path.is_file() {
             if let Ok(content) = std::fs::read_to_string(path) {
-                // Check for email patterns
-                if regex::Regex::new(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b")?
+                // Check for email patterns (`[A-Z|a-z]` used to accept `|`)
+                if regex::Regex::new(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")?
                     .is_match(&content)
                 {
                     *found_pii = true;
@@ -211,8 +217,13 @@ async fn check_pii(skill_dir: &Path) -> Result<Tier1Check, anyhow::Error> {
                     *found_pii = true;
                     details.push_str("SSN found; ");
                 }
-                // Check for API key patterns
-                if regex::Regex::new(r"(?i)(api[_-]?key|secret|token)")?.is_match(&content) {
+                // Only flag an actual credential-looking value, not the mere
+                // word "token" in documentation.
+                if regex::Regex::new(
+                    r#"(?i)(?:api[_-]?key|secret|token)\s*[:=]\s*['"]?[A-Za-z0-9_\-]{16,}|(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})"#,
+                )?
+                .is_match(&content)
+                {
                     *found_pii = true;
                     details.push_str("Potential API key/secret found; ");
                 }
@@ -229,9 +240,12 @@ async fn check_pii(skill_dir: &Path) -> Result<Tier1Check, anyhow::Error> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
             let path = entry.path();
-            if path.is_dir() {
+            // `file_type()` does not follow symlinks; `path.is_dir()` does,
+            // which makes a symlink cycle recurse until the stack overflows.
+            let file_type = entry.file_type()?;
+            if file_type.is_dir() {
                 walk_dir(&path, found_pii, details)?;
-            } else {
+            } else if file_type.is_file() {
                 check_file(&path, found_pii, details)?;
             }
         }
@@ -278,8 +292,13 @@ async fn run_security_scans(skill_dir: &Path) -> Result<Tier1Check, anyhow::Erro
                 ));
             }
         }
-        Err(_) => {
-            messages.push("Gitleaks: Not installed (skipped)".to_string());
+        Err(e) => {
+            // A required scanner that cannot run is not a clean result: fail
+            // closed so CI cannot claim a perfect security score while
+            // scanning nothing.
+            tracing::warn!(error = %e, "gitleaks unavailable, security scan failed");
+            passed = false;
+            messages.push(format!("Gitleaks unavailable: {}", e));
         }
     }
 
@@ -304,8 +323,10 @@ async fn run_security_scans(skill_dir: &Path) -> Result<Tier1Check, anyhow::Erro
                 ));
             }
         }
-        Err(_) => {
-            messages.push("Bandit: Not installed (skipped)".to_string());
+        Err(e) => {
+            tracing::warn!(error = %e, "bandit unavailable, security scan failed");
+            passed = false;
+            messages.push(format!("Bandit unavailable: {}", e));
         }
     }
 
@@ -361,14 +382,14 @@ async fn check_fixture_schema(skill_dir: &Path) -> Result<Tier1Check, anyhow::Er
                     Ok(_) => {
                         messages.push(format!(
                             "{}: Valid JSON",
-                            path.file_name().unwrap().to_string_lossy()
+                            path.file_name().unwrap_or_default().to_string_lossy()
                         ));
                     }
                     Err(e) => {
                         all_valid = false;
                         messages.push(format!(
                             "{}: Invalid JSON - {}",
-                            path.file_name().unwrap().to_string_lossy(),
+                            path.file_name().unwrap_or_default().to_string_lossy(),
                             e
                         ));
                     }
@@ -377,7 +398,7 @@ async fn check_fixture_schema(skill_dir: &Path) -> Result<Tier1Check, anyhow::Er
                     all_valid = false;
                     messages.push(format!(
                         "{}: Read error - {}",
-                        path.file_name().unwrap().to_string_lossy(),
+                        path.file_name().unwrap_or_default().to_string_lossy(),
                         e
                     ));
                 }
@@ -397,7 +418,26 @@ async fn check_fixture_schema(skill_dir: &Path) -> Result<Tier1Check, anyhow::Er
     })
 }
 
-/// Public function to check JSON schema - used by other modules
-pub async fn check_json_schema_public(skill_md: &Path) -> Result<Tier1Check, anyhow::Error> {
-    check_json_schema(skill_md).await
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn front_matter_keeps_the_first_key() {
+        let parsed = parse_front_matter("---\nname: mon-skill\nlicense: MIT\n---\n# Corps\n")
+            .expect("front matter should parse");
+        assert_eq!(
+            parsed.get("name").and_then(|v| v.as_str()),
+            Some("mon-skill")
+        );
+        assert_eq!(parsed.get("license").and_then(|v| v.as_str()), Some("MIT"));
+    }
+
+    #[test]
+    fn short_front_matter_does_not_panic() {
+        for content in ["---", "---\n", ""] {
+            let parsed = parse_front_matter(content).expect("short input must not panic");
+            assert!(parsed.is_empty());
+        }
+    }
 }

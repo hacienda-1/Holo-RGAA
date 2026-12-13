@@ -29,9 +29,6 @@ regex = "1"
 chrono = { workspace = true, features = ["serde"] }
 serde_yaml = "0.9"
 
-# Python integration for SkillEvaluator
-pyo3 = { version = "0.22", features = ["extension-module", "abi3-py38"] }
-
 [dev-dependencies]
 tempfile = "3"
 tokio-test = "0.4"
