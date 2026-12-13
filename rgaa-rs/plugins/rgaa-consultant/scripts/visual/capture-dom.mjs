@@ -51,6 +51,11 @@ export async function apply(page, sel, proposal) {
     try { elements = document.querySelectorAll(sel); } catch { return null; }
     if (elements.length === 0) return null;
 
+    const blockedElements = new Set([
+      'applet', 'animate', 'base', 'embed', 'foreignobject', 'frame', 'frameset',
+      'iframe', 'link', 'meta', 'object', 'portal', 'script', 'set', 'template',
+    ]);
+    const attributes = Object.entries(proposal.attributes ?? {});
     const urlAttributes = new Set([
       'action', 'background', 'cite', 'codebase', 'formaction', 'href', 'longdesc',
       'poster', 'src', 'xlink:href',
@@ -65,7 +70,7 @@ export async function apply(page, sel, proposal) {
       return scheme[1] === 'data' && /^data:image\/(?:avif|gif|jpeg|png|webp);/.test(normalized);
     };
     const applyAttributes = (element) => {
-      for (const [name, value] of Object.entries(proposal.attributes ?? {})) {
+      for (const [name, value] of attributes) {
         if (value === null) {
           element.removeAttribute(name);
           continue;
@@ -84,10 +89,6 @@ export async function apply(page, sel, proposal) {
 
       // La proposition est une entrée locale, mais reste une frontière de
       // confiance : retire le contenu actif avant insertion dans la page.
-      const blockedElements = new Set([
-        'applet', 'animate', 'base', 'embed', 'foreignobject', 'frame', 'frameset',
-        'iframe', 'link', 'meta', 'object', 'portal', 'script', 'set', 'template',
-      ]);
       for (const element of template.content.querySelectorAll('*')) {
         if (blockedElements.has(element.localName.toLowerCase())) element.remove();
       }
@@ -114,10 +115,18 @@ export async function apply(page, sel, proposal) {
         element.replaceWith(fragment);
       }
     } else {
+      // Le filtrage du HTML de remplacement ne protège pas les cibles existantes.
+      let applied = false;
       for (const element of elements) {
+        const tag = element.localName.toLowerCase();
+        const isFrameTitleOnly = (tag === 'iframe' || tag === 'frame') &&
+          attributes.every(([name]) => name.toLowerCase() === 'title');
+        if (attributes.length && blockedElements.has(tag) && !isFrameTitleOnly) continue;
         applyAttributes(element);
         element.setAttribute('data-rgaa-applied', '');
+        applied = true;
       }
+      if (!applied) return null;
     }
     return '[data-rgaa-applied]';
   }, { sel, proposal });

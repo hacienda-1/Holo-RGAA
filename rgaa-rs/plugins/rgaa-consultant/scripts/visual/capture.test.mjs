@@ -64,6 +64,26 @@ test('apply conserve les attributs sur le HTML de remplacement', async (t) => {
   assert.equal(await replacement.getAttribute('disabled'), '');
 });
 
+test('apply ignore les cibles actives en conservant les cibles ordinaires', async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<script type="application/json" title="original">{}</script>' +
+    '<iframe title="original"></iframe><button title="original">Envoyer</button>');
+  const proposal = { attributes: { 'data-preview': 'test', title: null } };
+  const active = page.locator('script, iframe');
+  const before = await active.evaluateAll((elements) => elements.map((element) => element.outerHTML));
+
+  assert.equal(await apply(page, 'script, iframe', proposal), null);
+  const marker = await apply(page, 'script, iframe, button', proposal);
+  assert.deepEqual(await active.evaluateAll((elements) => elements.map((element) => element.outerHTML)), before);
+  assert.equal(await page.locator(marker).count(), 1);
+  assert.equal(await page.locator(`button${marker}`).getAttribute('data-preview'), 'test');
+  assert.equal(await page.locator(`button${marker}`).getAttribute('title'), null);
+  await apply(page, 'iframe', { attributes: { title: 'Carte' } });
+  assert.equal(await page.locator('iframe').getAttribute('title'), 'Carte');
+});
+
 test('apply marque toutes les racines d’un remplacement HTML', async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
