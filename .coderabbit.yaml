@@ -7,5 +7,6 @@ reviews:
     drafts: true
     labels:
       - auto-review
-    base_branch: "main"
-    base_branch: "master"
+    base_branches:
+      - "main"
+      - "master"

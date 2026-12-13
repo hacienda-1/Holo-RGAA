@@ -222,7 +222,9 @@ impl SkillEvaluator {
                         if is_error {
                             result.passed = false;
                             // Clone the error if present, otherwise use default message
-                            result.error = tier3_result.error.clone()
+                            result.error = tier3_result
+                                .error
+                                .clone()
                                 .or_else(|| Some("Tier 3 evaluation failed".to_string()));
                         }
                         result.tier3 = Some(tier3_result);
