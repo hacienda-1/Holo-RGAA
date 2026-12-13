@@ -207,7 +207,8 @@ tools as JSON-RPC over `POST /mcp`, with progress events on `GET /mcp/events`
 (SSE). Both endpoints are authorized before a tool runs: a browser origin is
 refused unless `RGAA_CORS_ORIGINS` (or `--cors-origin`) names it, and when
 `RGAA_MCP_TOKEN` (or `--auth-token`) is set every request must present
-`Authorization: Bearer <token>`. `GET /health` stays open. See
+`Authorization: Bearer <token>`. Audit history reads require a valid bearer
+token even on loopback. `GET /health` stays open. See
 [plugin-integration.md](plugin-integration.md#http-transport).
 
 ### API Server (Remote)
