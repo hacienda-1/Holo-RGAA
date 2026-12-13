@@ -410,9 +410,9 @@ def render(data: dict, titles: dict[str, str] | None = None,
           f'Le moteur annonce {engine_rate:.2f} % de conformité globale ; recalculé à partir des '
           f'statuts vérifiés, le taux est de {overall:.1f} %. '
           'Les compteurs agrégés du JSON source '
-          f'(conformes {data.get("passed")}, non conformes {data.get("failed")}, '
-          f'non applicables {data.get("na")}) ne totalisent pas '
-          f'{len(pages)} × {data.get("total_criteria", 106)} critères — '
+          f'(conformes {e(data.get("passed"))}, non conformes {e(data.get("failed"))}, '
+          f'non applicables {e(data.get("na"))}) ne totalisent pas '
+          f'{len(pages)} × {e(data.get("total_criteria", 106))} critères — '
           'à vérifier côté agrégation du moteur.</div>')
     nr = all_counts["needs_review"] + all_counts["not_tested"]
     if nr:
