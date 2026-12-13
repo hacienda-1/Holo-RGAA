@@ -317,9 +317,8 @@ mod tests {
 #[cfg(test)]
 mod integration_tests {
     use super::*;
-    use rgaa_analysis::capture::{AxTree, DomSnapshot, NoopResourceFetcher, RgbaImage};
+    use rgaa_analysis::capture::{DomSnapshot, NoopResourceFetcher};
     use rgaa_analysis::{AnalysisPlugin, PageCapture, PluginOptions};
-    use std::collections::HashMap;
 
     #[tokio::test]
     async fn research_plugin_analyzes_empty_page() {
