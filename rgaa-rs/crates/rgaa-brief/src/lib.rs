@@ -1,5 +1,7 @@
 //! Assemblage déterministe d'un brief de compte à partir de passages et d'opportunités prouvées.
 
+use std::collections::{HashMap, VecDeque};
+
 use chrono::NaiveDate;
 use rgaa_core::AuditBundle;
 use rgaa_opportunites::Opportunite;
@@ -65,6 +67,7 @@ pub struct Brief {
 }
 
 /// Assemble un brief sans réseau ni génération de texte ; l'ordre des opportunités est conservé.
+/// Les constats prouvés de même actif et sujet sont appariés un à un dans leur ordre au sein de chaque passage.
 #[must_use]
 pub fn assemble(
     compte: &Compte,
@@ -290,30 +293,37 @@ fn empreinte_valide(empreinte: &str) -> bool {
 }
 
 fn comparer(avant: &[EtatProuve], apres: &[EtatProuve]) -> Vec<Ecart> {
+    let mut precedents = HashMap::<_, VecDeque<_>>::new();
+    for (index, ancien) in avant.iter().enumerate() {
+        precedents
+            .entry((ancien.actif.as_str(), ancien.sujet.as_str()))
+            .or_default()
+            .push_back(index);
+    }
+    let mut apparies = vec![false; avant.len()];
     let mut ecarts = Vec::new();
     for courant in apres {
-        match avant
-            .iter()
-            .find(|ancien| ancien.actif == courant.actif && ancien.sujet == courant.sujet)
+        match precedents
+            .get_mut(&(courant.actif.as_str(), courant.sujet.as_str()))
+            .and_then(VecDeque::pop_front)
         {
             None => ecarts.push(Ecart::Ajout(courant.clone())),
-            Some(ancien)
+            Some(index) => {
+                apparies[index] = true;
+                let ancien = &avant[index];
                 if ancien.description != courant.description
-                    || ancien.empreinte_preuve != courant.empreinte_preuve =>
-            {
-                ecarts.push(Ecart::Modification {
-                    avant: ancien.clone(),
-                    apres: courant.clone(),
-                });
+                    || ancien.empreinte_preuve != courant.empreinte_preuve
+                {
+                    ecarts.push(Ecart::Modification {
+                        avant: ancien.clone(),
+                        apres: courant.clone(),
+                    });
+                }
             }
-            Some(_) => {}
         }
     }
-    for ancien in avant {
-        if !apres
-            .iter()
-            .any(|courant| courant.actif == ancien.actif && courant.sujet == ancien.sujet)
-        {
+    for (ancien, apparie) in avant.iter().zip(apparies) {
+        if !apparie {
             ecarts.push(Ecart::Retrait(ancien.clone()));
         }
     }
@@ -482,6 +492,41 @@ mod tests {
             Some(Question::Mandat)
         ));
         assert!(!cases[3].1.to_markdown().contains("Opportunités\n\n-"));
+    }
+
+    #[test]
+    fn les_constats_de_meme_cle_sont_apparies_un_a_un() {
+        let preuve = Some("sha256:fixture");
+        let premier = constat("premier état précédent", preuve);
+        let second = constat("second état précédent", preuve);
+        let precedent = Passage {
+            date: date(1),
+            constats: vec![premier.clone(), second.clone()],
+        };
+        let modifie = constat("état actualisé", preuve);
+        let ajoute = constat("état supplémentaire", preuve);
+        let mut courant = Passage {
+            date: date(2),
+            constats: vec![premier, modifie.clone(), ajoute.clone()],
+        };
+
+        let brief = assemble_test(&compte(false, true), &courant, Some(&precedent), &[]);
+        assert_eq!(brief.etat_prouve.len(), 3);
+        assert!(matches!(
+            brief.ecarts.as_deref(),
+            Some([Ecart::Modification { avant, apres }, Ecart::Ajout(etat)])
+                if avant.description == second.description
+                    && apres.description == modifie.description
+                    && etat.description == ajoute.description
+        ));
+        assert_eq!(brief.to_markdown().matches(&second.description).count(), 1);
+
+        courant.constats.truncate(1);
+        let brief = assemble_test(&compte(false, true), &courant, Some(&precedent), &[]);
+        assert!(matches!(
+            brief.ecarts.as_deref(),
+            Some([Ecart::Retrait(etat)]) if etat.description == second.description
+        ));
     }
 
     #[test]
