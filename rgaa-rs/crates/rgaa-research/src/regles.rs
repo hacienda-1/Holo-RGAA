@@ -112,16 +112,16 @@ pub fn detecter(lignes: &[LigneGsc], seuils: &Seuils) -> Vec<Constat> {
         }
     };
 
-    let mut par_requete: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut par_requete: BTreeMap<&str, (&str, BTreeSet<&str>)> = BTreeMap::new();
     for ligne in lignes {
+        let (_, pages) = par_requete
+            .entry(ligne.requete_sha256.as_str())
+            .or_insert_with(|| (ligne.preuve_sha256.as_str(), BTreeSet::new()));
         if ligne.impressions < seuils.impressions_min {
             continue;
         }
         if let Some(page) = ligne.page.as_deref().filter(|p| !p.is_empty()) {
-            par_requete
-                .entry(ligne.requete_sha256.as_str())
-                .or_default()
-                .insert(page);
+            pages.insert(page);
             let dans_la_cible = ligne.position >= f64::from(seuils.position_min)
                 && ligne.position <= f64::from(seuils.position_max);
             if dans_la_cible {
@@ -130,13 +130,9 @@ pub fn detecter(lignes: &[LigneGsc], seuils: &Seuils) -> Vec<Constat> {
         }
     }
 
-    for (requete, pages) in par_requete {
+    for (requete, (preuve, pages)) in par_requete {
         if pages.len() >= 2 {
             // Une seule constat par requête : la consolidation est une action.
-            let preuve = lignes
-                .iter()
-                .find(|ligne| ligne.requete_sha256 == requete)
-                .map_or("", |ligne| ligne.preuve_sha256.as_str());
             ajouter(
                 MECANISME_CANNIBALISATION,
                 &format!("sha256:{requete}"),
@@ -253,6 +249,22 @@ mod tests {
             .any(|c| c.mecanisme.as_deref() == Some(MECANISME_GAP)));
         assert!(!constats.iter().any(|c| c.actif == "/x"));
         assert_eq!(constats, detecter(lignes, &Seuils::default()));
+    }
+
+    #[test]
+    fn cannibalisation_garde_la_premiere_preuve_de_la_requete() {
+        let mut premiere = ligne("requete", None, 0, 0.0);
+        premiere.preuve_sha256 = "premiere-preuve".into();
+        let mut page_a = ligne("requete", Some("/a"), 100, 10.0);
+        page_a.preuve_sha256 = "preuve-a".into();
+        let page_b = ligne("requete", Some("/b"), 100, 12.0);
+
+        let constats = detecter(&[premiere, page_a, page_b], &Seuils::default());
+        let cannibalisation = constats
+            .iter()
+            .find(|constat| constat.mecanisme.as_deref() == Some(MECANISME_CANNIBALISATION))
+            .expect("constat de cannibalisation");
+        assert_eq!(cannibalisation.empreinte_preuve, "sha256:premiere-preuve");
     }
 
     #[test]
