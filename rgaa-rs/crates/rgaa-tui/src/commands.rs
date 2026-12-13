@@ -75,7 +75,9 @@ pub async fn config_show() -> anyhow::Result<()> {
         }
         Err(e) => {
             println!("LLM: not configured ({e})");
-            println!("Copy .env.example to .env and set RGAA_LLM_* to fix this.");
+            println!(
+                "Set RGAA_LLM_* in your environment or user configuration (~/.config/rgaa/.env)."
+            );
         }
     }
 
