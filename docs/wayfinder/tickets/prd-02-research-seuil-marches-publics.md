@@ -23,5 +23,5 @@ Resolution comment + context pointer in the map's Decisions-so-far.
 - Condition : bonne utilisation des deniers publics, pas de contrat systématique avec le même opérateur ; fractionnement interdit.
 - UGAP : candidature au marché multi-éditeur (éditeur, pas revendeur ; solution autonome ; santé financière stable ; webinaires et page fournisseur).
 - Délais, frais et commission UGAP : non publiés.
-- Incertain : texte Légifrance lu seulement via extraits (403) ; décision du Conseil d'État annoncée (oct. 2026) non lue.
-- Détails : `docs/wayfinder/research/prd-02-seuil-marches-publics.md`.
+- Vérification directe le 11/12/2026 : l'article R. 2122-8 sur Légifrance confirme les seuils et le Conseil d'État (n° 513188, 19/10/2026) a rejeté le recours contre les décrets. Reste à examiner comment l'unité de besoin se calcule pour les offres récurrentes/pluriannuelles; le fractionnement est exclu.
+- Détails et liens primaires : `docs/wayfinder/research/prd-02-seuil-marches-publics.md`.
