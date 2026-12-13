@@ -9,22 +9,10 @@ const GOLDEN: &str = include_str!("snapshots/brief_auto_research.md");
 
 #[test]
 fn le_rendu_du_brief_est_stable() {
-    let export = serde_json::json!({
-        "version": 1,
-        "dimensions": ["query", "page"],
-        "rapport": {
-            "lignes": [
-                {"cles": ["calculateur audio", "/calculateur"], "clicks": 0.0, "impressions": 4200.0, "ctr": 0.0, "position": 7.2},
-                {"cles": ["vitesse narration", "/vitesse"], "clicks": 0.0, "impressions": 900.0, "ctr": 0.0, "position": 10.5}
-            ],
-            "preuve_sha256": "aaaa",
-            "nombre_lignes": 2,
-            "nombre_appels": 1,
-            "tronque": false
-        }
-    });
-    let bytes = serde_json::to_vec(&export).expect("fixture JSON");
-    let export = rgaa_research::importer_json(&bytes).expect("fixture GSC");
+    // Octets figés : `serde_json::to_vec` ordonne les clés selon `preserve_order`,
+    // activé ou non par l'unification des features, ce qui changerait l'empreinte du fichier.
+    let bytes = br#"{"version":1,"dimensions":["query","page"],"rapport":{"lignes":[{"cles":["calculateur audio","/calculateur"],"clicks":0.0,"impressions":4200.0,"ctr":0.0,"position":7.2},{"cles":["vitesse narration","/vitesse"],"clicks":0.0,"impressions":900.0,"ctr":0.0,"position":10.5}],"preuve_sha256":"aaaa","nombre_lignes":2,"nombre_appels":1,"tronque":false}}"#;
+    let export = rgaa_research::importer_json(bytes).expect("fixture GSC");
     let date = NaiveDate::from_ymd_opt(2026, 12, 9).expect("date");
     let passage = Passage {
         date,
