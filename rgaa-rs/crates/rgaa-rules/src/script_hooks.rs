@@ -13,7 +13,7 @@
 //! Partial mechanism: it can `fail` or ask for `review`, never `pass`. Carousel timers are
 //! not redirections and stay silent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rgaa_core::{Classification, CriterionResult, CriterionStatus};
 
@@ -23,6 +23,12 @@ pub const REDIRECT_OBSERVATION_MS: u64 = 6_000;
 /// 13.8 observation window: it must exceed the 5 s motion threshold with margin, or a
 /// 1 s slider can never show more than 5 s of motion after the load snapshot.
 pub const MOTION_OBSERVATION_MS: u64 = 8_000;
+
+/// Maximum UTF-8 size of each motion snapshot before decoding its JSON.
+pub const MAX_MOTION_SNAPSHOT_BYTES: usize = 1024 * 1024;
+
+// Bound the collections that the motion parser indexes and sorts.
+const MAX_MOTION_ENTRIES: usize = 4_096;
 
 /// Installed before any page script.
 pub const REDIRECT_HOOK: &str = r#"
@@ -763,6 +769,21 @@ const MOTION_MIN_MUTATIONS: u64 = 3;
 pub fn parse_motion_observation(observation: &serde_json::Value) -> Option<RedirectFinding> {
     let at_load = observation.get("at_load")?;
     let after = observation.get("after")?;
+    let target_count = |v: &serde_json::Value| {
+        v.get("targets")
+            .and_then(serde_json::Value::as_object)
+            .map_or(0, serde_json::Map::len)
+    };
+    let loader_labels = after.get("loaders").and_then(serde_json::Value::as_array);
+    if target_count(at_load) > MAX_MOTION_ENTRIES
+        || target_count(after) > MAX_MOTION_ENTRIES
+        || loader_labels.is_some_and(|labels| labels.len() > MAX_MOTION_ENTRIES)
+    {
+        return Some(RedirectFinding {
+            status: PartialProbeStatus::NeedsReview,
+            details: "observation du mouvement trop volumineuse pour être analysée".to_string(),
+        });
+    }
     let count = |v: &serde_json::Value| v.get("n").and_then(serde_json::Value::as_u64).unwrap_or(0);
     let delta = count(after).saturating_sub(count(at_load));
     if delta < MOTION_MIN_MUTATIONS {
@@ -809,16 +830,12 @@ pub fn parse_motion_observation(observation: &serde_json::Value) -> Option<Redir
         .get("controls")
         .and_then(serde_json::Value::as_array)
         .map_or(0, Vec::len);
-    let loaders: Vec<String> = after
-        .get("loaders")
-        .and_then(serde_json::Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    let all_on_loaders = moving.iter().all(|(k, _)| loaders.contains(k));
+    let loaders: HashSet<&str> = loader_labels
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    let all_on_loaders = moving.iter().all(|(k, _)| loaders.contains(k.as_str()));
     let started = at_load.get("snapshot").and_then(serde_json::Value::as_u64);
     let sustained = started.is_some_and(|started| {
         moving.iter().any(|(key, _)| {
@@ -1111,6 +1128,38 @@ mod tests {
         assert_ne!(
             motion_results(Some(&fail))["13.8"].status,
             CriterionStatus::Pass
+        );
+    }
+
+    #[test]
+    fn motion_collection_limits_leave_the_criterion_for_review() {
+        let mut observation = motion(0, 6, "div#c", &[], &[]);
+        let targets: serde_json::Map<String, serde_json::Value> = (0..MAX_MOTION_ENTRIES)
+            .map(|i| (format!("div#extra{i}"), json!({"n": 0})))
+            .collect();
+        observation["at_load"]["targets"] = json!(targets);
+        observation["after"]["loaders"] = json!(vec!["div#other"; MAX_MOTION_ENTRIES]);
+        assert_eq!(
+            parse_motion_observation(&observation).unwrap().status,
+            PartialProbeStatus::Fail
+        );
+
+        for snapshot in ["at_load", "after"] {
+            let mut oversized = observation.clone();
+            oversized[snapshot]["targets"] = json!(targets);
+            oversized[snapshot]["targets"]["div#c"] = json!({"n": 0});
+            let result = parse_motion_observation(&oversized).unwrap();
+            assert_eq!(
+                motion_results(Some(&result))["13.8"].status,
+                CriterionStatus::NeedsReview
+            );
+        }
+
+        observation["after"]["loaders"] = json!(vec!["div#other"; MAX_MOTION_ENTRIES + 1]);
+        let result = parse_motion_observation(&observation).unwrap();
+        assert_eq!(
+            motion_results(Some(&result))["13.8"].status,
+            CriterionStatus::NeedsReview
         );
     }
 

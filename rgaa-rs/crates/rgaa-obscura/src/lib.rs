@@ -3870,6 +3870,19 @@ impl ObscuraBridge {
         read_js: &str,
         observe: Duration,
     ) -> Result<serde_json::Value, String> {
+        self.observe_with_hook_snapshot_limit(url, hook_js, read_js, observe, None)
+            .await
+    }
+
+    /// Observe with an optional UTF-8 byte limit per snapshot, checked before JSON decoding.
+    pub async fn observe_with_hook_snapshot_limit(
+        &self,
+        url: &str,
+        hook_js: &str,
+        read_js: &str,
+        observe: Duration,
+        max_snapshot_bytes: Option<usize>,
+    ) -> Result<serde_json::Value, String> {
         let ws_url = self.get_browser_ws_url().await?;
         let (mut ws, _) = connect_async(&ws_url)
             .await
@@ -3929,9 +3942,11 @@ impl ObscuraBridge {
             )
             .await?;
             Self::wait_for_load(&mut ws, &session_id, Duration::from_secs(15)).await?;
-            let at_load = Self::read_hook_snapshot(&mut ws, &session_id, read_js).await?;
+            let at_load =
+                Self::read_hook_snapshot(&mut ws, &session_id, read_js, max_snapshot_bytes).await?;
             tokio::time::sleep(observe).await;
-            let after = Self::read_hook_snapshot(&mut ws, &session_id, read_js).await?;
+            let after =
+                Self::read_hook_snapshot(&mut ws, &session_id, read_js, max_snapshot_bytes).await?;
             Ok(serde_json::json!({"at_load": at_load, "after": after}))
         }
         .await;
@@ -4027,7 +4042,8 @@ impl ObscuraBridge {
                 )
                 .await?;
                 tokio::time::sleep(Duration::from_millis(500)).await;
-                snapshots.push(Self::read_hook_snapshot(&mut ws, &session_id, read_js).await?);
+                snapshots
+                    .push(Self::read_hook_snapshot(&mut ws, &session_id, read_js, None).await?);
             }
             Ok(snapshots)
         }
@@ -4040,6 +4056,7 @@ impl ObscuraBridge {
         ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>,
         session_id: &str,
         read_js: &str,
+        max_snapshot_bytes: Option<usize>,
     ) -> Result<serde_json::Value, String> {
         let evaluated = Self::cdp_send_session(
             ws,
@@ -4052,6 +4069,16 @@ impl ObscuraBridge {
             .pointer("/result/value")
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| "hook probe read script returned no string".to_string())?;
+        Self::decode_hook_snapshot(text, max_snapshot_bytes)
+    }
+
+    fn decode_hook_snapshot(
+        text: &str,
+        max_snapshot_bytes: Option<usize>,
+    ) -> Result<serde_json::Value, String> {
+        if let Some(max) = max_snapshot_bytes.filter(|&max| text.len() > max) {
+            return Err(format!("hook probe snapshot exceeds {max} bytes"));
+        }
         serde_json::from_str::<serde_json::Value>(text)
             .map_err(|e| format!("hook probe returned invalid JSON: {e}"))
     }
@@ -4463,6 +4490,21 @@ impl Drop for ObscuraBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hook_snapshot_byte_limit_precedes_json_decoding() {
+        let snapshot = r#""é""#;
+        assert_eq!(
+            ObscuraBridge::decode_hook_snapshot(snapshot, Some(4)).unwrap(),
+            serde_json::json!("é")
+        );
+        assert_eq!(
+            ObscuraBridge::decode_hook_snapshot("invalid JSON", Some(4)).unwrap_err(),
+            "hook probe snapshot exceeds 4 bytes"
+        );
+        assert!(ObscuraBridge::decode_hook_snapshot(snapshot, Some(3)).is_err());
+        assert!(ObscuraBridge::decode_hook_snapshot(snapshot, None).is_ok());
+    }
 
     #[test]
     fn network_capture_serializes_requests_and_cookie_metadata() {
