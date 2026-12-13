@@ -417,15 +417,21 @@ pub fn build_app_with_api_keys(
         )
         .route("/v1/admin/comptes/purge", post(compte::purge))
         .route_layer(middleware::from_fn_with_state(
-            admin_auth,
+            admin_auth.clone(),
             routes::auth_middleware,
         ));
+
+    // AEO offer, lever and versioned rules belong to the authenticated agency.
+    let aeo_config_routes = research::aeo_config_router().route_layer(
+        middleware::from_fn_with_state(admin_auth, routes::auth_middleware),
+    );
 
     Ok(Router::new()
         .merge(public_routes)
         .merge(protected_routes)
         .merge(compte_routes)
         .merge(research_routes)
+        .merge(aeo_config_routes)
         .merge(legacy_routes)
         .merge(admin_routes)
         // `with_state` before merging the batch routes, not after: those
