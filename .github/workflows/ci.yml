@@ -8,6 +8,8 @@ on:
   # No branch filter: stacked PRs (base = another feature branch) must get
   # the same build/test/lint gate as PRs targeting master.
   pull_request:
+  # Allow manual triggers for feature branches without PRs
+  workflow_dispatch:
 
 # A new push to a PR supersedes the previous run of that PR. A push to a
 # long-lived branch gets its own group (the commit SHA): it is never cancelled
