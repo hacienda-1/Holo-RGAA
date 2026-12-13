@@ -596,13 +596,17 @@ impl Storage {
         for cluster in clusters {
             let requetes = serde_json::to_string(&cluster.requetes)?;
             let pages_communes = serde_json::to_string(&cluster.pages_communes)?;
-            tx.execute(
-                "INSERT INTO research_clusters (id, plan_id, requete_principale, requetes, pages_communes, impressions, cible, org_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO UPDATE SET requete_principale = EXCLUDED.requete_principale, requetes = EXCLUDED.requetes, pages_communes = EXCLUDED.pages_communes, impressions = EXCLUDED.impressions, cible = EXCLUDED.cible",
+            let written = tx.execute(
+                "INSERT INTO research_clusters (id, plan_id, requete_principale, requetes, pages_communes, impressions, cible, org_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO UPDATE SET requete_principale = EXCLUDED.requete_principale, requetes = EXCLUDED.requetes, pages_communes = EXCLUDED.pages_communes, impressions = EXCLUDED.impressions, cible = EXCLUDED.cible WHERE research_clusters.plan_id = EXCLUDED.plan_id",
                 params![
                     cluster.id, plan_id, cluster.requete_principale, requetes,
                     pages_communes, cluster.impressions, cluster.cible, cluster.org_id,
                 ],
             )?;
+            // id already taken by another plan: fail the whole batch.
+            if written == 0 {
+                return Err(StorageError::NotFound(plan_id.to_string()));
+            }
         }
         tx.commit()?;
         Ok(())
@@ -762,6 +766,7 @@ mod tests {
             duration_ms: 12,
             audit_complete: false,
             audit_type: rgaa_core::AuditType::Complet,
+            domain_observations: Vec::new(),
         }
     }
 

@@ -247,14 +247,31 @@ async fn approbation_et_review_d_un_plan_sur_le_schema_reel() {
         ids.push(plan["id"].as_str().expect("id").to_string());
     }
 
-    let routes = rgaa_api::research::research_router()
-        .with_state(state_with_storage(storage))
-        .layer(axum::Extension(AuthContext {
-            org_id: ORG_A,
-            key_id: Uuid::new_v4(),
-            scopes: vec![COMPTE_SCOPE.to_string()],
-        }));
-    let relecteur = Uuid::new_v4();
+    let routes_avec = |scopes: &[&str]| {
+        rgaa_api::research::research_router()
+            .with_state(state_with_storage(storage.clone()))
+            .layer(axum::Extension(AuthContext {
+                org_id: ORG_A,
+                key_id: Uuid::new_v4(),
+                scopes: scopes.iter().map(ToString::to_string).collect(),
+            }))
+    };
+
+    // Une clé d'agent (`compte:write` seul) ne décide pas.
+    let interdit = routes_avec(&[COMPTE_SCOPE])
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/v1/research/plans/{}/approve", ids[0]))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(interdit.status(), StatusCode::FORBIDDEN);
+
+    let routes = routes_avec(&[COMPTE_SCOPE, rgaa_api::routes::ADMIN_SCOPE]);
     let post = |chemin: String, corps: Value| {
         let routes = routes.clone();
         async move {
@@ -268,16 +285,12 @@ async fn approbation_et_review_d_un_plan_sur_le_schema_reel() {
         }
     };
 
-    let approuve = post(
-        format!("/v1/research/plans/{}/approve", ids[0]),
-        json!({ "relecteur_id": relecteur }),
-    )
-    .await;
+    let approuve = post(format!("/v1/research/plans/{}/approve", ids[0]), json!({})).await;
     assert_eq!(approuve.status(), StatusCode::OK, "{approuve:?}");
 
     let refuse = post(
         format!("/v1/research/plans/{}/refuse", ids[1]),
-        json!({ "relecteur_id": relecteur, "motif": "hors périmètre" }),
+        json!({ "motif": "hors périmètre" }),
     )
     .await;
     assert_eq!(refuse.status(), StatusCode::OK, "{refuse:?}");
@@ -288,7 +301,6 @@ async fn approbation_et_review_d_un_plan_sur_le_schema_reel() {
         json!({
             "target": { "kind": "control", "control_id": "c-1" },
             "decision": "approve",
-            "relecteur_id": relecteur,
         }),
     )
     .await;
@@ -299,7 +311,6 @@ async fn approbation_et_review_d_un_plan_sur_le_schema_reel() {
         json!({
             "target": { "kind": "research_plan", "plan_id": ids[2] },
             "decision": "approve",
-            "relecteur_id": relecteur,
         }),
     )
     .await;

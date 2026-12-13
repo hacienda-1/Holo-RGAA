@@ -95,7 +95,11 @@ pub async fn run_tier1(skill_dir: &Path) -> Result<Tier1Result, anyhow::Error> {
         0
     };
 
-    let quality_passed = quality_score >= TIER1_QUALITY_THRESHOLD;
+    // The average alone would let a failed required check (F-EVAL-5) pass.
+    let required_passed = ["schema", "pii", "security", "harness"]
+        .iter()
+        .all(|name| checks.get(*name).is_some_and(|c: &Tier1Check| c.passed));
+    let quality_passed = required_passed && quality_score >= TIER1_QUALITY_THRESHOLD;
 
     Ok(Tier1Result {
         quality_score,
@@ -116,7 +120,7 @@ pub async fn check_json_schema(skill_md: &Path) -> Result<Tier1Check, anyhow::Er
     let front_matter = parse_front_matter(&content)?;
 
     // Validate required fields
-    let required_fields = ["id", "name", "version", "description", "author"];
+    let required_fields = ["name", "description"];
     let mut missing = Vec::new();
 
     for field in &required_fields {
@@ -277,6 +281,7 @@ async fn run_security_scans(skill_dir: &Path) -> Result<Tier1Check, anyhow::Erro
         .arg("--no-git")
         .arg("--source")
         .arg(skill_dir)
+        .kill_on_drop(true)
         .output()
         .await;
 
@@ -308,6 +313,7 @@ async fn run_security_scans(skill_dir: &Path) -> Result<Tier1Check, anyhow::Erro
         .arg(skill_dir)
         .arg("-f")
         .arg("json")
+        .kill_on_drop(true)
         .output()
         .await;
 

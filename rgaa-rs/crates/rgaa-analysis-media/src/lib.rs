@@ -536,6 +536,7 @@ mod tests {
             transcription_reference_url: Some(REF_URL.to_owned()),
             use_models: None,
             duree_s: None,
+            extra: None,
         }
     }
 

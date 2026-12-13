@@ -75,15 +75,18 @@ pub async fn run_tier2(
         .and_then(|n| n.to_str())
         .unwrap_or("unknown");
 
+    // Same directory first; otherwise by name, for a copy outside the catalog.
+    let target = skill_dir.canonicalize().ok();
     let skill = all_skills
         .iter()
-        .find(|s| s.id == skill_id)
+        .find(|s| target.is_some() && s.dir.canonicalize().ok() == target)
+        .or_else(|| all_skills.iter().find(|s| s.id == skill_id))
         .context("Skill not found in catalog")?;
 
     let mut overlaps = Vec::new();
 
     for other_skill in &all_skills {
-        if other_skill.id == skill.id {
+        if other_skill.dir == skill.dir {
             continue;
         }
 
@@ -91,7 +94,11 @@ pub async fn run_tier2(
         if overlap.similarity >= 0.3 {
             overlaps.push(SkillOverlap {
                 skill_a: skill.id.clone(),
-                skill_b: other_skill.id.clone(),
+                skill_b: if other_skill.id == skill.id {
+                    other_skill.dir.display().to_string()
+                } else {
+                    other_skill.id.clone()
+                },
                 overlap_type: overlap.overlap_type,
                 severity: overlap.severity,
                 details: overlap.description,

@@ -1,9 +1,9 @@
 //! SkillEvaluator Harness - orchestrates evaluation harness for skills
 
+use crate::catalog::PluginCatalog;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use tokio::process::Command as TokioCommand;
 
 /// Configuration for SkillEvaluator runs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,136 +68,20 @@ impl Default for EvaluationConfig {
     }
 }
 
-/// Skill specification for evaluation
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct SkillSpec {
-    pub id: String,
-    pub version: String,
-    pub description: String,
-    pub tests: Vec<String>,
-    pub models: Vec<ModelSpec>,
-    pub tools: Vec<String>,
-    pub commande: Option<String>,
-    pub kind: PluginKind,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct ModelSpec {
-    pub nom: String,
-    pub licence: String,
-    pub present: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum PluginKind {
-    #[default]
-    Natif,
-    Sidecar,
-}
-
-/// Plugin catalog for skill discovery
-pub struct PluginCatalog {
-    skills_dir: PathBuf,
-}
-
-impl PluginCatalog {
-    pub fn load(skills_dir: &Path) -> Result<Self, anyhow::Error> {
-        Ok(Self {
-            skills_dir: skills_dir.to_path_buf(),
-        })
-    }
-
-    pub fn list_skills(&self) -> Result<Vec<SkillSpec>, anyhow::Error> {
-        let mut skills = Vec::new();
-
-        for entry in std::fs::read_dir(&self.skills_dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            if path.is_dir() {
-                let skill_md = path.join("SKILL.md");
-                if skill_md.exists() {
-                    let content = std::fs::read_to_string(&skill_md)?;
-                    // Parse front matter (simplified)
-                    let id = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("unknown")
-                        .to_string();
-                    let skill = SkillSpec {
-                        id,
-                        version: "0.1.0".to_string(),
-                        description: "".to_string(),
-                        tests: vec![],
-                        models: vec![],
-                        tools: vec![],
-                        commande: None,
-                        kind: PluginKind::Natif,
-                    };
-                    skills.push(skill);
-                }
-            }
-        }
-
-        Ok(skills)
-    }
-
-    pub fn get_skill(&self, _skill_id: &str) -> Option<SkillSpec> {
-        // Would load from disk
-        None
-    }
-}
-
 /// SkillEvaluator harness for running evaluations
 pub struct SkillEvaluatorHarness {
     config: EvaluationConfig,
-    python_runner: PythonRunner,
     catalog: PluginCatalog,
-}
-
-/// Python runner for executing SkillEvaluator
-pub struct PythonRunner {
-    python_path: Option<PathBuf>,
-}
-
-impl PythonRunner {
-    pub fn new(python_path: Option<PathBuf>) -> Result<Self, anyhow::Error> {
-        Ok(Self { python_path })
-    }
-
-    /// Run SkillEvaluator command
-    pub async fn run(&self, args: &[&str]) -> Result<std::process::Output, anyhow::Error> {
-        let python = self
-            .python_path
-            .as_deref()
-            .unwrap_or(std::path::Path::new("python3"));
-        let output = TokioCommand::new(python)
-            .arg("-m")
-            .arg(crate::python::SKILL_EVALUATOR_MODULE)
-            .args(args)
-            .output()
-            .await?;
-        Ok(output)
-    }
 }
 
 impl SkillEvaluatorHarness {
     pub fn new(config: EvaluationConfig) -> Result<Self, anyhow::Error> {
-        let python_runner = PythonRunner::new(config.python_path.clone())?;
         let catalog = PluginCatalog::load(&config.skills_dir)?;
-        Ok(Self {
-            config,
-            python_runner,
-            catalog,
-        })
+        Ok(Self { config, catalog })
     }
 
     pub fn config(&self) -> &EvaluationConfig {
         &self.config
-    }
-
-    pub fn python_runner(&self) -> &PythonRunner {
-        &self.python_runner
     }
 
     pub fn catalog(&self) -> &PluginCatalog {
@@ -231,7 +115,6 @@ impl SkillEvaluatorHarness {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::tempdir;
 
     #[test]
     fn test_default_config() {

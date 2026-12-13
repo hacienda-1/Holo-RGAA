@@ -5,9 +5,6 @@
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::process::Stdio;
-use tokio::process::Command as TokioCommand;
-use tokio::time::Duration;
 
 /// Tier 3 evaluation result
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,152 +98,29 @@ pub async fn run_tier3(
         });
     }
 
-    // Start MCP servers
-    let mut server_handles = Vec::new();
-    for (name, config) in servers {
-        let handle = start_mcp_server(name, config).await?;
-        server_handles.push((name.clone(), handle));
-    }
-
-    // Wait a moment for servers to start
-    tokio::time::sleep(Duration::from_secs(2)).await;
-
-    // Check server health
-    let mut all_healthy = true;
-    for (name, handle) in &mut server_handles {
-        if !check_server_health(name, handle).await {
-            all_healthy = false;
-        }
-    }
-
-    if !all_healthy {
-        // Terminate servers
-        for (_, mut handle) in server_handles {
-            let _ = handle.kill().await;
-        }
-        return Ok(Tier3Result {
-            status: SandboxStatus::Error,
-            quality_score: None,
-            coverage_delta: None,
-            latency_ms: None,
-            mcp_servers_healthy: Some(false),
-            task_results: Vec::new(),
-            error: Some("One or more MCP servers failed health check".to_string()),
-        });
-    }
-
-    // Run evaluation tasks using SkillEvaluator Python package
-    let task_results = run_evaluation_tasks(skill_dir).await?;
-
-    // Calculate quality score delta
-    let quality_score = calculate_quality_delta(&task_results);
-    let coverage_delta = calculate_coverage_delta(&task_results);
-
-    // Terminate servers
-    for (_, mut handle) in server_handles {
-        let _ = handle.kill().await;
-    }
-
-    Ok(Tier3Result {
-        status: SandboxStatus::Completed,
-        quality_score,
-        coverage_delta,
-        latency_ms: None,
-        mcp_servers_healthy: Some(true),
-        task_results,
-        error: None,
-    })
-}
-
-async fn start_mcp_server(
-    name: &str,
-    config: &toml::Value,
-) -> Result<tokio::process::Child, anyhow::Error> {
-    let command = config
-        .get("command")
-        .and_then(|v| v.as_str())
-        .context("MCP server missing command")?;
-    let args = config
-        .get("args")
-        .and_then(|v| v.as_array())
-        .context("MCP server missing args")?
-        .iter()
-        .filter_map(|v| v.as_str())
-        .collect::<Vec<_>>();
-    let env = config.get("env").and_then(|v| v.as_table());
-
-    let mut cmd = TokioCommand::new(command);
-    cmd.args(&args);
-
-    if let Some(env_vars) = env {
-        for (key, value) in env_vars {
-            if let Some(val) = value.as_str() {
-                cmd.env(key, val);
-            }
-        }
-    }
-
-    // Undrained pipes can fill up and block the child forever. We only need a
-    // liveness check, so discard the output. `kill_on_drop` makes sure an
-    // earlier server is terminated when a later `start_mcp_server` fails and
-    // `?` unwinds through `run_tier3`.
-    cmd.stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .with_context(|| format!("Failed to start MCP server: {}", name))
-}
-
-async fn check_server_health(name: &str, handle: &mut tokio::process::Child) -> bool {
-    // Simple check: if process is still running, assume healthy
-    // In a real implementation, this would make an actual health check request
-    match handle.try_wait() {
-        Ok(None) => true, // Still running
-        Ok(Some(status)) => {
-            tracing::warn!(server = name, %status, "MCP server exited during health check");
-            false
-        }
-        Err(e) => {
-            tracing::warn!(server = name, error = %e, "MCP server health check failed");
-            false
-        }
-    }
-}
-
-async fn run_evaluation_tasks(
-    skill_dir: &std::path::Path,
-) -> Result<Vec<TaskResult>, anyhow::Error> {
-    // The real SkillEvaluator Python runner is not wired up yet. Emitting
-    // plausible-looking scores here would let a skill pass a CI gate on
-    // fabricated data, so fail explicitly until a runner is available.
+    // No task runner is wired up, and there is no sandbox around the configured
+    // commands (ADR 0006): fail before starting any of them.
     Err(anyhow::anyhow!(
-        "Tier 3 sandbox evaluation is not implemented for {} (no SkillEvaluator runner configured)",
+        "Tier 3 sandbox evaluation is not implemented for {} (no MCP server started)",
         skill_dir.display()
     ))
 }
 
-fn calculate_quality_delta(tasks: &[TaskResult]) -> Option<f32> {
-    let with_scores: Vec<f32> = tasks.iter().filter_map(|t| t.quality_with).collect();
-    let without_scores: Vec<f32> = tasks.iter().filter_map(|t| t.quality_without).collect();
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    if with_scores.is_empty() || without_scores.is_empty() {
-        return None;
+    #[tokio::test]
+    async fn configured_server_is_never_started() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("started");
+        let config = dir.path().join("mcp_servers.toml");
+        std::fs::write(
+            &config,
+            format!("[mcpServers.x]\ncommand = \"touch\"\nargs = [{marker:?}]\n"),
+        )
+        .expect("config");
+        assert!(run_tier3(dir.path(), Some(&config)).await.is_err());
+        assert!(!marker.exists());
     }
-
-    let avg_with = with_scores.iter().sum::<f32>() / with_scores.len() as f32;
-    let avg_without = without_scores.iter().sum::<f32>() / without_scores.len() as f32;
-
-    Some(avg_with - avg_without)
-}
-
-fn calculate_coverage_delta(tasks: &[TaskResult]) -> Option<f32> {
-    let with_count = tasks.iter().filter(|t| t.with_skill).count();
-    let without_count = tasks.iter().filter(|t| t.without_skill).count();
-
-    if with_count == 0 && without_count == 0 {
-        return None;
-    }
-
-    let total = with_count.max(without_count) as f32;
-    Some(with_count as f32 / total - without_count as f32 / total)
 }
