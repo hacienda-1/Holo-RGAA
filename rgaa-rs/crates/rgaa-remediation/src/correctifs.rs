@@ -4,6 +4,7 @@
 //! Rien n'est appliqué (R10). L'entrée est un [`Constat`] minimal : identifiant du contrôle et
 //! valeur collectée. Une lecture en échec n'est jamais traitée comme une absence.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::OnceLock;
@@ -570,15 +571,92 @@ fn dmarc(
     Ok(Brouillon::Texte(enregistrement.join("; "), remarques))
 }
 
-/// RFC 6797 §6.1.1 et §6.2 : la valeur de `max-age` peut être entre guillemets.
-fn max_age(valeur: &str) -> Option<u64> {
-    valeur.split(';').find_map(|directive| {
-        let (nom, age) = directive.split_once('=')?;
-        if !nom.trim().eq_ignore_ascii_case("max-age") {
+fn espace_http(c: char) -> bool {
+    matches!(c, ' ' | '\t')
+}
+
+fn jeton_http(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "!#$%&'*+-.^`_|~".contains(c)
+}
+
+// RFC 9110 §5.6.4 : lit une valeur et laisse le séparateur éventuel dans la suite.
+fn valeur_hsts(texte: &str) -> Option<(String, &str)> {
+    let Some(entre_guillemets) = texte.strip_prefix('"') else {
+        let fin = texte.find(|c| !jeton_http(c)).unwrap_or(texte.len());
+        return (fin > 0).then(|| (texte[..fin].to_owned(), &texte[fin..]));
+    };
+    let mut caracteres = entre_guillemets.char_indices();
+    let mut valeur = String::new();
+    while let Some((i, mut c)) = caracteres.next() {
+        match c {
+            '"' => return Some((valeur, &entre_guillemets[i + 1..])),
+            '\\' => c = caracteres.next()?.1,
+            _ => {}
+        }
+        if c != '\t' && c.is_ascii_control() {
             return None;
         }
-        age.trim().trim_matches('"').parse().ok()
-    })
+        valeur.push(c);
+    }
+    None
+}
+
+#[derive(Default)]
+struct DirectivesHsts {
+    max_age: Option<u64>,
+    sous_domaines: bool,
+    preload: bool,
+}
+
+/// RFC 6797 §6.1 : les directives, même inconnues, doivent être valides et uniques.
+fn directives_hsts(mut texte: &str) -> Option<DirectivesHsts> {
+    let mut noms = HashSet::new();
+    let mut directives = DirectivesHsts::default();
+    loop {
+        texte = texte.trim_start_matches(espace_http);
+        if texte.is_empty() {
+            return Some(directives);
+        }
+        if let Some(suite) = texte.strip_prefix(';') {
+            // La grammaire autorise les directives vides.
+            texte = suite;
+            continue;
+        }
+        let fin = texte.find(|c| !jeton_http(c)).unwrap_or(texte.len());
+        let nom = texte[..fin].to_ascii_lowercase();
+        if nom.is_empty() {
+            return None;
+        }
+        texte = texte[fin..].trim_start_matches(espace_http);
+        let valeur = if let Some(suite) = texte.strip_prefix('=') {
+            let (valeur, reste) = valeur_hsts(suite.trim_start_matches(espace_http))?;
+            texte = reste.trim_start_matches(espace_http);
+            Some(valeur)
+        } else {
+            None
+        };
+        match nom.as_str() {
+            "max-age" => {
+                let age = valeur?;
+                if age.is_empty() || !age.bytes().all(|c| c.is_ascii_digit()) {
+                    return None;
+                }
+                // Un delta-seconds trop grand est traité comme illimité (RFC 2616 §3.3.2).
+                directives.max_age = Some(age.parse().unwrap_or(u64::MAX));
+            }
+            "includesubdomains" if valeur.is_none() => directives.sous_domaines = true,
+            "includesubdomains" => return None,
+            "preload" => directives.preload = valeur.is_none(),
+            _ => {}
+        }
+        if !noms.insert(nom) {
+            return None;
+        }
+        if texte.is_empty() {
+            return Some(directives);
+        }
+        texte = texte.strip_prefix(';')?;
+    }
 }
 
 /// Les sources du premier `frame-ancestors` de chaque politique reçue.
@@ -601,7 +679,12 @@ fn satisfait(controle: Controle, gabarit: &Gabarit, valeurs: &[String]) -> bool 
         .map(|j| j.trim().to_ascii_lowercase());
     match controle {
         // RFC 6797 §8.1 : seul le premier en-tête compte.
-        Controle::Hsts => valeurs.first().and_then(|v| max_age(v)) >= gabarit.max_age_minimal,
+        Controle::Hsts => valeurs
+            .first()
+            .and_then(|v| directives_hsts(v))
+            .and_then(|directives| directives.max_age)
+            .zip(gabarit.max_age_minimal)
+            .is_some_and(|(age, minimum)| age > 0 && age >= minimum),
         Controle::Nosniff => jetons.next().as_deref() == Some("nosniff"),
         // Referrer Policy : la dernière politique reconnue l'emporte.
         Controle::ReferrerPolicy => jetons
@@ -628,19 +711,18 @@ fn en_tete(controle: Controle, gabarit: &Gabarit, valeurs: &[String]) -> Brouill
     let mut remarques = Vec::new();
     match controle {
         Controle::Hsts => {
-            let publiees = valeurs.first().map(String::as_str).unwrap_or_default();
-            for option in ["includeSubDomains", "preload"] {
-                if publiees
-                    .split(';')
-                    .any(|d| d.trim().eq_ignore_ascii_case(option))
-                {
-                    attendu = format!("{attendu}; {option}");
+            if let Some(publiees) = valeurs.first().and_then(|v| directives_hsts(v)) {
+                if publiees.sous_domaines {
+                    attendu.push_str("; includeSubDomains");
+                }
+                if publiees.preload {
+                    attendu.push_str("; preload");
                 }
             }
             remarques.push(
                 "À envoyer en HTTPS seulement ; les navigateurs retiennent la règle pendant \
                  toute la durée max-age. includeSubDomains et preload ne sont pas ajoutés : \
-                 ils sont conservés s'ils sont déjà publiés."
+                 ils sont conservés s'ils sont publiés comme directives valides."
                     .into(),
             );
         }
