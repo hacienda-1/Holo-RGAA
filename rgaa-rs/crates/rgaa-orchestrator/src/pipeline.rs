@@ -1973,7 +1973,12 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                         )
                         .await;
                         for (link, http_status, location) in check.statuses {
-                            let page_auditee = urls.iter().any(|url| url == &link);
+                            let page_auditee = urls.iter().any(|url| {
+                                url::Url::parse(url).ok().is_some_and(|mut page| {
+                                    page.set_fragment(None);
+                                    page.as_str() == link
+                                })
+                            });
                             let redirect_target =
                                 cible_redirection_http(&link, http_status, location.as_deref());
                             let final_url = if est_redirection_http(http_status) {
@@ -2043,7 +2048,12 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
     // Reuse the same no-proxy, public-DNS client, robots gate, and shared cap.
     let already_checked = observations
         .iter()
-        .filter(|observation| observation.source == "audit page HEAD")
+        .filter(|observation| {
+            matches!(
+                observation.source.as_str(),
+                "audit page HEAD" | "sitemap link HEAD"
+            )
+        })
         .count();
     let cap = sitemap_links::link_cap_from_env().saturating_sub(already_checked);
     if cap > 0 {
@@ -2072,24 +2082,46 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                     _ => None,
                 });
                 if robots_policy_known {
-                    let known: std::collections::HashSet<&str> = observations
+                    let known: std::collections::HashSet<String> = observations
                         .iter()
-                        .filter(|observation| observation.source == "audit page HEAD")
-                        .map(|observation| observation.subject_url.as_str())
+                        .filter(|observation| {
+                            matches!(
+                                observation.source.as_str(),
+                                "audit page HEAD" | "sitemap link HEAD"
+                            )
+                        })
+                        .filter_map(|observation| url::Url::parse(&observation.subject_url).ok())
+                        .map(|mut url| {
+                            url.set_fragment(None);
+                            url.to_string()
+                        })
                         .collect();
                     let mut candidates = Vec::new();
-                    for page in urls.iter().filter(|page| !known.contains(page.as_str())) {
+                    let mut seen = std::collections::HashSet::new();
+                    for page in urls {
+                        let Ok(mut page_url) = url::Url::parse(page) else {
+                            continue;
+                        };
+                        if page_url.origin() != root_url.origin() {
+                            continue;
+                        }
+                        page_url.set_fragment(None);
+                        let normalized = page_url.to_string();
+                        if known.contains(&normalized) || !seen.insert(normalized.clone()) {
+                            continue;
+                        }
                         if rgaa_spider::public_http_url(page)
                             && crate::egress::validate_audit_url(page).await.is_ok()
                         {
-                            candidates.push(page.clone());
+                            candidates.push(normalized);
                             if candidates.len() == cap {
                                 break;
                             }
                         }
                     }
                     let check =
-                        sitemap_links::check_links(&client, root, &candidates, cap, robots).await;
+                        sitemap_links::check_audited_pages(&client, root, &candidates, cap, robots)
+                            .await;
                     for (link, status, location) in check.statuses {
                         push_http_status_observation(
                             &mut observations,
@@ -2258,21 +2290,33 @@ fn push_http_status_observation(
 }
 
 fn empreinte_detail(detail: &serde_json::Value) -> String {
-    format!("{:x}", Sha256::digest(detail.to_string().as_bytes()))
+    rgaa_core::domain_observation_detail_sha256(detail)
 }
 
 fn seo_content_observation(url: &str, rendered: Option<&serde_json::Value>) -> DomainObservation {
     let rendered_content = rendered.and_then(crate::seo_content::rendered_page_content);
-    let jsonld_bodies: Vec<String> = rendered
+    let jsonld_bodies: Vec<(String, bool)> = rendered
         .and_then(|value| value.get("jsonld"))
         .and_then(serde_json::Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(serde_json::Value::as_str)
-        .map(str::to_owned)
+        .filter_map(|block| {
+            if let Some(text) = block.as_str() {
+                Some((text.to_owned(), false))
+            } else {
+                Some((
+                    block.get("text")?.as_str()?.to_owned(),
+                    block
+                        .get("truncated")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false),
+                ))
+            }
+        })
         .collect();
     let jsonld = crate::seo_content::extract_json_ld_bodies(&jsonld_bodies);
     let captured = rendered_content.is_some();
+    let rendered_truncated = rendered.is_some_and(crate::seo_content::rendered_main_text_truncated);
     DomainObservation {
         domain: AuditDomain::Seo,
         subject_url: url.to_owned(),
@@ -2280,6 +2324,7 @@ fn seo_content_observation(url: &str, rendered: Option<&serde_json::Value>) -> D
         state: if captured { "needs_review" } else { "unknown" }.into(),
         detail: serde_json::json!({
             "rendered_content": rendered_content,
+            "rendered_truncated": rendered_truncated,
             "json_ld": jsonld,
             "capture_available": captured,
         }),
@@ -2300,7 +2345,17 @@ fn compare_raw_and_rendered(
         .and_then(|value| serde_json::from_value(value).ok());
     let raw_content = page.map(|page| crate::seo_content::extract_page_content(&page.html));
     let raw_truncated = page.is_some_and(|page| page.truncated);
-    let comparison = crate::seo_content::compare_page_content(raw_content, raw_truncated, rendered);
+    let rendered_truncated = observation
+        .detail
+        .get("rendered_truncated")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let comparison = crate::seo_content::compare_page_content(
+        raw_content,
+        raw_truncated,
+        rendered,
+        rendered_truncated,
+    );
     let capture_available = observation
         .detail
         .get("capture_available")
@@ -2317,6 +2372,7 @@ fn compare_raw_and_rendered(
         "html_comparison": comparison,
         "json_ld": observation.detail.get("json_ld"),
         "raw_truncated": raw_truncated,
+        "rendered_truncated": rendered_truncated,
         "raw_capture_available": page.is_some(),
         "rendered_capture_available": capture_available,
     });
@@ -3150,6 +3206,11 @@ mod routing_tests {
         );
         assert!(observations[0].complete);
         assert_eq!(observations[0].detail["http_status"], 410);
+        let expected_hash = rgaa_core::domain_observation_detail_sha256(&observations[0].detail);
+        assert_eq!(
+            observations[0].evidence_sha256.as_deref(),
+            Some(expected_hash.as_str())
+        );
     }
 
     #[test]

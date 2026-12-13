@@ -46,27 +46,33 @@ pub(crate) fn robots_disallows(robots_txt: &str, path: &str) -> bool {
         .autorise
 }
 
-/// Same-host http(s) links, deduplicated in first-seen order, fragment removed.
-pub(crate) fn same_host_links(sitemap_url: &str, links: &[String]) -> Vec<String> {
+/// Same-origin http(s) links, deduplicated in first-seen order, fragment removed.
+fn same_origin_links(sitemap_url: &str, links: &[String], include_base: bool) -> Vec<String> {
     let Ok(base) = reqwest::Url::parse(sitemap_url) else {
         return Vec::new();
     };
+    let origin = base.origin();
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for link in links {
         let Ok(mut url) = reqwest::Url::parse(link) else {
             continue;
         };
-        if !matches!(url.scheme(), "http" | "https") || url.host_str() != base.host_str() {
+        if !matches!(url.scheme(), "http" | "https") || url.origin() != origin {
             continue;
         }
         url.set_fragment(None);
         let key = url.to_string();
-        if key != base.as_str() && seen.insert(key.clone()) {
+        if (include_base || key != base.as_str()) && seen.insert(key.clone()) {
             out.push(key);
         }
     }
     out
+}
+
+/// Same-origin links, excluding a sitemap's self-link.
+pub(crate) fn same_host_links(sitemap_url: &str, links: &[String]) -> Vec<String> {
+    same_origin_links(sitemap_url, links, false)
 }
 
 pub(crate) fn prioritized_links(
@@ -90,6 +96,28 @@ pub(crate) async fn check_links(
     robots_txt: Option<&str>,
 ) -> LinkCheck {
     let candidates = same_host_links(sitemap_url, links);
+    check_candidates(client, sitemap_url, candidates, cap, robots_txt).await
+}
+
+/// Check audited pages on the selected site's origin, including the root page.
+pub(crate) async fn check_audited_pages(
+    client: &reqwest::Client,
+    root_url: &str,
+    pages: &[String],
+    cap: usize,
+    robots_txt: Option<&str>,
+) -> LinkCheck {
+    let candidates = same_origin_links(root_url, pages, true);
+    check_candidates(client, root_url, candidates, cap, robots_txt).await
+}
+
+async fn check_candidates(
+    client: &reqwest::Client,
+    sitemap_url: &str,
+    candidates: Vec<String>,
+    cap: usize,
+    robots_txt: Option<&str>,
+) -> LinkCheck {
     let mut check = LinkCheck {
         sitemap_url: sitemap_url.to_string(),
         candidates: candidates.len(),
@@ -268,17 +296,32 @@ mod tests {
     }
 
     #[test]
-    fn links_are_same_host_deduplicated_and_exclude_the_map_itself() {
+    fn links_are_same_origin_deduplicated_and_exclude_the_map_itself() {
         let links = vec![
             "https://a.test/plan".to_string(),
             "https://a.test/x#top".to_string(),
             "https://a.test/x".to_string(),
             "https://other.test/y".to_string(),
+            "https://a.test:444/x".to_string(),
             "mailto:me@a.test".to_string(),
         ];
         assert_eq!(
             same_host_links("https://a.test/plan", &links),
             vec!["https://a.test/x".to_string()]
+        );
+    }
+
+    #[test]
+    fn audited_page_candidates_include_root_and_remove_fragments() {
+        let pages = vec![
+            "https://a.test/#home".into(),
+            "https://a.test/#other".into(),
+            "https://a.test:444/other".into(),
+        ];
+
+        assert_eq!(
+            same_origin_links("https://a.test/", &pages, true),
+            vec!["https://a.test/".to_string()]
         );
     }
 
