@@ -120,6 +120,25 @@ fn every_catalog_test_has_one_valid_route() {
     assert!(problems.is_empty(), "invalid test routes: {problems:#?}");
 }
 
+/// Décision 4 (audit : relecture + exécution d'axe 4.9.1 et des sondes sur du HTML
+/// minimal) : 2.1, 4.3, 10.2, 10.14, 11.1 et 11.4 pouvaient rendre `Pass` alors qu'un
+/// test échoue. Leurs 12 routes sont passées en `partial`, de 15 routes `complete` à 3.
+/// Une nouvelle route `complete` sans preuve test par test doit échouer ici.
+#[test]
+fn only_three_test_routes_remain_complete_after_decision_4() {
+    let complete: Vec<String> = rgaa_core::TestRoutePlan::builtin()
+        .routes()
+        .iter()
+        .filter(|route| route.coverage == rgaa_core::CoverageLevel::Complete)
+        .map(|route| format!("{}.{}", route.criterion_id, route.test_key))
+        .collect();
+    assert_eq!(
+        complete,
+        ["6.2.1", "8.3.1", "8.5.1"],
+        "decision 4 must leave exactly three complete test routes"
+    );
+}
+
 fn route_data() -> serde_json::Value {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../rgaa-core/data/rgaa-4.1.2/test_routes.json");
