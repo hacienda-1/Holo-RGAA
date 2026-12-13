@@ -1029,6 +1029,9 @@ impl ObscuraBridge {
 
     /// Report the substrate binary's self-declared version (`<binary> --version`).
     ///
+    /// This executes the configured program. Its output checks version compatibility;
+    /// the executable path and lookup environment must already be trusted.
+    ///
     /// # Errors
     ///
     /// Returns [`ObscuraError::ProcessStartup`] when the binary cannot be
