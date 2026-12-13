@@ -1,4 +1,7 @@
-use crate::server::McpFailure;
+use crate::{
+    secrets::{COMPTE_API_KEY_ENV, COMPTE_BASE_URL_ENV},
+    server::McpFailure,
+};
 use chrono::Utc;
 use rgaa_connecteurs::{Periode, LIGNES_PAR_PAGE_MAX};
 use rgaa_research::{estimer, Estimation, EtatPlan, PlanRecherche};
@@ -497,8 +500,7 @@ struct MemoireAgence {
 }
 
 pub(crate) async fn compte_brief(input: CompteBriefInput) -> Result<String, McpFailure> {
-    let base = std::env::var("RGAA_COMPTE_BASE_URL").map_err(|_| compte_configuration_error())?;
-    let key = std::env::var("RGAA_COMPTE_API_KEY").map_err(|_| compte_configuration_error())?;
+    let (base, key) = compte_configuration()?;
     compte_brief_to(input, &base, &key).await
 }
 
@@ -796,9 +798,14 @@ pub(crate) async fn compte_request(
     path: &str,
     body: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, McpFailure> {
-    let base = std::env::var("RGAA_COMPTE_BASE_URL").map_err(|_| compte_configuration_error())?;
-    let key = std::env::var("RGAA_COMPTE_API_KEY").map_err(|_| compte_configuration_error())?;
+    let (base, key) = compte_configuration()?;
     compte_request_to(&base, &key, method, path, body).await
+}
+
+fn compte_configuration() -> Result<(String, String), McpFailure> {
+    let base = std::env::var(COMPTE_BASE_URL_ENV).map_err(|_| compte_configuration_error())?;
+    let key = std::env::var(COMPTE_API_KEY_ENV).map_err(|_| compte_configuration_error())?;
+    Ok((base, key))
 }
 
 async fn compte_request_to(
@@ -820,6 +827,8 @@ async fn compte_request_to(
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
+        // Project settings must not route a bearer token through an ambient proxy.
+        .no_proxy()
         .build()
         .map_err(|_| McpFailure::execution("Compte HTTP client unavailable"))?;
     let mut request = client.request(method, base).bearer_auth(key);
