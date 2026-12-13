@@ -41,6 +41,7 @@ const API_KEY_ENVS: &[&str] = &[
 /// environment: this function calls `std::env::set_var`, which is not safe
 /// against concurrent reads or writes of the environment.
 pub unsafe fn load_mcp_secrets(use_systemd_credential: bool) -> Result<()> {
+    rgaa_analysis::sidecar::capture_startup_plugin_roots();
     (|| -> Result<()> {
         let process_keys: Vec<_> = API_KEY_ENVS
             .iter()
