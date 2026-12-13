@@ -248,7 +248,14 @@ fn only_indiscernible_subjects_are_sent_to_the_model() {
             .expect("analyze")
     });
     let candidates = proofs.len() / 2;
-    assert_eq!(candidates, 10);
+    assert_eq!(proofs.len(), 20);
+    for (i, pair) in proofs.as_chunks::<2>().0.iter().enumerate() {
+        // Both proofs must retain the legacy digest for this exact XPath.
+        let input = format!("https://example.test/page\0{dom}\0/html/body/p/a[{i}]");
+        let expected = rgaa_analysis::sha256_hex(input.as_bytes());
+        assert_eq!(pair[0].empreinte_entree, expected);
+        assert_eq!(pair[1].empreinte_entree, expected);
+    }
     let sent = images_for_model(&proofs);
     // Full-page capture would be 10 images; the plugin sends at most 3 per
     // subject and only for collapsed subjects — here 2 (original + grey).
