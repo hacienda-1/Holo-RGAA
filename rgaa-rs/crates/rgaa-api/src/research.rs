@@ -651,18 +651,17 @@ pub async fn approve_plan(
         "commentaire": input.commentaire,
         "action": "approve"
     });
-    sqlx::query(
-        "INSERT INTO audit_logs (id, audit_id, action, timestamp, details, org_id) VALUES ($1, $2, $3, $4, $5, $6)",
-    )
-    .bind(&log_id)
-    .bind(plan_id.to_string())
-    .bind("research_plan_approved")
-    .bind(now)
-    .bind(&details)
-    .bind(auth.org_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| erreur_interne("approve_plan", e))?;
+    sqlx::query(JOURNAL_DECISION)
+        .bind(&log_id)
+        .bind(plan_id.to_string())
+        .bind("research_plan_approved")
+        .bind(now)
+        .bind(&details)
+        .bind(auth.org_id)
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| erreur_interne("approve_plan", e))?;
 
     tx.commit()
         .await
@@ -725,18 +724,17 @@ pub async fn refuse_plan(
         "motif": input.motif,
         "action": "refuse"
     });
-    sqlx::query(
-        "INSERT INTO audit_logs (id, audit_id, action, timestamp, details, org_id) VALUES ($1, $2, $3, $4, $5, $6)",
-    )
-    .bind(&log_id)
-    .bind(plan_id.to_string())
-    .bind("research_plan_refused")
-    .bind(now)
-    .bind(&details)
-    .bind(auth.org_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| erreur_interne("refuse_plan", e))?;
+    sqlx::query(JOURNAL_DECISION)
+        .bind(&log_id)
+        .bind(plan_id.to_string())
+        .bind("research_plan_refused")
+        .bind(now)
+        .bind(&details)
+        .bind(auth.org_id)
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| erreur_interne("refuse_plan", e))?;
 
     tx.commit()
         .await
@@ -744,6 +742,12 @@ pub async fn refuse_plan(
 
     get_plan(State(state), Extension(auth), Path(plan_id)).await
 }
+
+/// `compte_id` vient du plan : la purge d'un compte emporte aussi ses décisions.
+const JOURNAL_DECISION: &str = "INSERT INTO audit_logs \
+    (id, audit_id, action, timestamp, details, org_id, compte_id) \
+    VALUES ($1, $2, $3, $4, $5, $6, \
+    (SELECT compte_id FROM research_plans WHERE org_id = $6 AND id = $7))";
 
 /// Frontière de relecture humaine (R7, R10) : une clé `compte:write`, celle des
 /// agents, propose un plan mais ne décide pas.
@@ -885,18 +889,17 @@ pub async fn review_plan(
         "target": format!("{:?}", input.target),
         "action": "review"
     });
-    sqlx::query(
-        "INSERT INTO audit_logs (id, audit_id, action, timestamp, details, org_id) VALUES ($1, $2, $3, $4, $5, $6)",
-    )
-    .bind(&log_id)
-    .bind(plan_id.to_string())
-    .bind("research_plan_reviewed")
-    .bind(now)
-    .bind(&details)
-    .bind(auth.org_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| erreur_interne("review_plan", e))?;
+    sqlx::query(JOURNAL_DECISION)
+        .bind(&log_id)
+        .bind(plan_id.to_string())
+        .bind("research_plan_reviewed")
+        .bind(now)
+        .bind(&details)
+        .bind(auth.org_id)
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| erreur_interne("review_plan", e))?;
 
     tx.commit()
         .await

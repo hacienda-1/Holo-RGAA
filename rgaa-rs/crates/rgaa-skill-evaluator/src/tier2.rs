@@ -65,33 +65,37 @@ struct OverlapResult {
 pub async fn run_tier2(
     skill_dir: &std::path::Path,
     catalog_path: &std::path::Path,
+    threshold: f32,
 ) -> Result<Tier2Result, anyhow::Error> {
     let catalog = PluginCatalog::load(catalog_path)?;
     let all_skills = catalog.list_skills()?;
 
-    // Find the skill being evaluated by matching the skill_dir name
-    let skill_id = skill_dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("unknown");
-
-    // Same directory first; otherwise by name, for a copy outside the catalog.
+    // The catalog entry for this directory, otherwise the supplied SKILL.md:
+    // a catalog homonym must not be compared in its place.
     let target = skill_dir.canonicalize().ok();
-    let skill = all_skills
+    let cataloged = all_skills
         .iter()
-        .find(|s| target.is_some() && s.dir.canonicalize().ok() == target)
-        .or_else(|| all_skills.iter().find(|s| s.id == skill_id))
-        .context("Skill not found in catalog")?;
+        .find(|s| target.is_some() && s.dir.canonicalize().ok() == target);
+    let supplied;
+    let skill = match cataloged {
+        Some(skill) => skill,
+        None => {
+            supplied = PluginCatalog::parse_skill(&skill_dir.join("SKILL.md"))
+                .context("Failed to read the supplied skill")?;
+            &supplied
+        }
+    };
 
     let mut overlaps = Vec::new();
 
     for other_skill in &all_skills {
-        if other_skill.dir == skill.dir {
+        // A copy from outside the catalog is not compared with its original.
+        if other_skill.dir == skill.dir || (cataloged.is_none() && other_skill.id == skill.id) {
             continue;
         }
 
         let overlap = calculate_overlap(skill, other_skill);
-        if overlap.similarity >= 0.3 {
+        if overlap.similarity >= threshold {
             overlaps.push(SkillOverlap {
                 skill_a: skill.id.clone(),
                 skill_b: if other_skill.id == skill.id {

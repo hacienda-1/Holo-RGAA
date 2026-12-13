@@ -24,18 +24,8 @@ pub enum ResearchError {
     Lisibilite(#[from] rgaa_audit_lisibilite_ia::AuditError),
 }
 
-/// Tests RGAA covered by the research plugin.
-/// These correspond to SEO criteria that the research plugin can evaluate.
-const RESEARCH_TESTS: &[&str] = &[
-    "1.1",   // Images alternatives
-    "1.2",   // Contenu non textuel
-    "2.1",   // Alternative synchronisée
-    "2.2",   // Sous-titres
-    "13.1",  // Titre de page
-    "13.2",  // Liens explicites
-    "13.12", // Plan de site
-    "13.13", // Navigation cohérente
-];
+/// SEO evidence measures no RGAA test: claiming one would feed its review queue.
+const RESEARCH_TESTS: &[&str] = &[];
 
 /// Research analysis plugin implementing the AnalysisPlugin trait.
 pub struct ResearchPlugin;
@@ -86,14 +76,17 @@ impl rgaa_analysis::AnalysisPlugin for ResearchPlugin {
             .map(|v| rgaa_research::importer_json(v.to_string().as_bytes()))
             .transpose()
             .map_err(|e| analysis_error("research", e.to_string()))?;
-        let recherche_config = extra
-            .and_then(|e| e.get("recherche_config"))
-            .and_then(|v| serde_json::from_value::<ResearchConfig>(v.clone()).ok());
+        let recherche_config: Option<ResearchConfig> = option_typee(options, "recherche_config")?;
+        let robots_data: Option<CollecteRobots> = option_typee(options, "robots_data")?;
 
         let mut toutes_preuves = Vec::new();
 
         // 1. Process GSC data if provided
         if let Some(export) = export_gsc {
+            let empreinte_export = format!(
+                "sha256:{}",
+                export.empreinte_sha256().trim_start_matches("sha256:")
+            );
             let seuils = recherche_config
                 .as_ref()
                 .map(|c| c.seuils)
@@ -108,17 +101,15 @@ impl rgaa_analysis::AnalysisPlugin for ResearchPlugin {
                 toutes_preuves.push(convert_constat_to_preuve(constat, page.url)?);
             }
             for cluster in export.clusters(&regles_clustering).unwrap_or_default() {
-                toutes_preuves.push(cluster_to_preuve(&cluster)?);
+                toutes_preuves.push(cluster_to_preuve(&cluster, &empreinte_export)?);
             }
         }
 
-        // 2. Content audit (obsolescence, doublons) from the captured DOM snapshot.
-        // `PageCapture` exposes no raw HTML field; the serialised DOM snapshot is
-        // the only captured text available to plugins.
+        // 2. Content audit (obsolescence, doublons) on the page's visible text.
         {
             let page_obj = Page {
                 url: page.url.to_owned(),
-                texte: page.dom_snapshot.json.clone(),
+                texte: texte_visible(&page.dom_snapshot.json),
             };
             let annee_reference = 2026; // Could be configurable
             let constats_contenu = rgaa_research::constats_contenu(&[page_obj], annee_reference)
@@ -129,10 +120,7 @@ impl rgaa_analysis::AnalysisPlugin for ResearchPlugin {
         }
 
         // 3. Lisibilité IA (robots.txt for AI bots) if URL provided
-        if let Some(robots_data) = extra
-            .and_then(|e| e.get("robots_data"))
-            .and_then(|v| serde_json::from_value::<CollecteRobots>(v.clone()).ok())
-        {
+        if let Some(robots_data) = robots_data {
             let rapport_lisibilite = LisibiliteIaAuditor::auditer(&robots_data)
                 .map_err(|e| analysis_error("research", e.to_string()))?;
             for verdict in rapport_lisibilite.verdicts.values() {
@@ -143,6 +131,37 @@ impl rgaa_analysis::AnalysisPlugin for ResearchPlugin {
 
         Ok(toutes_preuves)
     }
+}
+
+/// An absent option is fine; a present but undecodable one is an error.
+fn option_typee<T: serde::de::DeserializeOwned>(
+    options: &PluginOptions,
+    nom: &str,
+) -> Result<Option<T>> {
+    options
+        .extra
+        .as_ref()
+        .and_then(|e| e.get(nom))
+        .filter(|v| !v.is_null())
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()
+        .map_err(|e| analysis_error("research", format!("option `{nom}` invalide : {e}")))
+}
+
+/// `innerText` of the captured `body`, so attributes and scripts are not audited.
+/// A snapshot that is not the Obscura JSON envelope is taken as plain text.
+// shortcut: the probe caps node text at 5000 characters, raise it there if a
+// longer page needs auditing.
+fn texte_visible(snapshot: &str) -> String {
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(snapshot) else {
+        return snapshot.to_owned();
+    };
+    json["nodes"]
+        .as_array()
+        .and_then(|nodes| nodes.iter().find(|n| n["tag"] == "body"))
+        .and_then(|body| body["text"].as_str())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// Configuration for research plugin options
@@ -226,7 +245,7 @@ fn convert_constat_to_preuve(constat: Constat, page_url: &str) -> Result<Preuve>
 }
 
 /// Convert a cluster to Preuve
-fn cluster_to_preuve(cluster: &rgaa_research::Cluster) -> Result<Preuve> {
+fn cluster_to_preuve(cluster: &rgaa_research::Cluster, empreinte: &str) -> Result<Preuve> {
     let cible_str = match cluster.cible {
         rgaa_research::Cible::MajPage => "maj_page",
         rgaa_research::Cible::NouvellePage => "nouvelle_page",
@@ -237,7 +256,7 @@ fn cluster_to_preuve(cluster: &rgaa_research::Cluster) -> Result<Preuve> {
         plugin: "research".to_owned(),
         version_plugin: "0.1.0".to_owned(),
         version_modele: None,
-        tests: vec!["13.12".to_owned(), "13.13".to_owned()], // Plan de site, Navigation
+        tests: vec![],
         sujet: rgaa_analysis::types::Subject::Page,
         portee: Portee::Mesuree,
         mesures: json!({
@@ -250,7 +269,7 @@ fn cluster_to_preuve(cluster: &rgaa_research::Cluster) -> Result<Preuve> {
         }),
         indice: None,
         artefacts: vec![],
-        empreinte_entree: cluster.requete_principale.clone(),
+        empreinte_entree: empreinte.to_owned(),
     })
 }
 
@@ -269,7 +288,7 @@ fn verdict_to_preuve(verdict: &Verdict, page_url: &str) -> Result<Preuve> {
         plugin: "research".to_owned(),
         version_plugin: "0.1.0".to_owned(),
         version_modele: None,
-        tests: vec!["13.1".to_owned(), "13.12".to_owned()], // Titre de page, Plan de site
+        tests: vec![],
         sujet: rgaa_analysis::types::Subject::Page,
         portee: Portee::Mesuree,
         mesures: json!({
@@ -283,7 +302,10 @@ fn verdict_to_preuve(verdict: &Verdict, page_url: &str) -> Result<Preuve> {
         }),
         indice: None,
         artefacts: vec![],
-        empreinte_entree: format!("sha256:robots_{}", verdict.robot),
+        empreinte_entree: format!(
+            "sha256:{}",
+            verdict.empreinte_collecte.trim_start_matches("sha256:")
+        ),
     })
 }
 
@@ -300,10 +322,28 @@ mod tests {
     }
 
     #[test]
-    fn research_tests_served() {
-        let plugin = ResearchPlugin;
-        assert!(plugin.tests().contains(&"13.1"));
-        assert!(plugin.tests().contains(&"13.12"));
+    fn research_claims_no_rgaa_test() {
+        assert!(ResearchPlugin.tests().is_empty());
+    }
+
+    #[test]
+    fn only_visible_text_is_audited() {
+        let snapshot =
+            r#"{"nodes":[{"tag":"body","text":"Bienvenue","attrs":{"data-note":"flash"}}]}"#;
+        assert_eq!(texte_visible(snapshot), "Bienvenue");
+    }
+
+    #[test]
+    fn an_invalid_option_is_an_error_and_an_absent_one_is_not() {
+        let options = PluginOptions {
+            extra: Some(serde_json::json!({"recherche_config": {"seuils": "x"}})),
+            ..Default::default()
+        };
+        assert!(option_typee::<ResearchConfig>(&options, "recherche_config").is_err());
+        assert!(matches!(
+            option_typee::<ResearchConfig>(&options, "robots_data"),
+            Ok(None)
+        ));
     }
 
     #[test]

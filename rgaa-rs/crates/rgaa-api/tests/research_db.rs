@@ -316,5 +316,13 @@ async fn approbation_et_review_d_un_plan_sur_le_schema_reel() {
     .await;
     assert_eq!(review.status(), StatusCode::OK, "{review:?}");
 
+    // La purge du compte doit emporter les trois décisions journalisées.
+    let journal: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE compte_id = $1")
+        .bind(compte_id)
+        .fetch_one(storage.pool())
+        .await
+        .expect("audit logs");
+    assert_eq!(journal, 3);
+
     std::env::remove_var("RGAA_RESEARCH_COUT_PAR_PAGE");
 }

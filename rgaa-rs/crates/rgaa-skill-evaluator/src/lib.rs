@@ -190,7 +190,10 @@ impl SkillEvaluator {
         // Run Tier 2 (if tier >= 2)
         if self.config.tier >= 2 && result.passed {
             if let Some(catalog_path) = &self.config.catalog_path {
-                match self.with_timeout(run_tier2(skill_dir, catalog_path)).await {
+                match self
+                    .with_timeout(run_tier2(skill_dir, catalog_path, 0.3))
+                    .await
+                {
                     Ok(tier2_result) => {
                         result.tier2 = Some(tier2_result);
                     }
@@ -199,6 +202,9 @@ impl SkillEvaluator {
                         result.error = Some(format!("Tier 2 evaluation failed: {}", e));
                     }
                 }
+            } else {
+                result.passed = false;
+                result.error = Some("Tier 2 requested without catalog_path".to_string());
             }
         }
 
@@ -217,6 +223,9 @@ impl SkillEvaluator {
                         result.error = Some(format!("Tier 3 evaluation failed: {}", e));
                     }
                 }
+            } else {
+                result.passed = false;
+                result.error = Some("Tier 3 requested without mcp_servers_path".to_string());
             }
         }
 
@@ -239,7 +248,10 @@ impl SkillEvaluator {
         let mut skills = Vec::new();
 
         if !self.config.skills_dir.exists() {
-            return Ok(skills);
+            return Err(SkillEvaluatorError::Path(format!(
+                "skills directory not found: {}",
+                self.config.skills_dir.display()
+            )));
         }
 
         let entries =
@@ -271,6 +283,29 @@ mod tests {
         let config = SkillEvaluatorConfig::default();
         assert_eq!(config.tier, 1);
         assert_eq!(config.version, SKILL_EVALUATOR_VERSION);
+    }
+
+    #[tokio::test]
+    async fn a_requested_tier_or_directory_that_is_missing_is_not_a_pass() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let evaluator = SkillEvaluator::new(SkillEvaluatorConfig {
+            tier: 2,
+            fail_on_tier1: false,
+            skills_dir: dir.path().join("absent"),
+            ..Default::default()
+        });
+        assert!(evaluator.evaluate_all().await.is_err());
+        std::fs::write(
+            dir.path().join("SKILL.md"),
+            "---\nname: a\ndescription: b\n---\n",
+        )
+        .expect("write skill");
+        let result = evaluator.evaluate_skill(dir.path()).await.expect("result");
+        assert!(!result.passed);
+        assert_eq!(
+            result.error.as_deref(),
+            Some("Tier 2 requested without catalog_path")
+        );
     }
 
     #[test]
