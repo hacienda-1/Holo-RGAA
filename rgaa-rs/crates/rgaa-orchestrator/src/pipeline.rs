@@ -2828,11 +2828,12 @@ async fn audit_one(
         mechanism_is_routed_for_audit(audit_type, "13.8", "probe-13-8-script-motion");
     let motion_results = if motion_is_routed {
         match bridge
-            .observe_with_hook(
+            .observe_with_hook_snapshot_limit(
                 &url,
                 rgaa_rules::script_hooks::MOTION_HOOK,
                 rgaa_rules::script_hooks::MOTION_READ,
                 std::time::Duration::from_millis(rgaa_rules::script_hooks::REDIRECT_OBSERVATION_MS),
+                Some(rgaa_rules::script_hooks::MAX_MOTION_SNAPSHOT_BYTES),
             )
             .await
         {
