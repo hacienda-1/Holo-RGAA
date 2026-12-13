@@ -159,7 +159,7 @@ fn politiques_referrer_acceptees_sont_reconnues() {
 
 #[test]
 fn hsts_max_age_entre_guillemets_est_en_place() {
-    let publie = "max-age=\"63072000\"";
+    let publie = r#" ; extension="un;deux\"trois"; MAX-AGE = "63072000"; includeSubDomains;"#;
     assert_eq!(
         resultat(Controle::Hsts, &[publie], &rien()),
         Resultat::DejaEnPlace
@@ -175,6 +175,54 @@ fn hsts_max_age_entre_guillemets_est_en_place() {
         Correctifs::verifier(&correctif, &preuve).unwrap(),
         Verdict::EnPlace
     ));
+}
+
+#[test]
+fn hsts_invalide_ne_satisfait_ni_proposition_ni_verification() {
+    let correctif = proposition(Controle::Hsts, &[], &rien());
+    for publie in [
+        "max-age=63072000; MAX-AGE=0",
+        "max-age=incorrect; max-age=63072000",
+        "max-age=63072000; max-age",
+        "max-age=\"63072000",
+        "max-age=63072000\"",
+        "max-age=+63072000",
+        "max-age=63072000; includeSubDomains; INCLUDESUBDOMAINS",
+        "max-age=63072000; includeSubDomains=true",
+        "max-age=63072000; extension=une; EXTENSION=deux",
+        "max-age=63072000; extension=\"inachevee",
+        "max-age=63072000; extension=\"valeur\"suffixe",
+        "max-age=63072000; extension=",
+        "max-age=63072000, max-age=0",
+    ] {
+        let valeurs = [publie, "max-age=63072000"];
+        assert!(
+            matches!(
+                resultat(Controle::Hsts, &valeurs, &rien()),
+                Resultat::Proposition(_)
+            ),
+            "{publie}"
+        );
+        let mut preuve = preuve("", "", "https://exemple.fr/", &[]);
+        let Lecture::Lue(page) = &mut preuve.http else {
+            unreachable!();
+        };
+        let valeurs = valeurs.map(String::from).to_vec();
+        page.en_tetes
+            .insert("strict-transport-security".into(), valeurs.clone());
+        assert_eq!(
+            Correctifs::verifier(&correctif, &preuve).unwrap(),
+            Verdict::PasEnPlace(valeurs),
+            "{publie}"
+        );
+    }
+}
+
+#[test]
+fn hsts_ne_reprend_que_les_options_reellement_publiees() {
+    let publie = r#"max-age=300; extension="texte; includeSubDomains; texte"; preload"#;
+    let correctif = proposition(Controle::Hsts, &[publie], &rien());
+    assert_eq!(correctif.attendu, "max-age=63072000; preload");
 }
 
 #[test]
