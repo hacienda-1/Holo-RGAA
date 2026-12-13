@@ -85,7 +85,7 @@
  },
  {
   "criterion_id": "2.1",
-  "primary": "AxeCore",
+  "primary": "Deterministic",
   "axe_rules": [
    "frame-title",
    "frame-title-unique"
@@ -148,7 +148,7 @@
  },
  {
   "criterion_id": "4.3",
-  "primary": "AxeCore",
+  "primary": "Deterministic",
   "axe_rules": [
    "video-caption",
    "audio-caption"
@@ -653,7 +653,7 @@
  },
  {
   "criterion_id": "11.1",
-  "primary": "AxeCore",
+  "primary": "Deterministic",
   "axe_rules": [
    "label",
    "select-name",

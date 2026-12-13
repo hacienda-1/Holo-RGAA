@@ -45,14 +45,14 @@ called conforming on the strength of a clean loop. Report them as residue.
 | 1.7 | `Holo` | — | **nothing** — not evaluated here |
 | 1.8 | `Holo` | — | **nothing** — not evaluated here |
 | 1.9 | `Deterministic` | — | **nothing conclusive** — residual judgement |
-| 2.1 | `AxeCore` | `frame-title`, `frame-title-unique` | conforming |
+| 2.1 | `Deterministic` | `frame-title`, `frame-title-unique` | conforming |
 | 2.2 | `Holo` | — | **nothing** — not evaluated here |
 | 3.1 | `Holo` | `link-in-text-block` | **nothing** — not evaluated here |
 | 3.2 | `Deterministic` | `color-contrast` | **nothing conclusive** — residual judgement |
 | 3.3 | `Deterministic` | — | **nothing conclusive** — residual judgement |
 | 4.1 | `Deterministic` | — | **nothing conclusive** — residual judgement |
 | 4.2 | `Human` | — | **nothing** — not evaluated here |
-| 4.3 | `AxeCore` | `video-caption`, `audio-caption` | **nothing conclusive** — residual judgement |
+| 4.3 | `Deterministic` | `video-caption`, `audio-caption` | **nothing conclusive** — residual judgement |
 | 4.4 | `Human` | — | **nothing** — not evaluated here |
 | 4.5 | `Deterministic` | — | **nothing conclusive** — residual judgement |
 | 4.6 | `Human` | — | **nothing** — not evaluated here |
@@ -106,7 +106,7 @@ called conforming on the strength of a clean loop. Report them as residue.
 | 10.12 | `Deterministic` | `avoid-inline-spacing` | conforming |
 | 10.13 | `Deterministic` | — | **nothing conclusive** — residual judgement |
 | 10.14 | `Deterministic` | — | conforming |
-| 11.1 | `AxeCore` | `label`, `select-name`, `form-field-multiple-labels`, `aria-input-field-name` | conforming |
+| 11.1 | `Deterministic` | `label`, `select-name`, `form-field-multiple-labels`, `aria-input-field-name` | conforming |
 | 11.2 | `Holo` | `label-content-name-mismatch`, `label-title-only` | **nothing** — not evaluated here |
 | 11.3 | `Deterministic` | — | **nothing conclusive** — residual judgement |
 | 11.4 | `Deterministic` | — | conforming |
