@@ -2596,14 +2596,6 @@ async fn audit_one(
         observations.push(llms_txt_observation(&url).await);
         return Ok(seo_only_audit(&url, observations, audit_type));
     }
-    // Vérifier le mode LLM avant d'appeler run_automatic_estimates :
-    // si RGAA_LLM_MODE=off, aucune appel modèle ne doit être émis.
-    use rgaa_core::provider::LlmMode;
-    let mode_str = std::env::var("RGAA_LLM_MODE").unwrap_or_else(|_| "managed".to_string());
-    let mode = LlmMode::parse(&mode_str.to_lowercase()).unwrap_or(LlmMode::Managed);
-    if mode == LlmMode::Off {
-        info!(url, "RGAA_LLM_MODE=off: skip model estimates");
-    }
     let start = std::time::Instant::now();
     info!(url, audit_type = audit_type.as_str(), "Starting audit");
 
@@ -2885,16 +2877,17 @@ async fn audit_one(
         .chain(motion_results.values())
         .cloned()
         .collect();
-    let coverage = LlmCoverage::from_env();
-    let holo_criteria = select_holo_candidates(audit_type, &prior_results, coverage);
-    info!(
-        criteria = holo_criteria.len(),
-        coverage = coverage.as_str(),
-        "Queueing Holo automatic estimates"
-    );
-    let estimate_results = if mode == LlmMode::Off {
+    let estimate_results = if !agent.allows_model_calls() {
+        info!(url, "LLM mode is off: skip model estimates");
         HashMap::new()
     } else {
+        let coverage = LlmCoverage::from_env();
+        let holo_criteria = select_holo_candidates(audit_type, &prior_results, coverage);
+        info!(
+            criteria = holo_criteria.len(),
+            coverage = coverage.as_str(),
+            "Queueing Holo automatic estimates"
+        );
         agent
             .run_automatic_estimates(&holo_criteria, &page_context, &prior_results)
             .await
