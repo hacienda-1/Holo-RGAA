@@ -8,6 +8,11 @@ pub(crate) fn validate_inline_document(
     path: &str,
     content: &str,
 ) -> Result<(), crate::server::McpFailure> {
+    if path.len() > rgaa_linter::MAX_INLINE_LABEL_BYTES {
+        return Err(crate::server::McpFailure::invalid(
+            rgaa_linter::LintError::InlineLabelTooLong.to_string(),
+        ));
+    }
     let supported = Path::new(path)
         .extension()
         .and_then(|extension| extension.to_str())

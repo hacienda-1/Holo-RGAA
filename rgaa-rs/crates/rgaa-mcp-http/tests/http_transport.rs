@@ -147,6 +147,27 @@ async fn lint_static_is_callable_over_http_and_not_only_listed() {
     assert!(finding["fix_hint"]["suggestion"].is_string());
 }
 
+#[tokio::test]
+async fn lint_static_reports_an_oversized_inline_label_as_invalid_params() {
+    let (addr, _h) = spawn(Duration::ZERO).await;
+    let resp = rpc(
+        addr,
+        serde_json::json!({
+            "jsonrpc":"2.0","id":9,"method":"tools/call",
+            "params":{"name":"lint_static","arguments":{
+                "sources":[{"path":format!("{}.html", "x".repeat(4096)), "content":"<img>"}]
+            }}
+        }),
+    )
+    .await;
+    assert_eq!(resp["error"]["code"], -32602);
+    assert_eq!(
+        resp["error"]["message"],
+        "INVALID_INPUT: inline source label exceeds the 4096 byte limit"
+    );
+    assert!(resp.get("result").is_none());
+}
+
 /// An unusable request must come back as a JSON-RPC error, not as an empty
 /// report that reads like a clean file.
 #[tokio::test]
