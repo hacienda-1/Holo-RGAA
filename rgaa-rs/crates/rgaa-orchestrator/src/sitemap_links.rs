@@ -128,12 +128,56 @@ pub(crate) async fn check_links(
 
 /// A client suited to link checking: short timeouts, no hidden redirect loops.
 pub(crate) fn link_client() -> Result<reqwest::Client, reqwest::Error> {
+    link_client_with_timeout(Duration::from_secs(10))
+}
+
+pub(crate) fn link_client_with_timeout(
+    timeout: Duration,
+) -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder()
         .no_proxy()
-        .timeout(Duration::from_secs(10))
+        .dns_resolver(std::sync::Arc::new(PublicResolver))
+        .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("rgaa-rs-linkcheck")
         .build()
+}
+
+struct PublicResolver;
+
+impl reqwest::dns::Resolve for PublicResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            if rgaa_spider::forbidden_domain(&host) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "forbidden host",
+                )
+                .into());
+            }
+            let addresses = tokio::net::lookup_host((host.as_str(), 0)).await?;
+            let mut public = Vec::new();
+            for address in addresses {
+                if rgaa_spider::is_forbidden_ip(address.ip()) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "forbidden address",
+                    )
+                    .into());
+                }
+                public.push(address);
+            }
+            if public.is_empty() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "host has no addresses",
+                )
+                .into());
+            }
+            Ok(Box::new(public.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
 }
 
 /// 12.3 verdict. `None` means no site-map page could be located or read.

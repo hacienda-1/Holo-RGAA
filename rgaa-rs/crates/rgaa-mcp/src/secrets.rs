@@ -628,6 +628,15 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("clock is after UNIX epoch")
             .as_nanos();
+        let directory = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .expect("home directory is set")
+            .join(format!("rgaa-mcp-relative-{unique}"));
+        fs::create_dir(&directory).expect("create private test directory");
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
+            .expect("secure test directory");
+        let original_directory = std::env::current_dir().expect("current directory");
+        std::env::set_current_dir(&directory).expect("enter private test directory");
         let name = format!("rgaa-mcp-relative-{unique}.env");
         let key = format!("RGAA_RELATIVE_TEST_{unique}");
         let path = PathBuf::from(&name);
@@ -645,6 +654,8 @@ mod tests {
         assert_eq!(std::env::var(&key).as_deref(), Ok("synthetic"));
         std::env::remove_var(key);
         fs::remove_file(path).expect("remove fixture");
+        std::env::set_current_dir(original_directory).expect("restore current directory");
+        fs::remove_dir(directory).expect("remove test directory");
     }
 
     #[cfg(unix)]

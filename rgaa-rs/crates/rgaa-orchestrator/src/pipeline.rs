@@ -1236,13 +1236,19 @@ impl Orchestrator {
                         .await
                         .expect("semaphore is never closed");
 
-                    let audit_outcome =
-                        audit_one(agent, tool_ctx, url.clone(), config, Arc::new(|_| {}))
-                            .await
-                            .map(|mut audit| {
-                                audit.navigateur_audit = navigateur_audit;
-                                audit
-                            });
+                    let audit_outcome = audit_one(
+                        agent,
+                        tool_ctx,
+                        url.clone(),
+                        config,
+                        Arc::new(|_| {}),
+                        false,
+                    )
+                    .await
+                    .map(|mut audit| {
+                        audit.navigateur_audit = navigateur_audit;
+                        audit
+                    });
 
                     let save = match (&audit_outcome, &storage) {
                         (Ok(audit), Some(storage)) => Some(match org_id {
@@ -1354,7 +1360,8 @@ impl Orchestrator {
             handles.push(tokio::spawn(async move {
                 let _permit = permit;
                 let url_for_result = url.clone();
-                let mut audit = audit_one(Arc::new(agent), tool_ctx, url, config, on_phase).await?;
+                let mut audit =
+                    audit_one(Arc::new(agent), tool_ctx, url, config, on_phase, true).await?;
                 audit.navigateur_audit = navigateur_audit;
                 Ok::<(String, AuditResult), String>((url_for_result, audit))
             }));
@@ -1454,7 +1461,7 @@ async fn audit_discovered_urls(
     config: &CrawlConfig,
     start: std::time::Instant,
 ) -> Result<AuditResult, String> {
-    if config.domains.as_slice() == [AuditDomain::Seo] {
+    if est_seo_uniquement(&config.domains) {
         let urls: Vec<String> = urls.into_iter().take(config.max_pages).collect();
         let contexts = capture_seo_contexts(&urls).await;
         let mut observations = seo_robots_observations(&urls).await;
@@ -1733,6 +1740,11 @@ async fn audit_discovered_urls(
             }
         }
     }
+    let mut seen_domain_observations = std::collections::HashSet::new();
+    domain_observations.retain(|observation| {
+        seen_domain_observations
+            .insert((observation.subject_url.clone(), observation.source.clone()))
+    });
     audit.domain_observations = domain_observations;
     Ok(audit)
 }
@@ -1858,7 +1870,32 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
             sitemap.set_query(None);
             sitemap.set_fragment(None);
             let sitemap_url = sitemap.to_string();
-            if rgaa_spider::public_http_url(&sitemap_url)
+            let robots_file = collection.as_ref().and_then(|collection| {
+                collection.preuve.fichiers.iter().find(|file| {
+                    url::Url::parse(&file.url)
+                        .ok()
+                        .zip(url::Url::parse(&sitemap_url).ok())
+                        .is_some_and(|(a, b)| a.origin() == b.origin())
+                })
+            });
+            let robots_policy_known = robots_file.is_some_and(|file| match &file.reponse {
+                rgaa_collecteur_domaine::Lecture::Lue(response) => {
+                    ((200..300).contains(&response.statut) && !response.tronque)
+                        || matches!(response.statut, 404 | 410)
+                }
+                _ => false,
+            });
+            let robots = robots_file.and_then(|file| match &file.reponse {
+                rgaa_collecteur_domaine::Lecture::Lue(response)
+                    if (200..300).contains(&response.statut) && !response.tronque =>
+                {
+                    Some(response.contenu.as_str())
+                }
+                _ => None,
+            });
+            if robots_policy_known
+                && !robots.is_some_and(|text| sitemap_links::robots_disallows(text, sitemap.path()))
+                && rgaa_spider::public_http_url(&sitemap_url)
                 && crate::egress::validate_audit_url(&sitemap_url)
                     .await
                     .is_ok()
@@ -1898,30 +1935,6 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                         });
                         // A missing sitemap must not suppress status checks for
                         // pages already collected by the crawler.
-                        let robots_file = collection.as_ref().and_then(|collection| {
-                            collection.preuve.fichiers.iter().find(|file| {
-                                url::Url::parse(&file.url)
-                                    .ok()
-                                    .zip(url::Url::parse(&sitemap_url).ok())
-                                    .is_some_and(|(a, b)| a.origin() == b.origin())
-                            })
-                        });
-                        let robots_policy_known =
-                            robots_file.is_some_and(|file| match &file.reponse {
-                                rgaa_collecteur_domaine::Lecture::Lue(response) => {
-                                    (200..300).contains(&response.statut) && !response.tronque
-                                        || matches!(response.statut, 404 | 410)
-                                }
-                                _ => false,
-                            });
-                        let robots = robots_file.and_then(|file| match &file.reponse {
-                            rgaa_collecteur_domaine::Lecture::Lue(response)
-                                if (200..300).contains(&response.statut) && !response.tronque =>
-                            {
-                                Some(response.contenu.as_str())
-                            }
-                            _ => None,
-                        });
                         // Prioritize audited pages so their GSC status and
                         // redirect evidence is available to the bounded
                         // Search Console cross-check. Sitemap discoveries
@@ -2021,6 +2034,72 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                             detail: serde_json::json!({ "reason": "collecte HTTP impossible", "start_url": sitemap_url }),
                             observed_at: observed_at.clone(), complete: false, evidence_sha256: None,
                         });
+                    }
+                }
+            }
+        }
+    }
+    // Audited page status evidence is independent of sitemap availability.
+    // Reuse the same no-proxy, public-DNS client, robots gate, and shared cap.
+    let already_checked = observations
+        .iter()
+        .filter(|observation| observation.source == "audit page HEAD")
+        .count();
+    let cap = sitemap_links::link_cap_from_env().saturating_sub(already_checked);
+    if cap > 0 {
+        if let (Some(root), Ok(client)) = (urls.first(), sitemap_links::link_client()) {
+            if let Ok(root_url) = url::Url::parse(root) {
+                let robots_file = collection.as_ref().and_then(|collection| {
+                    collection.preuve.fichiers.iter().find(|file| {
+                        url::Url::parse(&file.url)
+                            .ok()
+                            .is_some_and(|robots_url| robots_url.origin() == root_url.origin())
+                    })
+                });
+                let robots_policy_known = robots_file.is_some_and(|file| match &file.reponse {
+                    rgaa_collecteur_domaine::Lecture::Lue(response) => {
+                        ((200..300).contains(&response.statut) && !response.tronque)
+                            || matches!(response.statut, 404 | 410)
+                    }
+                    _ => false,
+                });
+                let robots = robots_file.and_then(|file| match &file.reponse {
+                    rgaa_collecteur_domaine::Lecture::Lue(response)
+                        if (200..300).contains(&response.statut) && !response.tronque =>
+                    {
+                        Some(response.contenu.as_str())
+                    }
+                    _ => None,
+                });
+                if robots_policy_known {
+                    let known: std::collections::HashSet<&str> = observations
+                        .iter()
+                        .filter(|observation| observation.source == "audit page HEAD")
+                        .map(|observation| observation.subject_url.as_str())
+                        .collect();
+                    let mut candidates = Vec::new();
+                    for page in urls.iter().filter(|page| !known.contains(page.as_str())) {
+                        if rgaa_spider::public_http_url(page)
+                            && crate::egress::validate_audit_url(page).await.is_ok()
+                        {
+                            candidates.push(page.clone());
+                            if candidates.len() == cap {
+                                break;
+                            }
+                        }
+                    }
+                    let check =
+                        sitemap_links::check_links(&client, root, &candidates, cap, robots).await;
+                    for (link, status, location) in check.statuses {
+                        push_http_status_observation(
+                            &mut observations,
+                            &link,
+                            status,
+                            location.as_deref(),
+                            "audit page HEAD",
+                            None,
+                            &observed_at,
+                        );
                     }
                 }
             }
@@ -2134,6 +2213,50 @@ fn statut_http_complet(status: u16, final_url: Option<&str>) -> bool {
         }
 }
 
+fn push_http_status_observation(
+    observations: &mut Vec<DomainObservation>,
+    link: &str,
+    status: u16,
+    location: Option<&str>,
+    source: &str,
+    sitemap_url: Option<&str>,
+    observed_at: &str,
+) {
+    let redirect_target = cible_redirection_http(link, status, location);
+    let final_url = if est_redirection_http(status) {
+        redirect_target.clone()
+    } else if status == 0 {
+        None
+    } else {
+        Some(link.to_owned())
+    };
+    let detail = serde_json::json!({
+        "start_url": link,
+        "final_url": final_url,
+        "http_status": status,
+        "redirect_chain": redirect_target.into_iter().collect::<Vec<_>>(),
+        "sitemap_url": sitemap_url,
+    });
+    let complete = statut_http_complet(status, final_url.as_deref());
+    observations.push(DomainObservation {
+        domain: AuditDomain::Seo,
+        subject_url: link.to_owned(),
+        source: source.to_owned(),
+        state: if matches!(status, 404 | 410) {
+            "issue"
+        } else if status == 0 || (500..600).contains(&status) {
+            "needs_review"
+        } else {
+            "observed"
+        }
+        .into(),
+        detail: detail.clone(),
+        observed_at: observed_at.to_owned(),
+        complete,
+        evidence_sha256: complete.then(|| empreinte_detail(&detail)),
+    });
+}
+
 fn empreinte_detail(detail: &serde_json::Value) -> String {
     format!("{:x}", Sha256::digest(detail.to_string().as_bytes()))
 }
@@ -2200,7 +2323,7 @@ fn compare_raw_and_rendered(
 }
 
 async fn capture_seo_contexts(urls: &[String]) -> HashMap<String, serde_json::Value> {
-    let result = ObscuraBridge::extract_page_context_batch(
+    let result = ObscuraBridge::extract_page_context_batch_with_seo(
         ObscuraBridge::from_env().binary_path().to_string(),
         urls.to_vec(),
         1,
@@ -2317,10 +2440,7 @@ async fn discover_rgaa_sample_pages(
     base_url: &str,
     config: &CrawlConfig,
 ) -> Result<Vec<String>, String> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(5))
-        .build()
+    let client = sitemap_links::link_client_with_timeout(Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
 
     let base = base_url.trim_end_matches('/');
@@ -2577,15 +2697,20 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
 ///
 /// Takes owned values (not references) so the returned future is `Send` for
 /// all lifetimes — required by `tokio::spawn` and `buffer_unordered`.
+fn est_seo_uniquement(domains: &[AuditDomain]) -> bool {
+    !domains.is_empty() && domains.iter().all(|domain| *domain == AuditDomain::Seo)
+}
+
 async fn audit_one(
     agent: Arc<RgaaAgent>,
     tool_ctx: ToolContext,
     url: String,
     config: CrawlConfig,
     on_phase: Arc<dyn Fn(AuditPhase) + Send + Sync>,
+    collect_full_seo: bool,
 ) -> Result<AuditResult, String> {
     let audit_type = config.audit_type;
-    if config.domains.as_slice() == [AuditDomain::Seo] {
+    if est_seo_uniquement(&config.domains) {
         let urls = [url.clone()];
         let contexts = capture_seo_contexts(&urls).await;
         let rendered = contexts
@@ -2851,12 +2976,17 @@ async fn audit_one(
     // 3. Extract page context for LLM evaluation prompts
     on_phase(AuditPhase::PageContext);
     info!("Extracting page context");
-    let mut context_by_url = ObscuraBridge::extract_page_context_batch(
-        bridge.binary_path().to_string(),
-        urls.clone(),
-        1,
-    )
-    .await?;
+    let mut context_by_url = if config.domains.contains(&AuditDomain::Seo) {
+        ObscuraBridge::extract_page_context_batch_with_seo(
+            bridge.binary_path().to_string(),
+            urls.clone(),
+            1,
+        )
+        .await?
+    } else {
+        ObscuraBridge::extract_page_context_batch(bridge.binary_path().to_string(), urls.clone(), 1)
+            .await?
+    };
     crate::egress::retain_public_captures(&mut context_by_url).await;
     let raw_context = context_by_url
         .remove(url.as_str())
@@ -2930,9 +3060,18 @@ async fn audit_one(
         audit_type,
     );
     if config.domains.contains(&AuditDomain::Seo) {
+        if collect_full_seo {
+            let urls = [result.url.clone()];
+            result.domain_observations = seo_robots_observations(&urls).await;
+        }
         result
             .domain_observations
             .push(seo_content_observation(&result.url, rendered_seo.as_ref()));
+        if collect_full_seo {
+            result
+                .domain_observations
+                .push(llms_txt_observation(&result.url).await);
+        }
     }
     Ok(result)
 }
@@ -2975,6 +3114,14 @@ mod routing_tests {
     use super::*;
 
     #[test]
+    fn duplicate_seo_domain_selection_keeps_seo_only_routing() {
+        assert!(est_seo_uniquement(&[AuditDomain::Seo]));
+        assert!(est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::Seo]));
+        assert!(!est_seo_uniquement(&[]));
+        assert!(!est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::A11y]));
+    }
+
+    #[test]
     fn http_redirect_evidence_needs_a_valid_target_and_excludes_304() {
         let target = cible_redirection_http("https://example.test/old", 301, Some("/new"));
         assert_eq!(target.as_deref(), Some("https://example.test/new"));
@@ -2986,6 +3133,23 @@ mod routing_tests {
 
         assert!(cible_redirection_http("https://example.test/old", 304, Some("/new")).is_none());
         assert!(statut_http_complet(304, None));
+
+        let mut observations = Vec::new();
+        push_http_status_observation(
+            &mut observations,
+            "https://example.test/gone",
+            410,
+            None,
+            "audit page HEAD",
+            None,
+            "2026-01-01T00:00:00Z",
+        );
+        assert_eq!(
+            observations[0].state,
+            rgaa_core::DomainObservationState::Issue
+        );
+        assert!(observations[0].complete);
+        assert_eq!(observations[0].detail["http_status"], 410);
     }
 
     #[test]
