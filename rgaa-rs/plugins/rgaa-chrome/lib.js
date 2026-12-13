@@ -74,6 +74,18 @@ export function preview(sel, p) {
   let el;
   try { el = document.querySelector(sel); } catch { return { ok: false, error: 'sélecteur invalide' }; }
   if (!el) return { ok: false, error: 'cible introuvable dans la page' };
+  const attributes = Object.entries(p?.attributes ?? {});
+  // Garde locale : executeScript sérialise cette fonction sans ses imports.
+  const blockedAttributeTargets = new Set([
+    'applet', 'animate', 'base', 'embed', 'foreignobject', 'frame', 'frameset',
+    'iframe', 'link', 'meta', 'object', 'portal', 'script', 'set', 'template',
+  ]);
+  const tag = el.localName.toLowerCase();
+  const isFrameTitleOnly = (tag === 'iframe' || tag === 'frame') &&
+    attributes.every(([name]) => name.toLowerCase() === 'title');
+  if (attributes.length && blockedAttributeTargets.has(tag) && !isFrameTitleOnly) {
+    return { ok: false, error: 'attributs refusés sur une cible de contenu actif' };
+  }
   const undo = [];
   const revert = () => { undo.reverse().forEach((f) => f()); delete window.__rgaaPreview; };
   // Même règle que pour le html : une proposition est une donnée, jamais du code.
@@ -88,7 +100,7 @@ export function preview(sel, p) {
       document.head.append(s);
       undo.push(() => s.remove());
     }
-    for (const [k, v] of Object.entries(p?.attributes ?? {})) {
+    for (const [k, v] of attributes) {
       if (unsafe(k, v)) { revert(); return { ok: false, error: `attribut refusé : ${k}` }; }
       const old = el.getAttribute(k);
       v === null ? el.removeAttribute(k) : el.setAttribute(k, String(v));
