@@ -6,6 +6,8 @@
 //! fields are left `None` as an extension point for a future second opinion.
 
 pub mod actions;
+#[cfg(feature = "plugin-layout")]
+mod budget;
 pub mod headings;
 pub mod landmarks;
 pub mod mesures;
@@ -102,6 +104,7 @@ impl AnalysisPlugin for LayoutPlugin {
         page: &PageCapture<'_>,
         _options: &PluginOptions,
     ) -> Result<Vec<Preuve>> {
+        budget::check_input(page)?;
         let snapshot: Snapshot =
             serde_json::from_str(&page.dom_snapshot.json).map_err(|error| {
                 analysis_error("layout", format!("DOM snapshot illisible : {error}"))
@@ -110,6 +113,7 @@ impl AnalysisPlugin for LayoutPlugin {
             .lang_declared
             .or(snapshot.lang.as_deref())
             .unwrap_or("fr");
+        budget::check_work(&snapshot, page, lang, self.max_actions)?;
         let rtl = snapshot.dir.as_deref() == Some("rtl");
 
         let mut proofs = Vec::with_capacity(8);
@@ -152,6 +156,123 @@ mod tests {
         assert_eq!(plugin.id(), "layout");
         assert_eq!(plugin.tests(), LAYOUT_TESTS);
         assert_eq!(plugin.version(), LAYOUT_VERSION);
+    }
+
+    async fn analyze_snapshot(snapshot: &Snapshot) -> Result<Vec<Preuve>> {
+        let dom = rgaa_analysis::DomSnapshot::new(serde_json::to_string(snapshot).unwrap());
+        let page = PageCapture {
+            url: "https://example.test",
+            dom_snapshot: &dom,
+            ax_tree: None,
+            screenshot: None,
+            dpr: 1.0,
+            resources: &rgaa_analysis::NoopResourceFetcher,
+            lang_declared: None,
+        };
+        LayoutPlugin::default()
+            .analyze(&page, &PluginOptions::default())
+            .await
+    }
+
+    #[tokio::test]
+    async fn nested_records_count_towards_the_capture_limit() {
+        let snapshot = Snapshot {
+            tables: vec![Table {
+                rows: vec![vec![TableCell::default(); 25_000]; 2],
+                ..Table::default()
+            }],
+            ..Snapshot::default()
+        };
+        let error = analyze_snapshot(&snapshot)
+            .await
+            .expect_err("too many records");
+        assert!(error.to_string().contains("enregistrements"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn geometry_budget_is_shared_by_headings_and_landmarks() {
+        let mut snapshot = Snapshot {
+            nodes: (0..3_000)
+                .map(|i| Node {
+                    tag: "div".into(),
+                    text: "Section".into(),
+                    font_size: Some("28px".into()),
+                    font_weight: Some("700".into()),
+                    role: Some("navigation".into()),
+                    repeat_count: 2,
+                    bbox: Some(rgaa_analysis::Rect {
+                        x: 0.0,
+                        y: f64::from(i) * 20.0,
+                        width: 10.0,
+                        height: 10.0,
+                    }),
+                    ..Node::default()
+                })
+                .collect(),
+            ..Snapshot::default()
+        };
+        // One body text node sets the normal-weight median.
+        snapshot.nodes.push(Node {
+            text: "Body".into(),
+            font_size: Some("16px".into()),
+            ..Node::default()
+        });
+        let start = std::time::Instant::now();
+        assert!(!analyze_snapshot(&snapshot).await.unwrap().is_empty());
+        eprintln!("3000-node layout measurement: {:?}", start.elapsed());
+        snapshot.nodes.push(snapshot.nodes[0].clone());
+        let error = analyze_snapshot(&snapshot)
+            .await
+            .expect_err("shared comparison budget");
+        assert!(
+            error.to_string().contains("comparaisons géométriques"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn presentation_tables_use_each_visual_cell_once() {
+        let snapshot = Snapshot {
+            nodes: (0..2)
+                .map(|i| Node {
+                    selecteur: format!("cell-{i}"),
+                    text: "cell".into(),
+                    bbox: Some(rgaa_analysis::Rect {
+                        x: 0.0,
+                        y: f64::from(1 - i) * 20.0,
+                        width: 10.0,
+                        height: 10.0,
+                    }),
+                    ..Node::default()
+                })
+                .collect(),
+            tables: vec![Table {
+                presentation: true,
+                rows: vec![vec![0, 0, 1, 100]
+                    .into_iter()
+                    .map(|node| TableCell {
+                        node,
+                        ..TableCell::default()
+                    })
+                    .collect()],
+                ..Table::default()
+            }],
+            ..Snapshot::default()
+        };
+        let proofs = analyze_snapshot(&snapshot).await.unwrap();
+        let proof = proofs
+            .iter()
+            .find(|proof| proof.tests == ["5.3.1"])
+            .unwrap();
+        assert_eq!(
+            proof.mesures["ordre_dom"],
+            serde_json::json!(["cell-0", "cell-1"])
+        );
+        assert_eq!(
+            proof.mesures["ordre_visuel"],
+            serde_json::json!(["cell-1", "cell-0"])
+        );
+        assert_eq!(proof.mesures["inversions"], 1);
     }
 
     #[test]
