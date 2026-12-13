@@ -1893,9 +1893,16 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                 }
                 _ => None,
             });
-            if robots_policy_known
-                && !robots.is_some_and(|text| sitemap_links::robots_disallows(text, sitemap.path()))
-                && rgaa_spider::public_http_url(&sitemap_url)
+            let sitemap_disallowed =
+                robots.is_some_and(|text| sitemap_links::robots_disallows(text, sitemap.path()));
+            if let Some(observation) = sitemap_policy_refusal_observation(
+                &sitemap_url,
+                robots_policy_known,
+                sitemap_disallowed,
+                &observed_at,
+            ) {
+                observations.push(observation);
+            } else if rgaa_spider::public_http_url(&sitemap_url)
                 && crate::egress::validate_audit_url(&sitemap_url)
                     .await
                     .is_ok()
@@ -2138,6 +2145,31 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
         }
     }
     observations
+}
+
+fn sitemap_policy_refusal_observation(
+    sitemap_url: &str,
+    robots_policy_known: bool,
+    sitemap_disallowed: bool,
+    observed_at: &str,
+) -> Option<DomainObservation> {
+    let reason = if !robots_policy_known {
+        "robots.txt policy is unknown"
+    } else if sitemap_disallowed {
+        "robots.txt disallows sitemap retrieval"
+    } else {
+        return None;
+    };
+    Some(DomainObservation {
+        domain: AuditDomain::Seo,
+        subject_url: sitemap_url.to_owned(),
+        source: "sitemap.xml".into(),
+        state: "needs_review".into(),
+        detail: serde_json::json!({ "start_url": sitemap_url, "reason": reason }),
+        observed_at: observed_at.to_owned(),
+        complete: false,
+        evidence_sha256: None,
+    })
 }
 
 /// `<loc>` values of a sitemap, XML-unescaped (`&amp;` in a query string is `&`).
@@ -2496,7 +2528,12 @@ async fn discover_rgaa_sample_pages(
     base_url: &str,
     config: &CrawlConfig,
 ) -> Result<Vec<String>, String> {
-    let client = sitemap_links::link_client_with_timeout(Duration::from_secs(5))
+    // Preserve deployment-configured HTTP proxies for sample discovery. The
+    // egress guard below validates every probe before the request.
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()
         .map_err(|e| e.to_string())?;
 
     let base = base_url.trim_end_matches('/');
@@ -2526,10 +2563,12 @@ async fn discover_rgaa_sample_pages(
     for (_name, paths) in patterns {
         for path in paths {
             let test_url = format!("{}{}", base, path);
-            if let Ok(resp) = client.head(&test_url).send().await {
-                if resp.status().is_success() || resp.status().is_redirection() {
-                    pages.push(test_url);
-                    break;
+            if crate::egress::validate_audit_url(&test_url).await.is_ok() {
+                if let Ok(resp) = client.head(&test_url).send().await {
+                    if resp.status().is_success() || resp.status().is_redirection() {
+                        pages.push(test_url);
+                        break;
+                    }
                 }
             }
         }
@@ -2544,10 +2583,12 @@ async fn discover_rgaa_sample_pages(
     ];
     for path in auth_paths {
         let test_url = format!("{}{}", base, path);
-        if let Ok(resp) = client.head(&test_url).send().await {
-            if resp.status().is_success() || resp.status().is_redirection() {
-                pages.push(test_url);
-                break;
+        if crate::egress::validate_audit_url(&test_url).await.is_ok() {
+            if let Ok(resp) = client.head(&test_url).send().await {
+                if resp.status().is_success() || resp.status().is_redirection() {
+                    pages.push(test_url);
+                    break;
+                }
             }
         }
     }
@@ -3175,6 +3216,33 @@ mod routing_tests {
         assert!(est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::Seo]));
         assert!(!est_seo_uniquement(&[]));
         assert!(!est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::A11y]));
+    }
+
+    #[test]
+    fn skipped_sitemap_policy_is_preserved_as_incomplete_evidence() {
+        for (policy_known, disallowed, reason) in [
+            (false, false, "robots.txt policy is unknown"),
+            (true, true, "robots.txt disallows sitemap retrieval"),
+        ] {
+            let observation = sitemap_policy_refusal_observation(
+                "https://example.test/sitemap.xml",
+                policy_known,
+                disallowed,
+                "2026-12-13T00:00:00Z",
+            )
+            .expect("a refusal should be retained");
+
+            assert_eq!(observation.state, "needs_review");
+            assert!(!observation.complete);
+            assert_eq!(observation.detail["reason"], reason);
+        }
+        assert!(sitemap_policy_refusal_observation(
+            "https://example.test/sitemap.xml",
+            true,
+            false,
+            "2026-12-13T00:00:00Z",
+        )
+        .is_none());
     }
 
     #[test]

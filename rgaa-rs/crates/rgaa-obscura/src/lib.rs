@@ -3199,6 +3199,11 @@ impl ObscuraBridge {
     const title = document.title;
     const lang = document.documentElement.lang;
     const normalizeAeo = value => (value || '').normalize('NFC').replace(/\s+/gu, ' ').trim();
+    const truncateAeo = (value, limit) => {
+      const bounded = value.slice(0, limit);
+      const last = bounded.charCodeAt(bounded.length - 1);
+      return last >= 0xD800 && last <= 0xDBFF ? bounded.slice(0, -1) : bounded;
+    };
     const aeoMain = document.querySelector('main') || document.querySelector('article');
     const aeoText = root => {
       if (!root) return '';
@@ -3214,16 +3219,16 @@ impl ObscuraBridge {
     const seoContent = __RGAA_SEO_CAPTURE__ ? (() => {
       const mainText = aeoText(aeoMain);
       return {
-        title: normalizeAeo(title).slice(0, 2000),
+        title: truncateAeo(normalizeAeo(title), 2000),
         headings: Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
-          .slice(0, 80).map(h => ({ level: Number(h.tagName[1]), text: aeoText(h).slice(0, 1000) })),
-        main_text: mainText.slice(0, 16000),
+          .slice(0, 80).map(h => ({ level: Number(h.tagName[1]), text: truncateAeo(aeoText(h), 1000) })),
+        main_text: truncateAeo(mainText, 16000),
         main_text_truncated: mainText.length > 16000,
         jsonld: Array.from(document.querySelectorAll('script[type]'))
           .filter(s => s.getAttribute('type').trim().toLowerCase() === 'application/ld+json')
           .slice(0, 10).map(s => {
             const text = s.textContent || '';
-            return { text: text.slice(0, 8000), truncated: text.length > 8000 };
+            return { text: truncateAeo(text, 8000), truncated: text.length > 8000 };
           })
       };
     })() : undefined;
@@ -4903,10 +4908,16 @@ mod tests {
     fn seo_capture_is_gated_and_bounded() {
         let script = ObscuraBridge::build_page_context_script();
         assert!(script.contains("__RGAA_SEO_CAPTURE__ ?"));
+        assert!(script.contains("const truncateAeo = (value, limit)"));
+        assert!(
+            script.contains("last >= 0xD800 && last <= 0xDBFF ? bounded.slice(0, -1) : bounded")
+        );
         assert!(script.contains("slice(0, 80)"));
         assert!(script.contains("slice(0, 10)"));
-        assert!(script.contains("slice(0, 8000)"));
-        assert!(script.contains("slice(0, 16000)"));
+        assert!(script.contains("truncateAeo(normalizeAeo(title), 2000)"));
+        assert!(script.contains("truncateAeo(aeoText(h), 1000)"));
+        assert!(script.contains("truncateAeo(mainText, 16000)"));
+        assert!(script.contains("truncateAeo(text, 8000)"));
         assert!(script.contains("main_text_truncated: mainText.length > 16000"));
         assert!(script.contains("truncated: text.length > 8000"));
         let a11y_script = script.replace("__RGAA_SEO_CAPTURE__", "false");
