@@ -157,7 +157,7 @@ fn candidats_seo(
                 && observation.subject_url == url
                 && matches!(
                     observation.source.as_str(),
-                    "spider HTTP response" | "sitemap link HEAD"
+                    "spider HTTP response" | "sitemap link HEAD" | "audit page HEAD"
                 )
         });
         let Some(statut) = statut.filter(|observation| observation.complete) else {
@@ -756,7 +756,7 @@ mod tests {
             DomainObservation {
                 domain: AuditDomain::Seo,
                 subject_url: url.into(),
-                source: "spider HTTP response".into(),
+                source: "audit page HEAD".into(),
                 state: DomainObservationState::Issue,
                 detail: serde_json::json!({"start_url": url, "http_status": 404, "final_url": null}),
                 observed_at: "2026-12-12T00:00:00Z".into(),
@@ -787,7 +787,27 @@ mod tests {
         assert_eq!(gaps.len(), 1);
         assert_eq!(gaps[0].url, url);
         assert_eq!(gaps[0].robot_cible, "GPTBot");
-        assert_eq!(gaps[0].source_seo, "spider HTTP response");
+        assert_eq!(gaps[0].source_seo, "audit page HEAD");
+
+        let redirect_detail = serde_json::json!({
+            "start_url": url,
+            "http_status": 302,
+            "final_url": "https://example.test/destination",
+        });
+        let mut redirected_status = observations.clone();
+        redirected_status[0].detail = redirect_detail.clone();
+        redirected_status[0].evidence_sha256 = Some(empreinte_detail(&redirect_detail));
+        let (candidats, review) = candidats_seo(&export, &redirected_status);
+        let gaps =
+            rgaa_research::confirmer_gaps(&export, &candidats, &rgaa_research::Seuils::default())
+                .unwrap();
+        assert_eq!(review, 0);
+        assert_eq!(gaps.len(), 1);
+        assert_eq!(gaps[0].statut_http, Some(302));
+        assert_eq!(
+            gaps[0].url_finale.as_deref(),
+            Some("https://example.test/destination")
+        );
 
         let mut changed_robot_detail = observations.clone();
         changed_robot_detail[1].detail["rule"] = serde_json::json!("Disallow: /");

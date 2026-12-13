@@ -69,6 +69,17 @@ pub(crate) fn same_host_links(sitemap_url: &str, links: &[String]) -> Vec<String
     out
 }
 
+pub(crate) fn prioritized_links(
+    sitemap_url: &str,
+    audited_pages: &[String],
+    sitemap_links: &[String],
+) -> Vec<String> {
+    let mut links = Vec::with_capacity(audited_pages.len() + sitemap_links.len());
+    links.extend(audited_pages.iter().cloned());
+    links.extend(sitemap_links.iter().cloned());
+    same_host_links(sitemap_url, &links)
+}
+
 /// Check at most `cap` links with `HEAD`. `robots_txt` is the site's robots file when it
 /// could be read; a link it forbids is skipped, not requested.
 pub(crate) async fn check_links(
@@ -320,6 +331,40 @@ mod tests {
             "{requests:?}"
         );
         assert_eq!(requests.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn audited_page_redirects_use_the_shared_cap_and_are_not_followed() {
+        let (base, server) = serve().await;
+        let audited_pages = vec![format!("{base}/redirect"), format!("{base}/gone")];
+        let sitemap_links = vec![
+            format!("{base}/sitemap-only-1"),
+            format!("{base}/sitemap-only-2"),
+        ];
+        let links = prioritized_links(
+            &format!("{base}/sitemap.xml"),
+            &audited_pages,
+            &sitemap_links,
+        );
+        let check = check_links(
+            &link_client().expect("client"),
+            &format!("{base}/sitemap.xml"),
+            &links,
+            4,
+            None,
+        )
+        .await;
+
+        assert_eq!(check.checked, 4);
+        assert!(check
+            .statuses
+            .contains(&(format!("{base}/redirect"), 302, Some("/ok".into()))));
+        let requests = server.await.expect("server");
+        assert_eq!(requests.len(), 4);
+        assert!(requests[0].contains("/redirect"));
+        assert!(requests[1].contains("/gone"));
+        assert!(requests.iter().all(|request| !request.contains("/ok")));
+        assert!(requests.iter().all(|request| request.starts_with("HEAD ")));
     }
 
     #[tokio::test]
