@@ -15,6 +15,8 @@
 //! [`crate::rules`] is written to stay silent on unknowns, because a linter that
 //! cries wolf on `alt={caption}` gets switched off and then finds nothing at all.
 
+use std::collections::HashMap;
+
 /// The source dialect, which decides attribute aliasing and which tags are void.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
@@ -203,7 +205,10 @@ const RAW_TEXT_ELEMENTS: &[&str] = &["script", "style"];
 /// Scans a source document.
 pub fn scan(source: &str, language: Language) -> Document<'_> {
     let mut elements: Vec<Element> = Vec::new();
-    let mut stack: Vec<usize> = Vec::new();
+    // Each entry records the element and the previous depth for the same
+    // name, so removing a stack suffix also restores the name index.
+    let mut stack: Vec<(usize, Option<usize>)> = Vec::new();
+    let mut open_by_name: HashMap<String, usize> = HashMap::new();
     let bytes = source.as_bytes();
     let mut cursor = 0usize;
 
@@ -234,13 +239,19 @@ pub fn scan(source: &str, language: Language) -> Document<'_> {
             // Close the nearest open element of that name and discard whatever was
             // left unclosed inside it. Markup in the wild is not well-formed and a
             // strict match would abandon the rest of the file.
-            if let Some(depth) = stack
-                .iter()
-                .rposition(|&index| elements[index].name == name)
-            {
-                let index = stack[depth];
+            if let Some(&depth) = open_by_name.get(&name) {
+                let (index, _) = stack[depth];
                 elements[index].children = Some((elements[index].open_end, offset));
-                stack.truncate(depth);
+                // An unmatched closer only does a lookup. Each entry removed
+                // by a matching closer is visited once, from the top down.
+                for (index, previous_depth) in stack.drain(depth..).rev() {
+                    let name = &elements[index].name;
+                    if let Some(previous_depth) = previous_depth {
+                        *open_by_name.get_mut(name).expect("open name is indexed") = previous_depth;
+                    } else {
+                        open_by_name.remove(name);
+                    }
+                }
             }
             cursor = close_end + 1;
             continue;
@@ -261,7 +272,7 @@ pub fn scan(source: &str, language: Language) -> Document<'_> {
             open_end,
             children: None,
             has_spread,
-            parent: stack.last().copied(),
+            parent: stack.last().map(|&(index, _)| index),
         };
         elements.push(element);
         let index = elements.len() - 1;
@@ -275,7 +286,8 @@ pub fn scan(source: &str, language: Language) -> Document<'_> {
             continue;
         }
         if !self_closing && !VOID_ELEMENTS.contains(&name.as_str()) {
-            stack.push(index);
+            let previous_depth = open_by_name.insert(name, stack.len());
+            stack.push((index, previous_depth));
         }
     }
 
@@ -517,4 +529,26 @@ fn skip_braces(bytes: &[u8], from: usize) -> usize {
         index += 1;
     }
     bytes.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_tags_restore_enclosing_names_and_forget_discarded_elements() {
+        let document = scan(
+            "<div><span><DIV><span>inner</div></span><em/></SPAN></div><p/>",
+            Language::Html,
+        );
+        let elements = &document.elements;
+        assert_eq!(document.children_source(&elements[2]), "<span>inner");
+        assert_eq!(
+            document.children_source(&elements[1]),
+            "<DIV><span>inner</div>"
+        );
+        assert_eq!(elements[3].children, None);
+        assert_eq!(elements[4].parent, Some(0));
+        assert_eq!(elements[5].parent, None);
+    }
 }
