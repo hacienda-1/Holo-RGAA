@@ -22,17 +22,16 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTC_WRAPPER: ""
-  # Les runners auto-hébergés partagent le réseau de l'hôte : un port TCP sccache
-  # commun envoie les compilations d'un runner au serveur d'un autre, qui ne voit
-  # pas son workspace (dep-info : No such file or directory). Socket par runner.
+  # Keep the sccache server socket local to the runner.
   SCCACHE_SERVER_UDS: ${{ github.workspace }}/../sccache.sock
   CARGO_BUILD_JOBS: "2"
 
+# Keep CI on GitHub-hosted runners. Runner access must be enforced in GitHub
+# settings because pull_request workflows can be changed by contributors.
 jobs:
   installer-lint:
     name: Installer lint
-    # Fork PRs must never run on this public repository's VPS runner.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y shellcheck
@@ -44,7 +43,7 @@ jobs:
 
   explore-boundary:
     name: Exploration tool boundary
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       # `rgaa-explore` produces hints, not evidence. Only the interface crates
@@ -69,7 +68,7 @@ jobs:
 
   plugin-contract:
     name: Plugin contract
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -106,7 +105,7 @@ jobs:
       - run: python3 rgaa-rs/plugins/acces-accessibility/scripts/generate-coverage-map.py --check
   ts-types:
     name: TypeScript types
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -180,7 +179,7 @@ jobs:
 
   fmt:
     name: Format
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: rgaa-rs
@@ -193,7 +192,7 @@ jobs:
 
   golden-evaluation:
     name: Golden accounts evaluation thresholds
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: rgaa-rs
@@ -230,7 +229,7 @@ jobs:
 
   changes:
     name: Select CI targets
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     outputs:
       packages: ${{ steps.select.outputs.packages }}
       catalogue: ${{ steps.select.outputs.catalogue }}
@@ -341,7 +340,7 @@ jobs:
   build-and-test:
     needs: changes
     name: Build & Test
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: rgaa-rs
@@ -462,7 +461,7 @@ jobs:
   smoke:
     if: github.event_name == 'push'
     name: Smoke Test
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     needs: build-and-test
     steps:
       - uses: actions/checkout@v4
@@ -488,7 +487,7 @@ jobs:
 
   clippy:
     name: Clippy
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: rgaa-rs
@@ -516,7 +515,7 @@ jobs:
 
   audit:
     name: Security audit
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
@@ -591,7 +590,7 @@ jobs:
 
   probe-harness:
     name: Probe harness (DOM, sans navigateur)
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       # Les sondes JS embarquées dans `plan_snippets.rs` / `gap_fix.rs` sont
       # exécutées contre un `document` factice sous Node : pas de navigateur,
@@ -613,7 +612,7 @@ jobs:
 
   e2e-browser:
     name: E2E (navigateur)
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: rgaa-rs
@@ -698,7 +697,7 @@ jobs:
 
   spider-egress:
     name: SSRF guard (spider)
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: rgaa-rs
@@ -724,7 +723,7 @@ jobs:
 
   e2e:
     name: E2E (agent + orchestrator, nécessite MYIA_API_KEY)
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: rgaa-rs
