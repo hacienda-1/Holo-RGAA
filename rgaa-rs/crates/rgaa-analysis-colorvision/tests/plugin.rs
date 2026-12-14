@@ -131,6 +131,39 @@ async fn the_plugin_serves_31_and_produces_only_proofs() {
 }
 
 #[tokio::test]
+async fn chart_series_comparisons_stop_above_the_per_chart_limit() {
+    for count in [32, 33] {
+        let series: Vec<_> = (0..count)
+            .map(|index| serde_json::json!({ "fill": format!("#{index:02x}0000") }))
+            .collect();
+        let dom = serde_json::json!({
+            "elements": [{ "tag": "svg", "series": series }]
+        });
+        let parts = PageParts::new(&dom.to_string());
+        let proofs = ColorVisionPlugin::default()
+            .analyze(&page(&parts, None), &PluginOptions::default())
+            .await
+            .expect("analyze chart");
+
+        assert_eq!(proofs.len(), 2);
+        assert_eq!(proofs[1].portee, Portee::Estimee);
+        let mesures = &proofs[1].mesures;
+        assert_eq!(mesures["candidat"], "serie-graphique");
+        assert!(mesures["simulations"].is_array());
+        if count == 32 {
+            let pairs = mesures["series_confondues"]
+                .as_array()
+                .expect("series evidence");
+            assert!(pairs
+                .iter()
+                .any(|pair| pair == "30<->31: #1e0000 / #1f0000"));
+        } else {
+            assert!(mesures.get("series_confondues").is_none());
+        }
+    }
+}
+
+#[tokio::test]
 async fn an_error_field_with_a_text_message_is_rassurant_not_a_verdict() {
     let dom = error_dom("Adresse électronique invalide");
     let parts = PageParts::new(&dom);
@@ -248,7 +281,14 @@ fn only_indiscernible_subjects_are_sent_to_the_model() {
             .expect("analyze")
     });
     let candidates = proofs.len() / 2;
-    assert_eq!(candidates, 10);
+    assert_eq!(proofs.len(), 20);
+    for (i, pair) in proofs.as_chunks::<2>().0.iter().enumerate() {
+        // Both proofs must retain the legacy digest for this exact XPath.
+        let input = format!("https://example.test/page\0{dom}\0/html/body/p/a[{i}]");
+        let expected = rgaa_analysis::sha256_hex(input.as_bytes());
+        assert_eq!(pair[0].empreinte_entree, expected);
+        assert_eq!(pair[1].empreinte_entree, expected);
+    }
     let sent = images_for_model(&proofs);
     // Full-page capture would be 10 images; the plugin sends at most 3 per
     // subject and only for collapsed subjects — here 2 (original + grey).

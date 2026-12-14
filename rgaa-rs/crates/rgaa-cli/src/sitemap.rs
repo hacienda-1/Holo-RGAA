@@ -51,11 +51,22 @@ struct SitemapEntry {
 /// languages, and pages on a different origin than `target_url` are
 /// excluded so a sitemap referencing other sites can't get their pages
 /// audited and attributed to the requested site.
+///
+/// # Errors
+///
+/// Returns an error if the initial sitemap URL does not share the audited
+/// site's origin or if the initial sitemap cannot be fetched or read.
 pub async fn discover_pillar_pages(
     sitemap_url: &str,
     target_url: &str,
     limit: usize,
 ) -> Result<Vec<String>, CliError> {
+    if !same_origin(sitemap_url, target_url) {
+        return Err(CliError::invalid_input(
+            "sitemap URL must be valid and share the audit target's origin",
+        ));
+    }
+
     // Every request this module makes — the initial fetch and every
     // redirect hop, not just child-sitemap fetches — is restricted to the
     // audited site's origin. Without this, a redirect (which reqwest
@@ -301,6 +312,22 @@ mod tests {
 
     fn select(xml: &str, target: &str, limit: usize) -> Vec<String> {
         select_pillar_pages(parse_sitemap(xml), target, limit)
+    }
+
+    #[tokio::test]
+    async fn rejects_initial_sitemap_urls_outside_the_target_origin() {
+        for sitemap_url in [
+            "https://other.example.test/sitemap.xml",
+            "http://example.test/sitemap.xml",
+            "https://example.test:8443/sitemap.xml",
+            "/sitemap.xml",
+        ] {
+            let result = discover_pillar_pages(sitemap_url, TARGET, 10).await;
+            assert!(
+                matches!(result, Err(CliError::InvalidInput(_))),
+                "unexpected result for {sitemap_url}: {result:?}"
+            );
+        }
     }
 
     #[test]

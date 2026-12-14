@@ -3,6 +3,7 @@ use crate::error::SpiderError;
 use crate::types::{CrawlSiteArgs, CrawlSiteOutput, CrawlStats, PageSummary};
 use rig_core::tool::PortableTool;
 use serde::{Deserialize, Serialize};
+use spider::client::redirect::Policy;
 use spider::configuration::RedirectPolicy;
 use spider::website::Website;
 use std::time::Duration;
@@ -115,10 +116,20 @@ impl PortableTool for SpiderTool {
             .with_user_agent(Some("RGAA-Audit-Bot/1.0"))
             .with_redirect_policy(RedirectPolicy::Strict);
 
+        let strict_redirects = website.setup_redirect_policy();
         let client = website
             .configure_http_client_builder()
             .no_proxy()
             .dns_resolver(PublicResolver)
+            .redirect(Policy::custom(move |attempt| {
+                // IP literals bypass DNS, so apply the seed URL guard before
+                // delegating host scoping and hop limits to spider.
+                if public_http_url(attempt.url().as_str()) {
+                    strict_redirects.redirect(attempt)
+                } else {
+                    attempt.error("redirect destination is not a public HTTP(S) URL")
+                }
+            }))
             .build()
             .map_err(|error| SpiderError::PageFetchFailed(error.to_string()))?;
         website.set_http_client(client);

@@ -228,6 +228,10 @@ Subagents the skills delegate to for bounded, single-purpose work.
 - **PostToolUse** on `Edit|Write|MultiEdit` — mark audit state stale for the
   edited file, so a later verify knows the baseline no longer matches the source.
 
+Runtime state writes require Python 3 with POSIX directory descriptor support.
+The hooks report an error if a state path uses a symbolic link or if safe
+writes are unavailable.
+
 ## RGAA Compliance Tiers
 
 Not all criteria are automated. The plugin reports which tier each finding belongs to:
