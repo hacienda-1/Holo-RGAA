@@ -78,7 +78,9 @@ export function preview(sel, p) {
   const revert = () => { undo.reverse().forEach((f) => f()); delete window.__rgaaPreview; };
   // Même règle que pour le html : une proposition est une donnée, jamais du code.
   const unsafe = (k, v) => {
-    const url = String(v).replace(/[\t\n\r]/g, '').trim();
+    // Le parseur URL ignore aussi les contrôles C0 et les espaces en bordure.
+    const url = String(v).replace(/[\t\n\r]/g, '').trim()
+      .replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '');
     return /^on/i.test(k) || /^srcdoc$/i.test(k) || (/^(href|src|action|formaction|xlink:href)$/i.test(k) && (/^javascript:/i.test(url) || (/^(href|xlink:href)$/i.test(k) && /^data:/i.test(url))));
   };
   try {
