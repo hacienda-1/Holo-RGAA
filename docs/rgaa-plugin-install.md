@@ -103,7 +103,7 @@ untouched.
 
 ### 4. Configure environment
 
-Set the LLM route in `~/.config/rgaa/.env` (or a project `.env`); every
+Set the LLM route in the launch environment or `~/.config/rgaa/.env`; every
 variable is documented in `.env.example`. Measured settings for Mistral Large 4
 are in [llm-providers-measured.md](llm-providers-measured.md).
 

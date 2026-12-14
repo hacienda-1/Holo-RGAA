@@ -1,3 +1,8 @@
+use std::{fs, io, path::Path};
+
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
 const SERVICE: &str = "rgaa";
 
 const API_KEY_ITEM: &str = "myia_api_key";
@@ -92,12 +97,44 @@ fn fallback_store_api_key_and_url(key: &str, base_url: &str) -> Result<(), Keyri
             "no home dir",
         ))
     })?;
-    let env_path = home.join(".rgaa").join("env");
-    std::fs::create_dir_all(env_path.parent().unwrap())?;
-    let existing = match std::fs::read_to_string(&env_path) {
+    update_fallback_file(&home.join(".rgaa"), key, base_url)?;
+    eprintln!("WARNING: OS keyring unavailable. Config stored in plain text at ~/.rgaa/env");
+    Ok(())
+}
+
+fn update_fallback_file(dir: &Path, key: &str, base_url: &str) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        match fs::DirBuilder::new().mode(0o700).create(dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        let metadata = fs::symlink_metadata(dir)?;
+        if !metadata.is_dir() {
+            return Err(io::Error::other(
+                "credential directory must be a real directory",
+            ));
+        }
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(dir)?;
+
+    let env_path = dir.join("env");
+    #[cfg(unix)]
+    match fs::symlink_metadata(&env_path) {
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(io::Error::other("credential file must be a regular file"));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let existing = match fs::read_to_string(&env_path) {
         Ok(content) => content,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
     };
     let mut content = existing
         .lines()
@@ -108,8 +145,20 @@ fn fallback_store_api_key_and_url(key: &str, base_url: &str) -> Result<(), Keyri
         content.push('\n');
     }
     content.push_str(&format!("MYIA_API_KEY={key}\nMYIA_BASE_URL={base_url}\n"));
-    std::fs::write(&env_path, content)?;
-    eprintln!("WARNING: OS keyring unavailable. Config stored in plain text at ~/.rgaa/env");
+    #[cfg(unix)]
+    {
+        use io::Write;
+
+        // tempfile creates the file with at most 0600. Set the exact mode in
+        // case the process umask removed owner permissions.
+        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        temp.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))?;
+        temp.write_all(content.as_bytes())?;
+        temp.persist(&env_path).map_err(|error| error.error)?;
+    }
+    #[cfg(not(unix))]
+    fs::write(&env_path, content)?;
     Ok(())
 }
 
@@ -177,4 +226,55 @@ fn get_api_key_from_fallback() -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_creates_private_storage() -> io::Result<()> {
+        let home = tempfile::tempdir()?;
+        fs::set_permissions(home.path(), fs::Permissions::from_mode(0o700))?;
+        let dir = home.path().join(".rgaa");
+        update_fallback_file(&dir, "test-key", DEFAULT_BASE_URL)?;
+        assert_eq!(fs::metadata(&dir)?.permissions().mode() & 0o777, 0o700);
+        let env = dir.join("env");
+        assert_eq!(fs::metadata(&env)?.permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::read_to_string(env)?,
+            format!("MYIA_API_KEY=test-key\nMYIA_BASE_URL={DEFAULT_BASE_URL}\n"),
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn fallback_replaces_permissive_file_and_preserves_other_settings() -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+
+        let home = tempfile::tempdir()?;
+        fs::set_permissions(home.path(), fs::Permissions::from_mode(0o700))?;
+        let dir = home.path().join(".rgaa");
+        fs::create_dir(&dir)?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
+        let env = dir.join("env");
+        fs::write(
+            &env,
+            "OTHER_SETTING=keep\nMYIA_API_KEY=old\nMYIA_BASE_URL=old\n",
+        )?;
+        fs::set_permissions(&env, fs::Permissions::from_mode(0o644))?;
+        let previous = fs::metadata(&env)?;
+
+        update_fallback_file(&dir, "new-key", DEFAULT_BASE_URL)?;
+
+        let current = fs::metadata(&env)?;
+        assert_ne!(previous.ino(), current.ino());
+        assert_eq!(current.permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::metadata(&dir)?.permissions().mode() & 0o777, 0o700);
+        assert_eq!(
+            fs::read_to_string(env)?,
+            format!("OTHER_SETTING=keep\nMYIA_API_KEY=new-key\nMYIA_BASE_URL={DEFAULT_BASE_URL}\n"),
+        );
+        Ok(())
+    }
 }
