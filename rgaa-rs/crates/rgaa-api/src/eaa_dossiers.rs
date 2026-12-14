@@ -16,6 +16,8 @@ use zip::{CompressionMethod, ZipArchive};
 
 use crate::{routes::AuthContext, AppState};
 
+const MAX_EAA_DOSSIER_ARCHIVE_ENTRIES: usize = 4096;
+
 #[derive(Debug, Serialize)]
 pub struct EaaDossierCreated {
     pub id: Uuid,
@@ -90,6 +92,7 @@ pub async fn download(
 
 fn validate_archive(bytes: &[u8]) -> Result<EaaDossier, ()> {
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|_| ())?;
+    validate_archive_entry_count(archive.len())?;
     let mut entries = std::collections::BTreeMap::new();
     let mut uncompressed_total = 0usize;
     for index in 0..archive.len() {
@@ -173,6 +176,13 @@ fn validate_archive(bytes: &[u8]) -> Result<EaaDossier, ()> {
     Ok(dossier)
 }
 
+fn validate_archive_entry_count(count: usize) -> Result<(), ()> {
+    if count > MAX_EAA_DOSSIER_ARCHIVE_ENTRIES {
+        return Err(());
+    }
+    Ok(())
+}
+
 fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
     dossier
         .applicability_review
@@ -226,7 +236,7 @@ fn map_storage_error(error: StorageError) -> StatusCode {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_archive;
+    use super::{validate_archive, validate_archive_entry_count, MAX_EAA_DOSSIER_ARCHIVE_ENTRIES};
     use std::io::{Cursor, Write};
     use zip::{write::SimpleFileOptions, ZipWriter};
 
@@ -244,5 +254,11 @@ mod tests {
         assert!(validate_archive(b"not a zip archive").is_err());
         assert!(validate_archive(&[]).is_err());
         assert!(validate_archive(&archive_with_entry("dossier.json", b"{}")).is_err());
+    }
+
+    #[test]
+    fn archive_entry_count_is_bounded_before_collection() {
+        assert!(validate_archive_entry_count(MAX_EAA_DOSSIER_ARCHIVE_ENTRIES).is_ok());
+        assert!(validate_archive_entry_count(MAX_EAA_DOSSIER_ARCHIVE_ENTRIES + 1).is_err());
     }
 }
