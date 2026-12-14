@@ -2,7 +2,7 @@
 
 ## Statut
 
-La PR #839 (`8c9d5802`) porte #835–#837 et le chemin initial #827 (import GSC + croisement des preuves) mais reste non fusionnée. Le croisement utilise les observations SEO de l'audit persisté du même tenant, exige un statut complet et un robot explicitement autorisé; les lignes query-only et les preuves manquantes/incomplètes restent à revoir. L'adaptateur OAuth converge avec l'import JSON dans la crate de recherche. #827 reste incomplet: ses règles TOML SEO ne sont pas appliquées au croisement, l'offre et le levier du catalogue ne sont pas validés, et aucun choix/désactivation de règle par tenant n'est raccordé. Le 2026-12-13, CI est verte sauf le job Windows catalogue encore actif; tests locaux: 315 passés, 8 ignorés, Clippy passe. Rien n'est déclaré livré sur `master`.
+La PR #839 a été fusionnée dans `master` (`6522d465`) et apporte #835–#837 ainsi que le chemin initial #827 (import GSC + croisement des preuves). Le croisement utilise les observations SEO de l'audit persisté du même tenant, exige un statut complet et un robot explicitement autorisé; les lignes query-only et les preuves manquantes/incomplètes restent à revoir. L'adaptateur OAuth converge avec l'import JSON dans la crate de recherche. La PR #907 ajoute la configuration et les règles tenant-scoped de #827; elle est ouverte, sa CI est en cours et son test PostgreSQL doit être validé par CI. Les tests ciblés antérieurs du worktree comptaient 294 réussites et 8 ignorés, avant les corrections CodeRabbit en cours. PR #867 (`d7f38130`) porte les corrections d'une revue précédente et reste ouverte; ses checks principaux sont verts, tandis que CodeRabbit est `skipping`. Les issues #827 et #835–#837 restent ouvertes dans GitHub.
 
 ## Overview
 
@@ -28,14 +28,14 @@ Base de référence applicative: `master` @ `430801a93355c2ea9277cd544462526d550
 
 ## Current code and constraints
 
-- `rgaa-audit-lisibilite-ia` évalue les règles `robots.txt` par robot IA à partir de la collecte Domaine (#746), mais la recherche des appelants ne trouve que ses tests; l'orchestrateur ne le lance pas en production.
-- `rgaa-collecteur-domaine` collecte et conserve des preuves robots avec garde-fous réseau. Il ne fournit actuellement pas de plafond de corps à 256 KiB pour `llms.txt`; cette lecture doit imposer sa propre limite.
-- `rgaa-orchestrator/src/sitemap_links.rs` contient un helper testé qui vérifie au plus 50 liens de même hôte par requête HEAD et respecte robots; il n'a aucun appelant de production et ne produit donc pas encore d'observation pendant un audit.
+- Dans le snapshot `master` après #839, `rgaa-audit-lisibilite-ia` est appelé dans `seo_robots_observations` et produit les observations robots IA à partir de la collecte Domaine (#746).
+- Le collecteur Domaine fournit les preuves robots; le lecteur SEO dédié de `rgaa-orchestrator` borne la lecture décodée de `llms.txt` à 256 KiB.
+- `rgaa-orchestrator/src/sitemap_links.rs` est appelé par le pipeline SEO (#839) : requêtes HEAD bornées, même hôte, robots et observations par lien. La PR #907 complète ce flux en liant les robots au origin exact et en partageant le plafond HEAD avec la passe de secours des pages auditées.
 - `rgaa-spider` conserve le HTML brut avec un plafond actuel de 256 KiB et un indicateur de troncature. Obscura fournit la page rendue.
-- `CrawlConfig` sélectionne actuellement un `AuditType` RGAA, pas des domaines; `AuditResult` n'a pas de collection d'observations de domaine. Les critères RGAA agrégés ne doivent pas servir de conteneur aux observations SEO.
+- `CrawlConfig` sélectionne un `AuditType` RGAA et des domaines (`a11y`, `seo`); `AuditResult` porte `domain_observations` séparément de `PageResult.criteria` et `site_criteria` (#839).
 - `rgaa-obscura::capture_network` et ses tests existent depuis #616, mais le journal n'est pas consommé par le pipeline d'audit. Son raccordement relève de F-VISD-1; le domaine performance reste suivi séparément par #611/F-VISD-2.
-- Aucun lecteur `llms.txt` ni extraction JSON-LD dédiée n'est présent dans le code indexé.
-- Le worktree `SERP` (`jamon8888/SERP`, HEAD `df50ba0a`) est toujours sur sa branche, avec des modifications non commitées sur Core, l'API de recherche, le stockage, les connecteurs, les opportunités, le rapport et un nouveau crate benchmark. Ces changements ne sont pas une dépendance de cette spec et ne comptent pas comme livrés.
+- L'extraction JSON-LD et la lecture bornée de `llms.txt` sont présentes dans le pipeline SEO depuis #839; le JSON-LD n'est pas validé contre Schema.org.
+- Les changements de configuration organisationnelle et de règles catalogue de #827 sont soumis dans #907; leur revue et CI sont en cours. Ne pas les compter comme livrés avant fusion.
 
 ## Design
 
@@ -118,5 +118,5 @@ Lire uniquement `<origine>/llms.txt` via le collecteur HTTP public, avec redirec
 
 ## Alignement distant vérifié
 
-Le corps de #626 a été réaligné le 2026-12-12 sur la comparaison exacte, champ par champ, sans seuil agrégé. Les issues #836 et #837 portent les règles HTML/JSON-LD et le cap `llms.txt`. PR #839 à `b2e7e7a1` contient #835–#837; les contrôles CI sont verts et aucun fil de revue GitHub n'est ouvert, mais la PR n'est pas fusionnée. #827 et l'import JSON hors ligne sont encore en cours.
+Le corps de #626 a été réaligné le 2026-12-12 sur la comparaison exacte, champ par champ, sans seuil agrégé. La PR #839 est fusionnée (`6522d465`); le code des tranches #835–#837 est dans `master`, mais ces issues restent ouvertes. PR #867 (`d7f38130`) corrige des constats de revue et reste ouverte avec les checks principaux verts; CodeRabbit est `skipping`. La configuration par organisation et les règles TOML de #827 restent dans le worktree AEO non poussé; ses 294 tests ciblés passent (8 ignorés), sans exécution locale du test PostgreSQL.
 - L'évaluation de conformité réglementaire d'une page par un modèle de langage.
