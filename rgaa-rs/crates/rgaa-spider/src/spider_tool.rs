@@ -1,16 +1,31 @@
 use crate::egress::{public_http_url, PublicResolver};
 use crate::error::SpiderError;
 use crate::types::{CrawlSiteArgs, CrawlSiteOutput, CrawlStats, PageSummary};
+use futures::StreamExt;
 use rig_core::tool::PortableTool;
 use serde::{Deserialize, Serialize};
 use spider::client::redirect::Policy;
 use spider::configuration::RedirectPolicy;
+use spider::reqwest_middleware::reqwest::{
+    Body, Request, Response, ResponseBuilderExt, StatusCode,
+};
+use spider::reqwest_middleware::{self, Middleware, Next};
 use spider::website::Website;
+use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::Semaphore;
 
 // Keep the complete HTML needed by the raw-vs-rendered comparison (F-MES-4).
 const HTML_TRUNCATE_LEN: usize = 256 * 1024;
+// Leave room for link discovery beyond the saved HTML prefix. Charge every
+// decoded chunk to a shared crawl budget, including robots.txt and retries.
+const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+const MAX_CRAWL_BYTES: usize = 32 * MAX_RESPONSE_BYTES;
+const MAX_REQUESTS_PER_CRAWL: usize = 8;
+static ACTIVE_CRAWLS: Semaphore = Semaphore::const_new(4);
 /// Broadcast channel capacity for `Website::subscribe` — increased to handle
 /// faster producers without lagging. Use larger buffer for concurrent crawls.
 const SUBSCRIBE_CAPACITY: usize = 64;
@@ -27,6 +42,99 @@ struct AbortCrawlOnDrop(tokio::task::AbortHandle);
 impl Drop for AbortCrawlOnDrop {
     fn drop(&mut self) {
         self.0.abort();
+    }
+}
+
+struct CrawlBodyLimit {
+    per_response: usize,
+    remaining: Arc<AtomicUsize>,
+    respect_robots: bool,
+}
+
+impl CrawlBodyLimit {
+    fn new(per_response: usize, per_crawl: usize, respect_robots: bool) -> Self {
+        Self {
+            per_response,
+            remaining: Arc::new(AtomicUsize::new(per_crawl)),
+            respect_robots,
+        }
+    }
+
+    fn response_builder(response: &mut Response) -> http::response::Builder {
+        let url = response.url().clone();
+        let mut builder = http::Response::builder()
+            .status(response.status())
+            .version(response.version());
+        if let Some(headers) = builder.headers_mut() {
+            *headers = std::mem::take(response.headers_mut());
+        }
+        if let Some(extensions) = builder.extensions_mut() {
+            extensions.extend(std::mem::take(response.extensions_mut()));
+        }
+        // The final URL is separate from the HTTP response metadata.
+        builder.url(url)
+    }
+
+    fn limit(&self, mut response: Response) -> reqwest_middleware::Result<Response> {
+        let builder = Self::response_builder(&mut response);
+        // Reqwest exposes the decoded stream here.
+        let limited = futures::stream::try_unfold(
+            (
+                Box::pin(response.bytes_stream()),
+                self.per_response,
+                Arc::clone(&self.remaining),
+            ),
+            |(mut stream, remaining, crawl_remaining)| async move {
+                let Some(chunk) = stream.next().await else {
+                    return Ok::<_, io::Error>(None);
+                };
+                let chunk = chunk.map_err(io::Error::other)?;
+                let remaining = remaining.checked_sub(chunk.len()).ok_or_else(|| {
+                    io::Error::other("decoded response exceeds crawler byte limit")
+                })?;
+                crawl_remaining
+                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |budget| {
+                        budget.checked_sub(chunk.len())
+                    })
+                    .map_err(|_| io::Error::other("crawl exceeds decoded byte budget"))?;
+                Ok(Some((chunk, (stream, remaining, crawl_remaining))))
+            },
+        );
+
+        builder
+            .body(Body::wrap_stream(limited))
+            .map(Response::from)
+            .map_err(reqwest_middleware::Error::middleware)
+    }
+}
+
+#[async_trait::async_trait]
+impl Middleware for CrawlBodyLimit {
+    async fn handle(
+        &self,
+        request: Request,
+        extensions: &mut http::Extensions,
+        next: Next<'_>,
+    ) -> reqwest_middleware::Result<Response> {
+        let robots = self.respect_robots && request.url().path().ends_with("/robots.txt");
+        let mut response = self.limit(next.run(request, extensions).await?)?;
+        if !robots || response.status() != StatusCode::OK {
+            return Ok(response);
+        }
+
+        // Spider allows crawling on robots.txt stream errors. Read the
+        // already bounded body here so an incomplete policy fails closed.
+        let url = response.url().clone();
+        let builder = Self::response_builder(&mut response);
+        match response.bytes().await {
+            Ok(bytes) => builder.body(Body::from(bytes)),
+            Err(_) => http::Response::builder()
+                .url(url)
+                .status(StatusCode::FORBIDDEN)
+                .body(Body::default()),
+        }
+        .map(Response::from)
+        .map_err(reqwest_middleware::Error::middleware)
     }
 }
 
@@ -116,27 +224,11 @@ impl PortableTool for SpiderTool {
             .with_user_agent(Some("RGAA-Audit-Bot/1.0"))
             .with_redirect_policy(RedirectPolicy::Strict);
 
-        let strict_redirects = website.setup_redirect_policy();
-        let client = website
-            .configure_http_client_builder()
-            .no_proxy()
-            .dns_resolver(PublicResolver)
-            .redirect(Policy::custom(move |attempt| {
-                // IP literals bypass DNS, so apply the seed URL guard before
-                // delegating host scoping and hop limits to spider.
-                if public_http_url(attempt.url().as_str()) {
-                    strict_redirects.redirect(attempt)
-                } else {
-                    attempt.error("redirect destination is not a public HTTP(S) URL")
-                }
-            }))
-            .build()
-            .map_err(|error| SpiderError::PageFetchFailed(error.to_string()))?;
-        website.set_http_client(client);
-
-        if let Some(limit) = args.concurrency_limit {
-            website.with_concurrency_limit(Some(limit));
-        }
+        website.with_concurrency_limit(Some(
+            args.concurrency_limit
+                .unwrap_or(MAX_REQUESTS_PER_CRAWL)
+                .clamp(1, MAX_REQUESTS_PER_CRAWL),
+        ));
         if let Some(delay) = args.request_delay_ms {
             website.with_delay(delay);
         }
@@ -148,6 +240,39 @@ impl PortableTool for SpiderTool {
         if let Some(retry) = args.retry_budget {
             website.with_retry(retry);
         }
+        // Use Spider's base builder to keep its strict redirects and headers.
+        // The cache_mem feature exposes the middleware client type. Disable
+        // Spider's cache so all fetched bodies go through this client.
+        website.configuration.cache = false;
+        let strict_redirects = website.setup_redirect_policy();
+        let mut builder = website
+            .configure_base_client()
+            .no_proxy()
+            .dns_resolver(PublicResolver)
+            .redirect(Policy::custom(move |attempt| {
+                // IP literals bypass DNS, so apply the seed URL guard before
+                // delegating host scoping and hop limits to spider.
+                if public_http_url(attempt.url().as_str()) {
+                    strict_redirects.redirect(attempt)
+                } else {
+                    attempt.error("redirect destination is not a public HTTP(S) URL")
+                }
+            }));
+        if let Some(timeout) = website.configuration.request_timeout {
+            builder = builder.timeout(timeout);
+        }
+        let client = builder
+            .build()
+            .map_err(|error| SpiderError::PageFetchFailed(error.to_string()))?;
+        website.set_http_client(
+            reqwest_middleware::ClientBuilder::new(client)
+                .with(CrawlBodyLimit::new(
+                    MAX_RESPONSE_BYTES,
+                    MAX_CRAWL_BYTES,
+                    respect_robots,
+                ))
+                .build(),
+        );
         // Filtered on receipt below rather than via `Website::with_blacklist_url`,
         // which takes the crawler's own `CompactString` type — a version-pinned
         // transitive dep not worth taking on directly for a substring filter.
@@ -159,6 +284,10 @@ impl PortableTool for SpiderTool {
         // every page the crawler saw; `pages` is capped at `max_pages`.
         let mut rx = website.subscribe(SUBSCRIBE_CAPACITY);
         let crawl_handle = tokio::spawn(async move {
+            let permit = ACTIVE_CRAWLS
+                .acquire()
+                .await
+                .expect("crawl semaphore is never closed");
             let crawl_started = std::time::Instant::now();
             website.crawl().await;
             let timed_out = crawl_started.elapsed() >= crawl_timeout;
@@ -170,13 +299,15 @@ impl PortableTool for SpiderTool {
             // `website` instead would keep it (and the sender) alive inside
             // the still-unpolled JoinHandle result, deadlocking `drain`.
             drop(website);
-            (blocked_by_robots, timed_out)
+            // Keep admission charged until the caller has drained the channel
+            // as well: join retains this result until both futures finish.
+            (blocked_by_robots, timed_out, permit)
         });
         // The outer audit timeout may drop this call before the crawl's own
         // deadline. Never detach the spawned crawl when that happens.
         let _abort_crawl_on_drop = AbortCrawlOnDrop(crawl_handle.abort_handle());
 
-        let mut pages = Vec::with_capacity(max_pages as usize);
+        let mut pages = Vec::new();
         let mut total_discovered: usize = 0;
         let drain = async {
             loop {
@@ -196,7 +327,7 @@ impl PortableTool for SpiderTool {
                             continue;
                         }
                         if pages.len() < max_pages as usize {
-                            let raw_html = page.get_html();
+                            let raw_html = page.get_html_cow();
                             let (html, truncated) =
                                 truncate_utf8(raw_html.as_ref(), HTML_TRUNCATE_LEN);
                             let html = html.to_string();
@@ -207,7 +338,7 @@ impl PortableTool for SpiderTool {
                                     page.page_links.iter().flat_map(|links| links.iter()),
                                 ),
                                 status_code: page.status_code.as_u16(),
-                                truncated,
+                                truncated: truncated || page.content_truncated,
                             });
                         }
                     }
@@ -234,7 +365,9 @@ impl PortableTool for SpiderTool {
             match tokio::time::timeout(outer_budget, futures::future::join(drain, crawl_handle))
                 .await
             {
-                Ok((_, Ok((blocked_by_robots, timed_out)))) => (timed_out, blocked_by_robots),
+                Ok((_, Ok((blocked_by_robots, timed_out, _permit)))) => {
+                    (timed_out, blocked_by_robots)
+                }
                 Ok((_, Err(_join_err))) => (false, 0),
                 Err(_elapsed) => {
                     // Outer guard fired: the internal crawl_timeout didn't stop
@@ -264,7 +397,9 @@ impl PortableTool for SpiderTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use spider::reqwest_middleware::reqwest::Client;
     use std::collections::HashSet;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[test]
     fn page_links_are_returned_in_stable_order() {
@@ -272,12 +407,65 @@ mod tests {
             spider::CaseInsensitiveString::from("https://example.test/z.pdf"),
             spider::CaseInsensitiveString::from("https://example.test/a.pdf"),
         ]);
-
         assert_eq!(
             page_link_urls(links.iter()),
             ["https://example.test/a.pdf", "https://example.test/z.pdf"]
         );
         assert!(page_link_urls(HashSet::new().iter()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn compressed_page_and_robots_bodies_are_limited_after_decoding() {
+        // gzip("hello crawler! " repeated eight times): 38 wire bytes, 120 decoded.
+        const GZIP: &[u8] = &[
+            31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 203, 72, 205, 201, 201, 87, 72, 46, 74, 44, 207, 73,
+            45, 82, 84, 200, 160, 23, 23, 0, 89, 76, 196, 106, 120, 0, 0, 0,
+        ];
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut tail = [0; 4];
+                while &tail != b"\r\n\r\n" {
+                    tail.rotate_left(1);
+                    tail[3] = socket.read_u8().await.unwrap();
+                }
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    GZIP.len()
+                );
+                socket.write_all(headers.as_bytes()).await.unwrap();
+                socket.write_all(GZIP).await.unwrap();
+            }
+        });
+
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let client = reqwest_middleware::ClientBuilder::new(client)
+            .with(CrawlBodyLimit::new(64, 256, true))
+            .build();
+        let response = client.get(&url).send().await.unwrap();
+        assert_eq!(response.url().as_str(), url);
+        assert_eq!(response.headers()["content-type"], "text/html");
+        assert!(response.bytes().await.is_err());
+        let robots = client.get(format!("{url}robots.txt")).send().await.unwrap();
+        assert_eq!(robots.status(), StatusCode::FORBIDDEN);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn individually_valid_responses_share_the_crawl_budget() {
+        let limiter = CrawlBodyLimit::new(8, 12, false);
+        let response = || Response::from(http::Response::new(Body::from("12345678")));
+        let first = limiter.limit(response()).unwrap();
+        let second = limiter.limit(response()).unwrap();
+        let (first, second) = tokio::join!(first.bytes(), second.bytes());
+        assert_ne!(first.is_ok(), second.is_ok());
+        assert_eq!(first.or(second).unwrap(), "12345678");
     }
 
     #[test]

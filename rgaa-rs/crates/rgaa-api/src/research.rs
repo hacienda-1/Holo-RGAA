@@ -1,8 +1,9 @@
 //! Routes `/v1/research` (#749, F-AR-1) : plans Auto Research en Mode
 //! Instance.
 //!
-//! Un plan est un livrable (R10/D7) : l'API crée et lit, elle n'approuve
-//! jamais. Les prix viennent de la configuration de l'instance
+//! Un plan est un livrable (R10/D7) : la décision (approuver, refuser,
+//! annuler) exige une clé portant `admin:*`, et l'acteur journalisé est cette
+//! clé, jamais un identifiant fourni par le corps. Les prix viennent de la configuration de l'instance
 //! (`RGAA_RESEARCH_COUT_PAR_PAGE`), jamais du corps de la requête (R9,
 //! DC-5) ; la création part en `pending_approval` comme dans
 //! `rgaa-research::EtatPlan`.
@@ -14,6 +15,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -22,6 +24,7 @@ use crate::{routes::AuthContext, AppState};
 use rgaa_core::{AuditDomain, DomainObservation};
 
 const MAX_GSC_IMPORT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_AEO_CONFIG_BYTES: usize = 3 * 1024 * 1024;
 
 #[derive(Debug, Serialize)]
 pub struct ImportGscResponse {
@@ -54,6 +57,68 @@ pub struct CrossCheckGscResponse {
     pub gaps_confirmes: Option<Vec<rgaa_research::GapConfirme>>,
     pub constats: Option<Vec<ConstatGscResponse>>,
     pub lignes_a_revoir: usize,
+    /// Opportunities are absent when the organization has not enabled AEO.
+    pub opportunites: Option<Vec<OpportuniteGscResponse>>,
+    /// Distinct offers referenced by the opportunities, included once each.
+    pub offres: Option<Vec<rgaa_catalogue::Offre>>,
+    pub configuration_active: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OpportuniteGscResponse {
+    pub regle_id: String,
+    pub offre_id: String,
+    pub actif: String,
+    pub levier_id: String,
+    pub pourquoi_maintenant: Option<String>,
+    pub preuves: Vec<String>,
+}
+
+fn offres_distinctes(
+    opportunites: &[rgaa_opportunites::Opportunite],
+) -> Vec<rgaa_catalogue::Offre> {
+    let mut offres = std::collections::BTreeMap::new();
+    for opportunite in opportunites {
+        offres
+            .entry(opportunite.offre.id.clone())
+            .or_insert_with(|| opportunite.offre.clone());
+    }
+    offres.into_values().collect()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveAeoConfig {
+    pub offre_id: String,
+    pub levier_id: String,
+    pub catalogue_toml: String,
+    pub leviers_toml: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetAeoEnabled {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct AeoConfigResponse {
+    pub enabled: bool,
+    pub offre_id: Option<String>,
+    pub levier_id: Option<String>,
+    pub schema_version: Option<i32>,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct AeoConfigRow {
+    enabled: bool,
+    offre_id: Option<String>,
+    levier_id: Option<String>,
+    regles_toml: Option<String>,
+    catalogue_toml: Option<String>,
+    leviers_toml: Option<String>,
+    updated_at: Option<DateTime<Utc>>,
 }
 
 /// Importe un JSON GSC versionné sans conserver son contenu ni ses requêtes.
@@ -97,6 +162,8 @@ pub async fn cross_check_gsc(
 
     let source = export.source();
     let empreinte_sha256 = export.empreinte_sha256().to_owned();
+    let configuration = charger_configuration_aeo(state.storage.pool(), auth.org_id).await?;
+    let configuration = configuration.filter(|configuration| configuration.enabled);
     if !export.complet() {
         return Ok(Json(CrossCheckGscResponse {
             audit_id,
@@ -107,12 +174,50 @@ pub async fn cross_check_gsc(
             gaps_confirmes: None,
             constats: None,
             lignes_a_revoir: export.nombre_lignes(),
+            opportunites: None,
+            offres: None,
+            configuration_active: configuration.is_some(),
         }));
     }
 
     let (candidats, lignes_a_revoir) = candidats_seo(&export, &audit.domain_observations);
     let gaps_confirmes =
         rgaa_research::confirmer_gaps(&export, &candidats, &rgaa_research::Seuils::default());
+    let mut offres = None;
+    let opportunites = match configuration.as_ref() {
+        Some(configuration) => {
+            let (regles, catalogue, leviers) = parser_configuration_aeo(configuration)?;
+            let constats = gaps_confirmes
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(rgaa_research::GapConfirme::constat)
+                .collect::<Vec<_>>();
+            let resultats = rgaa_opportunites::evaluate(
+                &regles,
+                &catalogue,
+                &leviers,
+                &constats,
+                Utc::now().date_naive(),
+            );
+            offres = Some(offres_distinctes(&resultats));
+            Some(
+                resultats
+                    .into_iter()
+                    .map(|opportunite| OpportuniteGscResponse {
+                        regle_id: opportunite.regle_id,
+                        offre_id: opportunite.offre.id,
+                        actif: opportunite.actif,
+                        levier_id: opportunite.levier_id,
+                        pourquoi_maintenant: opportunite.pourquoi_maintenant,
+                        preuves: opportunite.preuves,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        _ => None,
+    };
+    let configuration_active = configuration.is_some();
     let constats = gaps_confirmes.as_ref().map(|gaps| {
         gaps.iter()
             .map(|gap| {
@@ -135,6 +240,252 @@ pub async fn cross_check_gsc(
         gaps_confirmes,
         constats,
         lignes_a_revoir,
+        opportunites,
+        offres,
+        configuration_active,
+    }))
+}
+
+fn parser_configuration_aeo(
+    configuration: &AeoConfigRow,
+) -> Result<
+    (
+        rgaa_opportunites::Regles,
+        rgaa_catalogue::Catalogue,
+        rgaa_leviers::Registre,
+    ),
+    (StatusCode, String),
+> {
+    let règles_toml = configuration.regles_toml.as_deref().ok_or((
+        StatusCode::PRECONDITION_FAILED,
+        "configuration AEO incomplète".into(),
+    ))?;
+    let catalogue_toml = configuration.catalogue_toml.as_deref().ok_or((
+        StatusCode::PRECONDITION_FAILED,
+        "catalogue AEO absent".into(),
+    ))?;
+    let leviers_toml = configuration.leviers_toml.as_deref().ok_or((
+        StatusCode::PRECONDITION_FAILED,
+        "registre de leviers AEO absent".into(),
+    ))?;
+    let regles = rgaa_opportunites::depuis_toml(règles_toml).map_err(|_| {
+        (
+            StatusCode::PRECONDITION_FAILED,
+            "règles AEO invalides".into(),
+        )
+    })?;
+    let catalogue = rgaa_catalogue::depuis_toml(catalogue_toml).map_err(|_| {
+        (
+            StatusCode::PRECONDITION_FAILED,
+            "catalogue AEO invalide".into(),
+        )
+    })?;
+    rgaa_catalogue::validate(&catalogue).map_err(|_| {
+        (
+            StatusCode::PRECONDITION_FAILED,
+            "catalogue AEO invalide".into(),
+        )
+    })?;
+    let leviers = rgaa_leviers::charger(leviers_toml).map_err(|_| {
+        (
+            StatusCode::PRECONDITION_FAILED,
+            "registre AEO invalide".into(),
+        )
+    })?;
+    rgaa_leviers::validate(&leviers).map_err(|_| {
+        (
+            StatusCode::PRECONDITION_FAILED,
+            "registre AEO invalide".into(),
+        )
+    })?;
+    rgaa_opportunites::validate(&regles, &catalogue).map_err(|_| {
+        (
+            StatusCode::PRECONDITION_FAILED,
+            "règles AEO non valides".into(),
+        )
+    })?;
+    let regle_gap_valide = regles.regles.iter().any(|regle| {
+        regle.id == "seo-gap-couverture"
+            && regle.offre_id == configuration.offre_id.as_deref().unwrap_or_default()
+            && regle.levier_id == configuration.levier_id.as_deref().unwrap_or_default()
+            && regle
+                .mecanismes
+                .iter()
+                .any(|mecanisme| mecanisme == rgaa_research::MECANISME_GAP)
+            && regle.origine == rgaa_opportunites::OrigineConstat::VerdictAutomatique
+    });
+    let now = Utc::now().date_naive();
+    let offre_validee = configuration.offre_id.as_deref().is_some_and(|offre_id| {
+        rgaa_catalogue::citable_offers(&catalogue).any(|offre| offre.id == offre_id)
+    });
+    let levier_revu = configuration.levier_id.as_deref().is_some_and(|levier_id| {
+        rgaa_leviers::usable_levers(&leviers, now).any(|levier| levier.id == levier_id)
+    });
+    if !regle_gap_valide || !offre_validee || !levier_revu {
+        return Err((
+            StatusCode::PRECONDITION_FAILED,
+            "l'offre et le levier doivent avoir été validés par l'agence".into(),
+        ));
+    }
+    Ok((regles, catalogue, leviers))
+}
+
+async fn charger_configuration_aeo(
+    pool: &sqlx::PgPool,
+    org_id: Uuid,
+) -> Result<Option<AeoConfigRow>, (StatusCode, String)> {
+    sqlx::query_as::<_, AeoConfigRow>(concat!(
+        "SELECT enabled, offre_id, levier_id, regles_toml, catalogue_toml, leviers_toml, updated_at ",
+        "FROM ",
+        "organization_aeo_config",
+        " WHERE org_id = $1"
+    ))
+    .bind(org_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "configuration AEO indisponible".into()))
+}
+
+pub async fn get_aeo_config(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+) -> Result<Json<AeoConfigResponse>, (StatusCode, String)> {
+    let configuration = charger_configuration_aeo(state.storage.pool(), auth.org_id).await?;
+    Ok(Json(configuration.map_or(
+        AeoConfigResponse {
+            enabled: false,
+            offre_id: None,
+            levier_id: None,
+            schema_version: None,
+            updated_at: None,
+        },
+        |configuration| {
+            AeoConfigResponse {
+                enabled: configuration.enabled,
+                offre_id: configuration.offre_id,
+                levier_id: configuration.levier_id,
+                schema_version: configuration
+                    .regles_toml
+                    .as_deref()
+                    .and_then(|toml| rgaa_opportunites::depuis_toml(toml).ok())
+                    .and_then(|regles| i32::try_from(regles.schema_version).ok()),
+                updated_at: configuration.updated_at,
+            }
+        },
+    )))
+}
+
+pub async fn save_aeo_config(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Json(input): Json<SaveAeoConfig>,
+) -> Result<(StatusCode, Json<AeoConfigResponse>), (StatusCode, String)> {
+    if input.catalogue_toml.len() > rgaa_catalogue::MAX_CATALOGUE_BYTES
+        || input.leviers_toml.len() > rgaa_leviers::MAX_REGISTRE_BYTES
+    {
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "configuration AEO trop volumineuse".into(),
+        ));
+    }
+    let rules = rgaa_research::regles_par_defaut(
+        (&input.offre_id, &input.levier_id),
+        (&input.offre_id, &input.levier_id),
+        (&input.offre_id, &input.levier_id),
+    );
+    let row = AeoConfigRow {
+        enabled: true,
+        offre_id: Some(input.offre_id.clone()),
+        levier_id: Some(input.levier_id.clone()),
+        regles_toml: Some(rules),
+        catalogue_toml: Some(input.catalogue_toml.clone()),
+        leviers_toml: Some(input.leviers_toml.clone()),
+        updated_at: None,
+    };
+    let (regles, catalogue, leviers) = parser_configuration_aeo(&row)?;
+    let _ = (regles, catalogue, leviers);
+
+    let saved: AeoConfigResponse = sqlx::query_as(concat!(
+        "INSERT INTO ",
+        "organization_aeo_config",
+        " (org_id, enabled, offre_id, levier_id, regles_toml, catalogue_toml, leviers_toml, updated_at) ",
+        "VALUES ($1, TRUE, $2, $3, $4, $5, $6, NOW()) ",
+        "ON CONFLICT (org_id) DO UPDATE SET enabled = TRUE, offre_id = EXCLUDED.offre_id, ",
+        "levier_id = EXCLUDED.levier_id, regles_toml = EXCLUDED.regles_toml, ",
+        "catalogue_toml = EXCLUDED.catalogue_toml, leviers_toml = EXCLUDED.leviers_toml, updated_at = NOW() ",
+        "RETURNING enabled, offre_id, levier_id, 1::INTEGER AS schema_version, updated_at"
+    ))
+    .bind(auth.org_id)
+    .bind(&input.offre_id)
+    .bind(&input.levier_id)
+    .bind(row.regles_toml.as_deref())
+    .bind(&input.catalogue_toml)
+    .bind(&input.leviers_toml)
+    .fetch_one(state.storage.pool())
+    .await
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "configuration AEO non enregistrée".into()))?;
+    Ok((StatusCode::OK, Json(saved)))
+}
+
+pub async fn set_aeo_enabled(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Json(input): Json<SetAeoEnabled>,
+) -> Result<Json<AeoConfigResponse>, (StatusCode, String)> {
+    let current = charger_configuration_aeo(state.storage.pool(), auth.org_id).await?;
+    if input.enabled {
+        let current = current.as_ref().ok_or((
+            StatusCode::PRECONDITION_FAILED,
+            "configurez une offre et un levier avant d'activer AEO".into(),
+        ))?;
+        parser_configuration_aeo(current)?;
+        sqlx::query(concat!(
+            "UPDATE ",
+            "organization_aeo_config",
+            " SET enabled = TRUE, updated_at = NOW() WHERE org_id = $1"
+        ))
+        .bind(auth.org_id)
+        .execute(state.storage.pool())
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "configuration AEO indisponible".into(),
+            )
+        })?;
+    } else {
+        sqlx::query(concat!(
+            "INSERT INTO ",
+            "organization_aeo_config",
+            " (org_id, enabled, updated_at) VALUES ($1, FALSE, NOW()) ",
+            "ON CONFLICT (org_id) DO UPDATE SET enabled = FALSE, updated_at = NOW()"
+        ))
+        .bind(auth.org_id)
+        .execute(state.storage.pool())
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "configuration AEO indisponible".into(),
+            )
+        })?;
+    }
+    let configuration = charger_configuration_aeo(state.storage.pool(), auth.org_id)
+        .await?
+        .ok_or((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "configuration AEO indisponible après mise à jour".into(),
+        ))?;
+    Ok(Json(AeoConfigResponse {
+        enabled: configuration.enabled,
+        offre_id: configuration.offre_id,
+        levier_id: configuration.levier_id,
+        schema_version: configuration
+            .regles_toml
+            .as_deref()
+            .and_then(|toml| rgaa_opportunites::depuis_toml(toml).ok())
+            .and_then(|regles| i32::try_from(regles.schema_version).ok()),
+        updated_at: configuration.updated_at,
     }))
 }
 
@@ -428,7 +779,7 @@ macro_rules! colonnes {
     () => {
         "id, compte_id, statut, description, marche, langue, concurrents, seeds, \
          pages_cibles, requetes AS requetes_ciblees, \
-         estimation_cout::float8 AS estimation_cout, created_at"
+         estimation_cout::float8 AS estimation_cout, cout_reel::float8 AS cout_reel, created_at, completed_at"
     };
 }
 
@@ -663,6 +1014,213 @@ pub async fn list_plans(
     Ok(Json(plans))
 }
 
+use rgaa_core::{CoreReviewDecision as ReviewDecision, CoreReviewTarget as ReviewTarget};
+
+/// DTO pour l'approbation d'un plan par un relecteur humain (R10/D7, #573).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApproveResearchPlan {
+    /// Commentaire optionnel du relecteur.
+    #[serde(default)]
+    pub commentaire: Option<String>,
+}
+
+/// DTO pour le refus d'un plan par un relecteur humain.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefuseResearchPlan {
+    pub motif: String,
+}
+
+/// DTO pour une review/approval générique sur un plan de recherche (#572, #573).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewResearchPlan {
+    /// Type de review (test, control, deliverable, research_plan).
+    pub target: ReviewTarget,
+    /// Décision du relecteur.
+    pub decision: ReviewDecision,
+    /// Commentaire/motif optionnel.
+    #[serde(default)]
+    pub commentaire: Option<String>,
+}
+
+/// Réponse avec l'état d'approbation mis à jour (#573).
+#[derive(Debug, Serialize)]
+pub struct ResearchPlanReviewOutcome {
+    pub plan_id: Uuid,
+    pub approval_state: rgaa_core::ApprovalState,
+}
+
+/// Approve un plan : transition `pending_approval` → `approved`.
+/// Seule une clé `admin:*` peut appeler.
+/// L'API ne crée jamais d'état `approved` par elle-même (R10/D7).
+#[tracing::instrument(skip(state, auth), fields(org_id = %auth.org_id))]
+pub async fn approve_plan(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(plan_id): Path<Uuid>,
+    Json(input): Json<ApproveResearchPlan>,
+) -> Result<Json<ResearchPlan>, (StatusCode, String)> {
+    exiger_relecteur(&auth)?;
+    let mut tx = state
+        .storage
+        .pool()
+        .begin()
+        .await
+        .map_err(|e| erreur_interne("approve_plan", e))?;
+
+    // Vérifier que le plan existe et appartient au tenant, et est en pending_approval
+    let current: Option<(String,)> = sqlx::query_as(
+        "SELECT statut FROM research_plans WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    )
+    .bind(plan_id)
+    .bind(auth.org_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("approve_plan", e))?;
+
+    let Some((statut,)) = current else {
+        return Err((StatusCode::NOT_FOUND, "plan inconnu".into()));
+    };
+
+    if statut != "pending_approval" {
+        return Err((
+            StatusCode::CONFLICT,
+            format!("seuls les plans en pending_approval peuvent être approuvés (statut actuel: {statut})"),
+        ));
+    }
+
+    // Mettre à jour le statut et l'horodatage de completion
+    let now = chrono::Utc::now();
+    sqlx::query(
+        "UPDATE research_plans SET statut = 'approved', completed_at = $1 WHERE id = $2 AND org_id = $3",
+    )
+    .bind(now)
+    .bind(plan_id)
+    .bind(auth.org_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("approve_plan", e))?;
+
+    // Enregistrer l'action d'approbation dans les logs
+    let log_id = Uuid::new_v4().to_string();
+    let details = serde_json::json!({
+        "relecteur_id": auth.key_id,
+        "commentaire": input.commentaire,
+        "action": "approve"
+    });
+    sqlx::query(JOURNAL_DECISION)
+        .bind(&log_id)
+        .bind(plan_id.to_string())
+        .bind("research_plan_approved")
+        .bind(now)
+        .bind(&details)
+        .bind(auth.org_id)
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| erreur_interne("approve_plan", e))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| erreur_interne("approve_plan", e))?;
+
+    // Retourner le plan mis à jour
+    get_plan(State(state), Extension(auth), Path(plan_id)).await
+}
+
+/// Refuse un plan : transition `pending_approval` → `refused`.
+#[tracing::instrument(skip(state, auth), fields(org_id = %auth.org_id))]
+pub async fn refuse_plan(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(plan_id): Path<Uuid>,
+    Json(input): Json<RefuseResearchPlan>,
+) -> Result<Json<ResearchPlan>, (StatusCode, String)> {
+    exiger_relecteur(&auth)?;
+    let mut tx = state
+        .storage
+        .pool()
+        .begin()
+        .await
+        .map_err(|e| erreur_interne("refuse_plan", e))?;
+
+    let current: Option<(String,)> = sqlx::query_as(
+        "SELECT statut FROM research_plans WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    )
+    .bind(plan_id)
+    .bind(auth.org_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("refuse_plan", e))?;
+
+    let Some((statut,)) = current else {
+        return Err((StatusCode::NOT_FOUND, "plan inconnu".into()));
+    };
+
+    if statut != "pending_approval" {
+        return Err((
+            StatusCode::CONFLICT,
+            format!("seuls les plans en pending_approval peuvent être refusés (statut actuel: {statut})"),
+        ));
+    }
+
+    let now = chrono::Utc::now();
+    sqlx::query(
+        "UPDATE research_plans SET statut = 'refused', completed_at = $1 WHERE id = $2 AND org_id = $3",
+    )
+    .bind(now)
+    .bind(plan_id)
+    .bind(auth.org_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("refuse_plan", e))?;
+
+    let log_id = Uuid::new_v4().to_string();
+    let details = serde_json::json!({
+        "relecteur_id": auth.key_id,
+        "motif": input.motif,
+        "action": "refuse"
+    });
+    sqlx::query(JOURNAL_DECISION)
+        .bind(&log_id)
+        .bind(plan_id.to_string())
+        .bind("research_plan_refused")
+        .bind(now)
+        .bind(&details)
+        .bind(auth.org_id)
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| erreur_interne("refuse_plan", e))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| erreur_interne("refuse_plan", e))?;
+
+    get_plan(State(state), Extension(auth), Path(plan_id)).await
+}
+
+/// `compte_id` vient du plan : la purge d'un compte emporte aussi ses décisions.
+const JOURNAL_DECISION: &str = "INSERT INTO audit_logs \
+    (id, audit_id, action, timestamp, details, org_id, compte_id) \
+    VALUES ($1, $2, $3, $4, $5, $6, \
+    (SELECT compte_id FROM research_plans WHERE org_id = $6 AND id = $7))";
+
+/// Frontière de relecture humaine (R7, R10) : une clé `compte:write`, celle des
+/// agents, propose un plan mais ne décide pas.
+fn exiger_relecteur(auth: &AuthContext) -> Result<(), (StatusCode, String)> {
+    if auth.has_scope(crate::routes::ADMIN_SCOPE) {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::FORBIDDEN,
+            "la décision sur un plan exige une clé admin".into(),
+        ))
+    }
+}
+
 /// Le contrat U-3 : tout identifiant renvoyé est relisible. Ces routes ne
 /// touchent jamais la route historique `/audit`.
 pub fn research_router() -> Router<AppState> {
@@ -673,6 +1231,139 @@ pub fn research_router() -> Router<AppState> {
             "/v1/research/search-console/import",
             post(import_gsc).layer(DefaultBodyLimit::max(MAX_GSC_IMPORT_BYTES)),
         )
+        .route("/v1/research/plans/:id/approve", post(approve_plan))
+        .route("/v1/research/plans/:id/refuse", post(refuse_plan))
+        // Review/approval générique (#572, #573) : test, control, deliverable, research_plan
+        .route("/v1/research/plans/:id/review", post(review_plan))
+}
+
+fn cible_est_le_plan(cible: &ReviewTarget, plan_id: Uuid) -> bool {
+    matches!(cible, ReviewTarget::ResearchPlan { plan_id: id } if Uuid::parse_str(id) == Ok(plan_id))
+}
+
+/// Review/approval générique sur un plan de recherche (#572, #573).
+/// Accepte test, control, deliverable, research_plan comme cibles.
+#[tracing::instrument(skip(state, auth), fields(org_id = %auth.org_id))]
+pub async fn review_plan(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(plan_id): Path<Uuid>,
+    Json(input): Json<ReviewResearchPlan>,
+) -> Result<Json<ResearchPlanReviewOutcome>, (StatusCode, String)> {
+    exiger_relecteur(&auth)?;
+    // Cette route ne change que l'état du plan de l'URL : toute autre cible
+    // (test RGAA, contrôle, livrable) ou un autre plan serait revue à tort.
+    if !cible_est_le_plan(&input.target, plan_id) {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "la cible de la review doit être le plan de l'URL".into(),
+        ));
+    }
+    let mut tx = state
+        .storage
+        .pool()
+        .begin()
+        .await
+        .map_err(|e| erreur_interne("review_plan", e))?;
+
+    // Vérifier que le plan existe et appartient au tenant
+    let current: Option<(String,)> = sqlx::query_as(
+        "SELECT statut FROM research_plans WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    )
+    .bind(plan_id)
+    .bind(auth.org_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("review_plan", e))?;
+
+    let Some((statut,)) = current else {
+        return Err((StatusCode::NOT_FOUND, "plan inconnu".into()));
+    };
+
+    // Seuls les plans en pending_approval peuvent être review
+    if statut != "pending_approval" {
+        return Err((
+            StatusCode::CONFLICT,
+            format!(
+                "seuls les plans en pending_approval peuvent être revus (statut actuel: {statut})"
+            ),
+        ));
+    }
+
+    let now = chrono::Utc::now();
+    let (new_status, approval_state) = match input.decision {
+        ReviewDecision::Approve => (
+            "approved",
+            rgaa_core::ApprovalState::Approved {
+                approver: auth.key_id.to_string(),
+                approved_at: now.to_rfc3339(),
+                token: None,
+            },
+        ),
+        ReviewDecision::Refuse => (
+            "refused",
+            rgaa_core::ApprovalState::Refused {
+                reviewer: auth.key_id.to_string(),
+                refused_at: now.to_rfc3339(),
+                reason: input.commentaire.as_deref().unwrap_or_default().to_string(),
+            },
+        ),
+        ReviewDecision::Cancel => (
+            "cancelled",
+            rgaa_core::ApprovalState::Cancelled {
+                cancelled_by: auth.key_id.to_string(),
+                cancelled_at: now.to_rfc3339(),
+                reason: input.commentaire.as_deref().unwrap_or_default().to_string(),
+            },
+        ),
+        ReviewDecision::NotApplicable => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "decision NotApplicable non supportée pour les plans".into(),
+            ));
+        }
+    };
+
+    sqlx::query(
+        "UPDATE research_plans SET statut = $1, completed_at = $2 WHERE id = $3 AND org_id = $4",
+    )
+    .bind(new_status)
+    .bind(now)
+    .bind(plan_id)
+    .bind(auth.org_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("review_plan", e))?;
+
+    // Log l'action
+    let log_id = Uuid::new_v4().to_string();
+    let details = serde_json::json!({
+        "relecteur_id": auth.key_id,
+        "commentaire": input.commentaire,
+        "decision": format!("{:?}", input.decision),
+        "target": format!("{:?}", input.target),
+        "action": "review"
+    });
+    sqlx::query(JOURNAL_DECISION)
+        .bind(&log_id)
+        .bind(plan_id.to_string())
+        .bind("research_plan_reviewed")
+        .bind(now)
+        .bind(&details)
+        .bind(auth.org_id)
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| erreur_interne("review_plan", e))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| erreur_interne("review_plan", e))?;
+
+    Ok(Json(ResearchPlanReviewOutcome {
+        plan_id,
+        approval_state,
+    }))
 }
 
 pub fn research_cross_check_router() -> Router<AppState> {
@@ -682,11 +1373,52 @@ pub fn research_cross_check_router() -> Router<AppState> {
     )
 }
 
+pub fn aeo_config_router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/v1/admin/research/seo-configuration",
+            get(get_aeo_config)
+                .put(save_aeo_config)
+                .patch(set_aeo_enabled),
+        )
+        .layer(DefaultBodyLimit::max(MAX_AEO_CONFIG_BYTES))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use rgaa_core::DomainObservationState;
     use sha2::Digest;
+
+    #[test]
+    fn une_cle_d_agent_ne_decide_pas() {
+        let avec = |scopes: &[&str]| AuthContext {
+            org_id: Uuid::nil(),
+            key_id: Uuid::nil(),
+            scopes: scopes.iter().map(ToString::to_string).collect(),
+        };
+        let refus = exiger_relecteur(&avec(&[crate::routes::COMPTE_SCOPE]));
+        assert_eq!(refus.map_err(|e| e.0), Err(StatusCode::FORBIDDEN));
+        assert!(exiger_relecteur(&avec(&[crate::routes::ADMIN_SCOPE])).is_ok());
+    }
+
+    #[test]
+    fn la_review_ne_vise_que_le_plan_de_l_url() {
+        let plan = Uuid::from_u128(7);
+        let cible = |plan_id: &str| ReviewTarget::ResearchPlan {
+            plan_id: plan_id.into(),
+        };
+        assert!(cible_est_le_plan(&cible(&plan.to_string()), plan));
+        assert!(!cible_est_le_plan(
+            &cible(&Uuid::from_u128(8).to_string()),
+            plan
+        ));
+        assert!(!cible_est_le_plan(&cible("pas-un-uuid"), plan));
+        let controle = ReviewTarget::Control {
+            control_id: plan.to_string(),
+        };
+        assert!(!cible_est_le_plan(&controle, plan));
+    }
 
     fn demande() -> CreateResearchPlan {
         CreateResearchPlan {
@@ -699,6 +1431,120 @@ mod tests {
             pages: 10,
             requetes: 100,
         }
+    }
+
+    fn configuration_aeo(offre_validee: bool, levier_revu: bool) -> AeoConfigRow {
+        let mut catalogue = rgaa_catalogue::gabarits().expect("gabarits valides");
+        let offre = catalogue
+            .offres
+            .iter_mut()
+            .find(|offre| offre.id == "lisibilite-moteurs-ia")
+            .expect("gabarit AEO livré");
+        if offre_validee {
+            offre.validation = Some(rgaa_catalogue::Validation {
+                relecteur: "responsable agence".into(),
+                date: Utc::now(),
+            });
+        }
+        let date = Utc::now().date_naive().to_string();
+        let catalogue_toml = toml::to_string(&catalogue).expect("catalogue sérialisable");
+        let mut leviers_toml = format!(
+            "schema_version = 1\n\n[[leviers]]\nid = \"seo-guidance\"\ntexte = \"Guide SEO\"\netat = \"orientation non réglementaire\"\ndate = \"{date}\"\nsource = \"https://example.invalid/seo\"\n"
+        );
+        if levier_revu {
+            leviers_toml.push_str(&format!("date_revue_humaine = \"{date}\"\n"));
+        }
+        let rules = rgaa_research::regles_par_defaut(
+            ("lisibilite-moteurs-ia", "seo-guidance"),
+            ("lisibilite-moteurs-ia", "seo-guidance"),
+            ("lisibilite-moteurs-ia", "seo-guidance"),
+        );
+        AeoConfigRow {
+            enabled: true,
+            offre_id: Some("lisibilite-moteurs-ia".into()),
+            levier_id: Some("seo-guidance".into()),
+            regles_toml: Some(rules),
+            catalogue_toml: Some(catalogue_toml),
+            leviers_toml: Some(leviers_toml),
+            updated_at: None,
+        }
+    }
+
+    #[test]
+    fn configuration_aeo_exige_une_offre_et_un_levier_valides() {
+        let (regles, catalogue, leviers) =
+            parser_configuration_aeo(&configuration_aeo(true, true)).expect("config valide");
+        assert_eq!(
+            rgaa_opportunites::evaluate(
+                &regles,
+                &catalogue,
+                &leviers,
+                &[rgaa_opportunites::Constat {
+                    controle_rgaa: None,
+                    mecanisme: Some(rgaa_research::MECANISME_GAP.into()),
+                    actif: "https://example.invalid/page".into(),
+                    origine: rgaa_opportunites::OrigineConstat::VerdictAutomatique,
+                    empreinte_preuve: format!("sha256:{}", "a".repeat(64)),
+                    impact_relecteur: None,
+                    proposition_impact_machine: None,
+                }],
+                Utc::now().date_naive(),
+            )
+            .len(),
+            1,
+            "le croisement SEO applique l'offre et le levier configurés"
+        );
+        assert_eq!(
+            parser_configuration_aeo(&configuration_aeo(false, true))
+                .expect_err("une offre non validée ne doit pas être citable")
+                .0,
+            StatusCode::PRECONDITION_FAILED
+        );
+        assert_eq!(
+            parser_configuration_aeo(&configuration_aeo(true, false))
+                .expect_err("un levier non relu ne doit pas être utilisable")
+                .0,
+            StatusCode::PRECONDITION_FAILED
+        );
+    }
+
+    #[test]
+    fn opportunites_ne_repetent_pas_les_offres_completes() {
+        let offre = rgaa_catalogue::Offre {
+            id: "offre-1".into(),
+            intitule: "Audit SEO".into(),
+            description: "description longue".into(),
+            unite: "page".into(),
+            validation: None,
+            prix: None,
+        };
+        let opportunite = || rgaa_opportunites::Opportunite {
+            regle_id: "regle".into(),
+            offre: offre.clone(),
+            actif: "https://example.test/page".into(),
+            levier_id: "levier".into(),
+            pourquoi_maintenant: None,
+            preuves: vec![],
+            impact_relecteur: None,
+            proposition_impact_machine: None,
+            prix: None,
+        };
+
+        assert_eq!(
+            offres_distinctes(&[opportunite(), opportunite()]),
+            vec![offre]
+        );
+    }
+
+    #[test]
+    fn configuration_aeo_migration_is_scoped_and_disabled_by_default() {
+        let migration =
+            include_str!("../../rgaa-storage/migrations/019_organization_aeo_config.sql");
+        assert!(migration.contains("org_id UUID PRIMARY KEY REFERENCES organizations(id)"));
+        assert!(migration.contains("enabled BOOLEAN NOT NULL DEFAULT FALSE"));
+        assert!(migration.contains("regles_toml"));
+        assert!(migration.contains("catalogue_toml"));
+        assert!(migration.contains("leviers_toml"));
     }
 
     #[test]

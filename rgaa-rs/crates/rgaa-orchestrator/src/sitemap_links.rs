@@ -125,7 +125,10 @@ async fn check_candidates(
         cap,
         ..LinkCheck::default()
     };
-    for link in candidates.iter().take(cap) {
+    for link in &candidates {
+        if check.checked >= cap {
+            break;
+        }
         if let (Some(robots), Ok(url)) = (robots_txt, reqwest::Url::parse(link)) {
             if robots_disallows(
                 robots,
@@ -736,6 +739,18 @@ mod tests {
         assert!(requests[1].contains("/gone"));
         assert!(requests.iter().all(|request| !request.contains("/ok")));
         assert!(requests.iter().all(|request| request.starts_with("HEAD ")));
+    }
+
+    #[tokio::test]
+    async fn check_targets_includes_a_target_equal_to_its_reference_url() {
+        let (base, server) = serve().await;
+        let targets = vec![base.clone()];
+        let check =
+            check_candidates(&link_client().expect("client"), &base, targets, 1, None).await;
+
+        assert_eq!(check.checked, 1);
+        assert_eq!(check.statuses[0].0, base);
+        assert_eq!(server.await.expect("server").len(), 1);
     }
 
     #[tokio::test]

@@ -16,6 +16,7 @@ REPO="jamon8888/Holo-RGAA"
 RELEASE_TAG="${RGAA_VERSION:-latest}"
 PLUGIN_REF="${RGAA_VERSION:-latest}"
 if [[ "$PLUGIN_REF" == "latest" ]]; then PLUGIN_REF="master"; fi
+ENV_TEMPLATE_URL="https://raw.githubusercontent.com/${REPO}/${PLUGIN_REF}/.env.example"
 LOCAL_PLUGIN_ROOT=""
 INSTALL_DIR="${RGAA_INSTALL_DIR:-$HOME/.local/bin}"
 PLUGIN_DIR="${HOME}/.claude/plugins/rgaa-accessibility"
@@ -513,15 +514,21 @@ create_user_env() {
         return 0
     fi
     install -d -m 700 "$dir"
-    local script_dir
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    if [[ -f "${script_dir}/.env.example" ]]; then
-        cp "${script_dir}/.env.example" "$env_file"
-    elif ! curl -fsSL "https://raw.githubusercontent.com/${REPO}/master/.env.example" -o "$env_file"; then
+    # Stdin installs have no script directory to trust. Local imports must be explicit.
+    local template="${1:-}" tmp
+    tmp=$(mktemp "${env_file}.XXXXXX")
+    if [[ -n "$template" ]]; then
+        if ! cp -- "$template" "$tmp"; then
+            rm -f -- "$tmp"
+            die "Could not import the specified env template: ${template}"
+        fi
+    elif ! curl -q --proto '=https' -g -fsSL "$ENV_TEMPLATE_URL" -o "$tmp"; then
+        rm -f -- "$tmp"
         warn "Could not fetch .env.example; create ${env_file} yourself."
         return 0
     fi
-    chmod 600 "$env_file"
+    chmod 600 "$tmp"
+    mv -f -- "$tmp" "$env_file"
     ok "User settings created: ${env_file} (set your LLM provider and key there)"
 }
 
@@ -876,11 +883,7 @@ verify_install() {
     echo "    1. Ensure ${INSTALL_DIR} is in your PATH"
     echo "    2. Restart Claude Code and Codex to load the plugins and MCP server"
     echo "    3. Configure the LLM for AI-assisted evaluation"
-    # Fetched from the default branch rather than ${RELEASE_TAG}: the installer
-    # is normally run straight off a URL with no repository checkout, so there
-    # is no local .env.example to copy.
-    echo "       curl -fsSL https://raw.githubusercontent.com/${REPO}/master/.env.example -o .env"
-    echo "       then set MYIA_API_KEY in .env (default model: swift-1.5-27b)"
+    echo "       Set MYIA_API_KEY in ${XDG_CONFIG_HOME:-${HOME}/.config}/rgaa/.env (default model: swift-1.5-27b)"
     echo "       providers: myia, openai, openrouter, groq, mistral, ollama, custom, ..."
     echo ""
     echo "  Quick test:"
@@ -960,6 +963,10 @@ Usage:
   install.sh [--build] --local-plugins <checkout>
                            Install both plugins from an explicitly trusted checkout
 
+Install option (with either install mode):
+  --env-template PATH   Import a trusted local template for new user settings.
+                        Default: fetch from GitHub (master for latest, otherwise RGAA_VERSION).
+
 Environment variables:
   RGAA_VERSION          Release tag to install (default: latest)
   RGAA_INSTALL_DIR      Install directory (default: ~/.local/bin)
@@ -974,12 +981,18 @@ EOF
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 main() {
-    local mode="download"
+    local mode="download" env_template=""
 
     while (( $# )); do
         case "$1" in
             --build|-b)
                 mode="build"
+                ;;
+            --env-template)
+                [[ -n "${2:-}" && -f "$2" && -r "$2" ]] \
+                    || die "--env-template requires a readable template file."
+                env_template="$2"
+                shift
                 ;;
             --uninstall|-u)
                 uninstall
@@ -1020,7 +1033,7 @@ main() {
         build_from_source
     fi
 
-    create_user_env
+    create_user_env "$env_template"
     install_plugin
     install_codex_plugin
     create_default_config

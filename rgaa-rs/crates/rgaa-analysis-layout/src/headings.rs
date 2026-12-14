@@ -57,32 +57,38 @@ pub fn analyze(snapshot: &Snapshot, ax_tree: Option<&AxTree>, _lang: &str) -> Me
         })
         .unwrap_or_default();
 
+    let boxes: Vec<_> = snapshot
+        .nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, node)| {
+            node.bbox
+                .filter(|_| node.is_visible() && node.has_text())
+                .map(|bbox| (i, bbox))
+        })
+        .collect();
+    let ax_headings: HashSet<_> = snapshot
+        .ax
+        .iter()
+        .filter(|ax| ax.role == "heading")
+        .map(|ax| ax.node)
+        .collect();
+    let first_ax = snapshot.first_ax_by_node();
+
     let mut titres_visuels = Vec::new();
     for (index, node) in snapshot.nodes.iter().enumerate() {
         let Some(size) = is_visual_heading(node, median) else {
             continue;
         };
         if let Some(box_) = node.bbox {
-            let shares_line = snapshot
-                .nodes
+            if boxes
                 .iter()
-                .enumerate()
-                .any(|(other_index, other)| {
-                    other_index != index
-                        && other.is_visible()
-                        && other.has_text()
-                        && other
-                            .bbox
-                            .is_some_and(|other_box| overlaps(box_, other_box))
-                });
-            if shares_line {
+                .any(|&(other, bbox)| other != index && overlaps(box_, bbox))
+            {
                 continue;
             }
         }
-        let role_heading = snapshot
-            .ax
-            .iter()
-            .any(|ax| ax.node == index && ax.role == "heading");
+        let role_heading = ax_headings.contains(&index);
         let expose = node.is_heading() || role_heading || ax_names.contains(node.text.trim());
         titres_visuels.push(TitreVisuel {
             texte: node.text.clone(),
@@ -94,7 +100,7 @@ pub fn analyze(snapshot: &Snapshot, ax_tree: Option<&AxTree>, _lang: &str) -> Me
 
     let mut titres_exposes = Vec::new();
     for (index, node) in snapshot.nodes.iter().enumerate() {
-        let ax = snapshot.ax.iter().find(|ax| ax.node == index);
+        let ax = first_ax[index];
         let role_heading = node.role.as_deref() == Some("heading")
             || ax.is_some_and(|ax| ax.role == "heading")
             || ax_names.contains(node.text.trim());
@@ -131,7 +137,7 @@ pub fn analyze(snapshot: &Snapshot, ax_tree: Option<&AxTree>, _lang: &str) -> Me
     let mut previous: Option<u8> = None;
     for heading in &titres_exposes {
         if let (Some(before), Some(after)) = (previous, heading.niveau) {
-            if after > before + 1 {
+            if after > before.saturating_add(1) {
                 sauts_niveau.push(format!("h{before}→h{after}"));
             }
         }

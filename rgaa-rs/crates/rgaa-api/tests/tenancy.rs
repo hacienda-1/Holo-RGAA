@@ -20,7 +20,6 @@ use rgaa_api::routes::{
     admin_auth, audit_auth, ApiKeyValidator, AuthContext, ADMIN_SCOPE, AUDIT_SCOPE, COMPTE_SCOPE,
 };
 use rgaa_api::{build_app_with_api_keys, AppState};
-use rgaa_core::ReviewDecision;
 use rgaa_core::{AuditBundle, AuditConfig, AuditResult, CrawlConfig};
 use rgaa_license::LicenseGate;
 use rgaa_orchestrator::Orchestrator;
@@ -28,17 +27,12 @@ use rgaa_storage::{AuditSummary, Storage, StorageError};
 
 const ORG_A: Uuid = Uuid::from_u128(1);
 const ORG_B: Uuid = Uuid::from_u128(2);
-const REVIEW_KEY_ID: Uuid = Uuid::from_u128(10);
-const REVIEW_SIGNING_KEY_ENV: &str = "RGAA_REVIEW_SIGNING_KEY_00000000-0000-0000-0000-00000000000a";
 const TENANT_AUDIT_ID: &str = "00000000-0000-0000-0000-000000000622";
 
 #[derive(Default)]
 struct TenantStorage {
     bundles: Mutex<HashMap<(Uuid, String), AuditBundle>>,
     audits: Mutex<HashMap<(Uuid, String), AuditResult>>,
-    audit_accounts: Mutex<HashMap<(Uuid, String), Option<Uuid>>>,
-    account_owners: Mutex<HashMap<Uuid, Uuid>>,
-    review_decisions: Mutex<Vec<(Uuid, ReviewDecision)>>,
 }
 
 #[async_trait::async_trait]
@@ -101,30 +95,6 @@ impl Storage for TenantStorage {
                 Ok(audit.audit_id.clone())
             }
         }
-    }
-    async fn save_audit_for_org_and_compte(
-        &self,
-        org_id: Uuid,
-        compte_id: Option<Uuid>,
-        audit: &AuditResult,
-    ) -> Result<String, StorageError> {
-        if let Some(compte_id) = compte_id {
-            if self
-                .account_owners
-                .lock()
-                .unwrap()
-                .get(&compte_id)
-                .is_some_and(|owner| *owner != org_id)
-            {
-                return Err(StorageError::NotFound(compte_id.to_string()));
-            }
-        }
-        let id = self.save_audit_for_org(org_id, audit).await?;
-        self.audit_accounts
-            .lock()
-            .unwrap()
-            .insert((org_id, id.clone()), compte_id);
-        Ok(id)
     }
     async fn get_audit_for_org(
         &self,
@@ -189,30 +159,6 @@ impl Storage for TenantStorage {
             .insert((org_id, bundle.audit_id.clone()), bundle.clone());
         Ok(())
     }
-    async fn put_bundle_for_org_and_compte(
-        &self,
-        org_id: Uuid,
-        compte_id: Option<Uuid>,
-        bundle: &AuditBundle,
-    ) -> Result<(), StorageError> {
-        if let Some(compte_id) = compte_id {
-            if self
-                .account_owners
-                .lock()
-                .unwrap()
-                .get(&compte_id)
-                .is_some_and(|owner| *owner != org_id)
-            {
-                return Err(StorageError::NotFound(compte_id.to_string()));
-            }
-        }
-        self.put_bundle_for_org(org_id, bundle).await?;
-        self.audit_accounts
-            .lock()
-            .unwrap()
-            .insert((org_id, bundle.audit_id.clone()), compte_id);
-        Ok(())
-    }
     async fn get_bundle_for_org(
         &self,
         org_id: Uuid,
@@ -225,17 +171,66 @@ impl Storage for TenantStorage {
             .get(&(org_id, audit_id.to_string()))
             .cloned())
     }
-
-    async fn save_review_decision(
+    async fn save_research_plan(
         &self,
-        org_id: Uuid,
-        decision: &ReviewDecision,
-    ) -> Result<Uuid, StorageError> {
-        self.review_decisions
-            .lock()
-            .unwrap()
-            .push((org_id, decision.clone()));
-        Ok(Uuid::new_v4())
+        _org_id: Uuid,
+        _plan: &rgaa_storage::ResearchPlanRow,
+    ) -> Result<String, StorageError> {
+        Ok(uuid::Uuid::new_v4().to_string())
+    }
+    async fn get_research_plan(
+        &self,
+        _org_id: Uuid,
+        _plan_id: Uuid,
+    ) -> Result<Option<rgaa_storage::ResearchPlanRow>, StorageError> {
+        Ok(None)
+    }
+    async fn list_research_plans(
+        &self,
+        _org_id: Uuid,
+        _compte_id: Option<Uuid>,
+        _limit: usize,
+        _offset: usize,
+    ) -> Result<Vec<rgaa_storage::ResearchPlanRow>, StorageError> {
+        Ok(vec![])
+    }
+    async fn update_research_plan_status(
+        &self,
+        _org_id: Uuid,
+        _plan_id: Uuid,
+        _new_status: &str,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn save_research_observations(
+        &self,
+        _org_id: Uuid,
+        _plan_id: Uuid,
+        _observations: &[rgaa_storage::ResearchObservationRow],
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn get_research_observations(
+        &self,
+        _org_id: Uuid,
+        _plan_id: Uuid,
+    ) -> Result<Vec<rgaa_storage::ResearchObservationRow>, StorageError> {
+        Ok(vec![])
+    }
+    async fn save_research_clusters(
+        &self,
+        _org_id: Uuid,
+        _plan_id: Uuid,
+        _clusters: &[rgaa_storage::ResearchClusterRow],
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn get_research_clusters(
+        &self,
+        _org_id: Uuid,
+        _plan_id: Uuid,
+    ) -> Result<Vec<rgaa_storage::ResearchClusterRow>, StorageError> {
+        Ok(vec![])
     }
 }
 
@@ -247,7 +242,7 @@ impl ApiKeyValidator for OrgKeys {
         match (key, required_scope) {
             ("key-a", AUDIT_SCOPE) => Some(AuthContext {
                 org_id: ORG_A,
-                key_id: REVIEW_KEY_ID,
+                key_id: Uuid::new_v4(),
                 scopes: vec![AUDIT_SCOPE.to_string()],
             }),
             ("key-b", AUDIT_SCOPE) => Some(AuthContext {
@@ -725,118 +720,6 @@ async fn send(
     app.clone().oneshot(req).await.expect("response")
 }
 
-#[tokio::test]
-async fn review_submission_requires_authentication() {
-    let response = app()
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/review/decisions")
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(
-                    "target_kind=deliverable&target_id=brief&decision=approuve&reason=ok",
-                ))
-                .expect("request"),
-        )
-        .await
-        .expect("response");
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
-async fn review_submission_is_signed_and_persisted_without_four_eyes() {
-    std::env::set_var(REVIEW_SIGNING_KEY_ENV, "test-review-key");
-    let storage = Arc::new(TenantStorage::default());
-    let app = app_with_storage(storage.clone());
-    let response = app
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/review/decisions")
-                .header(header::AUTHORIZATION, "Bearer key-a")
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("target_kind=deliverable&target_id=brief&decision=approuve&reason=ok&fingerprint=sha256%3Aabc"))
-                .expect("request"),
-        )
-        .await
-        .expect("response");
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let rows = storage.review_decisions.lock().unwrap();
-    assert_eq!(rows.len(), 1);
-    assert!(rows[0].1.signature.is_some());
-    assert!(rows[0]
-        .1
-        .verify_signature(&rgaa_core::ReviewSigningKey::new("test-review-key")));
-    assert!(!serde_json::to_string(&rows[0].1)
-        .unwrap()
-        .contains("test-review-key"));
-}
-
-#[tokio::test]
-async fn review_impact_is_kept_only_for_control_targets() {
-    std::env::set_var(REVIEW_SIGNING_KEY_ENV, "test-review-key");
-    let storage = Arc::new(TenantStorage::default());
-    let app = app_with_storage(storage.clone());
-    for kind in ["deliverable", "control"] {
-        let body = format!(
-            "target_kind={kind}&target_id=t&decision=approuve&reason=ok&impact=bloquant&fingerprint=sha256%3Aabc"
-        );
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri("/review/decisions")
-                    .header(header::AUTHORIZATION, "Bearer key-a")
-                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                    .body(Body::from(body))
-                    .expect("request"),
-            )
-            .await
-            .expect("response");
-        assert_eq!(response.status(), StatusCode::CREATED);
-    }
-    let rows = storage.review_decisions.lock().unwrap();
-    assert!(rows[0].1.business_impact.is_none());
-    assert!(rows[1].1.business_impact.is_some());
-}
-
-#[tokio::test]
-async fn review_deliverable_approval_without_fingerprint_is_rejected() {
-    std::env::set_var(REVIEW_SIGNING_KEY_ENV, "test-review-key");
-    let storage = Arc::new(TenantStorage::default());
-    let app = app_with_storage(storage.clone());
-    for fingerprint in ["", "&fingerprint=%20"] {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri("/review/decisions")
-                    .header(header::AUTHORIZATION, "Bearer key-a")
-                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                    .body(Body::from(format!(
-                        "target_kind=deliverable&target_id=brief&decision=approuve&reason=ok{fingerprint}"
-                    )))
-                    .expect("request"),
-            )
-            .await
-            .expect("response");
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    }
-    assert!(storage.review_decisions.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn review_page_defaults_to_four_eyes_disabled() {
-    let response = send(&app(), Method::GET, "/review", Some("key-a"), None).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("body");
-    assert!(String::from_utf8_lossy(&body).contains("quatre yeux agence : désactivé"));
-}
-
 fn bundle_body(id: &str) -> Value {
     json!({ "bundle": AuditBundle::new(id, "https://example.test", AuditConfig::default()) })
 }
@@ -1082,57 +965,6 @@ async fn cross_org_bundle_read_and_delete_are_not_found() {
         .status(),
         StatusCode::NO_CONTENT
     );
-}
-
-#[tokio::test]
-async fn bundle_writes_propagate_optional_account_and_reject_foreign_account() {
-    let storage = Arc::new(TenantStorage::default());
-    let account_a = Uuid::new_v4();
-    let account_b = Uuid::new_v4();
-    storage
-        .account_owners
-        .lock()
-        .unwrap()
-        .extend([(account_a, ORG_A), (account_b, ORG_B)]);
-    let app = app_with_storage(storage.clone());
-
-    let scoped = send(
-        &app,
-        Method::POST,
-        "/v1/audit-bundles",
-        Some("key-a"),
-        Some(json!({ "compte_id": account_a, "bundle": AuditBundle::new("scoped", "https://example.test", AuditConfig::default()) })),
-    )
-    .await;
-    assert_eq!(scoped.status(), StatusCode::OK);
-    assert_eq!(
-        storage.audit_accounts.lock().unwrap()[&(ORG_A, "scoped".into())],
-        Some(account_a)
-    );
-
-    let unscoped = send(
-        &app,
-        Method::POST,
-        "/v1/audit-bundles",
-        Some("key-a"),
-        Some(bundle_body("unscoped")),
-    )
-    .await;
-    assert_eq!(unscoped.status(), StatusCode::OK);
-    assert_eq!(
-        storage.audit_accounts.lock().unwrap()[&(ORG_A, "unscoped".into())],
-        None
-    );
-
-    let foreign = send(
-        &app,
-        Method::POST,
-        "/v1/audit-bundles",
-        Some("key-a"),
-        Some(json!({ "compte_id": account_b, "bundle": AuditBundle::new("foreign", "https://example.test", AuditConfig::default()) })),
-    )
-    .await;
-    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

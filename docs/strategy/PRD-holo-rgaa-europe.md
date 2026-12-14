@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | **v3** (2026-11-20) — décisions D1–D4 + 10 tickets tranchés de la carte [Pilote payant M1 Holo-RGAA Europe](https://github.com/jamon8888/Holo-RGAA/issues/401). 5 tickets restent ouverts (§15) : ce PRD n'est pas encore la destination de la carte. |
+| **Statut** | **v3.7** (2026-12-11; état GitHub revérifié le 2026-12-12, inchangé) — la carte [Pilote payant M1 Holo-RGAA Europe](https://github.com/jamon8888/Holo-RGAA/issues/401) reste ouverte vers v4; quatre tickets restent ouverts (#414, #407, #413, #567). Les tickets de calibration et d’admission (#415, #406) sont fermés comme caducs depuis F-LLM-9/D7. Le PRD n’est pas encore la destination de la carte. Jalons réconciliés avec la Wayfinder principale : revue signée en M1, CI optimisée avec IA en M2. Les autres inconnues de §14 sont classées comme validation avant pilote ou sujets différés, et ne sont pas présentées comme des tickets M1 supplémentaires. |
 | **Portée** | Produit, offre, exigences fonctionnelles et non fonctionnelles, jalons. |
 | **Entrées** | Brief du porteur (prime sur le PDF) · `Strategie_Rust_accessibilite_Europe.pdf` (nov. 2026) · code `rgaa-rs/` · documentation officielle Mistral · recherches et décisions de la carte (liens dans le texte). |
 | **Revues** | v1 relue par une contre-revue adversariale (Sonnet 5.5), arbitrée (Opus 5.5) ; v2 ; v3 = décisions de la carte. |
@@ -21,9 +21,9 @@ Convention de preuve : **[code]** constaté dans le repo · **[PDF]** affirmé p
 
 | ID | Décision |
 |---|---|
-| **D1** | **Deux offres** : **Souveraine** (IA `off` ou `byok`, CLI + rapports HTML, aucun agent tiers requis) et **Confort** (passerelle Mistral `managed` + plugins dans les agents du client). « Sans dépendance américaine » ne s'applique qu'à la Souveraine. |
+| **D1** | **Deux offres** : **Souveraine** (IA `off` ou `byok`, CLI + rapports HTML, aucun agent tiers requis) et **Confort** (passerelle Mistral `managed` + plugins dans les agents du client). Aucun mode ne garantit à lui seul l'absence de fournisseur ou de transfert américain : toute formulation dépend du modèle, de l'endpoint, de l'agent et des fonctions activés. |
 | **D2** | **L'agent guide, la décision de revue est confirmée hors bande** sur une page de revue, par un relecteur authentifié. Aucun outil d'agent n'écrit de statut. |
-| **D3** | **Crédits prépayés avec plafond dur**, débités depuis le journal d'usage. |
+| **D3** | **Crédits prépayés avec plafond dur**, débités depuis le journal d'usage. Un audit commencé se termine; si le solde ne permet pas un appel planifié, le test concerné reste en `review` avec cause `budget` et la couverture IA partielle est visible. Aucun coût maximal n'est réservé avant le démarrage et aucun verdict n'est inventé. |
 | **D4** | **Pilote M1 en `managed` sur instance dédiée par client**, sans multi-tenant ; facturation par export du journal. |
 
 ### Décisions de la carte (v3)
@@ -44,14 +44,14 @@ Elles viennent de l'analyse contradictoire du socle « auditeur RGAA/EAA = Claud
 
 | ID | Décision |
 |---|---|
-| **D5** | **Cible du premier pilote : des cabinets d'audit RGAA/EAA**, qui ont du volume et savent juger la qualité. Les équipes internes des clients viendront ensuite. |
+| **D5** | **Cohorte du premier pilote : des cabinets d'audit RGAA/EAA**, qui ont du volume et savent juger la qualité. C'est le profil d'évaluation du pilote, distinct du segment de marché prioritaire (agences/ESN e-commerce) ; les équipes internes des clients viendront ensuite. |
 | **D6** | **En mode Claude Desktop, Mistral Large 4 juge la pertinence par défaut** : la preuve est versionnée et refacturée en crédits. Le jugement par Claude, sur l'abonnement de l'auditeur, est une option. Claude orchestre et montre, et computer use sert de **guidage visuel**. Il n'est jamais la source d'une preuve. |
 | **D7** | **Taux de réouverture** comme indicateur de rappel du pilote, à la place de la calibration ([#438](https://github.com/jamon8888/Holo-RGAA/issues/438)). |
 | **D8** | **Alimenter Ara, ne pas le refaire.** On exporte les décisions de revue vers Ara (DINUM) et on propose en amont une fonction d'import ([#433](https://github.com/jamon8888/Holo-RGAA/issues/433)). Holo-RGAA se positionne sur la **pré-analyse avec preuves**, qu'Ara ne fait pas. |
 | **D9** | **Aucune démonstration auprès d'un auditeur avant** la correction du contraste et des liens dans le navigateur d'audit ([#439](https://github.com/jamon8888/Holo-RGAA/issues/439), [#371](https://github.com/jamon8888/Holo-RGAA/issues/371)), les types d'audit rapide, complémentaire et complet ([#428](https://github.com/jamon8888/Holo-RGAA/issues/428)), les éléments transverses ([#429](https://github.com/jamon8888/Holo-RGAA/issues/429)) et les méthodologies officielles dans le guidage ([#432](https://github.com/jamon8888/Holo-RGAA/issues/432)). |
 
 **Écarts assumés au PDF** : le PDF vend une solution « jamais en SaaS obligatoire » et « sans dépendance à un éditeur
-américain cloud » [PDF §4.1, §2.3]. D1 garde cet argument pour l'offre Souveraine et le retire de l'offre Confort.
+américain cloud » [PDF §4.1, §2.3]. Le PRD garantit seulement qu'aucun agent tiers n'est requis en Souverain; le BYOK transmet les données au fournisseur sélectionné. Ne pas promettre l'absence de dépendance américaine sans vérifier le modèle, le fournisseur, l'endpoint et les flux de la configuration vendue.
 
 ## 1. Résumé
 
@@ -94,7 +94,7 @@ attribuée, revue guidée**. L'argument « local vérifiable » appartient à l'
 | O2 | Un relecteur traite la file de revue *Assistée* plus vite qu'un audit manuel | Temps par *Test RGAA* revu, mesuré sur pilote [hypothèse de cible] |
 | O3 | La consommation IA est refacturée avec marge positive et sans surprise | 100 % des appels tracés ; aucun dépassement du solde ; écart journal / facture Mistral < 2 % [hypothèse de seuil] |
 | O4 | La CI client bloque les régressions d'accessibilité | Action installable en 1 fichier ; PR de régression en échec |
-| O5 | Preuve opposable | Chaque décision rattachée à un compte personnel, à un horodatage et au hash de la preuve examinée |
+| O5 | Preuve opposable | Chaque décision rattachée à un compte personnel, à un horodatage et au hash de la preuve examinée ; `ReviewEvent` signé avec une clé inaccessible à l'agent et protégé par hook `PreToolUse` ([ADR 0010](../adr/0010-decision-de-revue-humaine-hors-du-chemin-agent.md)) |
 | O6 | Phases du PDF | P1 adoption · P2 5-10 pilotes FR + 3-5 cabinets · P3 DE/Benelux [PDF §6] |
 
 ### Non-objectifs
@@ -105,7 +105,7 @@ attribuée, revue guidée**. L'argument « local vérifiable » appartient à l'
 - **Aucun `pass` ni `fail` décidé par un modèle sur un test *Assisté*** (§7).
 - **Aucun outil d'agent n'écrit un statut** (D2, R7).
 - **Pas de vente d'audit humain** par l'éditeur [PDF §7.3].
-- Hors pilote : multi-tenant, guide visuel navigateur, signature ed25519, SSO, application mobile, PDF/UA, plugins WASM.
+- Hors pilote : multi-tenant, guide visuel navigateur, SSO, application mobile, PDF/UA, plugins WASM.
 
 ## 4. Personas
 
@@ -198,10 +198,10 @@ pilote n'a donc aucun MCP à exposer. Le guide visuel de M2 devra revenir sur «
 
 | | **Offre Souveraine** | **Offre Confort** |
 |---|---|---|
-| Promesse | Rien ne sort sans votre accord ; aucun agent tiers requis | Audit et remédiation guidés dans vos agents, IA européenne incluse |
+| Promesse | Rien ne sort sans votre accord ; aucun agent tiers requis | Audit et remédiation guidés dans vos agents, avec flux vers les fournisseurs configurés |
 | IA | `off` ou `byok` (clé Mistral du client, ou modèle local) | `managed` : passerelle Mistral de l'instance, crédits prépayés |
 | UX | CLI, rapports et pages de grilles HTML, page de revue auto-hébergeable | Plugin « RGAA Audit » (Claude Code, Codex) + page de revue de l'instance |
-| Argument « sans dépendance US » | Oui | Non (flux déclarés, P-1) |
+| Argument | Aucun agent tiers requis; l'absence de fournisseur tiers dépend du mode `off` ou local | Non : les agents et modèles configurés peuvent traiter les données hors de l'UE (flux déclarés, P-1) |
 | Cible prioritaire | Public, banque, santé, défense | E-commerce, ESN, équipes produit, cabinets |
 
 | Palier | Contenu | Prix [hypothèse] |
@@ -346,7 +346,7 @@ Décisions : [Action GitHub du pilote](https://github.com/jamon8888/Holo-RGAA/is
 
 | ID | Exigence |
 |---|---|
-| NF-1 Souveraineté | Souveraine : aucune donnée hors du client sans accord. Confort : instance et données dans l'UE (OVHcloud), Mistral fournisseur UE, flux vers les éditeurs d'agents déclarés (P-1). Avant toute activation de l'envoi de captures à une API de modèle : **DPA, région UE et non-entraînement exigés** ; **jamais de page authentifiée** envoyée à une API externe (décision de la carte « Automatiser au maximum les tests RGAA réputés humains »). |
+| NF-1 Souveraineté | Souveraine : aucune donnée hors du client sans accord. Confort : instance OVHcloud et données qui y sont stockées en UE; l'inférence Mistral n'est régionale qu'avec un modèle vérifié sur l'endpoint UE; les agents clients peuvent transmettre des données à leurs éditeurs hors UE (flux déclarés, P-1). Avant toute activation de l'envoi de captures à une API de modèle : **DPA, endpoint régional vérifié et non-entraînement exigés** ; **jamais de page authentifiée** envoyée à une API externe (décision de la carte « Automatiser au maximum les tests RGAA réputés humains »). |
 | NF-2 RGPD | Le SaaS est **sous-traitant** (art. 28) : **DPA** couvrant l'art. 28.3 a–h, **registre** (art. 30.2, sans exemption des < 250 salariés pour un traitement continu) [recherche #404]. Base légale des données de tiers visibles : à la charge du client. **Conservation** (#408, à valider par un juriste) : bundles **3 ans** (durée du schéma pluriannuel RGAA, art. 47 loi 2005-102) ; captures **90 jours**, sauf celles rattachées à une non-conformité ou à une décision de revue ; journal d'usage : durée comptable, sans contenu. AIPD : non tranchée. Offre Confort : vérifier la certification DPF des éditeurs d'agents. |
 | NF-3 Zéro télémétrie par défaut | Le binaire local n'envoie rien sans activation explicite. |
 | NF-4 Chaîne d'approvisionnement | Binaires épinglés et vérifiés (SHA-256) ; signatures et SBOM en M2 ; `cargo audit` en CI. |
@@ -374,8 +374,8 @@ Décisions : [Action GitHub du pilote](https://github.com/jamon8888/Holo-RGAA/is
 | Jalon | Contenu | Sortie |
 |---|---|---|
 | **M0 — Socle** | F-ACC-0, F-ACC-4, F-LLM-4 à 6, P-00 à P-02 (plugins d'analyse sans modèle), F-LLM-10, F-BILL-1 (définitive), F-PRV-4 ; DPA, durées de conservation, clauses (NF-2, NF-11) ; port Obscura non partagé (NF-5) | Large 4 admis (2026-11-21) ; coût et latence réels connus ; failles fermées |
-| **M1 — Pilote payant** (D4) | F-INST-1 à 6, F-ACC-7, F-BILL-2 à 5 (passerelle, crédits), F-VIS-8, 9, 6, F-PLG-1 à 5, retrait du verdict du DTO MCP (R3), F-SEC-1, 3, 4, F-GH-1, 2, 3, 7 | Premier pilote facturé sur crédits ; décisions de revue opposables |
-| **M2 — Team publique** | Multi-tenant, achat de crédits en ligne, guide visuel navigateur (MCP public + OAuth), F-VIS-10, F-GH complet, signature, F-LLM-7, 8, 11, 12 | Carte M2/M3 (hors périmètre de la carte du pilote) |
+| **M1 — Pilote payant** (D4) | F-INST-1 à 6, F-ACC-7, F-BILL-2 à 5 (passerelle, crédits), F-VIS-8, 9, 6 avec décisions signées selon V-6, F-PLG-1 à 5, retrait du verdict du DTO MCP (R3), F-SEC-1, 3, 4, F-GH-1, 2, 3, 7 | Premier pilote facturé sur crédits ; revue humaine fonctionnelle et décisions signées/opposables; #572/#573 sont des portes de lancement |
+| **M2 — Team publique** | Multi-tenant, achat de crédits en ligne, guide visuel navigateur (MCP public + OAuth), F-VIS-10, CI avec IA (D5), F-GH complet, signature des artefacts + SBOM, F-LLM-7, 8, 11, 12 | Carte M2/M3 (hors périmètre de la carte du pilote); pas de calibration 19→106 (D7/F-LLM-9) |
 | **M3 — Enterprise** | Horodatage tiers, SSO/RBAC, Jira, multi-sites, packs DE/Benelux | Phase 3 du PDF |
 
 ## 13. Risques
@@ -393,30 +393,31 @@ Décisions : [Action GitHub du pilote](https://github.com/jamon8888/Holo-RGAA/is
 
 ## 14. Questions ouvertes
 
+Seuls les points 1 et 3–5 sont les quatre tickets ouverts qui bloquent la v4 de cette carte (#414, #407, #413, #567). Les autres restent des limites connues, validations ou sujets différés ; leur présence ici ne crée pas de tickets M1 supplémentaires.
+
 1. Coût et latence réels sur l'API Mistral, par effort ; sortie maximale ; facturation des échecs ; limites de débit
    ([#414](https://github.com/jamon8888/Holo-RGAA/issues/414)).
 2. ~~Accord de Large 4 avec l'étiquetage humain~~ — sans objet depuis F-LLM-9 / D7 : l'admission de Large 4 ne
    dépend plus d'une calibration ni d'étiquettes humaines ; seuil de taux de réouverture à fixer pour le pilote.
 3. Valeur d'un crédit, marge cible, grille du pilote ([#407](https://github.com/jamon8888/Holo-RGAA/issues/407)).
 4. Premier client pilote, critères de succès, contrat ([#413](https://github.com/jamon8888/Holo-RGAA/issues/413)).
-5. Contenu de l'offre Souveraine pour un acheteur public (brouillard de la carte).
-6. Format du test de page piégée (brouillard de la carte).
-7. Effet réel de `strict` sur `json_schema` ; limites d'images de Large 4.
-8. Comportement du chemin `rig` face aux blocs `thinking` de l'API Mistral (testé sur NVIDIA seulement, où le format diffère).
-9. AIPD nécessaire ou non ; certification DPF des éditeurs d'agents ; 10 points RGPD à faire valider par un juriste.
-10. CGU d'OpenAI pour Codex for Chrome (non lues) ; disponibilité UE d'OpenAI confirmée par une source officielle (M2).
+5. Contenu de l'offre Souveraine pour un acheteur public ([#567](https://github.com/jamon8888/Holo-RGAA/issues/567)) : unité annuelle, périmètre, déploiement, coûts variables, support, renouvellement et réversibilité à valider avec une DSI.
+6. **Différé après le socle de revue** : format du test de page piégée, à préciser après #409 et #410 (carte #401, « Not yet specified »).
+7. **Limite documentaire issue de #402, recherche fermée** : effet réel de `strict` sur `json_schema` non documenté ; les sources Mistral se contredisent sur les limites d'images. Les appels de validation (sortie max, facturation des échecs, `strict`, tokens image) sont prévus dans #414.
+8. **Validation d'exécution non suivie séparément par #401** : comportement du chemin `rig` face aux blocs `thinking` de l'API Mistral ; seul NVIDIA a été testé et son format diffère. Le vérifier avant de dépendre de ces blocs dans le pilote.
+9. **Gate humain avant traitement de données du pilote** : AIPD, certification DPF des éditeurs et les points RGPD consignés par #404 (recherche fermée) restent à faire valider par un juriste. La recherche n'est pas un avis juridique.
+10. **Différé avant M2** : relecture humaine des conditions OpenAI pour Codex for Chrome et confirmation de sa disponibilité UE (#403, recherche fermée ; les conditions n'ont pas pu être lues lors de la recherche).
 
 ## 15. État de la carte du pilote
 
-[Pilote payant M1 Holo-RGAA Europe](https://github.com/jamon8888/Holo-RGAA/issues/401) : **10 tickets fermés, 5 ouverts**.
+[Pilote payant M1 Holo-RGAA Europe](https://github.com/jamon8888/Holo-RGAA/issues/401) : **11 tickets fermés, 4 ouverts** (état vérifié le 2026-12-11; #415 et #406 sont fermés comme caducs).
 
 | Ticket ouvert | Bloqué par | Besoin |
 |---|---|---|
-| [Calibrer Mistral Large 4 sur les familles de preuve étiquetées](https://github.com/jamon8888/Holo-RGAA/issues/415) | **Caduc** (F-LLM-9) — à fermer | — |
 | [Mesurer coût et latence de Mistral Large 4 sur l'API Mistral, par niveau d'effort](https://github.com/jamon8888/Holo-RGAA/issues/414) | — | Clé Mistral |
-| [Admettre ou non Mistral Large 4 après calibration](https://github.com/jamon8888/Holo-RGAA/issues/406) | **Caduc** (F-LLM-9, D7) — ne bloque pas M0 | — |
 | [Valeur d'un crédit, marge cible et grille du pilote](https://github.com/jamon8888/Holo-RGAA/issues/407) | Mesure Mistral | Grilling |
 | [Premier client pilote : profil, critères de succès, contrat](https://github.com/jamon8888/Holo-RGAA/issues/413) | Grille de crédits | Grilling |
+| [Offre annuelle Souveraine pour une DSI publique](https://github.com/jamon8888/Holo-RGAA/issues/567) | Acheteur DSI et mesures #414/#407 | Validation terrain et arbitrage offre |
 
 Quand ces tickets seront fermés, ce PRD deviendra la **v4**, destination de la carte, avec la spec de passage à
 l'exécution.
@@ -429,6 +430,13 @@ l'exécution.
   Action GitHub) ; recherches Mistral, agents navigateur, RGPD ; mesure de coût ; support Mistral Large 4 livré dans le
   code ; défauts constatés (route `custom`, port Obscura partagé) ; état des 5 tickets ouverts. Exigences renumérotées
   pour l'instance (`F-INST`) et la page de revue (`F-VIS-8` à `10`) ; F-LLM-12 ajoutée.
+- **v3.1** (2026-12-11) : état GitHub revérifié (11 tickets fermés, 4 ouverts) ; #415 et #406 retirés de la liste des ouverts car fermés comme caducs ; offre Souveraine pour une DSI publique suivie par #567.
+- **v3.2** (2026-12-11) : précise que les cabinets sont la cohorte d'évaluation pilote, distincte du segment de marché prioritaire agences/ESN ; réconcilie O5 avec la décision de la Wayfinder principale sur la signature des `ReviewEvent`.
+- **v3.3** (2026-12-11) : retire la promesse non étayée « IA européenne incluse » du mode Confort et borne l'argument de souveraineté au fait qu'aucun agent tiers n'est requis; la localisation et le traitement des données dépendent du modèle, de l'endpoint et de l'agent effectivement configurés.
+- **v3.4** (2026-12-11) : corrige D1 et le positionnement du PDF : l'offre Souveraine n'exige pas d'agent tiers, mais le BYOK n'autorise pas une promesse générique d'absence de fournisseur/transfert américain.
+- **v3.5** (2026-12-11) : distingue le stockage UE de l'instance Confort des flux vers le modèle et les agents clients; la localisation d'inférence dépend du modèle et de l'endpoint vérifiés.
+- **v3.6** (2026-12-11) : réconcilie les jalons avec la Wayfinder principale : la revue humaine avec `ReviewEvent` signé passe en M1 derrière #572/#573; le lint CI M1 reste statique; l'IA en CI et la signature des artefacts restent en M2; confirme que D7/F-LLM-9 a retiré la calibration 19→106 et précise la complétion partielle d'un audit quand le plafond de crédits empêche un appel IA.
+- **v3.7** (2026-12-11) : distingue les quatre tickets qui bloquent la v4 de la carte des inconnues restantes; classe le test de page piégée et les CGU navigateur comme différés, le comportement API dans #414 et les validations RGPD comme gate humain avant le pilote.
 
 ## Sources
 

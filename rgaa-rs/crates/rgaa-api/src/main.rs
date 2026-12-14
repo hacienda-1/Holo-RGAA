@@ -34,15 +34,7 @@ fn listen_addr(configured: Option<String>) -> String {
     configured.unwrap_or_else(|| DEFAULT_LISTEN_ADDR.into())
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    // Loads `.env` from the working directory (or any parent) so a local
-    // checkout is configured by that one file. Variables already present in
-    // the real environment always win, so a container or systemd unit keeps
-    // precedence over a stray `.env`. Deliberately in the binary only: a
-    // library must never reach for the filesystem behind its caller.
-    let _ = dotenvy::dotenv();
-
+fn main() -> anyhow::Result<()> {
     // Handled before any I/O (DB connect, socket bind) so `--help`/`--version`
     // return immediately instead of falling through to the server startup
     // path, which never returns on its own.
@@ -60,6 +52,18 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
+    // Decide from the launch environment and finish importing before Tokio starts workers.
+    if std::env::var("RGAA_TRUST_PROJECT_ENV").as_deref() == Ok("1") {
+        let _ = dotenvy::dotenv();
+    }
+
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run())
+}
+
+async fn run() -> anyhow::Result<()> {
     let subscriber = FmtSubscriber::builder()
         .with_max_level(Level::INFO)
         .finish();
