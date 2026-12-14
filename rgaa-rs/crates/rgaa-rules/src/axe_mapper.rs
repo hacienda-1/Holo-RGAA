@@ -416,8 +416,9 @@ mod tests {
     #[test]
     fn empty_json_initializes_all_mapped_criteria_as_pass() {
         let result = AxeMapper::map("[]").unwrap();
-        // 6 of the 43 criteria carrying axe rules: only those whose rules decide every
-        // test of the criterion may be asserted Pass by axe's silence (#199, #201).
+        // 3 of the 43 criteria carrying axe rules: only those whose rules decide every
+        // test of the criterion may be asserted Pass by axe's silence (#199, #201,
+        // décision 4).
         assert_eq!(result.len(), COMPLETE_COVERAGE_CRITERIA.len());
         for (id, r) in &result {
             assert_eq!(
@@ -535,9 +536,10 @@ mod tests {
         ]"#;
         let results = AxeMapper::map(axe_json).unwrap();
         let keys: Vec<_> = results.keys().cloned().collect();
-        // First key is the first criterion initialised to Pass, in catalog order — 2.1 now
-        // that 1.1 is partial (#366) and appears only once a rule has fired — not random.
-        assert_eq!(keys[0], "2.1");
+        // First key is the first criterion initialised to Pass, in catalog order — 6.2
+        // depuis la décision 4 : 2.1, 4.3 et 11.1 sont passés partiels, comme 1.1 l'était
+        // déjà en #366 (il n'apparaît plus qu'une fois une règle tirée). Pas au hasard.
+        assert_eq!(keys[0], "6.2");
     }
 
     // ---------------------------------------------------------------- #201
@@ -546,7 +548,11 @@ mod tests {
     /// silence is evidence and a criterion-level `Pass` is justified. Listed rather
     /// than derived so that moving a criterion between the two regimes is a visible,
     /// reviewed change and not a side effect of editing `mechanisms.toml`.
-    const COMPLETE_COVERAGE_CRITERIA: &[&str] = &["2.1", "4.3", "6.2", "8.3", "8.5", "11.1"];
+    ///
+    /// Décision 4 (audit : relecture + exécution d'axe 4.9.1 sur du HTML minimal) :
+    /// 2.1, 4.3 et 11.1 en sortent — une règle axe peut rester muette alors qu'un test
+    /// du critère échoue. Il ne reste que trois critères `complete`, un test chacun.
+    const COMPLETE_COVERAGE_CRITERIA: &[&str] = &["6.2", "8.3", "8.5"];
 
     /// Criteria whose mapped rules catch real violations but cannot establish
     /// conformance: axe may fail them, never pass them.
@@ -586,10 +592,14 @@ mod tests {
     /// l'orientation réelle du `<th>` — une limite réelle d'axe-core, confirmée contre un
     /// vrai Chrome, pas seulement contre ce pipeline. Seul 5.7.4 a un appui partiel
     /// (`criterion_5_7_coverage`).
+    ///
+    /// 2.1, 4.3 et 11.1 les rejoignent avec la décision 4 (audit axe 4.9.1 + sondes) :
+    /// `frame-title`, `video-caption` et les règles de nom accessible ne décident pas
+    /// tous les tests de leur critère, donc leur silence ne peut plus produire de `Pass`.
     const PARTIAL_COVERAGE_CRITERIA: &[&str] = &[
-        "1.1", "1.2", "3.2", "3.3", "4.10", "5.4", "5.6", "5.7", "6.1", "7.1", "7.3", "8.2", "8.4",
-        "8.8", "9.1", "9.3", "10.4", "10.6", "10.8", "10.11", "10.12", "11.2", "11.9", "11.13",
-        "12.1", "12.4", "12.6", "12.7", "12.8", "13.1", "13.8", "13.9",
+        "1.1", "1.2", "2.1", "3.2", "3.3", "4.3", "4.10", "5.4", "5.6", "5.7", "6.1", "7.1", "7.3",
+        "8.2", "8.4", "8.8", "9.1", "9.3", "10.4", "10.6", "10.8", "10.11", "10.12", "11.1",
+        "11.2", "11.9", "11.13", "12.1", "12.4", "12.6", "12.7", "12.8", "13.1", "13.8", "13.9",
     ];
 
     /// RGAAv4-tagged axe rules deliberately left unmapped, each with the reason.
@@ -852,8 +862,8 @@ mod tests {
     fn a_complete_result_updated_by_a_capped_violation_gets_review_context() {
         let mut result = AxeMapper::map("[]")
             .expect("axe sans violation doit être accepté")
-            .shift_remove("2.1")
-            .expect("2.1 doit avoir une couverture axe complète");
+            .shift_remove("6.2")
+            .expect("6.2 doit avoir une couverture axe complète");
         assert_eq!(result.status, CriterionStatus::Pass);
         assert!(result.justification.is_none());
 

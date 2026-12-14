@@ -10,6 +10,7 @@ use rgaa_analysis::types::{Artefact, Indice, PluginOptions, Portee, Preuve, Rect
 use rgaa_analysis::{sha256_hex, AnalysisPlugin};
 use schemars::JsonSchema;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use crate::candidates::{detect_candidates, CandidateKind, DomCandidate};
 use crate::matrices::{simulate_rgb, CvdKind, ALL_KINDS};
@@ -17,6 +18,9 @@ use crate::simulate::simulate_image;
 
 /// RGAA 4.1.2 tests served by this plugin, from the catalogue's `3.1.x` list.
 pub const TESTS: &[&str] = &["3.1.1", "3.1.2", "3.1.3", "3.1.4"];
+
+// At most 496 pairwise comparisons and evidence entries per chart.
+const MAX_COMPARED_SERIES: usize = 32;
 
 /// Per-call settings. There is no local model to download (R-P3).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -74,6 +78,7 @@ pub struct Mesures {
     pub simulations: Vec<SimulationMesure>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ratio_lien_texte: Option<f64>,
+    /// Pairwise evidence, omitted when a chart exceeds 32 series.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub series_confondues: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,15 +131,23 @@ impl AnalysisPlugin for ColorVisionPlugin {
         _options: &PluginOptions,
     ) -> Result<Vec<Preuve>> {
         let candidates = detect_candidates(&page.dom_snapshot.json)?;
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Preserve the URL\0snapshot\0xpath fingerprint without hashing the
+        // full snapshot for every candidate.
+        let mut prefix = Sha256::new();
+        prefix.update(page.url.as_bytes());
+        prefix.update(b"\0");
+        prefix.update(page.dom_snapshot.json.as_bytes());
+        prefix.update(b"\0");
+
         let mut proofs = Vec::with_capacity(candidates.len() * 2);
         for candidate in candidates {
-            let fingerprint = sha256_hex(
-                format!(
-                    "{}\0{}\0{}",
-                    page.url, page.dom_snapshot.json, candidate.xpath
-                )
-                .as_bytes(),
-            );
+            let mut hasher = prefix.clone();
+            hasher.update(candidate.xpath.as_bytes());
+            let fingerprint = format!("{:x}", hasher.finalize());
             proofs.push(measured_proof(&candidate, &fingerprint));
             proofs.push(self.estimated_proof(page, &candidate, &fingerprint)?);
         }
@@ -244,7 +257,7 @@ impl ColorVisionPlugin {
 }
 
 fn confounded_series(candidate: &DomCandidate, threshold: f64) -> Option<Vec<String>> {
-    if candidate.series.len() < 2 {
+    if !(2..=MAX_COMPARED_SERIES).contains(&candidate.series.len()) {
         return None;
     }
     let mut found = Vec::new();

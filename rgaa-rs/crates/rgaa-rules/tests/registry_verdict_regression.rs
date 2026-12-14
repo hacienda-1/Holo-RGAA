@@ -32,10 +32,16 @@ const PRE_REGISTRY: &str = include_str!("data/pre_registry_axe_mapping.json");
 const INJECTED: &str = include_str!("../../rgaa-core/data/rgaa-4.1.2/axe_rules_injected.json");
 
 /// Critères dont la couverture complète a été retirée après la migration.
+/// Décision 4 (audit : relecture + exécution d'axe 4.9.1 et des sondes sur du HTML
+/// minimal) : 2.1, 4.3 et 11.1 rejoignent la liste — une règle axe ou une sonde peut se
+/// taire alors qu'un test du critère échoue. Leur `Pass` de silence est supprimé ; c'est
+/// une baisse voulue, le repli du pipeline reprend la main. Le `fail` sur violation reste.
 const NO_LONGER_COMPLETE: &[&str] = &[
     "1.1", "1.2", // #366
     "1.5", "1.6", // #280
+    "2.1", // décision 4 (audit axe 4.9.1 + sondes)
     "3.2", // #372
+    "4.3", // décision 4 (audit axe 4.9.1 + sondes)
     "5.7", // #375
     "6.1", "9.1", // #280
     "9.3", // #369
@@ -43,6 +49,7 @@ const NO_LONGER_COMPLETE: &[&str] = &[
     "10.6", // #373
     "10.8", // #374
     "10.9", "11.4", "12.6", // #280
+    "11.1", // décision 4 (audit axe 4.9.1 + sondes)
     "12.7", // #377
     "13.3", "13.4", "13.5", // #280
 ];

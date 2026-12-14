@@ -91,6 +91,7 @@ enum Action {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    rgaa_analysis::sidecar::capture_startup_plugin_roots();
     let smtp_environment: Vec<_> = SMTP_ENV_VARS
         .into_iter()
         .map(|name| (name, std::env::var_os(name)))
@@ -100,7 +101,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var_os("RGAA_APPROVAL_KEY_FILE"),
         rgaa_license::LicenseCache::default_dir().map(|dir| dir.join("approval.key")),
     );
-    let is_mcp_server = std::env::args_os().any(|argument| argument == "mcp-server");
+    // Explore has no preceding global options. Keep dotenv values out of
+    // this command: both executable lookup and child processes use the environment.
+    let is_explore = cfg!(feature = "dev-explore")
+        && std::env::args_os()
+            .nth(1)
+            .is_some_and(|arg| arg == "explore");
+    let is_mcp_server = !is_explore && std::env::args_os().any(|argument| argument == "mcp-server");
     let is_help = std::env::args_os().any(|argument| {
         matches!(
             argument.to_str(),
@@ -112,13 +119,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         unsafe { rgaa_mcp_http::load_mcp_secrets()? };
     }
     // Dotenv and secret loading mutate process environment, so finish before Tokio creates workers.
-    if !is_mcp_server {
+    if !is_mcp_server && !is_explore {
         let _ = dotenvy::dotenv();
-    }
-    // Then the user-wide file `install.sh` creates, for runs started outside a
-    // project (Claude Desktop spawns rgaa-mcp with no useful cwd). Never
-    // overrides a variable already set.
-    if !is_mcp_server {
+        // Then load the user-wide file for runs started outside a project.
+        // Neither loader overrides variables already set in the environment.
         if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
             let _ = dotenvy::from_path(dir.join(".env"));
         }
