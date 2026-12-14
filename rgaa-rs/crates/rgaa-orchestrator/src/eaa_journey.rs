@@ -271,10 +271,21 @@ fn observations_from_run(
             .iter()
             .any(|evidence| evidence.kind == *required)
     });
+    let configured_stage_evidence_complete = plan.configured_stages().is_empty()
+        || (0..plan.configured_stages().len()).all(|stage| {
+            run.step_evidence
+                .get(stage * 3 + 1)
+                .is_some_and(|evidence| evidence.iter().any(|item| item.kind == "tree"))
+                && run
+                    .step_evidence
+                    .get(stage * 3 + 2)
+                    .is_some_and(|evidence| evidence.iter().any(|item| item.kind == "screenshot"))
+        });
     let capture_complete = stages_complete
         && run.terminated_reason == TerminationReason::Completed
         && run.completed_steps == plan.guided_test().steps.len()
-        && required_evidence_complete;
+        && required_evidence_complete
+        && configured_stage_evidence_complete;
     let (observed_axe_rules, axe_review_required) = observed_axe_rules(run, evidence_store);
 
     let evidence = run
@@ -348,7 +359,7 @@ fn observations_from_run(
                         control.id
                     )
                 }));
-                if capture_complete {
+                if capture_complete && !axe_review_required {
                     EaaTechnicalOutcome::FindingObserved
                 } else {
                     EaaTechnicalOutcome::RequiresReview
@@ -402,12 +413,14 @@ fn observed_axe_rules(
             review_required = true;
             continue;
         };
-        rules.extend(violations.iter().filter_map(|violation| {
-            violation
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        }));
+        for violation in violations {
+            match violation.get("id").and_then(serde_json::Value::as_str) {
+                Some(id) if !id.trim().is_empty() => {
+                    rules.insert(id.to_owned());
+                }
+                _ => review_required = true,
+            }
+        }
     }
     (rules, review_required)
 }
@@ -578,12 +591,18 @@ mod tests {
     async fn mapped_axe_rule_is_linked_to_its_eaa_control_without_claiming_conformity() {
         let (store, root) = evidence_store();
         let plan = ecommerce_checkout_journey(&EaaCheckoutJourneyUrls {
+            search: Some("https://fixture.invalid/search".into()),
             product: "https://fixture.invalid/product".into(),
-            ..Default::default()
+            cart: Some("https://fixture.invalid/cart".into()),
+            identification: Some("https://fixture.invalid/identification".into()),
+            security: Some("https://fixture.invalid/security".into()),
+            signature: Some("https://fixture.invalid/signature".into()),
+            payment: Some("https://fixture.invalid/payment".into()),
         });
         let mut executor = MockExecutor::new(None).with_axe_violation("image-alt");
 
-        let observations = execute_eaa_journey(&plan, None, &mut executor, Some(&store))
+        let mandate = rgaa_obscura::eaa_journeys::WrittenMandate::new("fixture authorization");
+        let observations = execute_eaa_journey(&plan, Some(&mandate), &mut executor, Some(&store))
             .await
             .expect("fixture journey yields observations");
         let product_interface = observations

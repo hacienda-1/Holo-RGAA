@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import shutil
 import tempfile
@@ -44,6 +45,31 @@ class EaaPdfProbeFixtures(unittest.TestCase):
 
 
 class EaaPdfProbeLimits(unittest.TestCase):
+    def test_hashing_stops_at_the_pdf_size_limit(self):
+        with self.assertRaisesRegex(probe.ProbeError, "size limit"):
+            probe._digest_file(io.BytesIO(b"12345"), 4)
+
+    def test_pdf_language_hex_strings_are_decoded(self):
+        with tempfile.NamedTemporaryFile() as pdf:
+            pdf.write(b"/Lang <656e2d5553>")
+            pdf.flush()
+            self.assertEqual(probe._pdf_declared_language(Path(pdf.name)), (True, "en-US"))
+            pdf.seek(0)
+            pdf.truncate()
+            pdf.write(b"/Lang <FEFF0065006E002D00550053>")
+            pdf.flush()
+            self.assertEqual(probe._pdf_declared_language(Path(pdf.name)), (True, "en-US"))
+            pdf.seek(0)
+            pdf.truncate()
+            pdf.write(b"/Lang < 656e 2d 5553 >")
+            pdf.flush()
+            self.assertEqual(probe._pdf_declared_language(Path(pdf.name)), (True, "en-US"))
+            pdf.seek(0)
+            pdf.truncate()
+            pdf.write(b"/Lang <656e6>")
+            pdf.flush()
+            self.assertEqual(probe._pdf_declared_language(Path(pdf.name)), (True, "en`"))
+
     def test_oversized_input_is_rejected_before_starting_poppler(self):
         with tempfile.NamedTemporaryFile() as oversized:
             oversized.truncate(probe.MAX_PDF_BYTES + 1)

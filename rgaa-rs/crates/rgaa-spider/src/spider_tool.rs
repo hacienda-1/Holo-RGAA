@@ -177,6 +177,10 @@ impl PortableTool for SpiderTool {
                         // never saw it".
                         total_discovered += 1;
                         let url = page.get_url().to_string();
+                        // Bind emitted evidence to the crawler's observed final URL.
+                        if !public_http_url(&url) {
+                            continue;
+                        }
                         if is_blacklisted(&url, &url_blacklist) {
                             continue;
                         }

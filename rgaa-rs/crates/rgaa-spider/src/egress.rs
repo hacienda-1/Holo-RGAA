@@ -16,10 +16,25 @@ pub async fn download_public_pdf_with_limit(
     raw: &str,
     max_bytes: usize,
 ) -> Result<Vec<u8>, crate::SpiderError> {
+    let mut downloaded_bytes = 0;
+    download_public_pdf_accounting(
+        raw,
+        max_bytes.min(MAX_PUBLIC_PDF_BYTES),
+        &mut downloaded_bytes,
+    )
+    .await
+    .map(|(bytes, _)| bytes)
+}
+
+/// Downloads a public PDF and charges every received body byte, even if validation later fails.
+pub async fn download_public_pdf_accounting(
+    raw: &str,
+    max_bytes: usize,
+    downloaded_bytes: &mut usize,
+) -> Result<(Vec<u8>, String), crate::SpiderError> {
     use spider::client::{redirect::Policy, Client};
 
-    let max_bytes = max_bytes.min(MAX_PUBLIC_PDF_BYTES);
-    if max_bytes == 0 {
+    if max_bytes == 0 || *downloaded_bytes >= max_bytes {
         return Err(crate::SpiderError::PageFetchFailed(
             "public PDF download budget is exhausted".into(),
         ));
@@ -73,10 +88,10 @@ pub async fn download_public_pdf_with_limit(
                 "public PDF request returned an unsuccessful status".into(),
             ));
         }
-        if response
-            .content_length()
-            .is_some_and(|size| size > max_bytes as u64)
-        {
+        if response.content_length().is_some_and(|size| {
+            size > MAX_PUBLIC_PDF_BYTES as u64
+                || size > max_bytes.saturating_sub(*downloaded_bytes) as u64
+        }) {
             return Err(crate::SpiderError::PageFetchFailed(
                 "public PDF exceeds the download size limit".into(),
             ));
@@ -87,7 +102,10 @@ pub async fn download_public_pdf_with_limit(
         while let Some(chunk) = response.chunk().await.map_err(|_| {
             crate::SpiderError::PageFetchFailed("public PDF response could not be read".into())
         })? {
-            if bytes.len().saturating_add(chunk.len()) > max_bytes {
+            *downloaded_bytes = (*downloaded_bytes).saturating_add(chunk.len());
+            if bytes.len().saturating_add(chunk.len()) > MAX_PUBLIC_PDF_BYTES
+                || *downloaded_bytes > max_bytes
+            {
                 return Err(crate::SpiderError::PageFetchFailed(
                     "public PDF exceeds the download size limit".into(),
                 ));
@@ -100,7 +118,7 @@ pub async fn download_public_pdf_with_limit(
                 "linked resource is not a PDF".into(),
             ));
         }
-        return Ok(bytes);
+        return Ok((bytes, url.to_string()));
     }
 
     Err(crate::SpiderError::PageFetchFailed(

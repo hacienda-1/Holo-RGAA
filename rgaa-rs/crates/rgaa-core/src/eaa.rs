@@ -603,19 +603,37 @@ impl EaaProfile {
             ) {
                 return Err(invalid(format!("unknown RGAA mapping status for {id}")));
             }
+            let justified_engine_exclusion = mapping.rgaa_mapping_status == "not_applicable"
+                && requirement.classification == EaaRequirementClassification::OutOfEngine;
             if mapping.mapping_status == "complete"
                 && (mapping.rgaa_mapping_status == "unproved"
                     || (mapping.rgaa_mapping_status == "proven" && mapping.rgaa_links.is_empty())
                     || (mapping.rgaa_mapping_status == "not_applicable"
-                        && requirement.classification != EaaRequirementClassification::OutOfEngine))
+                        && !justified_engine_exclusion))
             {
                 return Err(invalid(format!(
                     "crosswalk entry {id} claims completion without proven RGAA links or justified engine exclusion"
                 )));
             }
+            if mapping.mapping_status == "complete"
+                && !justified_engine_exclusion
+                && annex_rows.iter().any(|row| {
+                    !mapping
+                        .en_clauses_by_row
+                        .iter()
+                        .any(|entry| entry.row == *row)
+                        && !(annex_rows.len() == 1 && !mapping.en_clauses.is_empty())
+                })
+            {
+                return Err(invalid(format!(
+                    "complete technical mapping for {id} omits an Annex ZB row"
+                )));
+            }
             if mapping.mapping_status != "complete"
                 || mapping.rgaa_mapping_status == "unproved"
-                || mapping.en_clauses.is_empty() && mapping.en_clauses_by_row.is_empty()
+                || (mapping.en_clauses.is_empty()
+                    && mapping.en_clauses_by_row.is_empty()
+                    && !justified_engine_exclusion)
             {
                 all_mappings_complete = false;
             }
@@ -827,12 +845,36 @@ impl EaaProfile {
             &self.profile.conditional_mechanism.existing_controls,
             &controls_by_id,
         )?;
+        for control in controls_by_id.values() {
+            let linked = self.requirement.iter().any(|requirement| {
+                requirement.id.to_string() == control.requirement_id
+                    && requirement.existing_controls.contains(&control.id)
+            }) || (self.profile.conditional_mechanism.id.to_string()
+                == control.requirement_id
+                && self
+                    .profile
+                    .conditional_mechanism
+                    .existing_controls
+                    .contains(&control.id));
+            if !linked {
+                return Err(invalid(format!(
+                    "business control {} has no matching profile link",
+                    control.id
+                )));
+            }
+        }
         Ok(())
     }
 
-    /// Check whether the catalogue has a complete, explicitly classified
-    /// technical method for a dossier. This does not establish applicability,
-    /// compliance, or a legal presumption.
+    /// Validate that this profile has an explicitly classified technical method for dossier output.
+    /// This does not establish applicability, compliance, or a legal presumption.
+    ///
+    /// `validate()` may accept a valid draft whose incomplete mappings still block output.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid catalogue data or when a valid profile is not eligible
+    /// for technical dossier output.
     pub fn validate_for_technical_dossier(&self) -> Result<()> {
         self.validate()?;
         if !self.profile.dossier_output_allowed {
@@ -932,6 +974,44 @@ mod tests {
         QualifiedId::from_str(value).expect("test ID is valid")
     }
 
+    fn complete_profile() -> EaaProfile {
+        let mut profile = EaaProfile::embedded().expect("embedded EAA profile is valid");
+        profile.profile.dossier_output_allowed = true;
+        profile
+            .profile
+            .conditional_mechanism
+            .technical_mapping_status = "complete".into();
+        profile
+            .profile
+            .conditional_mechanism
+            .technical_mapping_references = vec!["synthetic-vii-reference".into()];
+        for requirement in &mut profile.requirement {
+            requirement.technical_mapping_status = "complete".into();
+            requirement.technical_mapping_references = vec!["synthetic-technical-reference".into()];
+            if requirement.id.to_string() == "eaa:annex-i-iii-a" {
+                requirement.classification = EaaRequirementClassification::OutOfEngine;
+            } else if requirement.classification == EaaRequirementClassification::Unclassified {
+                requirement.classification = EaaRequirementClassification::ManualReview;
+            }
+        }
+        let crosswalk = profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists");
+        crosswalk.crosswalk.status = "complete".into();
+        for mapping in &mut crosswalk.requirement {
+            mapping.mapping_status = "complete".into();
+            if mapping.id.to_string() == "eaa:annex-i-iii-a" {
+                mapping.rgaa_mapping_status = "not_applicable".into();
+                mapping.rgaa_links.clear();
+            } else {
+                mapping.rgaa_mapping_status = "proven".into();
+                mapping.rgaa_links = vec!["synthetic-rgaa-link".into()];
+            }
+        }
+        profile
+    }
+
     #[test]
     fn embedded_loads_checked_in_draft_profile_with_incomplete_crosswalk() {
         let profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
@@ -1000,9 +1080,57 @@ mod tests {
     }
 
     #[test]
-    fn technical_dossier_validation_rejects_requirements_without_registered_controls() {
+    fn integrity_validation_rejects_unlinked_registered_control() {
         let mut profile = EaaProfile::embedded().expect("embedded EAA profile is valid");
+        let mut orphan = profile.business_controls[0].clone();
+        orphan.id = "EAA-C-ORPHAN".into();
+        profile.business_controls.push(orphan);
+        assert!(profile
+            .validate()
+            .expect_err("every registered control must be linked")
+            .to_string()
+            .contains("no matching profile link"));
+    }
+
+    #[test]
+    fn complete_crosswalk_requires_clause_coverage_for_each_row() {
+        let mut profile = complete_profile();
+        let mapping = profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement
+            .iter_mut()
+            .find(|mapping| mapping.id.to_string() == "eaa:annex-i-iii-b")
+            .expect("III(b) mapping exists");
+        mapping
+            .en_clauses_by_row
+            .retain(|row| row.row != "3 (b)(ii)");
+        assert!(profile
+            .validate()
+            .expect_err("all declared Annex ZB rows need clause coverage")
+            .to_string()
+            .contains("omits an Annex ZB row"));
+    }
+
+    #[test]
+    fn technical_dossier_validation_rejects_requirements_without_registered_controls() {
+        let mut profile = complete_profile();
+        let id = profile.requirement[0].id.clone();
         profile.requirement[0].existing_controls.clear();
+        profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement
+            .iter_mut()
+            .find(|mapping| mapping.id == id)
+            .expect("crosswalk row exists")
+            .eaa_control_ids
+            .clear();
+        profile
+            .business_controls
+            .retain(|control| control.requirement_id != id.to_string());
         assert!(profile
             .validate_for_technical_dossier()
             .expect_err("control-less mapping must remain incomplete")
@@ -1012,9 +1140,13 @@ mod tests {
 
     #[test]
     fn technical_dossier_validation_honors_profile_output_flag() {
-        let mut profile = EaaProfile::embedded().expect("embedded EAA profile is valid");
+        let mut profile = complete_profile();
         profile.profile.dossier_output_allowed = false;
-        assert!(profile.validate_for_technical_dossier().is_err());
+        assert!(profile
+            .validate_for_technical_dossier()
+            .expect_err("disabled output flag blocks a complete catalogue")
+            .to_string()
+            .contains("profile does not allow technical dossier output"));
     }
 
     #[test]

@@ -69,34 +69,43 @@ SIGNALS: dict[str, tuple[str, ...]] = {
 
 
 class _SnapshotParser(HTMLParser):
+    _VOID_ELEMENTS = {
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+        "meta", "param", "source", "track", "wbr",
+    }
+
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.text_parts: list[str] = []
         self.hrefs: list[str] = []
-        self._suppressed_roots: list[str] = []
+        self._elements: list[tuple[str, bool]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = dict(attrs)
         suppress_tag = tag in {"script", "style", "template", "noscript"}
         suppress_element = (
             "hidden" in attributes
-            or attributes.get("aria-hidden", "").lower() == "true"
+            or (attributes.get("aria-hidden") or "").lower() == "true"
             or "display:none" in (attributes.get("style") or "").replace(" ", "").lower()
             or "visibility:hidden" in (attributes.get("style") or "").replace(" ", "").lower()
         )
-        if suppress_tag or suppress_element:
-            self._suppressed_roots.append(tag)
+        suppressed = suppress_tag or suppress_element or (
+            self._elements[-1][1] if self._elements else False
+        )
+        if tag not in self._VOID_ELEMENTS:
+            self._elements.append((tag, suppressed))
         href = attributes.get("href")
-        if href and not self._suppressed_roots:
+        if href and not suppressed:
             self.hrefs.append(href.strip().lower())
 
     def handle_endtag(self, tag: str) -> None:
-        if tag in self._suppressed_roots:
-            index = len(self._suppressed_roots) - 1 - self._suppressed_roots[::-1].index(tag)
-            del self._suppressed_roots[index]
+        for index in range(len(self._elements) - 1, -1, -1):
+            if self._elements[index][0] == tag:
+                del self._elements[index:]
+                break
 
     def handle_data(self, data: str) -> None:
-        if not self._suppressed_roots:
+        if not self._elements or not self._elements[-1][1]:
             self.text_parts.append(data)
 
 
@@ -133,7 +142,11 @@ def inspect_snapshot_bytes(raw: bytes, artifact_id: str) -> dict[str, object]:
         matches = [phrase for phrase in phrases if phrase.casefold() in text]
         observations[topic] = {
             "candidate_state": "candidate_found" if matches else "no_candidate_found_in_snapshot",
-            "matched_signal_ids": [f"phrase:{index + 1}" for index, _ in enumerate(matches)],
+            "matched_signal_ids": [
+                f"{topic}:phrase:{index + 1}"
+                for index, phrase in enumerate(phrases)
+                if phrase in matches
+            ],
             "evidence_reference": f"sha256:{artifact_hash}:{artifact_id}",
             "requires_human_review": True,
         }

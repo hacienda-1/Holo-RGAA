@@ -276,20 +276,32 @@ impl EaaReadinessGate {
             if !review_present {
                 continue;
             }
+            let measurement_complete = |measurement: &EaaMeasurement| {
+                nonempty(&measurement.finding)
+                    && nonempty(&measurement.method)
+                    && nonempty(&measurement.measured_at)
+                    && has_hashed_evidence(&measurement.evidence)
+                    && measurement.outcome != EaaTechnicalOutcome::RequiresReview
+            };
+            if record
+                .measurement
+                .as_ref()
+                .is_some_and(|measurement| !measurement_complete(measurement))
+            {
+                issues.push(EaaReadinessIssue(format!(
+                    "requirement {id} includes an incomplete measurement"
+                )));
+            }
             if applicability.status == EaaApplicabilityStatus::Applicable
                 && requirement.classification != EaaRequirementClassification::OutOfEngine
+                && !record
+                    .measurement
+                    .as_ref()
+                    .is_some_and(measurement_complete)
             {
-                match &record.measurement {
-                    Some(measurement)
-                        if nonempty(&measurement.finding)
-                            && nonempty(&measurement.method)
-                            && nonempty(&measurement.measured_at)
-                            && has_hashed_evidence(&measurement.evidence)
-                            && measurement.outcome != EaaTechnicalOutcome::RequiresReview => {}
-                    _ => issues.push(EaaReadinessIssue(format!(
-                        "applicable requirement {id} lacks measurement or evidence"
-                    ))),
-                }
+                issues.push(EaaReadinessIssue(format!(
+                    "applicable requirement {id} lacks measurement or evidence"
+                )));
             }
             if let Some(exception) = &record.exception {
                 if !nonempty(&exception.rationale)
@@ -314,6 +326,27 @@ impl EaaReadinessGate {
                 issues.push(EaaReadinessIssue(format!(
                     "Annex V information missing or incomplete: {required}"
                 )));
+            }
+        }
+        for (index, information) in dossier.annex_v_information.iter().enumerate() {
+            if information.source.contains("; page=") {
+                let references: Vec<_> = information
+                    .source
+                    .split("; ")
+                    .filter_map(|part| {
+                        part.strip_prefix("page=")
+                            .or_else(|| part.strip_prefix("probe="))
+                    })
+                    .collect();
+                if references.len() != 2
+                    || !references.iter().all(|reference| {
+                        has_hashed_evidence(std::slice::from_ref(&reference.to_string()))
+                    })
+                {
+                    issues.push(EaaReadinessIssue(format!(
+                        "service-information observation {index} has incomplete evidence"
+                    )));
+                }
             }
         }
         for format in [
@@ -529,7 +562,7 @@ pub fn render_eaa_dossier_html(
         html.push_str(&escape_html(&item.recorded_at));
         html.push_str(".</p></section>");
     }
-    html.push_str("<section aria-labelledby=\"public-information\"><h2 id=\"public-information\">Information publique sur le service</h2>");
+    html.push_str("</section><section aria-labelledby=\"public-information\"><h2 id=\"public-information\">Information publique sur le service</h2>");
     for item in &dossier.public_information {
         let format = match item.format {
             EaaPublicInformationFormat::Written => "Écrit",
@@ -549,7 +582,7 @@ pub fn render_eaa_dossier_html(
         render_values_html(&mut html, &item.evidence);
         html.push_str(".</p></section>");
     }
-    html.push_str("<section aria-labelledby=\"public-documents\"><h2 id=\"public-documents\">Documents PDF publics observés</h2>");
+    html.push_str("</section><section aria-labelledby=\"public-documents\"><h2 id=\"public-documents\">Documents PDF publics observés</h2>");
     for document in &dossier.document_observations {
         html.push_str(
             "<section><h3>Observation documentaire</h3><p>Empreinte SHA-256 de l’URL source : ",
@@ -594,7 +627,7 @@ pub fn render_eaa_dossier_html(
         html.push_str(".</li>");
     }
     html.push_str("</ul></section>");
-    html.push_str("</section></main></body></html>");
+    html.push_str("</main></body></html>");
     Ok(html)
 }
 
@@ -626,10 +659,13 @@ fn eaa_dossier_blocks(profile: &EaaProfile, dossier: &EaaDossier) -> Vec<crate::
         Block::Title("Dossier technique EAA".into()),
         Block::Paragraph(format!("Service : {}.", dossier.service_id)),
         Block::Paragraph(format!(
-            "Profil : {} (version {}). Référentiel : {}. Date de mesure : {}.",
+            "Profil : {} (version {}). Référentiel : {}. Levier enregistré : {} (version {}, revue déclarée le {}). Date de mesure : {}.",
             dossier.profile_id,
             dossier.profile_version,
             dossier.reference_version,
+            dossier.lever_reference,
+            dossier.lever_version,
+            dossier.lever_reviewed_at,
             dossier.assessed_at
         )),
         Block::Heading(2, "Revue d’applicabilité".into()),
@@ -981,12 +1017,12 @@ fn nonempty(value: &str) -> bool {
 }
 
 fn applicability_complete(review: &EaaApplicabilityDecision) -> bool {
-    nonempty(&review.rationale)
+    review.status != EaaApplicabilityStatus::ToEstablish
+        && nonempty(&review.rationale)
         && nonempty(&review.method)
         && nonempty(&review.reviewed_by)
         && nonempty(&review.reviewed_at)
-        && (review.status == EaaApplicabilityStatus::ToEstablish
-            || has_hashed_evidence(&review.evidence))
+        && has_hashed_evidence(&review.evidence)
 }
 
 fn applicability_label(status: EaaApplicabilityStatus) -> &'static str {
@@ -1247,6 +1283,50 @@ mod tests {
     }
 
     #[test]
+    fn gate_rejects_pending_applicability_reviews_at_both_levels() {
+        let profile = profile_with_complete_mapping_fields();
+        let mut dossier = dossier(&profile);
+        dossier.applicability_review.as_mut().unwrap().status = EaaApplicabilityStatus::ToEstablish;
+        dossier.requirements[0]
+            .applicability
+            .as_mut()
+            .unwrap()
+            .status = EaaApplicabilityStatus::ToEstablish;
+
+        let errors = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|issue| issue.0 == "applicability review missing or incomplete"));
+        assert!(errors.iter().any(|issue| issue.0.contains(&format!(
+            "requirement {} applicability review incomplete",
+            dossier.requirements[0].requirement_id
+        ))));
+    }
+
+    #[test]
+    fn gate_validates_measurements_that_are_included() {
+        let profile = profile_with_complete_mapping_fields();
+        let mut dossier = dossier(&profile);
+        dossier.requirements[0]
+            .applicability
+            .as_mut()
+            .unwrap()
+            .status = EaaApplicabilityStatus::OutOfScope;
+        dossier.requirements[0]
+            .measurement
+            .as_mut()
+            .unwrap()
+            .evidence
+            .clear();
+
+        let errors = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(errors.iter().any(|issue| issue.0.contains(&format!(
+            "requirement {} includes an incomplete measurement",
+            dossier.requirements[0].requirement_id
+        ))));
+    }
+
+    #[test]
     fn embedded_draft_profile_is_rejected_for_technical_dossier() {
         let profile = EaaProfile::embedded().expect("embedded profile loads");
         let dossier = dossier(&profile);
@@ -1369,7 +1449,8 @@ mod tests {
     fn html_rendering_rejects_the_embedded_draft_profile() {
         let profile = EaaProfile::embedded().expect("embedded profile loads");
         let dossier = dossier(&profile);
-        assert!(render_eaa_dossier_html(&profile, &dossier).is_err());
+        let error = render_eaa_dossier_html(&profile, &dossier).unwrap_err();
+        assert!(error.to_string().contains("mapping incomplete"));
     }
 
     #[cfg(feature = "pdf-native")]
@@ -1377,6 +1458,25 @@ mod tests {
     fn tagged_pdf_renderer_rejects_the_embedded_draft_profile() {
         let profile = EaaProfile::embedded().expect("embedded profile loads");
         let dossier = dossier(&profile);
-        assert!(render_eaa_dossier_pdf(&profile, &dossier, &[]).is_err());
+        let error = render_eaa_dossier_pdf(&profile, &dossier, &[]).unwrap_err();
+        assert!(error.to_string().contains("mapping incomplete"));
+    }
+
+    #[cfg(feature = "pdf-native")]
+    #[test]
+    fn tagged_pdf_metadata_includes_the_declared_lever_review() {
+        use crate::pdf_native::Block;
+
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let dossier = dossier(&profile);
+        let blocks = eaa_dossier_blocks(&profile, &dossier);
+        assert!(blocks.iter().any(|block| matches!(
+            block,
+            Block::Paragraph(text)
+                if text.contains(&dossier.lever_reference)
+                    && text.contains(&dossier.lever_version)
+                    && text.contains(&dossier.lever_reviewed_at)
+                    && text.contains("revue déclarée")
+        )));
     }
 }

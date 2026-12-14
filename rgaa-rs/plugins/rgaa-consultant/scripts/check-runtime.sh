@@ -31,6 +31,7 @@ reject_symlink() {
 ENV_HOOK_EVENT="${HOOK_EVENT:-}"
 ENV_TOOL_NAME="${TOOL_NAME:-}"
 ENV_FILE_PATH="${TOOL_FILE_PATH:-}"
+SELECTED_PROJECT_DIR="${CLAUDE_PROJECT_DIR:-}"
 
 # Read the payload once: stdin is not seekable, so each field is pulled from
 # the same buffered copy rather than re-reading it.
@@ -78,6 +79,10 @@ PROJECT_ROOT="$(git -C "$HOOK_CWD" rev-parse --show-toplevel 2>/dev/null)" || {
   PROJECT_ROOT="${CLAUDE_PROJECT_DIR:-$HOOK_CWD}"
   [[ -d "$PROJECT_ROOT" ]] || PROJECT_ROOT="$HOOK_CWD"
 }
+if [[ "$HOOK_EVENT" == "SessionStart" ]]; then
+  PROJECT_ROOT="${SELECTED_PROJECT_DIR:-$HOOK_CWD}"
+  [[ -d "$PROJECT_ROOT" ]] || PROJECT_ROOT="$HOOK_CWD"
+fi
 while [[ "$PROJECT_ROOT" != "/" && "$PROJECT_ROOT" == */ ]]; do
   PROJECT_ROOT="${PROJECT_ROOT%/}"
 done

@@ -110,5 +110,5 @@ evidence_expected = ["Inventaire des méthodes et fournisseurs", "Observations e
 id = "EAA-C-VII-FUNCTIONAL-PERFORMANCE"
 requirement_id = "eaa:annex-i-vii-functional-performance"
 kind = "conditional_manual_review"
-method = "N'activer qu'après revue documentée qu'une fonction n'est pas couverte par les Sections I à VI; sélectionner les critères fonctionnels pertinents et documenter toute substitution selon les conditions du profil."
-evidence_expected = ["Fonction et lacune documentées", "Critères pertinents", "Revue humaine de la condition d'activation"]
+method = "N'activer que si une revue documentée établit soit qu'une fonction n'est pas couverte par les Sections I à VI, soit que l'exigence technique spécifique renvoie aux critères fonctionnels et qu'une évaluation établit une accessibilité équivalente ou accrue pour l'usage prévisible; documenter toute substitution."
+evidence_expected = ["Fonction et lacune documentées ou exigence technique renvoyant aux critères fonctionnels", "Critères pertinents", "Revue humaine de la condition d'activation ou évaluation d'accessibilité équivalente ou accrue pour l'usage prévisible", "Substitution documentée le cas échéant"]

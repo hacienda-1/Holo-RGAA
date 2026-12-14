@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use rgaa_obscura::{EvidenceArtifact, EvidenceRef, EvidenceStore, ObscuraError};
 use rgaa_report::{eaa::hashed_evidence_reference, EaaDocumentObservation};
-use rgaa_spider::{download_public_pdf_with_limit, public_http_url, PageSummary};
+use rgaa_spider::{download_public_pdf_accounting, public_http_url, PageSummary};
 use serde_json::Value;
 use thiserror::Error;
 use tokio::process::Command;
@@ -26,6 +26,8 @@ pub enum EaaPdfCaptureError {
     Evidence(#[from] ObscuraError),
     #[error("failed to serialize local PDF observation: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("PDF evidence write task failed: {0}")]
+    EvidenceTask(#[from] tokio::task::JoinError),
 }
 
 /// Downloads and locally probes PDF links found on already-sampled public pages.
@@ -37,12 +39,20 @@ pub async fn capture_and_probe_public_documents(
     let candidates = public_pdf_candidates(pages);
     let mut observations = Vec::with_capacity(candidates.len());
     let mut downloaded_bytes = 0usize;
+    let mut source_page_evidence = BTreeMap::new();
 
     for (index, (source_url, page)) in candidates.into_iter().enumerate() {
-        let page_ref = evidence_store.write(EvidenceArtifact::new(
-            "eaa_pdf_source_page",
-            page.html.as_bytes().to_vec(),
-        ))?;
+        let page_ref = if let Some(reference) = source_page_evidence.get(&page.url) {
+            reference.clone()
+        } else {
+            let reference = write_evidence(
+                evidence_store,
+                EvidenceArtifact::new("eaa_pdf_source_page", page.html.as_bytes().to_vec()),
+            )
+            .await?;
+            source_page_evidence.insert(page.url.clone(), reference.clone());
+            reference
+        };
         let mut observation = EaaDocumentObservation {
             source_url_sha256: hashed_evidence_reference("source-url", source_url.as_bytes())
                 .strip_prefix("sha256:")
@@ -67,8 +77,13 @@ pub async fn capture_and_probe_public_documents(
             observations.push(observation);
             continue;
         }
-        let remaining_bytes = MAX_TOTAL_PDF_BYTES.saturating_sub(downloaded_bytes);
-        let bytes = match download_public_pdf_with_limit(&source_url, remaining_bytes).await {
+        let (bytes, observed_url) = match download_public_pdf_accounting(
+            &source_url,
+            MAX_TOTAL_PDF_BYTES,
+            &mut downloaded_bytes,
+        )
+        .await
+        {
             Ok(bytes) => bytes,
             Err(error) => {
                 observation.inspection_error = Some(error.to_string());
@@ -76,13 +91,8 @@ pub async fn capture_and_probe_public_documents(
                 continue;
             }
         };
-        if downloaded_bytes.saturating_add(bytes.len()) > MAX_TOTAL_PDF_BYTES {
-            observation.inspection_error = Some("total PDF download size limit reached".into());
-            observations.push(observation);
-            continue;
-        }
-        downloaded_bytes += bytes.len();
-        let pdf_ref = evidence_store.write(EvidenceArtifact::new("eaa_pdf", bytes))?;
+        let pdf_ref =
+            write_evidence(evidence_store, EvidenceArtifact::new("eaa_pdf", bytes)).await?;
         observation.document_evidence = Some(evidence_reference(&pdf_ref));
 
         match run_local_pdf_probe(Path::new(&pdf_ref.path)).await {
@@ -100,10 +110,23 @@ pub async fn capture_and_probe_public_documents(
                         "document_evidence".into(),
                         Value::String(evidence_reference(&pdf_ref)),
                     );
+                    fields.insert(
+                        "observed_url_sha256".into(),
+                        Value::String(
+                            hashed_evidence_reference("observed-url", observed_url.as_bytes())
+                                .strip_prefix("sha256:")
+                                .and_then(|reference| reference.split_once(':'))
+                                .map(|(digest, _)| digest.to_owned())
+                                .unwrap_or_default(),
+                        ),
+                    );
                 }
                 let bytes = serde_json::to_vec(&report)?;
-                let report_ref =
-                    evidence_store.write(EvidenceArtifact::new("eaa_pdf_probe", bytes))?;
+                let report_ref = write_evidence(
+                    evidence_store,
+                    EvidenceArtifact::new("eaa_pdf_probe", bytes),
+                )
+                .await?;
                 observation.probe_evidence = Some(evidence_reference(&report_ref));
             }
             Err(error) => observation.inspection_error = Some(error),
@@ -127,6 +150,7 @@ fn public_pdf_candidates(pages: &[PageSummary]) -> Vec<(String, &PageSummary)> {
                 continue;
             };
             if url.path().to_ascii_lowercase().ends_with(".pdf") && public_http_url(url.as_str()) {
+                url.set_fragment(None);
                 let url = url.to_string();
                 if candidates.contains_key(&url) {
                     candidates
@@ -149,6 +173,14 @@ fn public_pdf_candidates(pages: &[PageSummary]) -> Vec<(String, &PageSummary)> {
         }
     }
     candidates.into_iter().collect()
+}
+
+async fn write_evidence(
+    store: &EvidenceStore,
+    artifact: EvidenceArtifact,
+) -> Result<EvidenceRef, EaaPdfCaptureError> {
+    let store = store.clone();
+    Ok(tokio::task::spawn_blocking(move || store.write(artifact)).await??)
 }
 
 struct TemporaryProbeScript(PathBuf);
@@ -238,6 +270,7 @@ mod tests {
                 html: "checkout capture".into(),
                 links: vec![
                     "../terms.PDF?version=1".into(),
+                    "../terms.PDF?version=1#page=2".into(),
                     "https://127.0.0.1/private.pdf".into(),
                     "mailto:support@example.test".into(),
                 ],

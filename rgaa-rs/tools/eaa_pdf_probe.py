@@ -45,10 +45,14 @@ def _limit_resources() -> None:
     resource.setrlimit(resource.RLIMIT_AS, (768 * 1024 * 1024, 768 * 1024 * 1024))
 
 
-def _digest_file(stream: BinaryIO) -> str:
+def _digest_file(stream: BinaryIO, max_bytes: int = MAX_PDF_BYTES) -> str:
     digest = hashlib.sha256()
     stream.seek(0)
-    for chunk in iter(lambda: stream.read(64 * 1024), b""):
+    total = 0
+    for chunk in iter(lambda: stream.read(min(64 * 1024, max_bytes + 1 - total)), b""):
+        total += len(chunk)
+        if total > max_bytes:
+            raise ProbeError("PDF grew beyond the input size limit during hashing")
         digest.update(chunk)
     return digest.hexdigest()
 
@@ -94,16 +98,45 @@ def _pdf_declared_language(pdf_path: Path) -> tuple[bool, str | None]:
         data = source.read(MAX_PDF_BYTES + 1)
     if len(data) > MAX_PDF_BYTES:
         raise ProbeError("PDF grew beyond the input size limit during inspection")
-    match = re.search(rb"/Lang\s*(?:\(((?:\\.|[^\\)])*)\)|<([0-9A-Fa-f]+)>)", data)
+    match = re.search(rb"/Lang\s*(?:\(((?:\\.|[^\\)])*)\)|<([0-9A-Fa-f\s]+)>)", data)
     if match is None:
-        return False, None
+        return (True, None) if re.search(rb"/Lang\b", data) else (False, None)
     if match.group(1) is not None:
-        raw = re.sub(rb"\\([\\()])", rb"\1", match.group(1))
+        source = match.group(1)
+        raw = bytearray()
+        index = 0
+        escapes = {ord("n"): 10, ord("r"): 13, ord("t"): 9, ord("b"): 8, ord("f"): 12}
+        while index < len(source):
+            if source[index] != ord("\\") or index + 1 == len(source):
+                raw.append(source[index])
+                index += 1
+                continue
+            index += 1
+            byte = source[index]
+            if byte in (10, 13):
+                index += byte == 13 and index + 1 < len(source) and source[index + 1] == 10
+            elif ord("0") <= byte <= ord("7"):
+                end = index + 1
+                while end < min(index + 3, len(source)) and ord("0") <= source[end] <= ord("7"):
+                    end += 1
+                raw.append(int(source[index:end], 8) & 0xFF)
+                index = end
+            else:
+                raw.append(escapes.get(byte, byte))
+                index += 1
         return True, raw.decode("latin-1", errors="replace") or None
-    encoded = bytes.fromhex(match.group(2).decode("ascii"))
+    hex_value = re.sub(rb"\s+", b"", match.group(2))
+    if len(hex_value) % 2:
+        hex_value += b"0"
+    try:
+        encoded = bytes.fromhex(hex_value.decode("ascii"))
+    except ValueError:
+        return True, None
     if encoded.startswith(b"\xfe\xff"):
         return True, encoded[2:].decode("utf-16-be", errors="replace") or None
-    return True, "hex-encoded language value"
+    if encoded.startswith(b"\xff\xfe"):
+        return True, encoded[2:].decode("utf-16-le", errors="replace") or None
+    return True, encoded.decode("latin-1", errors="replace") or None
 
 
 def inspect_pdf(
@@ -120,7 +153,7 @@ def inspect_pdf(
         raise ProbeError(f"PDF size must be between 1 and {MAX_PDF_BYTES} bytes")
 
     with pdf_path.open("rb") as source:
-        document_sha256 = _digest_file(source)
+        document_sha256 = _digest_file(source, MAX_PDF_BYTES)
     original_identity = (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns)
 
     with tempfile.TemporaryFile() as info_output:
@@ -158,7 +191,7 @@ def inspect_pdf(
     try:
         final_metadata = pdf_path.stat()
         with pdf_path.open("rb") as source:
-            final_digest = _digest_file(source)
+            final_digest = _digest_file(source, MAX_PDF_BYTES)
     except OSError as error:
         raise ProbeError("PDF changed or disappeared during local inspection") from error
     final_identity = (

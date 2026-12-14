@@ -13,7 +13,7 @@ use rgaa_core::{
 /// Caller-supplied information for one profile requirement.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EaaRequirementObservation {
-    /// Human-documented applicability decision; absent or `ToEstablish` is not applicable.
+    /// Human-documented applicability decision. Absent or `ToEstablish` reviews require review.
     pub applicability_review: Option<EaaApplicabilityReview>,
     /// Technical result on the mapped controls, if the requirement is in engine scope.
     pub outcome: Option<EaaTechnicalOutcome>,
@@ -28,11 +28,17 @@ pub struct EaaRequirementObservation {
 /// Human-documented applicability decision for the service or a requirement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EaaApplicabilityReview {
+    /// Reviewed state; `ToEstablish` records a pending decision.
     pub status: EaaApplicabilityStatus,
+    /// Human rationale for the recorded state.
     pub rationale: String,
+    /// Method used to review applicability.
     pub method: String,
+    /// Person who recorded the review.
     pub reviewed_by: String,
+    /// Date the review was recorded.
     pub reviewed_at: String,
+    /// Evidence supporting a decision other than `ToEstablish`.
     pub evidence: Vec<String>,
 }
 
@@ -47,30 +53,43 @@ impl EaaApplicabilityReview {
     }
 }
 
-/// Completeness reported for one requirement.
+/// Completeness reported for one requirement. `applicability_reviewed` may be true for a
+/// recorded `ToEstablish` decision, while `ready_for_human_review` remains false.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EaaRequirementReadiness {
+    /// Profile requirement identifier.
     pub id: QualifiedId,
+    /// True when a decision is recorded, including a pending `ToEstablish` decision.
     pub applicability_reviewed: bool,
+    /// True when profile and caller both provide technical mapping references.
     pub mapping_complete: bool,
+    /// True when at least one non-empty evidence reference is present.
     pub evidence_complete: bool,
+    /// True when applicability, mapping, evidence, and coverage allow human review.
     pub ready_for_human_review: bool,
+    /// Aggregated coverage state; this is not a conformity result.
     pub coverage: EaaCoverageStatus,
 }
 
 /// Deterministically ordered readiness summary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EaaReviewReadiness {
+    /// Recorded service-level state, if supplied.
     pub service_applicability: Option<EaaApplicabilityStatus>,
+    /// True when the service review is complete; pending `ToEstablish` can be recorded.
     pub service_applicability_reviewed: bool,
+    /// Per-requirement results in identifier order.
     pub requirements: Vec<EaaRequirementReadiness>,
+    /// True only when service and requirement reviews plus the profile crosswalk are ready.
     pub ready_for_human_review: bool,
 }
 
 /// Invalid caller observations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EaaReviewReadinessError {
+    /// The caller supplied an ID absent from the profile.
     UnknownRequirement(QualifiedId),
+    /// The caller supplied the same profile requirement more than once.
     DuplicateRequirement(QualifiedId),
 }
 
@@ -90,6 +109,13 @@ impl std::error::Error for EaaReviewReadinessError {}
 /// Missing observations are treated as unreviewed with no mapping references or evidence.
 /// Mapping is complete when the profile declares a complete classification and both the profile
 /// and caller provide references. Evidence is required for recorded outcomes and manual reviews.
+/// Global readiness also requires a valid, complete profile crosswalk; per-requirement results
+/// remain available for valid draft profiles with incomplete crosswalks.
+///
+/// # Errors
+///
+/// Returns [`EaaReviewReadinessError::UnknownRequirement`] for an undeclared ID and
+/// [`EaaReviewReadinessError::DuplicateRequirement`] when an ID is supplied more than once.
 pub fn aggregate_eaa_review_readiness<I>(
     profile: &EaaProfile,
     service_review: Option<EaaApplicabilityReview>,
@@ -182,6 +208,11 @@ where
         .is_some_and(EaaApplicabilityReview::is_complete);
     let service_applicability = service_review.as_ref().map(|review| review.status);
     let ready_for_human_review = !requirements.is_empty()
+        && profile.validate().is_ok()
+        && profile
+            .technical_crosswalk
+            .as_ref()
+            .is_some_and(|crosswalk| crosswalk.crosswalk.status == "complete")
         && service_applicability_reviewed
         && service_applicability
             .is_some_and(|status| status != EaaApplicabilityStatus::ToEstablish)
@@ -221,6 +252,26 @@ mod tests {
         profile
     }
 
+    fn profile_with_one_complete_crosswalk_row() -> EaaProfile {
+        let mut profile = profile();
+        let id = profile.requirement[0].id.clone();
+        profile.requirement[0].technical_mapping_status = "complete".into();
+        profile.requirement[0].technical_mapping_references = vec!["synthetic-control-map".into()];
+        profile.requirement[0].classification = EaaRequirementClassification::OutOfEngine;
+        let mapping = profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement
+            .iter_mut()
+            .find(|mapping| mapping.id == id)
+            .expect("crosswalk row exists");
+        mapping.mapping_status = "complete".into();
+        mapping.rgaa_mapping_status = "not_applicable".into();
+        mapping.rgaa_links.clear();
+        profile
+    }
+
     fn ready_observation() -> EaaRequirementObservation {
         EaaRequirementObservation {
             applicability_review: Some(ready_applicability_review(
@@ -250,7 +301,7 @@ mod tests {
 
     #[test]
     fn output_is_deterministic_and_sorted() {
-        let profile = profile_with_complete_requirement_mappings();
+        let profile = profile_with_one_complete_crosswalk_row();
         let observations = profile
             .requirement
             .iter()
@@ -271,6 +322,8 @@ mod tests {
             .requirements
             .windows(2)
             .all(|pair| pair[0].id < pair[1].id));
+        assert!(first.requirements[0].ready_for_human_review);
+        assert!(!first.ready_for_human_review);
     }
 
     #[test]

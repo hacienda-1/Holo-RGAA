@@ -19,6 +19,8 @@ pub enum EaaServiceInfoError {
     Evidence(#[from] rgaa_obscura::ObscuraError),
     #[error("service-information probe report could not be serialized")]
     Serialization(#[from] serde_json::Error),
+    #[error("service-information evidence write task failed: {0}")]
+    EvidenceTask(#[from] tokio::task::JoinError),
 }
 
 /// Store lexical candidates and their provenance; no candidate is an EAA verdict.
@@ -29,10 +31,11 @@ pub async fn capture_service_info_candidates(
 ) -> Result<Vec<AnnexVInformation>, EaaServiceInfoError> {
     let mut information = Vec::new();
     for page in pages.iter().take(MAX_SAMPLED_PAGES) {
-        let page_evidence = evidence_store.write(EvidenceArtifact::new(
-            "eaa_service_info_source",
-            page.html.as_bytes().to_vec(),
-        ))?;
+        let page_evidence = write_evidence(
+            evidence_store,
+            EvidenceArtifact::new("eaa_service_info_source", page.html.as_bytes().to_vec()),
+        )
+        .await?;
         let page_reference = evidence_reference(&page_evidence);
         let source_url_hash = hashed_evidence_reference("source-url", page.url.as_bytes());
         let artifact_id = Path::new(&page_evidence.path)
@@ -62,16 +65,24 @@ pub async fn capture_service_info_candidates(
             fields.insert("page_capture_truncated".into(), Value::Bool(page.truncated));
         }
         let report_bytes = serde_json::to_vec(&report)?;
-        let report_evidence = evidence_store.write(EvidenceArtifact::new(
-            "eaa_service_info_probe",
-            report_bytes,
-        ))?;
+        let report_evidence = write_evidence(
+            evidence_store,
+            EvidenceArtifact::new("eaa_service_info_probe", report_bytes),
+        )
+        .await?;
         let source = format!(
             "{source_url_hash}; page={page_reference}; probe={}",
             evidence_reference(&report_evidence)
         );
 
-        if let Some(topics) = report.get("topics").and_then(Value::as_object) {
+        if report.get("probe_error").is_some() {
+            information.push(AnnexVInformation {
+                topic: "Inventaire d’information du service indisponible".into(),
+                content: "La capture n’a pas pu être analysée; revue humaine requise.".into(),
+                source,
+                recorded_at: assessed_at.to_owned(),
+            });
+        } else if let Some(topics) = report.get("topics").and_then(Value::as_object) {
             for (topic, observation) in topics {
                 let state = observation
                     .get("candidate_state")
@@ -152,6 +163,14 @@ pub async fn capture_service_info_candidates(
     Ok(information)
 }
 
+async fn write_evidence(
+    store: &EvidenceStore,
+    artifact: EvidenceArtifact,
+) -> Result<rgaa_obscura::EvidenceRef, EaaServiceInfoError> {
+    let store = store.clone();
+    Ok(tokio::task::spawn_blocking(move || store.write(artifact)).await??)
+}
+
 async fn run_probe(html: &[u8], artifact_id: &str) -> Result<Value, String> {
     let result = tokio::time::timeout(PROBE_TIMEOUT, async {
         let mut child = Command::new("python3")
@@ -209,6 +228,28 @@ fn evidence_reference(reference: &rgaa_obscura::EvidenceRef) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn failed_page_probe_emits_an_unavailable_row_with_evidence_provenance() {
+        let root = std::env::temp_dir().join(format!("eaa-service-info-{}", uuid::Uuid::new_v4()));
+        let store = EvidenceStore::new(&root);
+        let pages = [PageSummary {
+            url: "https://shop.example/failed".into(),
+            html: "unavailable snapshot".into(),
+            links: vec![],
+            status_code: 503,
+            truncated: false,
+        }];
+        let rows = capture_service_info_candidates(&pages, "2026-12-10T12:00:00Z", &store)
+            .await
+            .expect("failed probe remains reportable");
+
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].topic.contains("indisponible"));
+        assert!(rows[0].source.contains("page=sha256:"));
+        assert!(rows[0].source.contains("probe=sha256:"));
+        std::fs::remove_dir_all(root).expect("temporary evidence is removed");
+    }
 
     #[tokio::test]
     async fn sampled_page_candidates_are_hashed_and_never_claim_accessibility() {

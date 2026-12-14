@@ -17,6 +17,31 @@ EXPECTED = json.loads((FIXTURES / "expected-controls-v1.json").read_text(encodin
 
 
 class EaaServiceInfoProbe(unittest.TestCase):
+    def test_hidden_aria_content_and_void_elements_do_not_hide_following_content(self):
+        result = probe.inspect_snapshot_bytes(
+            b'<section aria-hidden="true">customer support</section>'
+            b'<aside aria-hidden>customer support</aside>'
+            b'<img aria-hidden="true"><p>customer support</p>',
+            "fixture.html",
+        )
+        self.assertEqual(
+            result["topics"]["support_service"]["candidate_state"], "candidate_found"
+        )
+        self.assertEqual(
+            result["topics"]["support_service"]["matched_signal_ids"],
+            ["support_service:phrase:1"],
+        )
+
+    def test_nested_hidden_elements_remain_suppressed_after_inner_close(self):
+        result = probe.inspect_snapshot_bytes(
+            b'<div hidden>customer <div>support</div> customer support</div>',
+            "fixture.html",
+        )
+        self.assertEqual(
+            result["topics"]["support_service"]["candidate_state"],
+            "no_candidate_found_in_snapshot",
+        )
+
     def test_present_information_is_returned_as_candidates_with_hashed_source(self):
         case = EXPECTED["cases"][0]
         result = inspect_snapshot(FIXTURES / case["artifact"])

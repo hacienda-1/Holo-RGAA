@@ -14,14 +14,14 @@ completion_policy = "A requirement remains incomplete until its applicability, c
 [[source]]
 id = "eu-eaa-2019-882"
 kind = "legal"
-version = "OJ L 151, 7 June 2019, pp. 70-115; CELEX 32019L0882"
+version = "OJ L 151, 7 June 2019, pp. 70–115; CELEX 32019L0882"
 url = "https://eur-lex.europa.eu/eli/dir/2019/882/oj"
 role = "requirement_text_and_service_scope"
 
 [[source]]
 id = "en-301-549-v4-1-1"
 kind = "technical_reference"
-version = "ETSI EN 301 549 V4.1.1 (2026-09)"
+version = "V4.1.1 (2026-09)"
 url = "https://www.etsi.org/deliver/etsi_en/301500_301599/301549/04.01.01_60/en_301549v040101p.pdf"
 role = "annex_zb_relationship_tables_and_technical_clauses"
 pdf_pages = "ZB.4: 267-269; ZB.5: 270-273"
