@@ -9,12 +9,15 @@
 //! its users to skip its output, and the real missing `alt` two files over goes
 //! with it.
 
+use std::collections::HashSet;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::config::LintConfig;
 use crate::profile::{Profile, Reference};
 use crate::scan::{Document, Element};
+use crate::{LintError, WorkBudget};
 
 /// A rule family.
 #[derive(
@@ -162,54 +165,78 @@ pub struct Finding {
 }
 
 /// Runs every enabled rule over one scanned document.
+///
+/// # Errors
+///
+/// Returns an error without partial findings if evaluation exceeds the work budget.
 pub fn lint_document(
     document: &Document<'_>,
     file: &str,
     config: &LintConfig,
     profile: Profile,
-) -> Vec<Finding> {
+) -> Result<Vec<Finding>, LintError> {
+    let mut budget = WorkBudget::new();
+    budget.charge(document.source.len().saturating_add(file.len()))?;
+    lint_with_budget(document, file, config, profile, &mut budget)
+}
+
+pub(crate) fn lint_with_budget(
+    document: &Document<'_>,
+    file: &str,
+    config: &LintConfig,
+    profile: Profile,
+    budget: &mut WorkBudget,
+) -> Result<Vec<Finding>, LintError> {
     let mut findings = Vec::new();
-    let result = try_for_each_finding(document, config, profile, |mut finding| {
+    try_for_each_finding(document, file, config, profile, budget, |mut finding| {
         finding.file = file.to_owned();
         findings.push(finding);
-        Ok::<_, std::convert::Infallible>(())
-    });
-    match result {
-        Ok(()) => findings,
-        Err(never) => match never {},
-    }
+        Ok(())
+    })?;
+    Ok(findings)
 }
 
 /// Evaluates findings one by one, leaving the file label for the caller to fill in.
-pub(crate) fn try_for_each_finding<E>(
+pub(crate) fn try_for_each_finding(
     document: &Document<'_>,
+    file: &str,
     config: &LintConfig,
     profile: Profile,
-    mut emit: impl FnMut(Finding) -> Result<(), E>,
-) -> Result<(), E> {
+    budget: &mut WorkBudget,
+    mut emit: impl FnMut(Finding) -> Result<(), LintError>,
+) -> Result<(), LintError> {
     let label_targets = collect_label_targets(document);
+    let mut inside_label = Vec::with_capacity(document.elements.len());
 
     for (index, element) in document.elements.iter().enumerate() {
+        // Scanner parents precede their children, including when an enclosing
+        // element would itself be skipped by the rules.
+        let has_label = element.parent.is_some_and(|parent| {
+            document.elements[parent].name == "label" || inside_label[parent]
+        });
+        inside_label.push(has_label);
         // A JSX component is opaque: `<Button />` may render anything. Only
         // intrinsic (lowercase) tags are ours to judge.
-        if !is_intrinsic(element) || is_hidden(element) {
+        if !is_intrinsic(element) || is_hidden(element) || element.has_spread {
             continue;
         }
-        if element.has_spread {
-            continue;
-        }
-        if let Some(finding) = check_img_alt(document, element, config, profile) {
-            emit(finding)?;
-        }
-        if let Some(finding) =
-            check_form_label(document, index, element, &label_targets, config, profile)
-        {
-            emit(finding)?;
-        }
-        if let Some(finding) = check_button_name(document, index, element, config, profile) {
-            emit(finding)?;
-        }
-        if let Some(finding) = check_link_name(document, index, element, config, profile) {
+        let finding = match element.name.as_str() {
+            "img" => check_img_alt(document, element, config, profile),
+            "input" | "select" | "textarea" => check_form_label(
+                document,
+                element,
+                has_label,
+                &label_targets,
+                config,
+                profile,
+            ),
+            "button" | "a" => check_content_name(document, index, config, profile, budget)?,
+            _ => None,
+        };
+        if let Some(finding) = finding {
+            // Count repeated line-prefix scans (and file names copied into the
+            // report). Each element can emit at most one finding.
+            budget.charge(finding.column.saturating_add(file.len()))?;
             emit(finding)?;
         }
     }
@@ -239,9 +266,6 @@ fn check_img_alt(
     profile: Profile,
 ) -> Option<Finding> {
     let severity = enabled(config, RuleId::ImgAlt)?;
-    if element.name != "img" {
-        return None;
-    }
     // Present-but-empty is correct for a decorative image, so only a wholly
     // absent attribute is a defect. An element named some other way (aria-label)
     // still needs alt in HTML, but flagging it would duplicate what the
@@ -274,16 +298,13 @@ const UNLABELLED_INPUT_TYPES: &[&str] = &["hidden", "submit", "reset", "button"]
 
 fn check_form_label(
     document: &Document<'_>,
-    index: usize,
     element: &Element,
-    label_targets: &[String],
+    has_label: bool,
+    label_targets: &HashSet<&str>,
     config: &LintConfig,
     profile: Profile,
 ) -> Option<Finding> {
     let severity = enabled(config, RuleId::FormLabel)?;
-    if !matches!(element.name.as_str(), "input" | "select" | "textarea") {
-        return None;
-    }
     if element.name == "input" {
         match element.attr("type") {
             // An unresolvable type may be `hidden`; claiming a missing label
@@ -302,12 +323,12 @@ fn check_form_label(
     }
     match element.attr("id") {
         Some(value) if value.is_dynamic() => return None,
-        Some(crate::scan::AttrValue::Literal(id)) if label_targets.iter().any(|t| t == id) => {
+        Some(crate::scan::AttrValue::Literal(id)) if label_targets.contains(id.as_str()) => {
             return None
         }
         _ => {}
     }
-    if has_ancestor(document, index, "label") {
+    if has_label {
         return None;
     }
     let suggestion = match element.literal("id") {
@@ -334,68 +355,55 @@ fn check_form_label(
     ))
 }
 
-fn check_button_name(
+fn check_content_name(
     document: &Document<'_>,
     index: usize,
-    element: &Element,
     config: &LintConfig,
     profile: Profile,
-) -> Option<Finding> {
-    let severity = enabled(config, RuleId::ButtonName)?;
-    if element.name != "button" {
-        return None;
+    budget: &mut WorkBudget,
+) -> Result<Option<Finding>, LintError> {
+    let element = &document.elements[index];
+    let rule = if element.name == "button" {
+        RuleId::ButtonName
+    } else if element.attr("href").is_some() {
+        RuleId::LinkName
+    } else {
+        // An <a> without href is not a link.
+        return Ok(None);
+    };
+    let Some(severity) = enabled(config, rule) else {
+        return Ok(None);
+    };
+    if has_name_attribute(element) || content_naming(document, index, budget)? != Naming::Empty {
+        return Ok(None);
     }
-    if has_name_attribute(element) || content_naming(document, index) != Naming::Empty {
-        return None;
-    }
-    Some(finding(
+    let (message, action, suggestion) = if rule == RuleId::ButtonName {
+        (
+            "this <button> has no accessible name: no text content and no aria-label, \
+             aria-labelledby or title",
+            "add visible text, or an aria-label when the button shows only an icon",
+            "aria-label=\"…\"   (icon buttons), or visible text between the tags",
+        )
+    } else {
+        (
+            "this link has no accessible name: no text content, no image with alt text, and no \
+             aria-label, aria-labelledby or title",
+            "add link text that says where the link goes, or an aria-label for an icon-only link",
+            "aria-label=\"…\"   (icon links), or visible text between the tags",
+        )
+    };
+    Ok(Some(finding(
         document,
         element,
-        RuleId::ButtonName,
+        rule,
         severity,
         profile,
-        "this <button> has no accessible name: no text content and no aria-label, \
-         aria-labelledby or title"
-            .to_string(),
+        message.into(),
         FixHint {
-            action: "add visible text, or an aria-label when the button shows only an icon".into(),
-            suggestion: "aria-label=\"…\"   (icon buttons), or visible text between the tags"
-                .into(),
+            action: action.into(),
+            suggestion: suggestion.into(),
         },
-    ))
-}
-
-fn check_link_name(
-    document: &Document<'_>,
-    index: usize,
-    element: &Element,
-    config: &LintConfig,
-    profile: Profile,
-) -> Option<Finding> {
-    let severity = enabled(config, RuleId::LinkName)?;
-    // An `<a>` without href is not a link and exposes no name requirement.
-    if element.name != "a" || element.attr("href").is_none() {
-        return None;
-    }
-    if has_name_attribute(element) || content_naming(document, index) != Naming::Empty {
-        return None;
-    }
-    Some(finding(
-        document,
-        element,
-        RuleId::LinkName,
-        severity,
-        profile,
-        "this link has no accessible name: no text content, no image with alt text, and no \
-         aria-label, aria-labelledby or title"
-            .to_string(),
-        FixHint {
-            action: "add link text that says where the link goes, or an aria-label for an \
-                     icon-only link"
-                .into(),
-            suggestion: "aria-label=\"…\"   (icon links), or visible text between the tags".into(),
-        },
-    ))
+    )))
 }
 
 /// True when the element itself carries an accessible-name attribute.
@@ -410,24 +418,13 @@ fn has_name_attribute(element: &Element) -> bool {
 /// Cross-file labels exist and are not detectable here; that is one of the
 /// documented limits of static linting, and the reason an unresolvable `id`
 /// makes the rule stand down rather than fire.
-fn collect_label_targets(document: &Document<'_>) -> Vec<String> {
+fn collect_label_targets<'a>(document: &'a Document<'_>) -> HashSet<&'a str> {
     document
         .elements
         .iter()
         .filter(|element| element.name == "label")
-        .filter_map(|element| element.literal("for").map(str::to_string))
+        .filter_map(|element| element.literal("for"))
         .collect()
-}
-
-fn has_ancestor(document: &Document<'_>, index: usize, name: &str) -> bool {
-    let mut current = document.elements[index].parent;
-    while let Some(parent) = current {
-        if document.elements[parent].name == name {
-            return true;
-        }
-        current = document.elements[parent].parent;
-    }
-    false
 }
 
 /// What the children of an element contribute to its accessible name.
@@ -446,16 +443,21 @@ enum Naming {
 /// Both [`Naming::Static`] and [`Naming::Dynamic`] suppress a finding; they are
 /// kept apart because the distinction is the one that would matter if this ever
 /// grew a strict mode.
-fn content_naming(document: &Document<'_>, index: usize) -> Naming {
+fn content_naming(
+    document: &Document<'_>,
+    index: usize,
+    budget: &mut WorkBudget,
+) -> Result<Naming, LintError> {
     let element = &document.elements[index];
     let Some((start, end)) = element.children else {
-        return Naming::Empty;
+        return Ok(Naming::Empty);
     };
+    budget.charge(end - start)?;
     let text = strip_tags(&document.source[start..end]);
     // `{label}` in JSX and `{{ label }}` in Vue are both names decided at
     // runtime.
     if text.contains('{') {
-        return Naming::Dynamic;
+        return Ok(Naming::Dynamic);
     }
     if !text
         .replace("&nbsp;", " ")
@@ -463,32 +465,34 @@ fn content_naming(document: &Document<'_>, index: usize) -> Naming {
         .trim()
         .is_empty()
     {
-        return Naming::Static;
+        return Ok(Naming::Static);
     }
     // No text of its own: a nested image or icon may still name it.
     for descendant in document.elements[index + 1..]
         .iter()
         .take_while(|child| child.start < end)
     {
+        // Attribute lookups can traverse the entire opening tag.
+        budget.charge(descendant.open_end - descendant.start)?;
         if !is_intrinsic(descendant) {
             // An opaque component may render text.
-            return Naming::Dynamic;
+            return Ok(Naming::Dynamic);
         }
         if is_hidden(descendant) {
             continue;
         }
         if has_name_attribute(descendant) {
-            return Naming::Static;
+            return Ok(Naming::Static);
         }
         if descendant.name == "img" && descendant.attr_supplies_text("alt") {
-            return Naming::Static;
+            return Ok(Naming::Static);
         }
         if descendant.name == "title" {
             // `<svg><title>Close</title></svg>` names its parent.
-            return Naming::Static;
+            return Ok(Naming::Static);
         }
     }
-    Naming::Empty
+    Ok(Naming::Empty)
 }
 
 /// Removes tag markup so only character data remains.

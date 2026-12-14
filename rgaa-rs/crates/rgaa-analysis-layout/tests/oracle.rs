@@ -236,6 +236,69 @@ async fn case_5b_a_message_inside_a_live_region_is_not_suspect() {
 }
 
 #[tokio::test]
+async fn status_deduplicates_within_an_action_but_preserves_focus_across_actions() {
+    let proofs = analyze(
+        r#"{
+            "nodes":[{"tag":"button"},{"text":"Panier mis à jour"}],
+            "actions":[{"target":0,"produced":[1,1],"focusAfter":1},{"target":0,"produced":[1]}]
+        }"#,
+        None,
+        20,
+    )
+    .await;
+    let status = proof(&proofs, "status");
+    let messages = status.mesures["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["focus"], true);
+    assert_eq!(messages[1]["focus"], false);
+    assert_eq!(status.portee, Portee::Mesuree);
+    assert!(suspect(status));
+}
+
+#[tokio::test]
+async fn status_count_limit_applies_across_actions() {
+    let snapshot = serde_json::json!({
+        "nodes": [{"tag":"button"}, {"text":"Prêt","role":"status"}, {"text":"Actif","role":"status"}],
+        "actions": vec![serde_json::json!({"target":0,"produced":[1,2]}); 513],
+    });
+    let proofs = analyze(&snapshot.to_string(), None, 513).await;
+    let status = proof(&proofs, "status");
+    let messages = status.mesures["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), 1024);
+    assert_eq!(status.portee, Portee::Estimee);
+    assert!(suspect(status));
+}
+
+#[tokio::test]
+async fn status_byte_limit_applies_across_actions_and_includes_ax_live_value() {
+    let snapshot = serde_json::json!({
+        "nodes": [{"tag":"button"}, {"text":"Prêt"}, {"text":"Actif"}],
+        "ax": [{"node":1,"live":"é".repeat(70 * 1024)}, {"node":2,"live":"é".repeat(70 * 1024)}],
+        "actions": [{"target":0,"produced":[1]}, {"target":0,"produced":[2]}],
+    });
+    let proofs = analyze(&snapshot.to_string(), None, 20).await;
+    let status = proof(&proofs, "status");
+    let messages = status.mesures["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["texte"], "Prêt");
+    assert_eq!(status.portee, Portee::Estimee);
+    assert!(suspect(status));
+}
+
+#[tokio::test]
+async fn status_reports_the_limit_even_when_no_message_fits() {
+    let snapshot = serde_json::json!({
+        "nodes": [{"tag":"button"}, {"text":"é".repeat(132 * 1024)}],
+        "actions": [{"target":0,"produced":[1]}],
+    });
+    let proofs = analyze(&snapshot.to_string(), None, 20).await;
+    let status = proof(&proofs, "status");
+    assert_eq!(status.mesures["messages"], serde_json::json!([]));
+    assert_eq!(status.portee, Portee::Estimee);
+    assert!(suspect(status));
+}
+
+#[tokio::test]
 async fn case_6_a_sentence_referring_to_a_green_button_on_the_right_is_a_candidate() {
     let proofs = analyze(
         r##"{
@@ -384,6 +447,33 @@ async fn a_presentation_table_is_linearised_against_visual_order() {
         "full reversal gives tau -1, got {tau}"
     );
     assert_eq!(linear.mesures["inversions"], 3);
+    assert!(suspect(linear));
+}
+
+#[tokio::test]
+async fn a_presentation_table_measures_each_cell_once_across_rows() {
+    let proofs = analyze(
+        r##"{
+            "nodes":[
+              {"selecteur":"td.a","text":"A","bbox":{"x":100,"y":0,"width":50,"height":20}},
+              {"selecteur":"td.b","text":"B","bbox":{"x":0,"y":0,"width":50,"height":20}}
+            ],
+            "tables":[{"presentation":true,"rows":[[{"node":0}],[{"node":1},{"node":0}]]}]
+        }"##,
+        Some("fr"),
+        20,
+    )
+    .await;
+    let linear = proof(&proofs, "linearisation");
+    assert_eq!(
+        linear.mesures["ordre_dom"],
+        serde_json::json!(["td.a", "td.b"])
+    );
+    assert_eq!(
+        linear.mesures["ordre_visuel"],
+        serde_json::json!(["td.b", "td.a"])
+    );
+    assert_eq!(linear.mesures["inversions"], 1);
     assert!(suspect(linear));
 }
 

@@ -636,7 +636,7 @@ mod request_side_authorization {
     /// Starts a server with an explicit allowlist and token, rather than the
     /// environment-derived ones `spawn` uses, so each case states its own
     /// configuration instead of depending on ambient variables.
-    async fn spawn_guarded(
+    pub(super) async fn spawn_guarded(
         origins: Option<&str>,
         token: Option<&str>,
     ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
@@ -751,6 +751,72 @@ mod request_side_authorization {
         assert_eq!(accepted.status(), reqwest::StatusCode::OK);
     }
 
+    #[tokio::test]
+    async fn audit_history_requires_a_configured_and_verified_token() {
+        let client = reqwest::Client::new();
+        let cases = [
+            (None, None, reqwest::StatusCode::UNAUTHORIZED),
+            (Some("   "), Some(""), reqwest::StatusCode::UNAUTHORIZED),
+            (Some("s3cret"), None, reqwest::StatusCode::UNAUTHORIZED),
+            (
+                Some("s3cret"),
+                Some("wrong"),
+                reqwest::StatusCode::UNAUTHORIZED,
+            ),
+            (Some("s3cret"), Some("s3cret"), reqwest::StatusCode::OK),
+        ];
+        for (configured, presented, expected) in cases {
+            let (addr, handle) = spawn_guarded(None, configured).await;
+            for (name, arguments, lists_history) in [
+                ("a11y.list_audits", serde_json::json!({}), true),
+                ("list_audits", serde_json::json!({}), true),
+                (
+                    "a11y.get_audit_result",
+                    serde_json::json!({"audit_id": "fixture"}),
+                    false,
+                ),
+                (
+                    "get_audit_result",
+                    serde_json::json!({"audit_id": "fixture"}),
+                    false,
+                ),
+            ] {
+                let request = client
+                    .post(format!("http://{addr}/mcp"))
+                    .json(&serde_json::json!({
+                        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                        "params": {"name": name, "arguments": arguments}
+                    }));
+                let request = match presented {
+                    Some(token) => request.bearer_auth(token),
+                    None => request,
+                };
+                let response = request.send().await.expect("post");
+                assert_eq!(response.status(), expected, "{name}");
+                let body: serde_json::Value = response.json().await.expect("json");
+                if expected == reqwest::StatusCode::UNAUTHORIZED {
+                    assert!(body.get("result").is_none());
+                    assert!(body["error"]["message"].is_string());
+                } else if lists_history {
+                    // NoOpStorageService reports a storage error for list calls.
+                    assert!(
+                        body["error"]["message"].as_str().is_some_and(|message| {
+                            message.contains("no audit storage is configured")
+                        }),
+                        "{name}: {body}"
+                    );
+                } else {
+                    assert_eq!(
+                        body["result"].get("structuredContent"),
+                        Some(&serde_json::Value::Null),
+                        "{name}: {body}"
+                    );
+                }
+            }
+            handle.abort();
+        }
+    }
+
     /// The SSE stream leaks audit progress, so it is behind the same guard
     /// as the JSON-RPC endpoint rather than open beside it.
     #[tokio::test]
@@ -785,13 +851,25 @@ mod request_side_authorization {
 /// that way.
 #[tokio::test]
 async fn every_advertised_tool_has_a_dispatch_arm() {
-    let (addr, _h) = spawn(Duration::ZERO).await;
-
-    let listed = rpc(
-        addr,
-        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
-    )
-    .await;
+    let token = "dispatch-test-token";
+    let (addr, _h) = request_side_authorization::spawn_guarded(None, Some(token)).await;
+    let client = reqwest::Client::new();
+    let rpc = |body: serde_json::Value| {
+        client
+            .post(format!("http://{addr}/mcp"))
+            .bearer_auth(token)
+            .json(&body)
+    };
+    let listed: serde_json::Value =
+        rpc(serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
+            .send()
+            .await
+            .expect("post")
+            .error_for_status()
+            .expect("status")
+            .json()
+            .await
+            .expect("json");
     let names: Vec<String> = listed["result"]["tools"]
         .as_array()
         .expect("tools/list must return an array")
@@ -805,16 +883,20 @@ async fn every_advertised_tool_has_a_dispatch_arm() {
         // this asserts is only that the dispatch *recognises* the name —
         // "invalid arguments for X" means the arm exists and ran, whereas
         // "unknown tool: X" means it was advertised and never wired.
-        let response = rpc(
-            addr,
-            serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {"name": name, "arguments": {}}
-            }),
-        )
-        .await;
+        let response: serde_json::Value = rpc(serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": {}}
+        }))
+        .send()
+        .await
+        .expect("post")
+        .error_for_status()
+        .expect("status")
+        .json()
+        .await
+        .expect("json");
 
         let message = response["error"]["message"].as_str().unwrap_or_default();
         assert!(
