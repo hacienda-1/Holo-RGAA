@@ -10,6 +10,7 @@ use rgaa_analysis::types::{Artefact, Indice, PluginOptions, Portee, Preuve, Rect
 use rgaa_analysis::{sha256_hex, AnalysisPlugin};
 use schemars::JsonSchema;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use crate::candidates::{detect_candidates, CandidateKind, DomCandidate};
 use crate::matrices::{simulate_rgb, CvdKind, ALL_KINDS};
@@ -126,15 +127,23 @@ impl AnalysisPlugin for ColorVisionPlugin {
         _options: &PluginOptions,
     ) -> Result<Vec<Preuve>> {
         let candidates = detect_candidates(&page.dom_snapshot.json)?;
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Preserve the URL\0snapshot\0xpath fingerprint without hashing the
+        // full snapshot for every candidate.
+        let mut prefix = Sha256::new();
+        prefix.update(page.url.as_bytes());
+        prefix.update(b"\0");
+        prefix.update(page.dom_snapshot.json.as_bytes());
+        prefix.update(b"\0");
+
         let mut proofs = Vec::with_capacity(candidates.len() * 2);
         for candidate in candidates {
-            let fingerprint = sha256_hex(
-                format!(
-                    "{}\0{}\0{}",
-                    page.url, page.dom_snapshot.json, candidate.xpath
-                )
-                .as_bytes(),
-            );
+            let mut hasher = prefix.clone();
+            hasher.update(candidate.xpath.as_bytes());
+            let fingerprint = format!("{:x}", hasher.finalize());
             proofs.push(measured_proof(&candidate, &fingerprint));
             proofs.push(self.estimated_proof(page, &candidate, &fingerprint)?);
         }
