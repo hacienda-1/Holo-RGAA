@@ -260,8 +260,8 @@ mod tests {
 
     #[test]
     fn kendall_tau_accounts_for_ties_separately_from_inversions() {
-        let (tau, inversions) = kendall_tau(&[0, 1, 1, 2], &[1, 0, 1, 2])
-            .expect("matching multisets");
+        let (tau, inversions) =
+            kendall_tau(&[0, 1, 1, 2], &[1, 0, 1, 2]).expect("matching multisets");
         // Four concordant pairs, one discordant pair and one tie in each order.
         assert!((tau - 0.6).abs() < 1e-9, "{tau}");
         assert_eq!(inversions, 1);
