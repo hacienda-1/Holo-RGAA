@@ -582,60 +582,82 @@ pub const ORIENTATION_READ: &str = r#"
 })()
 "#;
 
-fn rotate_message(texts: &[String]) -> Option<String> {
-    texts
-        .iter()
-        .find(|t| {
-            let rotate = ["tournez", "pivotez", "rotate", "retournez"]
-                .iter()
-                .any(|k| t.contains(k));
-            let device = [
-                "appareil",
-                "téléphone",
-                "écran",
-                "device",
-                "phone",
-                "screen",
-                "paysage",
-                "portrait",
-                "landscape",
-            ]
+fn rotate_message<'a>(texts: &[&'a str]) -> Option<&'a str> {
+    texts.iter().copied().find(|t| {
+        let rotate = ["tournez", "pivotez", "rotate", "retournez"]
             .iter()
             .any(|k| t.contains(k));
-            rotate && device
-        })
-        .cloned()
+        let device = [
+            "appareil",
+            "téléphone",
+            "écran",
+            "device",
+            "phone",
+            "screen",
+            "paysage",
+            "portrait",
+            "landscape",
+        ]
+        .iter()
+        .any(|k| t.contains(k));
+        rotate && device
+    })
 }
 
-fn string_set(snapshot: &serde_json::Value, key: &str) -> Vec<String> {
-    snapshot
-        .get(key)
-        .and_then(serde_json::Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
+const MAX_ORIENTATION_TEXTS: usize = 8_192;
+const MAX_ORIENTATION_TEXT_BYTES: usize = 16 * 1024;
+// Locks are short enum names. Bound them separately because they are joined in the verdict.
+const MAX_ORIENTATION_LOCKS: usize = 64;
+const MAX_ORIENTATION_LOCK_BYTES: usize = 256;
+
+fn bounded_orientation_strings<'a>(
+    snapshot: &'a serde_json::Value,
+    key: &str,
+    max_entries: usize,
+    max_string_bytes: usize,
+) -> Option<Vec<&'a str>> {
+    let Some(values) = snapshot.get(key).and_then(serde_json::Value::as_array) else {
+        return Some(Vec::new());
+    };
+    if values.len() > max_entries {
+        return None;
+    }
+    values
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .map(|text| (text.len() <= max_string_bytes).then_some(text))
+        .collect()
 }
 
 /// Verdict for 13.9 from the snapshots taken at `ORIENTATION_VIEWPORTS` (portrait, landscape).
-/// `fail`: an orientation lock, a "rotate your device" message shown in only one orientation,
-/// or a text difference in one orientation. Text differences are `review`: extracted nodes
-/// can split the same content differently across layouts. Never `pass`; `None` when snapshots
-/// show no restriction or text difference.
+/// Restrictive locks and one-sided rotation messages can fail. Text differences need review
+/// because markup can split the same content differently across layouts. Never passes.
+/// Returns `None` when there is no finding or an observation exceeds the probe limits,
+/// leaving the criterion to its fallback.
 #[must_use]
 pub fn parse_orientation_observation(snapshots: &[serde_json::Value]) -> Option<RedirectFinding> {
     let [portrait, landscape] = snapshots else {
         return None;
     };
-    let locks: Vec<String> = string_set(landscape, "lock")
-        .into_iter()
-        .filter(|t| t != "any")
-        .collect();
+    let texts = |snapshot| {
+        bounded_orientation_strings(
+            snapshot,
+            "texts",
+            MAX_ORIENTATION_TEXTS,
+            MAX_ORIENTATION_TEXT_BYTES,
+        )
+    };
+    let (p_texts, l_texts) = (texts(portrait)?, texts(landscape)?);
+    let mut locks = bounded_orientation_strings(
+        landscape,
+        "lock",
+        MAX_ORIENTATION_LOCKS,
+        MAX_ORIENTATION_LOCK_BYTES,
+    )?;
+    locks.retain(|&lock| lock != "any");
     if !locks.is_empty() {
         return Some(RedirectFinding {
-            status: if locks.iter().any(|lock| lock == "natural") {
+            status: if locks.contains(&"natural") {
                 PartialProbeStatus::NeedsReview
             } else {
                 PartialProbeStatus::Fail
@@ -646,10 +668,6 @@ pub fn parse_orientation_observation(snapshots: &[serde_json::Value]) -> Option<
             ),
         });
     }
-    let (p_texts, l_texts) = (
-        string_set(portrait, "texts"),
-        string_set(landscape, "texts"),
-    );
     for (label, shown, other) in [
         ("paysage", &l_texts, &p_texts),
         ("portrait", &p_texts, &l_texts),
@@ -664,26 +682,31 @@ pub fn parse_orientation_observation(snapshots: &[serde_json::Value]) -> Option<
         }
     }
     let mut review = Vec::new();
+    // Use sets for membership only: keep the source order and counts in the diagnostics.
+    let p_members: HashSet<_> = p_texts.iter().copied().collect();
+    let l_members: HashSet<_> = l_texts.iter().copied().collect();
     for (label, from, to) in [
-        ("paysage", &p_texts, &l_texts),
-        ("portrait", &l_texts, &p_texts),
+        ("paysage", &p_texts, &l_members),
+        ("portrait", &l_texts, &p_members),
     ] {
-        let present: HashSet<&str> = to.iter().map(String::as_str).collect();
-        let lost: Vec<&String> = from
-            .iter()
-            .filter(|t| !present.contains(t.as_str()))
-            .collect();
-        if lost.is_empty() {
+        let mut lost = 0;
+        let mut sample = Vec::new();
+        for &text in from.iter().filter(|&text| !to.contains(text)) {
+            lost += 1;
+            if sample.len() < 3 {
+                sample.push(text);
+            }
+        }
+        if lost == 0 {
             continue;
         }
-        let sample: Vec<&str> = lost.iter().take(3).map(|t| t.as_str()).collect();
         let detail = format!(
             "{} texte(s) sur {} absent(s) en {label}: {}",
-            lost.len(),
+            lost,
             from.len(),
             sample.join(" | ")
         );
-        if lost.len() * 2 >= from.len() {
+        if lost * 2 >= from.len() {
             return Some(RedirectFinding {
                 status: PartialProbeStatus::NeedsReview,
                 details: format!("contenu masqué: {detail}"),
@@ -1084,6 +1107,41 @@ mod tests {
             orientation_results(Some(&finding))["13.9"].status,
             CriterionStatus::Pass
         );
+    }
+
+    #[test]
+    fn oversized_orientation_snapshots_leave_the_criterion_to_fallback() {
+        let oversized_count = vec!["texte"; MAX_ORIENTATION_TEXTS + 1];
+        let oversized_text = "é".repeat(MAX_ORIENTATION_TEXT_BYTES / 2 + 1);
+        let oversized_locks = vec!["portrait"; MAX_ORIENTATION_LOCKS + 1];
+        let oversized_lock = "x".repeat(MAX_ORIENTATION_LOCK_BYTES + 1);
+        for (portrait, landscape) in [
+            (
+                view(false, &oversized_count, &[]),
+                view(true, &[], &["portrait"]),
+            ),
+            (view(false, &[], &[]), view(true, &[&oversized_text], &[])),
+            (view(false, &[], &[]), view(true, &[], &oversized_locks)),
+            (view(false, &[], &[]), view(true, &[], &[&oversized_lock])),
+        ] {
+            let finding = parse_orientation_observation(&[portrait, landscape]);
+            assert_eq!(finding, None);
+            assert!(orientation_results(finding.as_ref()).is_empty());
+        }
+    }
+
+    #[test]
+    fn orientation_membership_preserves_direction_counts_and_sample_order() {
+        let portrait = view(false, &["a", "b", "c", "d", "z", "x", "z", "y", "e"], &[]);
+        let landscape = view(true, &["e", "d", "c", "b", "a", "w"], &[]);
+        let finding = parse_orientation_observation(&[portrait, landscape]).unwrap();
+        assert_eq!(finding.status, PartialProbeStatus::NeedsReview);
+        assert!(finding
+            .details
+            .contains("4 texte(s) sur 9 absent(s) en paysage: z | x | z"));
+        assert!(finding
+            .details
+            .contains("1 texte(s) sur 6 absent(s) en portrait: w"));
     }
 
     #[test]
