@@ -54,6 +54,38 @@ export function parseContract(text) {
   return spec;
 }
 
+// Seuls les champs du contrat sont conservés ; les secrets de transport et les captures restent hors stockage.
+export function persistedAudit(spec) {
+  let url;
+  try {
+    const parsed = new URL(spec.url);
+    parsed.username = '';
+    parsed.password = '';
+    parsed.search = '';
+    parsed.hash = '';
+    url = parsed.href;
+  } catch { url = undefined; }
+  return {
+    contract_version: CONTRACT_VERSION,
+    ...(url && { url }),
+    findings: spec.findings.map((f) => ({
+      id: f.id, criterion_id: f.criterion_id, target: f.target,
+      description: f.description, tier: f.tier, guidance: f.guidance,
+      proposals: (f.proposals ?? []).map((p) => ({
+        label: p.label, css: p.css, html: p.html, attributes: p.attributes,
+        rationale: p.rationale, needs_human_review: p.needs_human_review,
+      })),
+    })),
+  };
+}
+
+export async function storeAudit(storage, audit) {
+  const audits = (await storage.get('savedAudits')).savedAudits ?? [];
+  const next = [audit, ...audits].slice(0, 20);
+  await storage.set({ savedAudits: next });
+  return next;
+}
+
 // Critères dans l'ordre numérique (1.1 < 1.10 < 2.1), chacun avec ses findings.
 export function byCriterion(findings) {
   const m = new Map();

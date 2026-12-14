@@ -38,6 +38,20 @@ pub struct Snapshot {
     pub dir: Option<String>,
 }
 
+impl Snapshot {
+    /// Callers using the first matching AX record keep that precedence even
+    /// when a collector supplies more than one record for a node.
+    pub(crate) fn first_ax_by_node(&self) -> Vec<Option<&AxInfo>> {
+        let mut by_node = vec![None; self.nodes.len()];
+        for ax in &self.ax {
+            if let Some(entry) = by_node.get_mut(ax.node) {
+                entry.get_or_insert(ax);
+            }
+        }
+        by_node
+    }
+}
+
 /// A DOM element with the computed styles needed by the layout analyses.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Node {

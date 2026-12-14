@@ -48,6 +48,7 @@ fn opportunite(minimum: i64) -> Opportunite {
         impact_relecteur: None,
         proposition_impact_machine: None,
         prix: Some(prix),
+        blockers: Vec::new(),
     }
 }
 

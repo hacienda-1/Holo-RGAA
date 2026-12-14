@@ -8,6 +8,8 @@ on:
   # No branch filter: stacked PRs (base = another feature branch) must get
   # the same build/test/lint gate as PRs targeting master.
   pull_request:
+  # Allow manual triggers for feature branches without PRs
+  workflow_dispatch:
 
 # A new push to a PR supersedes the previous run of that PR. A push to a
 # long-lived branch gets its own group (the commit SHA): it is never cancelled
@@ -382,7 +384,9 @@ jobs:
       - uses: taiki-e/install-action@6e06ae492485e6fb46d19b2658b80975e90a0b9e # nextest
       - name: Install system dependencies
         run: |
-          # The optional Microsoft feed can return 403 and fail apt-get update.
+          # GitHub's Ubuntu image can include a Microsoft apt source that now
+          # returns 403 and makes apt-get update fail. Build & Test needs only
+          # Ubuntu packages, so disable that optional source during install.
           disabled_sources=()
           restore_sources() {
             for source in "${disabled_sources[@]}"; do
@@ -467,7 +471,7 @@ jobs:
           RUSTC_WRAPPER: sccache
         run: |
           cargo nextest run -p rgaa-api --test-threads 1 --run-ignored ignored-only \
-            -E 'test(foreign_account_is_hidden_as_not_found) or test(imports_thirty_accounts_in_under_two_minutes) or test(active_account_routes_refuse_a_prospect_without_mandate) or test(research_plan_est_relisible_et_isole_par_tenant)'
+            -E 'test(foreign_account_is_hidden_as_not_found) or test(imports_thirty_accounts_in_under_two_minutes) or test(active_account_routes_refuse_a_prospect_without_mandate) or test(research_plan_est_relisible_et_isole_par_tenant) or test(approbation_et_review_d_un_plan_sur_le_schema_reel)'
           cargo nextest run -p rgaa-storage --run-ignored ignored-only \
             -E 'test(org_isolation_stale_children_hash_and_cascade)'
       # F-VEI-3: the white-label PDF is tagged and keeps the logo's alternative.

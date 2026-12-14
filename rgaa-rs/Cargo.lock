@@ -8394,6 +8394,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-analysis-research"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rgaa-analysis",
+ "rgaa-audit-contenu",
+ "rgaa-audit-lisibilite-ia",
+ "rgaa-collecteur-domaine",
+ "rgaa-core",
+ "rgaa-leviers",
+ "rgaa-opportunites",
+ "rgaa-research",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "rgaa-analysis-text"
 version = "0.1.0"
 dependencies = [
@@ -8570,6 +8591,31 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "rgaa-benchmark"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "indexmap 2.14.2",
+ "rgaa-collecteur-domaine",
+ "rgaa-connecteurs",
+ "rgaa-core",
+ "rgaa-research",
+ "rgaa-spider",
+ "rig-core",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-test",
+ "toml",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -9013,6 +9059,7 @@ dependencies = [
  "rgaa-analysis-layout",
  "rgaa-analysis-media",
  "rgaa-analysis-motion",
+ "rgaa-analysis-research",
  "rgaa-analysis-text",
 ]
 
@@ -9060,8 +9107,10 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "rgaa-audit-contenu",
+ "rgaa-audit-lisibilite-ia",
  "rgaa-brief",
  "rgaa-connecteurs",
+ "rgaa-core",
  "rgaa-opportunites",
  "schemars 1.2.3",
  "serde",
@@ -9098,6 +9147,28 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "rgaa-skill-evaluator"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "regex",
+ "rgaa-core",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-test",
+ "toml",
+ "tracing",
+ "uuid",
+ "walkdir",
 ]
 
 [[package]]
@@ -11582,6 +11653,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-test"
+version = "0.4.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12bc5db7778a8e08ee255090861e0e7aac55e784300077e7ed293c7be36168b2"
+dependencies = [
+ "futures-core",
+ "tokio",
+ "tokio-stream",
+]
+
+[[package]]
 name = "tokio-tungstenite"
 version = "0.24.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12227,6 +12309,7 @@ checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
+ "rand 0.10.4",
  "serde_core",
  "wasm-bindgen",
 ]
