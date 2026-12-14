@@ -91,6 +91,7 @@ enum Action {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    rgaa_analysis::sidecar::capture_startup_plugin_roots();
     let smtp_environment: Vec<_> = SMTP_ENV_VARS
         .into_iter()
         .map(|name| (name, std::env::var_os(name)))

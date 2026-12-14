@@ -23,8 +23,8 @@
 // cible), manifest.json et index.html (galerie comparative).
 
 import { chromium } from 'playwright';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { apply, highlight, selectorOf } from './capture-dom.mjs';
 
 const [input, outArg] = process.argv.slice(2);
@@ -52,19 +52,51 @@ if (!isSafePageUrl(spec.url)) {
   process.exit(2);
 }
 const out = outArg ?? '.rgaa/visual';
+const outputRoot = resolve(out);
 const safe = (s) => String(s).replace(/[^A-Za-z0-9._-]/g, '_');
+
+// Check parents first so that a link anywhere in the output path is refused.
+async function ensureDirectory(path) {
+  const parent = dirname(path);
+  if (parent === path) return;
+  await ensureDirectory(parent);
+  try {
+    await mkdir(path);
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  if (!(await lstat(path)).isDirectory()) {
+    throw new Error(`dossier de sortie non sûr (lien symbolique ou non-répertoire) : ${path}`);
+  }
+}
+
+async function writeArtifact(file, data) {
+  const destination = join(outputRoot, file);
+  const parent = dirname(destination);
+  await ensureDirectory(parent);
+  // Rename a fresh file over the destination entry without opening that entry.
+  const staging = await mkdtemp(join(parent, '.capture-'));
+  try {
+    const temporary = join(staging, 'artifact');
+    await writeFile(temporary, data, { flag: 'wx' });
+    await rename(temporary, destination);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
 
 const RED = '#c00000';
 const GREEN = '#006b2d';
 
 // Capture zoomée autour de la cible, avec marge pour garder le contexte.
-async function shotAround(page, box, path) {
+async function shotAround(page, box, file) {
   const pad = 40;
   const dims = await page.evaluate(() => ({ w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight }));
   const x = Math.max(0, box.x1 - pad), y = Math.max(0, box.y1 - pad);
   const width = Math.max(1, Math.min(dims.w - x, box.x2 - box.x1 + 2 * pad));
   const height = Math.max(1, Math.min(dims.h - y, box.y2 - box.y1 + 2 * pad));
-  await page.screenshot({ path, fullPage: true, clip: { x, y, width, height } });
+  const image = await page.screenshot({ type: 'png', fullPage: true, clip: { x, y, width, height } });
+  await writeArtifact(file, image);
 }
 
 async function load(page) {
@@ -72,6 +104,7 @@ async function load(page) {
   await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
 }
 
+await ensureDirectory(join(outputRoot, 'criteres'));
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const manifest = { url: spec.url, generated_at: new Date().toISOString(), criteria: [], findings: [] };
@@ -85,20 +118,23 @@ try {
     const c = f.criterion_id ?? 'non-mappe';
     byCriterion.set(c, [...(byCriterion.get(c) ?? []), selector]);
   }
-  await mkdir(join(out, 'criteres'), { recursive: true });
   for (const [criterion, selectors] of byCriterion) {
     await load(page);
     const box = await highlight(page, selectors, `RGAA ${criterion}`, RED);
     const file = join('criteres', `${safe(criterion)}.png`);
-    await page.screenshot({ path: join(out, file), fullPage: true });
+    await writeArtifact(file, await page.screenshot({ type: 'png', fullPage: true }));
     manifest.criteria.push({ criterion_id: criterion, screenshot: file, targets: selectors, found: box !== null });
   }
 
   // 2. Par finding : l'existant puis chaque proposition, cadrés sur la cible.
   for (const f of spec.findings) {
     const sel = selectorOf(f.target);
-    const dir = join('findings', safe(f.id));
-    await mkdir(join(out, dir), { recursive: true });
+    const id = safe(f.id);
+    if (!id || id === '.' || id === '..') {
+      throw new Error(`identifiant de finding invalide pour un dossier : ${JSON.stringify(f.id)}`);
+    }
+    const dir = join('findings', id);
+    await ensureDirectory(join(outputRoot, dir));
     const entry = { id: f.id, criterion_id: f.criterion_id, target: sel, description: f.description, proposals: [] };
     manifest.findings.push(entry);
 
@@ -106,7 +142,7 @@ try {
     const box = await highlight(page, [sel], `RGAA ${f.criterion_id ?? '?'} — existant`, RED);
     if (!box) { entry.error = 'cible introuvable dans la page'; continue; }
     entry.existant = join(dir, 'existant.png');
-    await shotAround(page, box, join(out, entry.existant));
+    await shotAround(page, box, entry.existant);
 
     for (const [i, p] of (f.proposals ?? []).entries()) {
       const prop = { label: p.label, rationale: p.rationale };
@@ -116,15 +152,15 @@ try {
       const after = newSel && await highlight(page, [newSel], `Proposition ${i + 1}`, GREEN);
       if (!after) { prop.error ??= "la proposition n'a pas pu être appliquée"; continue; }
       prop.screenshot = join(dir, `proposition-${i + 1}.png`);
-      await shotAround(page, after, join(out, prop.screenshot));
+      await shotAround(page, after, prop.screenshot);
     }
   }
 } finally {
   await browser.close();
 }
 
-await writeFile(join(out, 'manifest.json'), JSON.stringify(manifest, null, 2));
-await writeFile(join(out, 'index.html'), gallery(manifest));
+await writeArtifact('manifest.json', JSON.stringify(manifest, null, 2));
+await writeArtifact('index.html', gallery(manifest));
 console.log(JSON.stringify({ out, criteria: manifest.criteria.length, findings: manifest.findings.length }));
 
 function gallery(m) {

@@ -52,6 +52,9 @@ pub struct AuditResultDto {
     pub failed: usize,
     pub na: usize,
     pub duration_ms: u64,
+    #[serde(default)]
+    #[schemars(with = "Vec<serde_json::Value>")]
+    pub domain_observations: Vec<rgaa_core::DomainObservation>,
 }
 
 impl From<AuditResult> for AuditResultDto {
@@ -65,6 +68,7 @@ impl From<AuditResult> for AuditResultDto {
             failed: result.failed,
             na: result.na,
             duration_ms: result.duration_ms,
+            domain_observations: result.domain_observations,
         }
     }
 }
@@ -285,7 +289,7 @@ impl IgtResultDto {
             unknown => {
                 return Err(rgaa_core::RgaaError::InvalidStatus(format!(
                     "unknown IGT status: {unknown}"
-                )))
+                )));
             }
         };
         Ok(Self::from_status(result, status))
@@ -320,6 +324,49 @@ impl IgtResultsDto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audit_result_dto_exposes_domain_observations_and_keeps_rgaa_summary() {
+        let result = AuditResult {
+            audit_id: "seo-audit".into(),
+            url: "https://example.test".into(),
+            navigateur_audit: None,
+            pages: Vec::new(),
+            site_criteria: Vec::new(),
+            total_criteria: 0,
+            passed: 0,
+            failed: 0,
+            na: 0,
+            overall_compliance: 0.0,
+            taux_global: 0.0,
+            coverage_percent: 0.0,
+            automatic_verdict_coverage_percent: 0.0,
+            test_evidence_coverage_percent: 0.0,
+            verified_compliance_percent: 0.0,
+            etat_conformite: "observations de domaine uniquement".into(),
+            duration_ms: 10,
+            audit_complete: false,
+            audit_type: rgaa_core::AuditType::Complet,
+            domain_observations: vec![rgaa_core::DomainObservation {
+                domain: rgaa_core::AuditDomain::Seo,
+                subject_url: "https://example.test/".into(),
+                source: "llms.txt".into(),
+                state: rgaa_core::DomainObservationState::Observed,
+                detail: serde_json::json!({"http_status": 200}),
+                observed_at: "2026-12-13T00:00:00Z".into(),
+                complete: true,
+                evidence_sha256: Some("b".repeat(64)),
+            }],
+        };
+        let value = serde_json::to_value(AuditResultDto::from(result)).unwrap();
+        assert_eq!(value["taux_global"], 0.0);
+        assert_eq!(value["passed"], 0);
+        assert_eq!(value["domain_observations"][0]["source"], "llms.txt");
+        assert_eq!(
+            value["domain_observations"][0]["detail"]["http_status"],
+            200
+        );
+    }
 
     #[test]
     fn not_executable_status_survives_mcp_conversion() {
