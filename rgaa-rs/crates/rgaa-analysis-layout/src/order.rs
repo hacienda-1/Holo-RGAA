@@ -33,8 +33,8 @@ pub fn ordered_indices(nodes: &[Node]) -> Vec<usize> {
 pub fn visual_order(nodes: &[Node], rtl: bool) -> Vec<usize> {
     let mut sorted = ordered_indices(nodes);
     sorted.sort_by(|&left, &right| {
-        let a = box_of(&nodes[left]).expect("filtered node has a box");
-        let b = box_of(&nodes[right]).expect("filtered node has a box");
+        let a = nodes[left].bbox.expect("filtered node has a box");
+        let b = nodes[right].bbox.expect("filtered node has a box");
         a.y.partial_cmp(&b.y)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal))
@@ -43,7 +43,7 @@ pub fn visual_order(nodes: &[Node], rtl: bool) -> Vec<usize> {
     let mut lines: Vec<Vec<usize>> = Vec::new();
     let mut line_y: Option<f64> = None;
     for index in sorted {
-        let y = box_of(&nodes[index]).expect("box").y;
+        let y = nodes[index].bbox.expect("box").y;
         match line_y {
             Some(current) if (y - current).abs() <= LINE_TOLERANCE_PX => {
                 lines
@@ -61,8 +61,8 @@ pub fn visual_order(nodes: &[Node], rtl: bool) -> Vec<usize> {
     let mut visual = Vec::with_capacity(lines.iter().map(Vec::len).sum());
     for mut line in lines {
         line.sort_by(|&left, &right| {
-            let a = box_of(&nodes[left]).expect("box");
-            let b = box_of(&nodes[right]).expect("box");
+            let a = nodes[left].bbox.expect("box");
+            let b = nodes[right].bbox.expect("box");
             a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal)
         });
         if rtl {
@@ -97,27 +97,57 @@ pub fn kendall_tau(dom: &[usize], visual: &[usize]) -> Result<(f64, usize)> {
     if n < 2 {
         return Ok((1.0, 0));
     }
-    let mut concordant = 0usize;
-    let mut discordant = 0usize;
-    let mut visual_ties = 0usize;
-    let mut remaining = visual.iter();
-    while let Some(left) = remaining.next() {
-        for right in remaining.as_slice() {
-            match left.cmp(right) {
-                std::cmp::Ordering::Less => concordant += 1,
-                std::cmp::Ordering::Greater => discordant += 1,
-                std::cmp::Ordering::Equal => visual_ties += 1,
-            }
-        }
+    let mut ranks = visual[..n].to_vec();
+    let mut scratch = vec![0; n];
+    let discordant = sort_and_count(&mut ranks, &mut scratch);
+    let mut visual_ties = 0;
+    let mut run = 0;
+    for pair in ranks.windows(2) {
+        run = if pair[0] == pair[1] { run + 1 } else { 0 };
+        visual_ties += run;
     }
     let pairs = n * (n - 1) / 2;
-    let denominator = ((pairs - visual_ties) as f64).sqrt() * (pairs as f64).sqrt();
+    let concordant = pairs - visual_ties - discordant;
+    let denominator = (pairs - visual_ties) as f64;
     let tau = if denominator == 0.0 {
         1.0
     } else {
         (concordant as f64 - discordant as f64) / denominator
     };
     Ok((tau, discordant))
+}
+
+// While merging sorted halves, a right-hand rank smaller than the current
+// left-hand rank is inverted with every remaining rank in the left half.
+fn sort_and_count(ranks: &mut [usize], scratch: &mut [usize]) -> usize {
+    if ranks.len() < 2 {
+        return 0;
+    }
+    let (left, right) = ranks.split_at_mut(ranks.len() / 2);
+    let (left_scratch, right_scratch) = scratch.split_at_mut(left.len());
+    let mut inversions = sort_and_count(left, left_scratch) + sort_and_count(right, right_scratch);
+    let (mut i, mut j) = (0, 0);
+    for rank in scratch.iter_mut() {
+        if i < left.len() && (j == right.len() || left[i] <= right[j]) {
+            *rank = left[i];
+            i += 1;
+        } else {
+            *rank = right[j];
+            j += 1;
+            inversions += left.len() - i;
+        }
+    }
+    ranks.copy_from_slice(scratch);
+    inversions
+}
+
+/// Index visual ranks once for constant-time lookup by DOM node index.
+pub(crate) fn visual_ranks(node_count: usize, visual: &[usize]) -> Vec<Option<usize>> {
+    let mut ranks = vec![None; node_count];
+    for (rank, &index) in visual.iter().enumerate() {
+        ranks[index] = Some(rank);
+    }
+    ranks
 }
 
 /// Whether a node's placement can move it across reading lines.
@@ -150,6 +180,7 @@ pub fn reading_measurement(
     let dom = ordered_indices(&snapshot.nodes);
     let visual = visual_order(&snapshot.nodes, rtl);
     let (tau, inversions) = kendall_tau(&dom, &visual)?;
+    let ranks = visual_ranks(snapshot.nodes.len(), &visual);
 
     let sauts_positionnes = dom
         .iter()
@@ -157,7 +188,7 @@ pub fn reading_measurement(
         .filter_map(|(rang_dom, &index)| {
             let node = &snapshot.nodes[index];
             let motif = is_positioned(node)?;
-            let rang_visuel = visual.iter().position(|&candidate| candidate == index)?;
+            let rang_visuel = ranks[index]?;
             (rang_dom.abs_diff(rang_visuel) > MAX_RANK_JUMP).then(|| SautPositionne {
                 selecteur: node.selecteur.clone(),
                 rang_dom,
@@ -225,6 +256,15 @@ mod tests {
     fn rtl_reverses_the_horizontal_reading_order() {
         let nodes = nodes(&[(0.0, 0.0), (100.0, 0.0)]);
         assert_eq!(visual_order(&nodes, true), vec![1, 0]);
+    }
+
+    #[test]
+    fn kendall_tau_accounts_for_ties_separately_from_inversions() {
+        let (tau, inversions) =
+            kendall_tau(&[0, 1, 1, 2], &[1, 0, 1, 2]).expect("matching multisets");
+        // Four concordant pairs, one discordant pair and one tie in each order.
+        assert!((tau - 0.6).abs() < 1e-9, "{tau}");
+        assert_eq!(inversions, 1);
     }
 
     #[test]
