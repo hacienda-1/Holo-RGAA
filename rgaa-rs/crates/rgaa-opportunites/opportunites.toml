@@ -18,14 +18,6 @@ origine = "verdict_automatique"
 pourquoi_maintenant = "La capture montre un contrôle de sécurité passive à examiner."
 
 [[regles]]
-id = "traceurs-avant-consentement"
-controles_rgaa = ["traceurs.avant-consentement"]
-offre_id = "mesure-consentement"
-levier_id = "eaa-2019-882"
-origine = "decision_revue"
-pourquoi_maintenant = "La preuve réseau permet de préparer une revue du parcours de consentement."
-
-[[regles]]
 id = "inventaire-depot"
 controles_rgaa = ["depot.inventaire"]
 offre_id = "maintenance-prouvee"

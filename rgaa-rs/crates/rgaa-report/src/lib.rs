@@ -14,6 +14,7 @@ use rgaa_core::{
 pub mod brand;
 pub mod declaration;
 pub mod depot;
+pub mod eaa;
 pub mod format;
 pub mod gouvernance;
 pub mod grille;
@@ -35,6 +36,14 @@ pub use declaration::{
     render_declaration_fr_with_brand, DeclarationFrInput, NcEntry, TestEnvironment,
 };
 pub use depot::url_canonique;
+#[cfg(feature = "pdf-native")]
+pub use eaa::render_eaa_dossier_pdf;
+pub use eaa::{
+    hashed_evidence_reference, render_eaa_dossier_html, AnnexVInformation,
+    EaaApplicabilityDecision, EaaDocumentObservation, EaaDossier, EaaException, EaaMeasurement,
+    EaaPublicInformation, EaaPublicInformationFormat, EaaReadinessGate, EaaReadinessIssue,
+    EaaRequirementRecord, EaaRetentionCategory, EaaRetentionPolicy, EaaRetentionRule,
+};
 pub use format::ReportFormat;
 pub use gouvernance::{autoriser_generation, OverrideGouvernance, PackVersion, PEREMPTION_JOURS};
 pub use grille::render_grille_csv;

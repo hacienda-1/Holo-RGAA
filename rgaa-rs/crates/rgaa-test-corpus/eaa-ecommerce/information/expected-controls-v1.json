@@ -1,0 +1,38 @@
+{
+  "dataset_id": "fictional-atelier-boreal-eaa-service-information",
+  "version": "1.0.0",
+  "claims": {
+    "legal_applicability": "not_assessed",
+    "conformity": "not_assessed"
+  },
+  "cases": [
+    {
+      "id": "support-information-candidates-present",
+      "artifact": "support-present.html",
+      "expected_candidates": [
+        "service_description",
+        "service_operation",
+        "service_delivery_monitoring_information",
+        "accessibility_information",
+        "assistive_technology_compatibility",
+        "support_service",
+        "accessible_support_information"
+      ],
+      "expected_channels": ["email", "telephone"]
+    },
+    {
+      "id": "support-contact-without-accessibility-information",
+      "artifact": "support-contact-only.html",
+      "expected_candidates": ["support_service"],
+      "expected_absent_candidates": [
+        "service_description",
+        "service_operation",
+        "service_delivery_monitoring_information",
+        "accessibility_information",
+        "assistive_technology_compatibility",
+        "accessible_support_information"
+      ],
+      "expected_channels": ["email", "telephone"]
+    }
+  ]
+}

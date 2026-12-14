@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "command -v basemind >/dev/null 2>&1 || exit 0; f=$(jq -r '.tool_input.file_path // empty'); [ -z \"$f\" ] && exit 0; rel=$(realpath --relative-to=\"$PWD\" \"$f\" 2>/dev/null); [ -z \"$rel\" ] && exit 0; basemind rescan \"$rel\" -q >/dev/null 2>&1 || true",
+            "command": "command -v basemind >/dev/null 2>&1 || exit 0; command -v jq >/dev/null 2>&1 || { echo 'jq is required for hook payload parsing' >&2; exit 1; }; input=$(cat); jq -e 'type == \"object\"' <<< \"$input\" >/dev/null 2>&1 || { echo 'invalid hook payload' >&2; exit 1; }; cwd=$(jq -r '.cwd // empty' <<< \"$input\"); f=$(jq -r '.tool_input.file_path // empty' <<< \"$input\"); [ -z \"$cwd\" ] && exit 0; [ -z \"$f\" ] && exit 0; root=$(git -C \"$cwd\" rev-parse --show-toplevel 2>/dev/null) || exit 0; root=$(cd -- \"$root\" 2>/dev/null && pwd -P) || exit 0; case \"$f\" in /*) ;; *) f=\"$cwd/$f\" ;; esac; [ -L \"$f\" ] && exit 0; parent=${f%/*}; name=${f##*/}; [ -n \"$parent\" ] || parent=/; parent=$(cd -- \"$parent\" 2>/dev/null && pwd -P) || exit 0; target=\"$parent/$name\"; case \"$target\" in \"$root\"/*) rel=${target#\"$root\"/} ;; *) exit 0 ;; esac; cd -- \"$root\" || exit 0; basemind rescan -q -- \"$rel\" >/dev/null 2>&1 || true",
             "async": true,
             "timeout": 30,
             "statusMessage": "basemind: refreshing index"
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "command -v basemind >/dev/null 2>&1 || exit 0; basemind scan -q >/dev/null 2>&1 || true",
+            "command": "command -v basemind >/dev/null 2>&1 || exit 0; command -v jq >/dev/null 2>&1 || { echo 'jq is required for hook payload parsing' >&2; exit 1; }; input=$(cat); jq -e 'type == \"object\"' <<< \"$input\" >/dev/null 2>&1 || { echo 'invalid hook payload' >&2; exit 1; }; cwd=$(jq -r '.cwd // empty' <<< \"$input\"); [ -z \"$cwd\" ] && exit 0; root=$(cd -- \"$cwd\" 2>/dev/null && pwd -P) || exit 0; basemind --root \"$root\" rescan -q >/dev/null 2>&1 || true",
             "async": true,
             "timeout": 120,
             "statusMessage": "basemind: catching up on out-of-band changes"

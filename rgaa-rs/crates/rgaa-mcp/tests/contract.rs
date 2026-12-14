@@ -35,11 +35,14 @@ fn unlicensed_group_is_absent_from_discovery() {
     assert!(!names.contains(&"source_map"));
     assert!(!names.contains(&"compte_proposer_recherche"));
     assert!(!names.contains(&"compte_demander_validation"));
+    assert!(!names.contains(&"eaa.get_profile"));
+    assert!(!names.contains(&"eaa.get_requirement"));
     // `tools/list` over HTTP and stdio shares this filter.
     let tools = server.available_tools();
     assert!(tools.iter().any(|t| t.name == "a11y.analyze"));
     assert!(!tools.iter().any(|t| t.name == "depot.source_map"));
     assert!(!tools.iter().any(|t| t.name == "source_map"));
+    assert!(!tools.iter().any(|t| t.name == "eaa.get_profile"));
 }
 
 /// The tool surface is a contract with every agent already wired to this
@@ -49,6 +52,8 @@ fn exposes_every_registered_agent_tool() {
     let names = ToolServer::tool_names();
     #[cfg_attr(not(feature = "dev-explore"), allow(unused_mut))]
     let mut expected: Vec<&str> = vec![
+        "eaa.get_profile",
+        "eaa.get_requirement",
         "a11y.analyze",
         "a11y.remediate",
         "a11y.igt",

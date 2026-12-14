@@ -163,6 +163,14 @@ fn is_blacklisted(url: &str, patterns: &[String]) -> bool {
     patterns.iter().any(|pat| url.contains(pat.as_str()))
 }
 
+fn page_link_urls<'a>(
+    links: impl IntoIterator<Item = &'a spider::CaseInsensitiveString>,
+) -> Vec<String> {
+    let mut urls: Vec<String> = links.into_iter().map(String::from).collect();
+    urls.sort_unstable();
+    urls
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpiderTool;
 
@@ -212,6 +220,7 @@ impl PortableTool for SpiderTool {
             .with_depth(max_depth as usize)
             .with_limit(max_pages)
             .with_respect_robots_txt(respect_robots)
+            .with_return_page_links(true)
             .with_user_agent(Some("RGAA-Audit-Bot/1.0"))
             .with_redirect_policy(RedirectPolicy::Strict);
 
@@ -310,6 +319,10 @@ impl PortableTool for SpiderTool {
                         // never saw it".
                         total_discovered += 1;
                         let url = page.get_url().to_string();
+                        // Bind emitted evidence to the crawler's observed final URL.
+                        if !public_http_url(&url) {
+                            continue;
+                        }
                         if is_blacklisted(&url, &url_blacklist) {
                             continue;
                         }
@@ -321,7 +334,9 @@ impl PortableTool for SpiderTool {
                             pages.push(PageSummary {
                                 url,
                                 html,
-                                links: Vec::new(),
+                                links: page_link_urls(
+                                    page.page_links.iter().flat_map(|links| links.iter()),
+                                ),
                                 status_code: page.status_code.as_u16(),
                                 truncated: truncated || page.content_truncated,
                             });
@@ -383,7 +398,21 @@ impl PortableTool for SpiderTool {
 mod tests {
     use super::*;
     use spider::reqwest_middleware::reqwest::Client;
+    use std::collections::HashSet;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn page_links_are_returned_in_stable_order() {
+        let links = HashSet::from([
+            spider::CaseInsensitiveString::from("https://example.test/z.pdf"),
+            spider::CaseInsensitiveString::from("https://example.test/a.pdf"),
+        ]);
+        assert_eq!(
+            page_link_urls(links.iter()),
+            ["https://example.test/a.pdf", "https://example.test/z.pdf"]
+        );
+        assert!(page_link_urls(HashSet::new().iter()).is_empty());
+    }
 
     #[tokio::test]
     async fn compressed_page_and_robots_bodies_are_limited_after_decoding() {

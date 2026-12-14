@@ -43,10 +43,12 @@ pub enum Feature {
     Depot,
     /// The Compte plugin (portfolio, client accounts): not part of the Free tier (O-6).
     Compte,
+    /// Draft EAA dossier tools; not part of the Free tier (IMPL-EAA-08).
+    EaaDossier,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 18] = [
+    pub const ALL: [Feature; 19] = [
         Feature::StaticLint,
         Feature::FullAudit,
         Feature::Remediation,
@@ -65,6 +67,7 @@ impl Feature {
         Feature::Video,
         Feature::Depot,
         Feature::Compte,
+        Feature::EaaDossier,
     ];
 
     /// The Feature gating an MCP tool group, by group name. `None` for a group
@@ -83,6 +86,7 @@ impl Feature {
             "video" => Some(Feature::Video),
             "depot" => Some(Feature::Depot),
             "compte" => Some(Feature::Compte),
+            "eaa" => Some(Feature::EaaDossier),
             _ => None,
         }
     }
@@ -107,6 +111,7 @@ impl Feature {
             Feature::Video => "video",
             Feature::Depot => "depot",
             Feature::Compte => "compte",
+            Feature::EaaDossier => "eaa_dossier",
         }
     }
 
@@ -131,7 +136,8 @@ impl Feature {
             | Feature::Igt
             | Feature::Batch
             | Feature::Research
-            | Feature::Compte => Tier::Professional,
+            | Feature::Compte
+            | Feature::EaaDossier => Tier::Professional,
         }
     }
 }
@@ -202,6 +208,7 @@ mod tests {
             (Free, Video, true),
             (Free, Depot, true),
             (Free, Compte, false),
+            (Free, EaaDossier, false),
             (Professional, StaticLint, true),
             (Professional, FullAudit, true),
             (Professional, Remediation, true),
@@ -220,6 +227,7 @@ mod tests {
             (Professional, Video, true),
             (Professional, Depot, true),
             (Professional, Compte, true),
+            (Professional, EaaDossier, true),
             (Team, StaticLint, true),
             (Team, FullAudit, true),
             (Team, Remediation, true),
@@ -238,6 +246,7 @@ mod tests {
             (Team, Video, true),
             (Team, Depot, true),
             (Team, Compte, true),
+            (Team, EaaDossier, true),
         ];
         assert_eq!(expected.len(), Tier::ALL.len() * Feature::ALL.len());
         for &(tier, feature, allowed) in expected {

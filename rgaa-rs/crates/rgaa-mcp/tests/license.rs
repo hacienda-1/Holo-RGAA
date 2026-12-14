@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
 use rgaa_license::{
-    Denial, Feature, GateConfig, LicenseGate, LicenseVerifier, ManualClock, UsageCounter,
+    Denial, Feature, GateConfig, LicenseGate, LicenseVerifier, ManualClock, Tier, UsageCounter,
 };
 use rgaa_mcp::{
     tool_license, AnalyzeRequest, AnalyzeService, GuidedService, McpFailure, NoOpStorageService,
@@ -136,6 +136,25 @@ fn every_registered_tool_has_a_licence_class() {
         );
     }
     assert_eq!(tool_license("no_such_tool"), None);
+}
+
+#[test]
+fn eaa_catalogue_tools_require_the_eaa_dossier_feature_without_metering() {
+    for name in ["eaa.get_profile", "eaa.get_requirement"] {
+        assert_eq!(
+            tool_license(name),
+            Some(ToolLicense::Access(Feature::EaaDossier))
+        );
+        assert_eq!(rgaa_mcp::groups::group_of_tool(name), Some("eaa"));
+    }
+    assert!(!Tier::Free.allows(Feature::EaaDossier));
+    assert!(Tier::Professional.allows(Feature::EaaDossier));
+}
+
+#[test]
+fn free_tier_cannot_read_the_eaa_profile() {
+    let server = server(free_gate(false));
+    assert!(server.eaa_get_profile().is_err());
 }
 
 #[tokio::test]

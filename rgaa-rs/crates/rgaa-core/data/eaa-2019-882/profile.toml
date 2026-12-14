@@ -1,0 +1,181 @@
+# Draft service profile. This is a source catalogue, not a conformity determination.
+[profile]
+id = "eaa:ecommerce-consumer-v1"
+name = "Commerce électronique consommateur"
+version = "1.0.0-draft"
+status = "draft"
+created_at = "2026-12-10"
+service_type = "e-commerce"
+service_scope = "Service fourni à distance, par sites web ou services mobiles, par voie électronique et à la demande individuelle du consommateur, en vue de conclure un contrat de consommation."
+service_definition_source = "eu-eaa-2019-882"
+service_definition_pinpoint = "Article 3, point 30"
+
+# A draft dossier can be assembled internally, but export stays blocked until
+# each requirement has a precise technical crosswalk and reviewable controls.
+readiness = "blocked_incomplete_technical_mapping"
+dossier_output_allowed = false
+mapping_completion_policy = "Every profile requirement needs precise versioned technical clauses and linked controls, or a justified out_of_engine classification; generic source citations alone are incomplete."
+conformity_or_presumption_status = "not_assessed"
+
+# E-commerce services carry both general service requirements and the additional
+# requirements in Annex I, Section IV(g). This profile makes no exemption or
+# applicability determination for an operator.
+[profile.selection]
+requirement_ids = [
+  "eaa:annex-i-iii-a",
+  "eaa:annex-i-iii-b",
+  "eaa:annex-i-iii-c",
+  "eaa:annex-i-iii-d",
+  "eaa:annex-i-iv-g-i",
+  "eaa:annex-i-iv-g-ii",
+  "eaa:annex-i-iv-g-iii",
+]
+
+# Annex I, Section VII is a conditional fallback mechanism, not an additional
+# blanket requirement or a presumption. Apply it only to a service function
+# left unaddressed by Sections I–VI and subject to the conditions in Section VII.
+[profile.conditional_mechanism]
+id = "eaa:annex-i-vii-functional-performance"
+category = "conditional_functional_performance"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section VII, introductory paragraphs and points (a)–(k)"
+legal_paraphrase = "Lorsque les exigences des Sections I à VI ne couvrent pas une ou plusieurs fonctions de la conception du produit ou de la fourniture du service, rendre ces fonctions accessibles selon les critères fonctionnels pertinents. Utiliser ces critères en remplacement d’exigences techniques spécifiques seulement si la référence à ces critères le prévoit et si l’application donne une accessibilité équivalente ou accrue pour l’usage prévisible."
+activation_condition = "Only when a documented review establishes that Sections I–VI do not address the relevant service function."
+replacement_condition = "Only when the applicable specific technical requirement refers to functional performance criteria and an assessment establishes equivalent or increased accessibility for foreseeable use by persons with disabilities."
+criteria = ["usage_without_vision", "usage_with_limited_vision", "usage_without_colour_perception", "usage_without_hearing", "usage_with_limited_hearing", "usage_without_vocal_capability", "limited_manipulation_or_strength", "limited_reach", "photosensitive_seizure_risk", "limited_cognition", "privacy"]
+technical_mapping_status = "incomplete"
+technical_mapping_references = ["eu-eaa-2019-882"]
+existing_controls = ["EAA-C-VII-FUNCTIONAL-PERFORMANCE"]
+classification = "manual_review"
+method = "Consigner la fonction examinée, les exigences des Sections I–VI déjà évaluées, le critère fonctionnel pertinent, l’usage prévisible et les raisons documentées de tout remplacement."
+limitations = ["This conditional mechanism does not itself establish conformity, completeness, or a presumption.", "No function has yet been established as uncovered by Sections I–VI.", "No replacement of a specific technical requirement is asserted."]
+
+# Annex V contains service-provider information to be included in general
+# terms/conditions or an equivalent document. Track dossier content separately
+# from technical accessibility requirements and their measurement mappings.
+[profile.dossier_information.annex_v]
+source = "eu-eaa-annex-v-service-information"
+legal_pinpoint = "Annex V, points 1(a)–(c), 2 and 3"
+status = "complete"
+required_content = [
+  "Description générale du service dans des formats accessibles.",
+  "Descriptions et explications nécessaires à la compréhension du fonctionnement du service.",
+  "Description de la manière dont le service satisfait aux exigences d’accessibilité pertinentes de l’Annexe I.",
+  "Informations démontrant que le processus de fourniture du service et sa surveillance garantissent le respect des informations requises et des exigences applicables.",
+]
+technical_requirement_mapping_status = "complete"
+limitations = ["Cette entrée décrit les informations à fournir au dossier; elle ne constitue pas un contrôle technique ni un résultat de conformité.", "Les informations propres à chaque service restent à renseigner et à vérifier par un humain."]
+
+[profile.applicability]
+state = "to_establish"
+method = "Human review of service facts and evidence; do not infer applicability or exemption from a website crawl."
+
+[[requirement]]
+id = "eaa:annex-i-iii-a"
+category = "service_general"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section III(a)"
+legal_paraphrase = "Assurer l’accessibilité des produits utilisés pour fournir le service, selon les exigences applicables des sections I et II de l’annexe I."
+applicability_note = "L’inventaire des produits effectivement utilisés pour fournir le service et l’applicabilité des sections I/II restent à établir."
+technical_mapping_status = "incomplete"
+technical_mapping_references = ["eu-eaa-2019-882"]
+existing_controls = ["EAA-C-III-A-PRODUCT-INVENTORY"]
+classification = "out_of_engine"
+method = "Inventorier les produits utilisés pour fournir le service, puis consigner séparément les exigences produit applicables et leurs preuves; le moteur EAA service ne mesure pas le produit lui-même."
+evidence_expected = ["Inventaire des produits utilisés pour fournir le service", "Éléments de mesure applicables"]
+limitations = ["Aucun contrôle RGAA n’est ici déclaré équivalent ou complet."]
+
+[[requirement]]
+id = "eaa:annex-i-iii-b"
+category = "service_general"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section III(b), points (i) à (vii)"
+legal_paraphrase = "Fournir des informations accessibles sur le fonctionnement du service et, le cas échéant, sur les produits associés, leurs caractéristiques d’accessibilité et leur interopérabilité avec les aides techniques; rendre accessibles les informations électroniques nécessaires au service."
+technical_mapping_status = "incomplete"
+technical_mapping_references = ["eu-eaa-2019-882", "en-301-549-v4-1-1"]
+existing_controls = [
+  "EAA-C-III-B-BASE-SERVICE-PRODUCT-INFORMATION",
+  "EAA-C-III-B-I-MULTI-SENSORY",
+  "EAA-C-III-B-II-UNDERSTANDABLE",
+  "EAA-C-III-B-III-PERCEIVABLE",
+  "EAA-C-III-B-IV-ASSISTIVE-TEXT-FORMATS",
+  "EAA-C-III-B-V-READABLE-TEXT-PRESENTATION",
+  "EAA-C-III-B-VI-NONTEXT-ALTERNATIVE",
+  "EAA-C-III-B-VII-ELECTRONIC-INFORMATION",
+]
+classification = "manual_review"
+method = "Examiner l’information de fonctionnement, les formats accessibles, les informations sur produits associés et les contenus électroniques nécessaires au service; conserver les exemples et leur source."
+evidence_expected = ["Informations de fonctionnement du service", "Informations d’accessibilité des produits lorsque disponibles", "Échantillons des formats et contenus fournis"]
+limitations = ["Les sous-exigences (i) à (vii) ne sont pas ventilées en contrôles vérifiés."]
+
+[[requirement]]
+id = "eaa:annex-i-iii-c"
+category = "service_general"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section III(c)"
+legal_paraphrase = "Rendre accessibles de manière cohérente et adéquate les sites web, applications en ligne associées et services mobiles, selon les principes perceptible, utilisable, compréhensible et robuste."
+technical_mapping_status = "incomplete"
+technical_mapping_references = ["eu-eaa-2019-882", "en-301-549-v4-1-1"]
+existing_controls = ["EAA-C-III-C-INTERFACE-COVERAGE"]
+classification = "assisted"
+method = "Inventorier les pages, états et services mobiles du périmètre; exécuter les sondes RGAA disponibles, compléter par revue manuelle des critères perceptible, utilisable, compréhensible et robuste, puis lier chaque résultat à sa preuve."
+evidence_expected = ["Inventaire des interfaces et parcours", "Résultats de contrôles et preuves datés"]
+limitations = ["La présence de tests RGAA ou axe ne démontre pas à elle seule la couverture de cette exigence EAA."]
+
+[[requirement]]
+id = "eaa:annex-i-iii-d"
+category = "service_general"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section III(d)"
+legal_paraphrase = "Lorsque disponibles, les services d’assistance fournissent des informations sur l’accessibilité du service et sa compatibilité avec les aides techniques par des modes de communication accessibles."
+applicability_note = "Conditionnel à la disponibilité de services d’assistance; les canaux et responsabilités sont à établir."
+technical_mapping_status = "incomplete"
+technical_mapping_references = ["eu-eaa-2019-882", "en-301-549-v4-1-1"]
+existing_controls = ["EAA-C-III-D-SUPPORT-INFORMATION", "EAA-C-III-D-SUPPORT-MODES"]
+classification = "manual_review"
+method = "Inventorier les canaux d’assistance disponibles et vérifier l’information d’accessibilité ainsi que les modes de communication proposés."
+evidence_expected = ["Inventaire des services d’assistance disponibles", "Informations d’accessibilité et canaux de communication"]
+limitations = ["Aucun canal n’est présumé disponible ou contrôlé."]
+
+[[requirement]]
+id = "eaa:annex-i-iv-g-i"
+category = "ecommerce_specific"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section IV(g)(i)"
+legal_paraphrase = "Fournir les informations concernant l’accessibilité des produits et services vendus lorsque l’opérateur économique responsable les fournit."
+applicability_note = "Conditionnel à la fourniture de telles informations par l’opérateur économique responsable."
+technical_mapping_status = "incomplete"
+technical_mapping_references = ["eu-eaa-2019-882", "en-301-549-v4-1-1"]
+existing_controls = ["EAA-C-IV-G-I-SELLER-INFORMATION"]
+classification = "manual_review"
+method = "Échantillonner les offres et tracer si l’opérateur économique responsable fournit des informations d’accessibilité; vérifier leur présence et présentation dans le parcours."
+evidence_expected = ["Échantillons des fiches et informations d’accessibilité disponibles", "Traçabilité de leur source"]
+limitations = ["Ne crée pas d’obligation de créer des informations qui ne sont pas fournies par l’opérateur responsable."]
+
+[[requirement]]
+id = "eaa:annex-i-iv-g-ii"
+category = "ecommerce_specific"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section IV(g)(ii)"
+legal_paraphrase = "Lorsque les fonctions d’identification, de sécurité et de paiement sont fournies comme partie du service plutôt que comme produit, les rendre perceptibles, utilisables, compréhensibles et robustes."
+technical_mapping_status = "incomplete"
+technical_mapping_references = ["eu-eaa-2019-882", "en-301-549-v4-1-1"]
+existing_controls = ["EAA-C-IV-G-II-SERVICE-FUNCTIONS"]
+classification = "assisted"
+method = "Cartographier les fonctions d’identification, de sécurité et de paiement incluses au service; observer leurs interfaces fournies. Les étapes authentifiées sont exécutées localement sous mandat et sans soumission."
+evidence_expected = ["Cartographie des fonctions d’identification, sécurité et paiement", "Mesures du parcours pertinent, avec mandat si nécessaire"]
+limitations = ["Le partage de responsabilité avec les prestataires n’est pas déterminé ici."]
+
+[[requirement]]
+id = "eaa:annex-i-iv-g-iii"
+category = "ecommerce_specific"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section IV(g)(iii)"
+legal_paraphrase = "Fournir des méthodes d’identification, signatures électroniques et services de paiement perceptibles, utilisables, compréhensibles et robustes."
+technical_mapping_status = "incomplete"
+technical_mapping_references = ["eu-eaa-2019-882", "en-301-549-v4-1-1"]
+existing_controls = ["EAA-C-IV-G-III-METHOD-INVENTORY"]
+classification = "manual_review"
+method = "Inventorier les méthodes d’identification, signatures électroniques et services de paiement effectivement proposés; consigner le fournisseur, le périmètre, les preuves et les limites de revue."
+evidence_expected = ["Inventaire des méthodes d’identification et signatures électroniques", "Inventaire des services de paiement", "Résultats de mesures du parcours pertinent"]
+limitations = ["Aucune méthode ni intégration tierce n’est réputée conforme sur la base de son existence."]

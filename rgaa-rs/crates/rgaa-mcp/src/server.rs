@@ -270,6 +270,7 @@ impl McpFailure {
             | RgaaError::NonConformityNotFound(_)
             | RgaaError::Analysis { .. } => Self::invalid(err.to_string()),
             RgaaError::UnsupportedSchemaVersion(_) => Self::unsupported(err.to_string()),
+            RgaaError::EaaProfile(_) => Self::execution(err.to_string()),
             RgaaError::IncompleteEvidence(_) => Self::incomplete(err.to_string()),
             RgaaError::Egress(_) | RgaaError::License(_) => Self::policy(err.to_string()),
             RgaaError::Llm { .. }
@@ -1363,8 +1364,10 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 46] {
+    pub const fn tool_names() -> [&'static str; 48] {
         [
+            "eaa.get_profile",
+            "eaa.get_requirement",
             "a11y.analyze",
             "a11y.remediate",
             "a11y.igt",
@@ -1415,9 +1418,11 @@ impl ToolServer {
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 47] {
+    pub const fn tool_names() -> [&'static str; 49] {
         [
             "explore",
+            "eaa.get_profile",
+            "eaa.get_requirement",
             "a11y.analyze",
             "a11y.remediate",
             "a11y.igt",
@@ -1644,6 +1649,16 @@ macro_rules! tool_router_impl {
         #[tool_router(vis = "pub")]
         impl ToolServer {
             $($extra_tool)*
+                #[tool(name = "eaa.get_profile", description = "Read the embedded EAA e-commerce profile and its sources. The profile is a technical draft and records no operator applicability, conformity or presumption.")]
+                pub fn eaa_get_profile(&self) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("eaa.get_profile")?;
+                    get_eaa_profile().map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "eaa.get_requirement", description = "Read one requirement, its registered review controls and technical crosswalk entry from the embedded EAA draft profile. This read-only tool makes no operator applicability or conformity decision.")]
+                pub fn eaa_get_requirement(&self, request: rmcp::handler::server::wrapper::Parameters<GetEaaRequirementInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("eaa.get_requirement")?;
+                    get_eaa_requirement(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
                 #[tool(name = "compte.cartographier_compte_client", description = "Cartographier les actifs d'un compte client en lecture seule.")]
                 pub async fn cartographier_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<CompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("compte.cartographier_compte_client")?;

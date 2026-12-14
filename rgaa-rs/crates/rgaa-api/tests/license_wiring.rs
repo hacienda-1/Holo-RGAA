@@ -286,6 +286,7 @@ fn app(gate: Arc<LicenseGate>) -> Router {
             system_clock(),
             Arc::new(LicenseGate::unrestricted()),
         ),
+        eaa_retention_days: None,
     };
     build_app_with_api_keys(state, gate, Arc::new(Keys)).expect("valid test CORS configuration")
 }
