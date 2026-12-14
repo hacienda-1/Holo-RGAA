@@ -1894,6 +1894,15 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
             });
             let sitemap_disallowed =
                 robots.is_some_and(|text| sitemap_links::robots_disallows(text, sitemap.path()));
+            let client = sitemap_links::audit_link_client();
+            let sitemap_allowed = if rgaa_spider::public_http_url(&sitemap_url) {
+                match client.as_ref() {
+                    Ok(client) => client.validate_audit_probe_url(&sitemap_url).await.is_ok(),
+                    Err(_) => false,
+                }
+            } else {
+                false
+            };
             if let Some(observation) = sitemap_policy_refusal_observation(
                 &sitemap_url,
                 robots_policy_known,
@@ -1901,12 +1910,8 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                 &observed_at,
             ) {
                 observations.push(observation);
-            } else if rgaa_spider::public_http_url(&sitemap_url)
-                && sitemap_links::validate_audit_probe_url(&sitemap_url)
-                    .await
-                    .is_ok()
-            {
-                if let Ok(client) = sitemap_links::audit_link_client() {
+            } else if sitemap_allowed {
+                if let Ok(client) = client {
                     if let Ok(response) = client.get(&sitemap_url).send().await {
                         let status = response.status().as_u16();
                         let redirect = response
@@ -1952,7 +1957,7 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                         for link in same_host_links.iter().take(link_cap) {
                             if robots_policy_known
                                 && rgaa_spider::public_http_url(link)
-                                && sitemap_links::validate_audit_probe_url(link).await.is_ok()
+                                && client.validate_audit_probe_url(link).await.is_ok()
                             {
                                 public_links.push(link.clone());
                             }
@@ -2117,7 +2122,7 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                             continue;
                         }
                         if rgaa_spider::public_http_url(page)
-                            && sitemap_links::validate_audit_probe_url(page).await.is_ok()
+                            && client.validate_audit_probe_url(page).await.is_ok()
                         {
                             candidates.push(normalized);
                             if candidates.len() == cap {
@@ -2559,10 +2564,7 @@ async fn discover_rgaa_sample_pages(
     for (_name, paths) in patterns {
         for path in paths {
             let test_url = format!("{}{}", base, path);
-            if sitemap_links::validate_audit_probe_url(&test_url)
-                .await
-                .is_ok()
-            {
+            if client.validate_audit_probe_url(&test_url).await.is_ok() {
                 if let Ok(resp) = client.head(&test_url).send().await {
                     if resp.status().is_success() || resp.status().is_redirection() {
                         pages.push(test_url);
@@ -2582,10 +2584,7 @@ async fn discover_rgaa_sample_pages(
     ];
     for path in auth_paths {
         let test_url = format!("{}{}", base, path);
-        if sitemap_links::validate_audit_probe_url(&test_url)
-            .await
-            .is_ok()
-        {
+        if client.validate_audit_probe_url(&test_url).await.is_ok() {
             if let Ok(resp) = client.head(&test_url).send().await {
                 if resp.status().is_success() || resp.status().is_redirection() {
                     pages.push(test_url);
