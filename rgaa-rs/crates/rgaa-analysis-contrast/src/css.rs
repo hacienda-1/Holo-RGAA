@@ -61,6 +61,15 @@ fn neutral(node: &TextNode, etat: Etat, size: f64, weight: u16, reason: &str) ->
 /// Measures one text node, falling back to pixels when CSS is not reliable.
 #[must_use]
 pub fn measure_text(node: &TextNode, etat: Etat, page: &PageCapture<'_>) -> Measurement {
+    measure_text_bounded(node, etat, page, &mut pixels::PixelBudget::default())
+}
+
+pub(crate) fn measure_text_bounded(
+    node: &TextNode,
+    etat: Etat,
+    page: &PageCapture<'_>,
+    budget: &mut pixels::PixelBudget,
+) -> Measurement {
     let (size, weight) = metrics(node);
     let tests = text_tests(size, weight);
     let large = is_large_text(size, weight);
@@ -104,5 +113,5 @@ pub fn measure_text(node: &TextNode, etat: Etat, page: &PageCapture<'_>) -> Meas
             return Measurement::new(mesures, Portee::Mesuree, tests);
         }
     }
-    pixels::measure_text(node, etat, page, size, weight, foreground)
+    pixels::measure_text_bounded(node, etat, page, size, weight, foreground, budget)
 }
