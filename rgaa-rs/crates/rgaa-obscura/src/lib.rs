@@ -1032,6 +1032,9 @@ impl ObscuraBridge {
 
     /// Report the substrate binary's self-declared version (`<binary> --version`).
     ///
+    /// This executes the configured program. Its output checks version compatibility;
+    /// the executable path and lookup environment must already be trusted.
+    ///
     /// # Errors
     ///
     /// Returns [`ObscuraError::ProcessStartup`] when the binary cannot be
@@ -1190,7 +1193,7 @@ impl ObscuraBridge {
                         &request.url,
                         error,
                         started.elapsed().as_millis() as u64,
-                    ))
+                    ));
                 }
                 Err(_) if attempt < usize::from(request.config.retry_limit) => {
                     attempt += 1;
@@ -1204,7 +1207,7 @@ impl ObscuraBridge {
                             request.config.timeout_ms
                         )),
                         started.elapsed().as_millis() as u64,
-                    ))
+                    ));
                 }
             }
         };
@@ -1215,7 +1218,7 @@ impl ObscuraBridge {
                     &request.url,
                     ObscuraError::Json(error.to_string()),
                     started.elapsed().as_millis() as u64,
-                ))
+                ));
             }
         };
         let findings = match findings_from_axe(&request.url, &violations, &evidence) {
@@ -1225,7 +1228,7 @@ impl ObscuraBridge {
                     &request.url,
                     error,
                     started.elapsed().as_millis() as u64,
-                ))
+                ));
             }
         };
         let network = match self
@@ -1238,7 +1241,7 @@ impl ObscuraBridge {
                     &request.url,
                     ObscuraError::Evidence(format!("network capture failed: {error}")),
                     started.elapsed().as_millis() as u64,
-                ))
+                ));
             }
         };
 
@@ -1276,11 +1279,8 @@ impl ObscuraBridge {
         &self,
         test: &GuidedTest,
     ) -> Result<GuidedRunResult, ObscuraError> {
+        let store = EvidenceStore::for_guided_test(&test.id)?;
         let mut executor = guided::ObscuraGuidedExecutor::connect(self).await?;
-        let root = std::env::temp_dir()
-            .join("rgaa-guided-evidence")
-            .join(&test.id);
-        let store = EvidenceStore::new(root);
         let result = test.run(&mut executor, Some(&store)).await;
         let cleanup = executor.close().await;
         match (result, cleanup) {
@@ -1568,9 +1568,13 @@ impl ObscuraBridge {
                 PreScanAction::WaitFor { selector, state } => {
                     let selector = serde_json::to_string(selector).map_err(|e| e.to_string())?;
                     let check = match state {
-                        WaitForState::Visible => "el => el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden'",
+                        WaitForState::Visible => {
+                            "el => el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden'"
+                        }
                         WaitForState::Attached => "el => document.body.contains(el)",
-                        WaitForState::Hidden => "el => !el.offsetParent && getComputedStyle(el).visibility === 'hidden'",
+                        WaitForState::Hidden => {
+                            "el => !el.offsetParent && getComputedStyle(el).visibility === 'hidden'"
+                        }
                         WaitForState::Detached => "el => !document.body.contains(el)",
                     };
                     let allow_missing = matches!(state, WaitForState::Detached);
@@ -2820,6 +2824,22 @@ impl ObscuraBridge {
         .await
     }
 
+    /// Extract page context with bounded SEO fields when the audit selected that domain.
+    pub async fn extract_page_context_batch_with_seo(
+        binary_path: String,
+        urls: Vec<String>,
+        concurrency: usize,
+    ) -> Result<HashMap<String, serde_json::Value>, String> {
+        Self::extract_page_context_batch_options(
+            binary_path,
+            urls,
+            concurrency,
+            HashMap::new(),
+            true,
+        )
+        .await
+    }
+
     /// Extract page context and resolve axe targets against their transverse ancestors.
     pub async fn extract_page_context_batch_with_targets(
         binary_path: String,
@@ -2827,11 +2847,26 @@ impl ObscuraBridge {
         concurrency: usize,
         targets: HashMap<String, Vec<(String, String)>>,
     ) -> Result<HashMap<String, serde_json::Value>, String> {
-        let script = if targets.is_empty() {
+        Self::extract_page_context_batch_options(binary_path, urls, concurrency, targets, false)
+            .await
+    }
+
+    async fn extract_page_context_batch_options(
+        binary_path: String,
+        urls: Vec<String>,
+        concurrency: usize,
+        targets: HashMap<String, Vec<(String, String)>>,
+        include_seo: bool,
+    ) -> Result<HashMap<String, serde_json::Value>, String> {
+        let mut script = if targets.is_empty() {
             Self::build_page_context_script().to_string()
         } else {
             Self::build_page_context_script_with_targets(&targets)?
         };
+        script = script.replace(
+            "__RGAA_SEO_CAPTURE__",
+            if include_seo { "true" } else { "false" },
+        );
 
         info!(
             urls = urls.len(),
@@ -2935,7 +2970,7 @@ impl ObscuraBridge {
                 &session_id,
                 "Runtime.evaluate",
                 serde_json::json!({
-                    "expression": Self::build_page_context_script(),
+                    "expression": Self::build_page_context_script().replace("__RGAA_SEO_CAPTURE__", "false"),
                     "returnByValue": true
                 }),
             )
@@ -3167,6 +3202,11 @@ impl ObscuraBridge {
     const title = document.title;
     const lang = document.documentElement.lang;
     const normalizeAeo = value => (value || '').normalize('NFC').replace(/\s+/gu, ' ').trim();
+    const truncateAeo = (value, limit) => {
+      const bounded = value.slice(0, limit);
+      const last = bounded.charCodeAt(bounded.length - 1);
+      return last >= 0xD800 && last <= 0xDBFF ? bounded.slice(0, -1) : bounded;
+    };
     const aeoMain = document.querySelector('main') || document.querySelector('article');
     const aeoText = root => {
       if (!root) return '';
@@ -3179,15 +3219,22 @@ impl ObscuraBridge {
       }
       return normalizeAeo(parts.join(' '));
     };
-    const seoContent = {
-      title: normalizeAeo(title),
-      headings: Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
-        .map(h => ({ level: Number(h.tagName[1]), text: normalizeAeo(h.textContent) })),
-      main_text: aeoText(aeoMain),
-      jsonld: Array.from(document.querySelectorAll('script[type]'))
-        .filter(s => s.getAttribute('type').trim().toLowerCase() === 'application/ld+json')
-        .map(s => s.textContent || '')
-    };
+    const seoContent = __RGAA_SEO_CAPTURE__ ? (() => {
+      const mainText = aeoText(aeoMain);
+      return {
+        title: truncateAeo(normalizeAeo(title), 2000),
+        headings: Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
+          .slice(0, 80).map(h => ({ level: Number(h.tagName[1]), text: truncateAeo(aeoText(h), 1000) })),
+        main_text: truncateAeo(mainText, 16000),
+        main_text_truncated: mainText.length > 16000,
+        jsonld: Array.from(document.querySelectorAll('script[type]'))
+          .filter(s => s.getAttribute('type').trim().toLowerCase() === 'application/ld+json')
+          .slice(0, 10).map(s => {
+            const text = s.textContent || '';
+            return { text: truncateAeo(text, 8000), truncated: text.length > 8000 };
+          })
+      };
+    })() : undefined;
     const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6'))
       .map(h => ({ level: parseInt(h.tagName[1]), text: h.textContent.trim() }));
     // `table` and `role=table` are part of the landmark capture: the na
@@ -3609,7 +3656,7 @@ impl ObscuraBridge {
                     return Err(format!(
                         "CDP timeout waiting for response id={}",
                         expected_id
-                    ))
+                    ));
                 }
                 _ => {}
             }
@@ -3873,6 +3920,19 @@ impl ObscuraBridge {
         read_js: &str,
         observe: Duration,
     ) -> Result<serde_json::Value, String> {
+        self.observe_with_hook_snapshot_limit(url, hook_js, read_js, observe, None)
+            .await
+    }
+
+    /// Observe with an optional UTF-8 byte limit per snapshot, checked before JSON decoding.
+    pub async fn observe_with_hook_snapshot_limit(
+        &self,
+        url: &str,
+        hook_js: &str,
+        read_js: &str,
+        observe: Duration,
+        max_snapshot_bytes: Option<usize>,
+    ) -> Result<serde_json::Value, String> {
         let ws_url = self.get_browser_ws_url().await?;
         let (mut ws, _) = connect_async(&ws_url)
             .await
@@ -3932,9 +3992,11 @@ impl ObscuraBridge {
             )
             .await?;
             Self::wait_for_load(&mut ws, &session_id, Duration::from_secs(15)).await?;
-            let at_load = Self::read_hook_snapshot(&mut ws, &session_id, read_js, None).await?;
+            let at_load =
+                Self::read_hook_snapshot(&mut ws, &session_id, read_js, max_snapshot_bytes).await?;
             tokio::time::sleep(observe).await;
-            let after = Self::read_hook_snapshot(&mut ws, &session_id, read_js, None).await?;
+            let after =
+                Self::read_hook_snapshot(&mut ws, &session_id, read_js, max_snapshot_bytes).await?;
             Ok(serde_json::json!({"at_load": at_load, "after": after}))
         }
         .await;
@@ -4054,7 +4116,7 @@ impl ObscuraBridge {
         ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>,
         session_id: &str,
         read_js: &str,
-        max_bytes: Option<usize>,
+        max_snapshot_bytes: Option<usize>,
     ) -> Result<serde_json::Value, String> {
         let evaluated = Self::cdp_send_session(
             ws,
@@ -4063,21 +4125,19 @@ impl ObscuraBridge {
             serde_json::json!({"expression": read_js, "returnByValue": true}),
         )
         .await?;
-        Self::decode_hook_snapshot(&evaluated, max_bytes)
-    }
-
-    fn decode_hook_snapshot(
-        evaluated: &serde_json::Value,
-        max_bytes: Option<usize>,
-    ) -> Result<serde_json::Value, String> {
         let text = evaluated
             .pointer("/result/value")
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| "hook probe read script returned no string".to_string())?;
-        if let Some(max_bytes) = max_bytes {
-            if text.len() > max_bytes {
-                return Err(format!("hook probe snapshot exceeds {max_bytes} bytes"));
-            }
+        Self::decode_hook_snapshot(text, max_snapshot_bytes)
+    }
+
+    fn decode_hook_snapshot(
+        text: &str,
+        max_snapshot_bytes: Option<usize>,
+    ) -> Result<serde_json::Value, String> {
+        if let Some(max) = max_snapshot_bytes.filter(|&max| text.len() > max) {
+            return Err(format!("hook probe snapshot exceeds {max} bytes"));
         }
         serde_json::from_str::<serde_json::Value>(text)
             .map_err(|e| format!("hook probe returned invalid JSON: {e}"))
@@ -4495,18 +4555,32 @@ mod tests {
     fn viewport_snapshot_checks_byte_limit_before_decoding_json() {
         let at_limit = format!("{{}}{}", " ".repeat(MAX_VIEWPORT_SNAPSHOT_BYTES - 2));
         let over_limit = format!("{at_limit}x");
-        let response = |value| serde_json::json!({"result": {"value": value}});
         let limit = Some(MAX_VIEWPORT_SNAPSHOT_BYTES);
         assert_eq!(
-            ObscuraBridge::decode_hook_snapshot(&response(at_limit), limit),
+            ObscuraBridge::decode_hook_snapshot(&at_limit, limit),
             Ok(serde_json::json!({}))
         );
         assert_eq!(
-            ObscuraBridge::decode_hook_snapshot(&response(over_limit), limit),
+            ObscuraBridge::decode_hook_snapshot(&over_limit, limit),
             Err(format!(
                 "hook probe snapshot exceeds {MAX_VIEWPORT_SNAPSHOT_BYTES} bytes"
             ))
         );
+    }
+
+    #[test]
+    fn hook_snapshot_byte_limit_precedes_json_decoding() {
+        let snapshot = r#""é""#;
+        assert_eq!(
+            ObscuraBridge::decode_hook_snapshot(snapshot, Some(4)).unwrap(),
+            serde_json::json!("é")
+        );
+        assert_eq!(
+            ObscuraBridge::decode_hook_snapshot("invalid JSON", Some(4)).unwrap_err(),
+            "hook probe snapshot exceeds 4 bytes"
+        );
+        assert!(ObscuraBridge::decode_hook_snapshot(snapshot, Some(3)).is_err());
+        assert!(ObscuraBridge::decode_hook_snapshot(snapshot, None).is_ok());
     }
 
     #[test]
@@ -4900,6 +4974,26 @@ mod tests {
         ] {
             assert!(script.contains(field), "capture script misses {field}");
         }
+    }
+
+    #[test]
+    fn seo_capture_is_gated_and_bounded() {
+        let script = ObscuraBridge::build_page_context_script();
+        assert!(script.contains("__RGAA_SEO_CAPTURE__ ?"));
+        assert!(script.contains("const truncateAeo = (value, limit)"));
+        assert!(
+            script.contains("last >= 0xD800 && last <= 0xDBFF ? bounded.slice(0, -1) : bounded")
+        );
+        assert!(script.contains("slice(0, 80)"));
+        assert!(script.contains("slice(0, 10)"));
+        assert!(script.contains("truncateAeo(normalizeAeo(title), 2000)"));
+        assert!(script.contains("truncateAeo(aeoText(h), 1000)"));
+        assert!(script.contains("truncateAeo(mainText, 16000)"));
+        assert!(script.contains("truncateAeo(text, 8000)"));
+        assert!(script.contains("main_text_truncated: mainText.length > 16000"));
+        assert!(script.contains("truncated: text.length > 8000"));
+        let a11y_script = script.replace("__RGAA_SEO_CAPTURE__", "false");
+        assert!(a11y_script.contains("const seoContent = false ?"));
     }
 
     /// Les sept porteurs d'alternative du critère RGAA 1.3 doivent être interrogés.

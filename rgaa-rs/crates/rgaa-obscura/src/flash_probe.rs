@@ -22,6 +22,15 @@ pub const MIN_FLASH_AREA_PX: u32 = 21_824;
 /// More flashes than this in any one second exceeds the threshold.
 pub const MAX_FLASHES_PER_SECOND: u32 = 3;
 
+const MAX_ENCODED_BYTES: usize = 16 * 1024 * 1024;
+// Budget the dominant pixel buffers together: two RGBA canvases (including
+// restore-previous), two f64 luminance buffers, and the decoder's RGBA output
+// and indexed scratch. Round up from 29 bytes/pixel for scratch growth.
+const MAX_PIXEL_BUFFER_BYTES: usize = 64 * 1024 * 1024;
+const MAX_PIXELS: usize = MAX_PIXEL_BUFFER_BYTES / 32;
+const MAX_PIXEL_WORK: usize = 100_000_000;
+const MAX_FRAMES: usize = 10_000;
+
 /// Result of analysing one GIF.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlashReport {
@@ -51,18 +60,47 @@ fn relative_luminance(r: u8, g: u8, b: u8) -> f64 {
     0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 }
 
+fn checked_pixels(width: usize, height: usize, kind: &str) -> Result<usize, String> {
+    width
+        .checked_mul(height)
+        .filter(|&pixels| (1..=MAX_PIXELS).contains(&pixels))
+        .ok_or_else(|| format!("GIF {kind} dimensions exceed analysis limits"))
+}
+
+fn reserve<T>(buffer: &mut Vec<T>, additional: usize) -> Result<(), String> {
+    buffer
+        .try_reserve(additional)
+        .map_err(|_| "could not allocate GIF analysis buffer".to_owned())
+}
+
 /// Analyses an animated GIF.
 ///
 /// # Errors
-/// Fails when the bytes are not a decodable GIF.
+/// Fails on decode or allocation errors, invalid dimensions, or when the GIF
+/// exceeds the encoded size, pixel buffer, frame count, or cumulative work limits.
 pub fn analyze_gif(bytes: &[u8]) -> Result<FlashReport, String> {
+    analyze_with_work_budget(bytes, MAX_PIXEL_WORK)
+}
+
+fn analyze_with_work_budget(
+    bytes: &[u8],
+    mut remaining_work: usize,
+) -> Result<FlashReport, String> {
+    if bytes.len() > MAX_ENCODED_BYTES {
+        return Err("GIF encoded size exceeds analysis limit".to_owned());
+    }
+
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::RGBA);
     let mut decoder = options
         .read_info(Cursor::new(bytes))
         .map_err(|e| format!("not a decodable GIF: {e}"))?;
     let (w, h) = (usize::from(decoder.width()), usize::from(decoder.height()));
-    let mut canvas = vec![[0u8; 4]; w * h];
+    let canvas_pixels = checked_pixels(w, h, "logical screen")?;
+    let mut canvas = Vec::new();
+    reserve(&mut canvas, canvas_pixels)?;
+    canvas.resize(canvas_pixels, [0u8; 4]);
+    let mut rgba = Vec::new();
     let mut previous: Option<Vec<f64>> = None;
     let mut time_ms: u64 = 0;
     let mut frames = 0usize;
@@ -71,25 +109,53 @@ pub fn analyze_gif(bytes: &[u8]) -> Result<FlashReport, String> {
     let mut kept: Vec<(u64, i8)> = Vec::new();
 
     while let Some(frame) = decoder
-        .read_next_frame()
+        .next_frame_info()
         .map_err(|e| format!("GIF frame error: {e}"))?
     {
-        frames += 1;
+        if frames == MAX_FRAMES {
+            return Err("GIF frame count exceeds analysis limit".to_owned());
+        }
         let (fl, ft) = (usize::from(frame.left), usize::from(frame.top));
         let (fw, fh) = (usize::from(frame.width), usize::from(frame.height));
-        let restore = (frame.dispose == gif::DisposalMethod::Previous).then(|| canvas.clone());
+        let (delay, dispose) = (frame.delay, frame.dispose);
+        let frame_pixels = checked_pixels(fw, fh, "frame")?;
+        // Even a tiny frame requires scanning the whole logical canvas.
+        remaining_work = remaining_work
+            .checked_sub(canvas_pixels + frame_pixels)
+            .ok_or_else(|| "GIF cumulative pixel work exceeds analysis limit".to_owned())?;
+
+        let rgba_len = frame_pixels * 4;
+        rgba.clear();
+        if rgba.capacity() < rgba_len {
+            // Keep the reusable frame buffer within the checked pixel budget.
+            rgba.try_reserve_exact(rgba_len)
+                .map_err(|_| "could not allocate GIF frame buffer".to_owned())?;
+        }
+        rgba.resize(rgba_len, 0);
+        decoder
+            .read_into_buffer(&mut rgba)
+            .map_err(|e| format!("GIF frame error: {e}"))?;
+        frames += 1;
+
+        let restore = if dispose == gif::DisposalMethod::Previous {
+            let mut before = Vec::new();
+            reserve(&mut before, canvas_pixels)?;
+            before.extend_from_slice(&canvas);
+            Some(before)
+        } else {
+            None
+        };
         for y in 0..fh {
             for x in 0..fw {
-                let src = &frame.buffer[(y * fw + x) * 4..(y * fw + x) * 4 + 4];
+                let src = &rgba[(y * fw + x) * 4..(y * fw + x) * 4 + 4];
                 if src[3] != 0 && ft + y < h && fl + x < w {
                     canvas[(ft + y) * w + fl + x] = [src[0], src[1], src[2], 255];
                 }
             }
         }
-        let lum: Vec<f64> = canvas
-            .iter()
-            .map(|p| relative_luminance(p[0], p[1], p[2]))
-            .collect();
+        let mut lum = Vec::new();
+        reserve(&mut lum, canvas_pixels)?;
+        lum.extend(canvas.iter().map(|p| relative_luminance(p[0], p[1], p[2])));
         if let Some(prev) = &previous {
             let (mut up, mut down) = (0u32, 0u32);
             for (a, b) in prev.iter().zip(&lum) {
@@ -103,14 +169,15 @@ pub fn analyze_gif(bytes: &[u8]) -> Result<FlashReport, String> {
             let area = up + down;
             max_area = max_area.max(area);
             if area >= MIN_FLASH_AREA_PX {
+                reserve(&mut kept, 1)?;
                 kept.push((time_ms, if up >= down { 1 } else { -1 }));
             }
         }
         previous = Some(lum);
-        time_ms += u64::from(frame.delay.max(1)) * 10;
+        time_ms += u64::from(delay.max(1)) * 10;
         if let Some(before) = restore {
             canvas = before;
-        } else if frame.dispose == gif::DisposalMethod::Background {
+        } else if dispose == gif::DisposalMethod::Background {
             for y in 0..fh {
                 for x in 0..fw {
                     if ft + y < h && fl + x < w {
@@ -122,11 +189,13 @@ pub fn analyze_gif(bytes: &[u8]) -> Result<FlashReport, String> {
     }
 
     // One flash per sign reversal between successive kept transitions.
-    let reversals: Vec<u64> = kept
-        .windows(2)
-        .filter(|pair| pair[0].1 != pair[1].1)
-        .map(|pair| pair[1].0)
-        .collect();
+    let mut reversals = Vec::new();
+    reserve(&mut reversals, kept.len())?;
+    reversals.extend(
+        kept.windows(2)
+            .filter(|pair| pair[0].1 != pair[1].1)
+            .map(|pair| pair[1].0),
+    );
     let max_flashes_per_second = reversals
         .iter()
         .enumerate()
@@ -172,6 +241,35 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn pixel_budget_includes_full_hd_and_rejects_larger_buffers() {
+        assert_eq!(checked_pixels(1920, 1080, "logical screen"), Ok(2_073_600));
+        assert!(checked_pixels(2048, 1080, "logical screen").is_err());
+        assert!(checked_pixels(usize::MAX, 2, "frame").is_err());
+    }
+
+    #[test]
+    fn work_budget_counts_the_canvas_for_each_partial_frame() {
+        let mut out = Vec::new();
+        {
+            let mut enc = gif::Encoder::new(&mut out, 20, 10, &[0, 0, 0, 255, 255, 255]).unwrap();
+            let frame = gif::Frame {
+                width: 1,
+                height: 1,
+                buffer: std::borrow::Cow::Borrowed(&[0]),
+                ..gif::Frame::default()
+            };
+            enc.write_frame(&frame).unwrap();
+            enc.write_frame(&frame).unwrap();
+        }
+
+        assert_eq!(analyze_with_work_budget(&out, 402).unwrap().frames, 2);
+        assert_eq!(
+            analyze_with_work_budget(&out, 401).unwrap_err(),
+            "GIF cumulative pixel work exceeds analysis limit"
+        );
     }
 
     #[test]
