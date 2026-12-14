@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { analyzeUrl, byCriterion, fromAnalyze, parseContract } from '../lib.js';
+import { analyzeUrl, byCriterion, fromAnalyze, parseContract, persistedAudit } from '../lib.js';
 
 const fixture = readFileSync(new URL('../../rgaa-consultant/tests/fixtures/visual/input.json', import.meta.url), 'utf8');
 
@@ -52,4 +52,17 @@ test('contract_version : absent = 1, supérieure refusée ; tier du serveur prio
   const spec = fromAnalyze({ findings: [{ id: 'a', status: 'fail', rule: 'r', target: 't', tier: 'assiste' }] });
   assert.equal(spec.findings[0].tier, 'assiste');
   assert.equal(spec.contract_version, 1);
+});
+
+test('la sauvegarde garde le contrat utile, sans secret URL ni champs hors contrat', () => {
+  const saved = persistedAudit({
+    contract_version: 1, url: 'https://user:password@example.test/path?token=secret#fragment',
+    token: 'secret', screenshot: 'data:image/png;base64,secret',
+    findings: [{ id: 'a', target: 'img', description: 'Sans alt', guidance: 'Ajouter alt', extra: 'secret' }],
+  });
+  assert.equal(saved.url, 'https://example.test/path');
+  assert.equal('token' in saved, false);
+  assert.equal('screenshot' in saved, false);
+  assert.equal('extra' in saved.findings[0], false);
+  assert.doesNotMatch(JSON.stringify(saved), /password|token=secret|data:image/);
 });
