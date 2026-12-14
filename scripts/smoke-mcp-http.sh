@@ -83,6 +83,8 @@ fi
 
 command -v jq >/dev/null 2>&1 || { echo "FATAL: jq is required" >&2; exit 2; }
 command -v curl >/dev/null 2>&1 || { echo "FATAL: curl is required" >&2; exit 2; }
+SMOKE_TOKEN="$(openssl rand -hex 32)" || { echo "FATAL: openssl is required to generate a smoke token" >&2; exit 2; }
+[ -n "$SMOKE_TOKEN" ] || { echo "FATAL: generated an empty smoke token" >&2; exit 2; }
 
 ENDPOINT="http://127.0.0.1:${PORT}/mcp"
 SERVER_LOG="$(mktemp)"
@@ -126,12 +128,13 @@ echo "$expected_tools" | sed 's/^/   /'
 # ── Spawn ───────────────────────────────────────────────────────────────────
 echo
 echo "== spawning $BIN on 127.0.0.1:${PORT} =="
-HOST=127.0.0.1 PORT="$PORT" "$BIN" --host 127.0.0.1 --port "$PORT" >"$SERVER_LOG" 2>&1 &
+RGAA_MCP_TOKEN="$SMOKE_TOKEN" "$BIN" --host 127.0.0.1 --port "$PORT" >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 
 rpc() {
     # $1 = JSON body. Prints the response body; non-zero exit means no answer.
-    curl -sS --max-time "$CALL_TIMEOUT" \
+    printf 'Authorization: Bearer %s\n' "$SMOKE_TOKEN" |
+        curl -sS --max-time "$CALL_TIMEOUT" -H @- \
         -H 'content-type: application/json' \
         -d "$1" "$ENDPOINT"
 }
@@ -204,6 +207,9 @@ classify() {
     # rmcp answers an unknown tool name with invalid_params("tool not found"),
     # which is why the message and not just the code decides this.
     case "$msg" in
+        *"bearer token"*)
+            echo "   FAIL ${name}: request was refused before dispatch (${msg})"
+            return 1 ;;
         *"tool not found"*|*"Tool not found"*|*"unknown tool"*|*"Unknown tool"*)
             echo "   FAIL ${name}: server does not know this tool (${msg})"
             return 1 ;;

@@ -338,6 +338,40 @@ fn manifeste_a_la_limite_et_manifeste_trop_volumineux() {
 }
 
 #[test]
+fn verrous_cargo_conservent_la_premiere_occurrence_par_identite() {
+    let depot = tempfile::tempdir().unwrap();
+    let public = "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    for (dossier, version, source) in [
+        ("c", "1.0.0", public),
+        ("b", "1.0.0", public),
+        ("a", "1.0.0", public),
+        ("b-prive", "1.0.0", ""),
+        ("c-autre-version", "2.0.0", public),
+    ] {
+        let chemin = depot.path().join(dossier);
+        fs::create_dir(&chemin).unwrap();
+        fs::write(
+            chemin.join("Cargo.lock"),
+            format!("[[package]]\nname = \"partage\"\nversion = \"{version}\"\n{source}"),
+        )
+        .unwrap();
+    }
+
+    let inventaire = CollecteurDepot::inventorier(depot.path()).unwrap();
+    assert!(inventaire.lacunes.is_empty());
+    assert_eq!(inventaire.fichiers.len(), 5);
+    assert_eq!(
+        lignes(&inventaire),
+        [
+            "cargo:partage 1.0.0 T",
+            "cargo:partage 1.0.0 T autre",
+            "cargo:partage 2.0.0 T",
+        ]
+    );
+    assert_eq!(inventaire.dependances[0].manifeste, "a/Cargo.lock");
+}
+
+#[test]
 fn inventaire_deterministe_hache_et_sans_secret() {
     let un = CollecteurDepot::inventorier(&fixture("rust")).unwrap();
     let deux = CollecteurDepot::inventorier(&fixture("rust")).unwrap();
