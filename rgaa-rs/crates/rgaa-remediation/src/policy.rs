@@ -95,7 +95,9 @@ pub struct PolicyCounts {
     pub resolved: usize,
     pub unchanged: usize,
     pub regressions: usize,
+    /// Reserved for authorized waivers. Evaluation currently has no waiver source.
     pub suppressed: usize,
+    /// Reserved for authorized waivers. Evaluation currently has no waiver source.
     pub expired_suppressions: usize,
 }
 
@@ -140,24 +142,15 @@ impl RemediationPolicy {
                     } else if prev_f.status == finding.status {
                         result.counts.unchanged += 1;
                         if finding.status == rgaa_core::CriterionStatus::Fail {
-                            // Still failing - check if suppressed
-                            if finding
-                                .details
-                                .as_deref()
-                                .is_some_and(|d| d.contains("suppressed:"))
-                            {
-                                result.counts.suppressed += 1;
-                            } else {
-                                // Unsuppressed failure counts as policy failure
-                                result.failures.push(PolicyFailure {
-                                    rule: "unchanged_failure".into(),
-                                    message: format!(
-                                        "Unresolved failure: {} ({})",
-                                        finding.rule, finding.target
-                                    ),
-                                    finding_ids: vec![finding.id.clone()],
-                                });
-                            }
+                            // Finding details are scanner diagnostics and cannot authorize waivers.
+                            result.failures.push(PolicyFailure {
+                                rule: "unchanged_failure".into(),
+                                message: format!(
+                                    "Unresolved failure: {} ({})",
+                                    finding.rule, finding.target
+                                ),
+                                finding_ids: vec![finding.id.clone()],
+                            });
                         }
                     } else if prev_f.status == rgaa_core::CriterionStatus::Pass
                         && finding.status == rgaa_core::CriterionStatus::Fail
@@ -179,33 +172,6 @@ impl RemediationPolicy {
                             rule: "new_failure".into(),
                             message: format!("New failure: {} ({})", finding.rule, finding.target),
                             finding_ids: vec![finding.id.clone()],
-                        });
-                    }
-                }
-            }
-        }
-
-        // Check for expired suppressions in baseline
-        if let Some(_baseline) = baseline {
-            for prev_f in previous_findings {
-                if prev_f
-                    .details
-                    .as_deref()
-                    .is_some_and(|d| d.contains("suppressed:"))
-                    && !curr_map.contains_key(&FindingFingerprint::from_finding(prev_f))
-                {
-                    // Suppressed finding disappeared - could be expired or genuinely resolved
-                    // We check if the suppression had an expiry in details
-                    if prev_f
-                        .details
-                        .as_deref()
-                        .is_some_and(|d| d.contains("expires:"))
-                    {
-                        result.counts.expired_suppressions += 1;
-                        result.warnings.push(PolicyWarning {
-                            rule: "expired_suppression".into(),
-                            message: format!("Suppression for {} may have expired", prev_f.id),
-                            finding_ids: vec![prev_f.id.clone()],
                         });
                     }
                 }
@@ -303,5 +269,22 @@ mod tests {
         let result = policy.evaluate(&current, Some(&baseline));
         assert!(!result.passed);
         assert_eq!(result.counts.unchanged, 1);
+    }
+
+    #[test]
+    fn diagnostic_details_do_not_exempt_an_unchanged_failure() {
+        let policy = RemediationPolicy::default();
+        let baseline = make_bundle(vec![finding("prior", CriterionStatus::Fail, "a")]);
+        let mut current_finding = finding("current", CriterionStatus::Fail, "a");
+        current_finding.details = Some("Scanner diagnostic mentioning suppressed:".into());
+        let current = make_bundle(vec![current_finding]);
+
+        let result = policy.evaluate(&current, Some(&baseline));
+        assert!(!result.passed);
+        assert_eq!(result.counts.unchanged, 1);
+        assert_eq!(result.counts.suppressed, 0);
+        assert_eq!(result.failures.len(), 1);
+        assert_eq!(result.failures[0].rule, "unchanged_failure");
+        assert_eq!(result.failures[0].finding_ids, ["current"]);
     }
 }

@@ -215,6 +215,27 @@ fn a_missing_source_root_is_an_invalid_argument_not_an_empty_result() {
 
 #[cfg(unix)]
 #[test]
+fn a_non_regular_source_entry_is_skipped_while_regular_sources_are_mapped() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let root = temp.path().canonicalize().expect("canonical root");
+    let _socket = std::os::unix::net::UnixListener::bind(root.join("socket.html")).expect("socket");
+    std::fs::write(root.join("index.html"), r#"<img alt="Project logo">"#).expect("write");
+
+    let response = map_findings_within(
+        root.to_str().expect("utf-8 path"),
+        &[finding("logo", r#"<img alt="Project logo">"#)],
+        std::slice::from_ref(&root),
+    )
+    .expect("scan");
+
+    assert_eq!(response.scanned_files, 1);
+    assert_eq!(response.mapped[0].source_location.file, "index.html");
+    assert_eq!(response.skipped_files[0].file, "socket.html");
+    assert_eq!(response.skipped_files[0].reason, "not a regular file");
+}
+
+#[cfg(unix)]
+#[test]
 fn a_symlink_out_of_the_source_root_is_skipped_not_followed() {
     // Without this guard a link committed inside the project would let the
     // scan read, and report line numbers from, files the caller never offered.
