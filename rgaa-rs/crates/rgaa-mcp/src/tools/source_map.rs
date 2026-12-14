@@ -18,6 +18,7 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Files above this size are skipped rather than scanned. A minified bundle or
@@ -235,6 +236,72 @@ struct SourceTree {
     skipped: Vec<SkippedFile>,
 }
 
+fn total_budget_reason() -> String {
+    format!("cumulative scan budget of {MAX_TOTAL_BYTES} bytes reached")
+}
+
+fn file_budget_reason() -> String {
+    format!("larger than {MAX_FILE_BYTES} bytes")
+}
+
+fn read_source_text(reader: impl Read, total_bytes: &mut u64) -> Result<String, String> {
+    let remaining = MAX_TOTAL_BYTES - *total_bytes;
+    // Allow one byte to detect per-file overflow, within the aggregate cap.
+    let mut reader = reader.take((MAX_FILE_BYTES + 1).min(remaining));
+    let mut bytes = Vec::new();
+    let result = reader.read_to_end(&mut bytes);
+    let consumed = bytes.len() as u64;
+    // Charge bytes even if the read failed or the content is discarded.
+    *total_bytes += consumed;
+    result.map_err(|error| format!("not readable as UTF-8 text: {error}"))?;
+    if consumed > MAX_FILE_BYTES {
+        return Err(file_budget_reason());
+    }
+    if consumed == remaining {
+        // Take reports EOF at its limit; there is no budget left to verify
+        // that this is a complete file.
+        return Err(total_budget_reason());
+    }
+    String::from_utf8(bytes).map_err(|error| format!("not readable as UTF-8 text: {error}"))
+}
+
+fn read_source(path: &Path, total_bytes: &mut u64) -> Result<String, String> {
+    let remaining = MAX_TOTAL_BYTES - *total_bytes;
+    if remaining == 0 {
+        return Err(total_budget_reason());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // The entry can change between symlink_metadata and open. In
+        // particular, opening a FIFO must not wait for a writer.
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options
+        .open(path)
+        .map_err(|error| format!("unreadable: {error}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|error| format!("unreadable: {error}"))?;
+    if !meta.is_file() {
+        return Err("not a regular file".into());
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(file_budget_reason());
+    }
+    if meta.len() > remaining {
+        return Err(total_budget_reason());
+    }
+    read_source_text(file, total_bytes)
+}
+
 /// Collect the candidate templates under `root`.
 ///
 /// Symlinks are skipped outright rather than resolved: a link inside the
@@ -293,6 +360,13 @@ fn collect_sources(root: &Path) -> std::io::Result<SourceTree> {
             let Some(flavor) = flavor_for(&name) else {
                 continue;
             };
+            if !meta.is_file() {
+                skipped.push(SkippedFile {
+                    file: relative_to(root, &path),
+                    reason: "not a regular file".into(),
+                });
+                continue;
+            }
             if files.len() >= MAX_FILES {
                 skipped.push(SkippedFile {
                     file: relative_to(root, &path),
@@ -300,33 +374,17 @@ fn collect_sources(root: &Path) -> std::io::Result<SourceTree> {
                 });
                 continue;
             }
-            if meta.len() > MAX_FILE_BYTES {
-                skipped.push(SkippedFile {
-                    file: relative_to(root, &path),
-                    reason: format!("larger than {MAX_FILE_BYTES} bytes"),
-                });
-                continue;
-            }
-            if total_bytes + meta.len() > MAX_TOTAL_BYTES {
-                skipped.push(SkippedFile {
-                    file: relative_to(root, &path),
-                    reason: format!("cumulative scan budget of {MAX_TOTAL_BYTES} bytes reached"),
-                });
-                continue;
-            }
-            match std::fs::read_to_string(&path) {
+            match read_source(&path, &mut total_bytes) {
                 Ok(text) => {
-                    total_bytes += meta.len();
                     files.push(SourceFile {
                         relative: relative_to(root, &path),
                         flavor,
                         lines: text.lines().map(str::to_owned).collect(),
                     });
                 }
-                // Non-UTF-8 lands here; there is nothing to match line-wise.
-                Err(error) => skipped.push(SkippedFile {
+                Err(reason) => skipped.push(SkippedFile {
                     file: relative_to(root, &path),
-                    reason: format!("not readable as UTF-8 text: {error}"),
+                    reason,
                 }),
             }
         }
@@ -934,6 +992,40 @@ pub fn map_findings_within(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_source_at_the_per_file_limit_is_accepted_but_extra_bytes_are_rejected() {
+        let mut total = 0;
+        let at_limit = std::io::repeat(b'a').take(MAX_FILE_BYTES);
+        assert_eq!(
+            read_source_text(at_limit, &mut total).unwrap().len() as u64,
+            MAX_FILE_BYTES
+        );
+        assert_eq!(total, MAX_FILE_BYTES);
+
+        let oversized = std::io::repeat(b'a');
+        assert_eq!(
+            read_source_text(oversized, &mut total).unwrap_err(),
+            file_budget_reason()
+        );
+        assert_eq!(total, 2 * MAX_FILE_BYTES + 1);
+    }
+
+    #[test]
+    fn rejected_text_still_consumes_the_remaining_scan_budget() {
+        let mut total = MAX_TOTAL_BYTES - 5;
+        let invalid_utf8 = [0xffu8];
+        assert!(read_source_text(&invalid_utf8[..], &mut total).is_err());
+        assert_eq!(total, MAX_TOTAL_BYTES - 4);
+
+        let mut source = &b"abcdef"[..];
+        assert_eq!(
+            read_source_text(&mut source, &mut total).unwrap_err(),
+            total_budget_reason()
+        );
+        assert_eq!(source, b"ef");
+        assert_eq!(total, MAX_TOTAL_BYTES);
+    }
 
     fn finding(id: &str, html: Option<&str>, selector: Option<&str>) -> SourceMapFindingInput {
         SourceMapFindingInput {
