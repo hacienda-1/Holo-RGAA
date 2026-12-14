@@ -187,9 +187,26 @@ pub(crate) fn lint_with_budget(
     profile: Profile,
     budget: &mut WorkBudget,
 ) -> Result<Vec<Finding>, LintError> {
+    let mut findings = Vec::new();
+    try_for_each_finding(document, file, config, profile, budget, |mut finding| {
+        finding.file = file.to_owned();
+        findings.push(finding);
+        Ok(())
+    })?;
+    Ok(findings)
+}
+
+/// Evaluates findings one by one, leaving the file label for the caller to fill in.
+pub(crate) fn try_for_each_finding(
+    document: &Document<'_>,
+    file: &str,
+    config: &LintConfig,
+    profile: Profile,
+    budget: &mut WorkBudget,
+    mut emit: impl FnMut(Finding) -> Result<(), LintError>,
+) -> Result<(), LintError> {
     let label_targets = collect_label_targets(document);
     let mut inside_label = Vec::with_capacity(document.elements.len());
-    let mut findings = Vec::new();
 
     for (index, element) in document.elements.iter().enumerate() {
         // Scanner parents precede their children, including when an enclosing
@@ -203,9 +220,8 @@ pub(crate) fn lint_with_budget(
         if !is_intrinsic(element) || is_hidden(element) || element.has_spread {
             continue;
         }
-
         let finding = match element.name.as_str() {
-            "img" => check_img_alt(document, element, config, profile, file),
+            "img" => check_img_alt(document, element, config, profile),
             "input" | "select" | "textarea" => check_form_label(
                 document,
                 element,
@@ -213,19 +229,18 @@ pub(crate) fn lint_with_budget(
                 &label_targets,
                 config,
                 profile,
-                file,
             ),
-            "button" | "a" => check_content_name(document, index, config, profile, file, budget)?,
+            "button" | "a" => check_content_name(document, index, config, profile, budget)?,
             _ => None,
         };
         if let Some(finding) = finding {
             // Count repeated line-prefix scans (and file names copied into the
             // report). Each element can emit at most one finding.
             budget.charge(finding.column.saturating_add(file.len()))?;
-            findings.push(finding);
+            emit(finding)?;
         }
     }
-    Ok(findings)
+    Ok(())
 }
 
 fn is_intrinsic(element: &Element) -> bool {
@@ -249,7 +264,6 @@ fn check_img_alt(
     element: &Element,
     config: &LintConfig,
     profile: Profile,
-    file: &str,
 ) -> Option<Finding> {
     let severity = enabled(config, RuleId::ImgAlt)?;
     // Present-but-empty is correct for a decorative image, so only a wholly
@@ -265,7 +279,6 @@ fn check_img_alt(
         RuleId::ImgAlt,
         severity,
         profile,
-        file,
         "this <img> has no alt attribute, so assistive technology announces its file name \
          or nothing at all"
             .to_string(),
@@ -290,7 +303,6 @@ fn check_form_label(
     label_targets: &HashSet<&str>,
     config: &LintConfig,
     profile: Profile,
-    file: &str,
 ) -> Option<Finding> {
     let severity = enabled(config, RuleId::FormLabel)?;
     if element.name == "input" {
@@ -329,7 +341,6 @@ fn check_form_label(
         RuleId::FormLabel,
         severity,
         profile,
-        file,
         format!(
             "this <{}> has no label: no <label for>, no enclosing <label>, and no aria-label, \
              aria-labelledby or title",
@@ -349,7 +360,6 @@ fn check_content_name(
     index: usize,
     config: &LintConfig,
     profile: Profile,
-    file: &str,
     budget: &mut WorkBudget,
 ) -> Result<Option<Finding>, LintError> {
     let element = &document.elements[index];
@@ -388,7 +398,6 @@ fn check_content_name(
         rule,
         severity,
         profile,
-        file,
         message.into(),
         FixHint {
             action: action.into(),
@@ -533,7 +542,6 @@ fn finding(
     rule: RuleId,
     severity: Severity,
     profile: Profile,
-    file: &str,
     message: String,
     fix_hint: FixHint,
 ) -> Finding {
@@ -541,7 +549,7 @@ fn finding(
     Finding {
         rule,
         severity,
-        file: file.to_string(),
+        file: String::new(),
         line,
         column,
         offset: element.start,

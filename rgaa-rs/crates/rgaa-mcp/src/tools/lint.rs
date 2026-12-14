@@ -23,7 +23,7 @@ use crate::server::McpFailure;
 pub struct LintSourceInput {
     /// Path used to pick the dialect and to label findings. It does not have to
     /// exist on disk, but its extension must be one the linter supports
-    /// (html, htm, jsx, tsx, js, ts, mjs, vue).
+    /// (html, htm, jsx, tsx, js, ts, mjs, vue). Limited to 4096 UTF-8 bytes.
     pub path: String,
     /// The file's text.
     pub content: String,
@@ -37,6 +37,7 @@ pub struct LintStaticRequest {
     #[serde(default)]
     pub profile: Option<Profile>,
     /// Sources the caller already holds, e.g. an unsaved editor buffer.
+    /// Split the batch or source if it exceeds the diagnostic budget.
     #[serde(default)]
     pub sources: Vec<LintSourceInput>,
     /// Paths to read from disk. Findings are then mapped onto these real paths,
