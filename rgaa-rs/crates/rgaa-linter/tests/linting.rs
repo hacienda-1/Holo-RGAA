@@ -409,3 +409,23 @@ fn every_finding_carries_a_fix_hint_that_names_something_to_write() {
         assert!(finding.line >= 1 && finding.column >= 1);
     }
 }
+
+#[test]
+fn labels_cover_nested_controls_and_matching_ids_but_not_unrelated_controls() {
+    let report = lint_sources(
+        &[Source {
+            path: "labels.html".into(),
+            content: concat!(
+                "<label><span><input></span></label>\n",
+                "<input id='email'><label for='email'>Email</label>\n",
+                "<input id='unrelated'>"
+            )
+            .into(),
+        }],
+        &default_options(),
+    )
+    .expect("lint");
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(report.findings[0].rule, RuleId::FormLabel);
+    assert_eq!(report.findings[0].line, 3);
+}

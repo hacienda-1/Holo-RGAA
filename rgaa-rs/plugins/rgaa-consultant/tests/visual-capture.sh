@@ -23,7 +23,33 @@ fi
 node --test "$ROOT/scripts/visual/capture.test.mjs"
 
 sed "s|__PAGE__|file://$ROOT/tests/fixtures/visual/page.html|" "$ROOT/tests/fixtures/visual/input.json" > "$TMP/input.json"
+
+# Refuse linked output directories, even when the link is above the output root.
+mkdir "$TMP/separate"
+ln -s "$TMP/separate" "$TMP/linked-parent"
+mkdir "$TMP/linked-child"
+ln -s "$TMP/separate" "$TMP/linked-child/criteres"
+for output in "$TMP/linked-parent/visual" "$TMP/linked-child"; do
+  if node "$ROOT/scripts/visual/capture.mjs" "$TMP/input.json" "$output" > "$TMP/linked.log" 2>&1; then
+    echo "❌ dossier de sortie lié accepté"; exit 1
+  fi
+  grep -q 'dossier de sortie non sûr' "$TMP/linked.log" || { cat "$TMP/linked.log"; exit 1; }
+done
+[[ -z "$(ls -A "$TMP/separate")" ]] || { echo "❌ écriture dans le dossier lié"; exit 1; }
+
+# Existing artifact links should be replaced with regular files at the same paths.
+mkdir -p "$TMP/out/criteres" "$TMP/out/findings/fng_img"
+printf '%s\n' 'témoin intact' > "$TMP/separate/witness"
+artifacts=(manifest.json index.html criteres/1.1.png findings/fng_img/existant.png findings/fng_img/proposition-1.png)
+for f in "${artifacts[@]}"; do
+  ln -s "$TMP/separate/witness" "$TMP/out/$f"
+done
 node "$ROOT/scripts/visual/capture.mjs" "$TMP/input.json" "$TMP/out"
+[[ "$(cat "$TMP/separate/witness")" == 'témoin intact' ]] || { echo "❌ témoin externe modifié"; exit 1; }
+for f in "${artifacts[@]}"; do
+  [[ -f "$TMP/out/$f" && ! -L "$TMP/out/$f" ]] || { echo "❌ artefact non remplacé : $f"; exit 1; }
+done
+
 fail=0
 for f in index.html manifest.json criteres/1.1.png criteres/3.2.png \
          findings/fng_img/existant.png findings/fng_img/proposition-1.png findings/fng_img/proposition-2.png \

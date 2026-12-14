@@ -98,16 +98,16 @@ criterion. By primary engine, across the 106:
 
 | Engine | Criteria | A missing finding means |
 |---|---|---|
-| `AxeCore` | 13 | depends on rule coverage — check the coverage map |
-| `Deterministic` | 53 | depends on rule coverage — check the coverage map |
+| `AxeCore` | 3 | depends on rule coverage — check the coverage map |
+| `Deterministic` | 63 | depends on rule coverage — check the coverage map |
 | `Holo` | 32 | **nothing** — these tools never evaluated it |
 | `Human` | 8 | **nothing** — needs a person |
 
 Only 42 of the 106 carry even one axe rule, and the usable figure is sharper
-still: a clean result lets you conclude **conforming for 32 criteria**. Another
-**34** are partially covered — these tools find violations there, but silence
+still: a clean result lets you conclude **conforming for 28 criteria**. Another
+**38** are partially covered — these tools find violations there, but silence
 proves **nothing**, because a residual judgement remains. With the 40 above,
-that is **74 of 106 that cannot be called conforming** on a clean run.
+that is **78 of 106 that cannot be called conforming** on a clean run.
 
 Never flatten "we found nothing" into "it conforms". Per-criterion detail is in
 the generated [coverage map](references/coverage-map.md) — consult it rather
