@@ -5,19 +5,65 @@ use crate::mesures::{
     estimate_indice, is_large_text, text_tests, text_threshold, Etape, Measurement, Mesures,
 };
 use crate::snapshot::TextNode;
-use image::{GrayImage, ImageFormat, Luma, RgbaImage};
+use image::{codecs::png::PngEncoder, ExtendedColorType, GrayImage, ImageEncoder, Luma, RgbaImage};
 use imageproc::region_labelling::{connected_components, Connectivity};
 use rgaa_analysis::color::{
     contrast_ratio, delta_e_2000 as delta_e2000, parse_color, relative_luminance, Color,
 };
 use rgaa_analysis::{Artefact, PageCapture, Portee, Rect, RgbaImage as CaptureImage};
-use std::io::Cursor;
+use std::io::{self, Write};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-/// Crops a capture to a CSS-pixel bounding box scaled by the device pixel ratio.
-/// Returns `None` when the box has no area inside the image.
-#[must_use]
-pub fn crop(image: &CaptureImage, bbox: Rect, dpr: f32) -> Option<RgbaImage> {
+// Count physical pixels after clipping. The region cap also bounds peak
+// scratch memory (labels, masks and sorting); the shared cap bounds repeats.
+const MAX_REGION_PIXELS: u64 = 2 * 1024 * 1024;
+const MAX_PAGE_PIXELS: u64 = 4 * 1024 * 1024;
+const MAX_PAGE_ARTIFACT_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const PIXEL_LIMIT_REASON: &str = "limite de travail sur les pixels atteinte";
+
+pub(crate) struct PixelBudget {
+    remaining_pixels: u64,
+    remaining_artifact_bytes: usize,
+}
+
+impl Default for PixelBudget {
+    fn default() -> Self {
+        Self::new(MAX_PAGE_PIXELS, MAX_PAGE_ARTIFACT_BYTES)
+    }
+}
+
+impl PixelBudget {
+    pub(crate) fn new(remaining_pixels: u64, remaining_artifact_bytes: usize) -> Self {
+        Self {
+            remaining_pixels,
+            remaining_artifact_bytes,
+        }
+    }
+
+    pub(crate) fn charge(&mut self, pixels: u64) -> bool {
+        if pixels > MAX_REGION_PIXELS || pixels > self.remaining_pixels {
+            return false;
+        }
+        self.remaining_pixels -= pixels;
+        true
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PixelBounds {
+    pub x0: u32,
+    pub y0: u32,
+    pub x1: u32,
+    pub y1: u32,
+}
+
+impl PixelBounds {
+    pub(crate) fn area(self) -> u64 {
+        u64::from(self.x1.saturating_sub(self.x0)) * u64::from(self.y1.saturating_sub(self.y0))
+    }
+}
+
+pub(crate) fn crop_bounds(image: &CaptureImage, bbox: Rect, dpr: f32) -> PixelBounds {
     let scale = if dpr.is_finite() && dpr > 0.0 {
         f64::from(dpr)
     } else {
@@ -31,14 +77,21 @@ pub fn crop(image: &CaptureImage, bbox: Rect, dpr: f32) -> Option<RgbaImage> {
     let y1 = ((bbox.y + bbox.height) * scale)
         .ceil()
         .min(f64::from(image.height)) as u32;
-    if x1 <= x0 || y1 <= y0 {
-        return None;
-    }
-    let width = x1 - x0;
-    let height = y1 - y0;
-    Some(RgbaImage::from_fn(width, height, |x, y| {
-        let source_x = x0 + x;
-        let source_y = y0 + y;
+    PixelBounds { x0, y0, x1, y1 }
+}
+
+/// Crops a capture to a CSS-pixel bounding box scaled by the device pixel ratio.
+/// Returns `None` when the box has no area inside the image.
+#[must_use]
+pub fn crop(image: &CaptureImage, bbox: Rect, dpr: f32) -> Option<RgbaImage> {
+    let bounds = crop_bounds(image, bbox, dpr);
+    (bounds.area() > 0).then(|| crop_pixels(image, bounds))
+}
+
+fn crop_pixels(image: &CaptureImage, bounds: PixelBounds) -> RgbaImage {
+    RgbaImage::from_fn(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0, |x, y| {
+        let source_x = bounds.x0 + x;
+        let source_y = bounds.y0 + y;
         let offset = (source_y as usize * image.width as usize + source_x as usize) * 4;
         image::Rgba([
             image.pixels[offset],
@@ -46,7 +99,7 @@ pub fn crop(image: &CaptureImage, bbox: Rect, dpr: f32) -> Option<RgbaImage> {
             image.pixels[offset + 2],
             image.pixels[offset + 3],
         ])
-    }))
+    })
 }
 
 /// Relative luminance of a pixel, rescaled to 0..=255 for Otsu's method.
@@ -189,27 +242,65 @@ fn text_mask(image: &RgbaImage, expected: Option<Color>) -> Option<Vec<bool>> {
     )
 }
 
+struct BoundedPng {
+    bytes: Vec<u8>,
+    limit: usize,
+    exceeded: bool,
+}
+
+impl Write for BoundedPng {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.exceeded || bytes.len() > self.limit - self.bytes.len() {
+            self.exceeded = true;
+            return Err(io::Error::other("PNG artifact budget exhausted"));
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Encodes the crop with the text mask overlaid in red (§3 B.4).
-fn artefact(crop: &RgbaImage, mask: &[bool]) -> Option<Artefact> {
-    let mut overlay = crop.clone();
-    for (x, y) in (0..crop.width()).flat_map(|x| (0..crop.height()).map(move |y| (x, y))) {
-        if mask[y as usize * crop.width() as usize + x as usize] {
-            let pixel = overlay.get_pixel_mut(x, y);
+fn artefact(mut crop: RgbaImage, mask: &[bool], budget: &mut PixelBudget) -> Option<Artefact> {
+    // Standard base64 produces four bytes per three bytes, including padding.
+    let limit = budget.remaining_artifact_bytes / 4 * 3;
+    if limit == 0 {
+        return None;
+    }
+    for (pixel, &is_text) in crop.pixels_mut().zip(mask) {
+        if is_text {
             pixel.0 = [pixel.0[0] / 2 + 127, pixel.0[1] / 2, pixel.0[2] / 2, 255];
         }
     }
-    let mut bytes = Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(overlay)
-        .write_to(&mut bytes, ImageFormat::Png)
+    let mut png = BoundedPng {
+        bytes: Vec::new(),
+        limit,
+        exceeded: false,
+    };
+    PngEncoder::new(&mut png)
+        .write_image(
+            crop.as_raw(),
+            crop.width(),
+            crop.height(),
+            ExtendedColorType::Rgba8,
+        )
         .ok()?;
-    let data = bytes.into_inner();
-    let sha256 = rgaa_analysis::sha256_hex(&data);
+    // The PNG writer emits IEND on drop and can swallow a write error there.
+    if png.exceeded {
+        return None;
+    }
+    let sha256 = rgaa_analysis::sha256_hex(&png.bytes);
+    let content = STANDARD.encode(png.bytes);
+    budget.remaining_artifact_bytes -= content.len();
     Some(Artefact {
         nom: format!("{sha256}.png"),
         media_type: "image/png".to_owned(),
         chemin_bundle: format!("analysis/contrast/{sha256}.png"),
         sha256,
-        contenu_base64: Some(STANDARD.encode(data)),
+        contenu_base64: Some(content),
     })
 }
 
@@ -222,6 +313,26 @@ pub fn measure_text(
     size_px: f64,
     weight: u16,
     expected_color: Option<Color>,
+) -> Measurement {
+    measure_text_bounded(
+        node,
+        etat,
+        page,
+        size_px,
+        weight,
+        expected_color,
+        &mut PixelBudget::default(),
+    )
+}
+
+pub(crate) fn measure_text_bounded(
+    node: &TextNode,
+    etat: crate::mesures::Etat,
+    page: &PageCapture<'_>,
+    size_px: f64,
+    weight: u16,
+    expected_color: Option<Color>,
+    budget: &mut PixelBudget,
 ) -> Measurement {
     let large = is_large_text(size_px, weight);
     let threshold = text_threshold(large);
@@ -249,11 +360,18 @@ pub fn measure_text(
         measurement.mesures = mesures;
         return measurement.with_indice(estimate_indice(0.0, threshold, "capture indisponible"));
     };
-    let Some(crop) = crop(screenshot, bbox, page.dpr) else {
+    let bounds = crop_bounds(screenshot, bbox, page.dpr);
+    if bounds.area() == 0 {
         mesures.raison = Some("bbox hors de la capture".to_owned());
         measurement.mesures = mesures;
         return measurement.with_indice(estimate_indice(0.0, threshold, "bbox hors de la capture"));
-    };
+    }
+    if !budget.charge(bounds.area()) {
+        mesures.raison = Some(PIXEL_LIMIT_REASON.to_owned());
+        measurement.mesures = mesures;
+        return measurement.with_indice(estimate_indice(0.0, threshold, PIXEL_LIMIT_REASON));
+    }
+    let crop = crop_pixels(screenshot, bounds);
     let Some(mask) = text_mask(&crop, expected_color) else {
         mesures.raison = Some("séparation texte/fond incertaine".to_owned());
         measurement.mesures = mesures;
@@ -320,7 +438,7 @@ pub fn measure_text(
         estimate_indice(ratio, threshold, "pire zone sous le seuil")
     };
     measurement.mesures = mesures;
-    if let Some(artefact) = artefact(&crop, &mask) {
+    if let Some(artefact) = artefact(crop, &mask, budget) {
         measurement = measurement.with_artefact(artefact);
     }
     measurement.with_indice(indice)
