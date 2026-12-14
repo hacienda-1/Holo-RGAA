@@ -5,6 +5,8 @@
 //! "alt", "title", "selector" } ] }`. IDs are referenced by `parent`; the
 //! closest ancestor `lang` wins, then the page's declared language.
 
+use std::collections::HashMap;
+
 use indexmap::IndexMap;
 use rgaa_analysis::analysis_error;
 use rgaa_analysis::Result;
@@ -69,17 +71,56 @@ fn est_segmentable(tag: &str) -> bool {
     )
 }
 
-fn indexer(nodes: &[Node]) -> IndexMap<&str, &Node> {
-    let mut index = IndexMap::with_capacity(nodes.len());
-    for node in nodes {
-        index.entry(node.id.as_str()).or_insert(node);
-    }
-    index
+struct NodeIndex<'a> {
+    by_id: HashMap<&'a str, (&'a Node, usize)>,
+    sibling_counts: HashMap<(&'a str, &'a str), usize>,
 }
 
-fn lang_héritée<'a>(
-    node: &'a Node,
-    index: &IndexMap<&'a str, &'a Node>,
+fn indexer(nodes: &[Node]) -> NodeIndex<'_> {
+    let mut by_id = HashMap::with_capacity(nodes.len());
+    let mut sibling_counts = HashMap::new();
+    for node in nodes {
+        by_id.entry(node.id.as_str()).or_insert_with(|| {
+            let position = node.parent.as_deref().map_or(1, |parent| {
+                let count = sibling_counts
+                    .entry((parent, node.tag.as_str()))
+                    .or_insert(0);
+                *count += 1;
+                *count
+            });
+            (node, position)
+        });
+    }
+    NodeIndex {
+        by_id,
+        sibling_counts,
+    }
+}
+
+impl NodeIndex<'_> {
+    fn position(&self, node: &Node) -> usize {
+        let Some(parent) = node.parent.as_deref() else {
+            return 1;
+        };
+        match self.by_id.get(node.id.as_str()) {
+            Some((first, position)) if first.parent == node.parent && first.tag == node.tag => {
+                *position
+            }
+            // A duplicate ID in another group did not stop the old scan.
+            _ => {
+                self.sibling_counts
+                    .get(&(parent, node.tag.as_str()))
+                    .copied()
+                    .unwrap_or(0)
+                    + 1
+            }
+        }
+    }
+}
+
+fn lang_héritée(
+    node: &Node,
+    index: &NodeIndex<'_>,
     declaree: Option<&str>,
 ) -> (Option<String>, bool) {
     if let Some(lang) = &node.lang {
@@ -91,8 +132,8 @@ fn lang_héritée<'a>(
             Some(id) => id,
             None => break,
         };
-        let parent = match index.get(parent_id) {
-            Some(parent) => *parent,
+        let parent = match index.by_id.get(parent_id) {
+            Some((parent, _)) => *parent,
             None => break,
         };
         if let Some(lang) = &parent.lang {
@@ -103,60 +144,26 @@ fn lang_héritée<'a>(
     (declaree.map(str::to_owned), false)
 }
 
-fn xpath_de(node: &Node, index: &IndexMap<&str, &Node>) -> String {
+fn xpath_de(node: &Node, index: &NodeIndex<'_>) -> String {
     let mut segments = Vec::new();
     let mut courant = node;
+    let mut position = index.position(node);
     for _ in 0..MAX_DEPTH {
-        let mut position = 1usize;
-        if let Some(parent_id) = courant.parent.as_deref() {
-            for sibling in index.values() {
-                if sibling.parent.as_deref() == Some(parent_id) && sibling.tag == courant.tag {
-                    if sibling.id == courant.id {
-                        break;
-                    }
-                    position += 1;
-                }
-            }
-        }
         segments.push(if position == 1 {
             courant.tag.clone()
         } else {
             format!("{}[{position}]", courant.tag)
         });
-        match courant.parent.as_deref().and_then(|id| index.get(id)) {
-            Some(parent) => courant = *parent,
+        match courant.parent.as_deref().and_then(|id| index.by_id.get(id)) {
+            Some((parent, parent_position)) => {
+                courant = parent;
+                position = *parent_position;
+            }
             None => break,
         }
     }
     segments.reverse();
     format!("/{}", segments.join("/"))
-}
-
-fn pousser(
-    blocs: &mut Vec<Bloc>,
-    node: &Node,
-    index: &IndexMap<&str, &Node>,
-    declaree: Option<&str>,
-    tag: &str,
-    texte: &str,
-) {
-    let texte = texte.trim();
-    if texte.is_empty() {
-        return;
-    }
-    let (lang, lang_explicite) = lang_héritée(node, index, declaree);
-    blocs.push(Bloc {
-        tag: tag.to_owned(),
-        selecteur: node
-            .selector
-            .clone()
-            .unwrap_or_else(|| format!("#{}", node.id)),
-        xpath: xpath_de(node, index),
-        parent: node.parent.clone(),
-        lang,
-        lang_explicite,
-        texte: texte.to_owned(),
-    });
 }
 
 /// Parses a snapshot and segments its visible text.
@@ -172,15 +179,34 @@ pub fn segmenter(json: &str, declaree: Option<&str>) -> Result<Vec<Bloc>> {
     let mut blocs = Vec::with_capacity(snapshot.nodes.len());
 
     for node in &snapshot.nodes {
-        if est_segmentable(&node.tag) {
-            pousser(&mut blocs, node, &index, declaree, &node.tag, &node.text);
+        let mut contenus = [
+            est_segmentable(&node.tag).then_some((node.tag.as_str(), node.text.as_str())),
+            node.alt.as_deref().map(|alt| ("alt", alt)),
+            node.title.as_deref().map(|title| ("title", title)),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|(tag, texte)| (tag, texte.trim()))
+        .filter(|(_, texte)| !texte.is_empty())
+        .peekable();
+        if contenus.peek().is_none() {
+            continue;
         }
-        if let Some(alt) = &node.alt {
-            pousser(&mut blocs, node, &index, declaree, "alt", alt);
-        }
-        if let Some(title) = &node.title {
-            pousser(&mut blocs, node, &index, declaree, "title", title);
-        }
+        let (lang, lang_explicite) = lang_héritée(node, &index, declaree);
+        let xpath = xpath_de(node, &index);
+        let selecteur = node
+            .selector
+            .clone()
+            .unwrap_or_else(|| format!("#{}", node.id));
+        blocs.extend(contenus.map(|(tag, texte)| Bloc {
+            tag: tag.to_owned(),
+            selecteur: selecteur.clone(),
+            xpath: xpath.clone(),
+            parent: node.parent.clone(),
+            lang: lang.clone(),
+            lang_explicite,
+            texte: texte.to_owned(),
+        }));
     }
 
     Ok(grouper_blocs_courts(blocs))
@@ -272,6 +298,54 @@ mod tests {
         assert_eq!(blocs.len(), 2);
         assert_eq!(blocs[0].tag, "alt");
         assert_eq!(blocs[1].tag, "title");
+    }
+
+    #[test]
+    fn xpath_counts_same_tag_siblings_in_snapshot_order_for_all_block_types() {
+        let json = r#"{"nodes":[
+            {"id":"earlier-p","tag":"p","parent":"section-z"},
+            {"id":"other-p","tag":"p","parent":"section-a"},
+            {"id":"section-a","tag":"section","parent":"html"},
+            {"id":"img","tag":"img","parent":"section-z"},
+            {"id":"section-z","tag":"section","parent":"html","lang":"fr"},
+            {"id":"later-p","tag":"p","parent":"section-z",
+             "text":"Un paragraphe suffisamment long.",
+             "alt":"Un texte alternatif suffisamment long.",
+             "title":"Un titre suffisamment long."},
+            {"id":"html","tag":"html"}
+        ]}"#;
+        let blocs = segmenter(json, None).expect("blocks");
+        assert_eq!(
+            blocs
+                .iter()
+                .map(|bloc| bloc.tag.as_str())
+                .collect::<Vec<_>>(),
+            ["p", "alt", "title"]
+        );
+        for bloc in blocs {
+            assert_eq!(bloc.xpath, "/html/section[2]/p[2]");
+            assert_eq!(bloc.lang.as_deref(), Some("fr"));
+        }
+    }
+
+    #[test]
+    fn xpath_preserves_positions_with_duplicate_ids_and_missing_parents() {
+        let json = r#"{"nodes":[
+            {"id":"a","tag":"p","parent":"missing"},
+            {"id":"b","tag":"p","parent":"missing"},
+            {"id":"a","tag":"p","parent":"missing","text":"Used the first indexed position."},
+            {"id":"a","tag":"p","parent":"other","text":"No matching sibling in this group."},
+            {"id":"b","tag":"a","parent":"missing","text":"Count the indexed link in this group."},
+            {"id":"c","tag":"a","parent":"missing"}
+        ]}"#;
+        let blocs = segmenter(json, None).expect("blocks");
+        assert_eq!(
+            blocs
+                .iter()
+                .map(|bloc| bloc.xpath.as_str())
+                .collect::<Vec<_>>(),
+            ["/p", "/p", "/a[2]"]
+        );
     }
 
     #[test]

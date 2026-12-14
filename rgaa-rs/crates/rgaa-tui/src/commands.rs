@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{fmt::Write as _, path::PathBuf};
 
 pub async fn audit(
     url: Option<String>,
@@ -148,6 +148,13 @@ pub async fn history(limit: usize) -> anyhow::Result<()> {
 }
 
 fn print_result_summary(result: &rgaa_core::AuditResult) {
+    if is_domain_only(result) {
+        println!();
+        println!("  URL: {}", result.url);
+        print!("{}", domain_observation_summary(result));
+        return;
+    }
+
     let taux = result.taux_global;
     let label = if taux >= 80.0 {
         "Conforme"
@@ -207,5 +214,78 @@ fn print_result_summary(result: &rgaa_core::AuditResult) {
     }
 
     println!();
+    if !result.domain_observations.is_empty() {
+        print!("{}", domain_observation_summary(result));
+        println!();
+    }
     println!("  Full report: use --export report.html");
+}
+
+fn is_domain_only(result: &rgaa_core::AuditResult) -> bool {
+    result.pages.is_empty()
+        && result.site_criteria.is_empty()
+        && !result.domain_observations.is_empty()
+}
+
+fn domain_observation_summary(result: &rgaa_core::AuditResult) -> String {
+    let mut output = String::from("  SEO / AEO observations:\n");
+    for observation in &result.domain_observations {
+        let _ = writeln!(
+            output,
+            "    {:?} — {:?}: {} (source: {}, complete: {})",
+            observation.domain,
+            observation.state,
+            observation.subject_url,
+            observation.source,
+            observation.complete
+        );
+        let _ = writeln!(output, "      Evidence: {}", observation.detail);
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn domain_only_summary_shows_observations_without_an_rgaa_verdict() {
+        let result = rgaa_core::AuditResult {
+            audit_id: "seo-audit".into(),
+            navigateur_audit: None,
+            url: "https://example.test".into(),
+            pages: vec![],
+            site_criteria: vec![],
+            total_criteria: 0,
+            passed: 0,
+            failed: 0,
+            na: 0,
+            overall_compliance: 0.0,
+            taux_global: 0.0,
+            coverage_percent: 0.0,
+            automatic_verdict_coverage_percent: 0.0,
+            test_evidence_coverage_percent: 0.0,
+            verified_compliance_percent: 0.0,
+            etat_conformite: "non conforme".into(),
+            duration_ms: 0,
+            audit_complete: true,
+            audit_type: rgaa_core::AuditType::Complet,
+            domain_observations: vec![rgaa_core::DomainObservation {
+                domain: rgaa_core::AuditDomain::Seo,
+                subject_url: "https://example.test/robots.txt".into(),
+                source: "robots".into(),
+                state: rgaa_core::DomainObservationState::Observed,
+                detail: serde_json::json!({"allowed": true}),
+                observed_at: "2026-12-13T00:00:00Z".into(),
+                complete: true,
+                evidence_sha256: None,
+            }],
+        };
+
+        assert!(is_domain_only(&result));
+        let summary = domain_observation_summary(&result);
+        assert!(summary.contains("SEO / AEO observations"));
+        assert!(summary.contains("https://example.test/robots.txt"));
+        assert!(!summary.contains("Conforme"));
+    }
 }
