@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use rgaa_audit_contenu::{Automatisation, Constat, ContenuAuditor, Page};
+use rgaa_audit_contenu::{AuditError, Automatisation, Constat, ContenuAuditor, Page};
 use rgaa_core::CriterionStatus;
 
 const ANNEE: i32 = 2026;
@@ -127,6 +127,58 @@ fn doublons_quasi_identiques_et_pages_distinctes() {
     );
     assert_eq!(c.preuve.empreintes.len(), 2);
     assert!(c.preuve.mesure.valeur >= 0.8 && c.preuve.mesure.valeur < 1.0);
+}
+
+#[test]
+fn budget_comparaisons_compte_les_paires_visitees_de_pages_eligibles() {
+    let texte = "Une phrase courte avec assez de mots. ".repeat(4);
+    let candidate = page("https://exemple.fr/a", &texte);
+    let mut pages = vec![candidate.clone(); 447]; // 99 681 paires, aucune preuve (même URL).
+    pages.push(page("https://exemple.fr/court", "Accueil"));
+    assert!(constats(&pages, "contenu.doublons").is_empty());
+
+    pages.push(candidate); // 100 128 paires entre candidats.
+    assert!(matches!(
+        ContenuAuditor::auditer(&pages, ANNEE),
+        Err(AuditError::BudgetComparaisonsDoublons)
+    ));
+}
+
+#[test]
+fn budget_preuves_conserve_les_paires_sous_la_limite_et_refuse_un_audit_partiel() {
+    let texte = "Une phrase courte avec assez de mots. ".repeat(4);
+    let mut pages: Vec<_> = (0..45)
+        .map(|i| page(&format!("https://exemple.fr/{i}"), &texte))
+        .collect();
+    let trouves = constats(&pages, "contenu.doublons");
+    assert_eq!(trouves.len(), 990);
+    assert_eq!(
+        trouves[0].preuve.pages,
+        [pages[0].url.clone(), pages[1].url.clone()]
+    );
+    assert_eq!(trouves[0].preuve.empreintes, trouves[1].preuve.empreintes);
+
+    pages.push(page("https://exemple.fr/45", &texte));
+    assert!(matches!(
+        ContenuAuditor::auditer(&pages, ANNEE),
+        Err(AuditError::BudgetPreuvesDoublons)
+    ));
+}
+
+#[test]
+fn budget_preuves_compte_les_octets_url_cumules() {
+    let texte = "Une phrase courte avec assez de mots. ".repeat(4);
+    let chemin = "é".repeat(100_000); // 200 000 octets, chaque URL tient dans le budget.
+    let pages = [
+        page(&format!("https://exemple.fr/a/{chemin}"), &texte),
+        page(&format!("https://exemple.fr/b/{chemin}"), &texte),
+        page(&format!("https://exemple.fr/c/{chemin}"), &texte),
+    ];
+    assert_eq!(constats(&pages[..2], "contenu.doublons").len(), 1);
+    assert!(matches!(
+        ContenuAuditor::auditer(&pages, ANNEE),
+        Err(AuditError::BudgetPreuvesDoublons)
+    ));
 }
 
 #[test]

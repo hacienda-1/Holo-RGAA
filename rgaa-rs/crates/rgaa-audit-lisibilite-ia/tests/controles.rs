@@ -152,6 +152,29 @@ fn le_blocage_d_une_seule_page_est_dit_page_par_page() {
 }
 
 #[test]
+fn une_regle_longue_est_appliquee_en_entier_mais_affichee_en_extrait() {
+    let prefixe = "é".repeat(180);
+    let contenu = format!("User-agent: *\nDisallow: /{prefixe}/prive$\n");
+    let prive = format!("https://exemple.test/{prefixe}/prive");
+    let public = format!("https://exemple.test/{prefixe}/public");
+    let collecte = collecte(
+        &[&prive, &public],
+        vec![("https://exemple.test/robots.txt", reponse(200, &contenu))],
+    );
+    let rapport = LisibiliteIaAuditor::auditer(&collecte).unwrap();
+
+    for verdict in rapport.verdicts.values() {
+        assert_eq!(verdict.empreinte_collecte, collecte.sha256);
+        let bloque = &verdict.pages[0];
+        assert_eq!(bloque.acces, Acces::Bloque);
+        assert!(bloque.motif.starts_with("« Disallow: /é"));
+        assert!(bloque.motif.ends_with("… » du groupe « * »"));
+        assert!(bloque.motif.len() <= 256 + "« Disallow:  » du groupe « * »".len());
+        assert_eq!(verdict.pages[1].acces, Acces::Autorise);
+    }
+}
+
+#[test]
 fn la_requete_de_l_url_compte() {
     let rapport = auditer(reponse(200, "User-agent: *\nDisallow: /*?page=\n"));
     assert_eq!(

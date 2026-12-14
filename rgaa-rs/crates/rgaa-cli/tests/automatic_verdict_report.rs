@@ -171,6 +171,7 @@ fn provider_response() -> String {
 
 fn test_agent(base_url: String) -> AgentConfig {
     AgentConfig {
+        mode: rgaa_core::LlmMode::Byok,
         provider: "local-mock".to_owned(),
         base_url,
         api_key: "mock-only".to_owned(),

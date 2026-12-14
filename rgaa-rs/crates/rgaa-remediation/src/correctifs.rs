@@ -570,15 +570,106 @@ fn dmarc(
     Ok(Brouillon::Texte(enregistrement.join("; "), remarques))
 }
 
-/// RFC 6797 §6.1.1 et §6.2 : la valeur de `max-age` peut être entre guillemets.
-fn max_age(valeur: &str) -> Option<u64> {
-    valeur.split(';').find_map(|directive| {
-        let (nom, age) = directive.split_once('=')?;
-        if !nom.trim().eq_ignore_ascii_case("max-age") {
+struct Hsts {
+    max_age: u64,
+    sous_domaines: bool,
+    preload: bool,
+}
+
+fn jeton_http(texte: &str) -> bool {
+    !texte.is_empty()
+        && texte
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^`_|~".contains(&b))
+}
+
+fn argument_hsts(texte: &str) -> bool {
+    let Some(contenu) = texte.strip_prefix('"').and_then(|t| t.strip_suffix('"')) else {
+        return jeton_http(texte);
+    };
+    if contenu.bytes().any(|b| b.is_ascii_control() && b != b'\t') {
+        return false;
+    }
+    let mut octets = contenu.bytes();
+    while let Some(octet) = octets.next() {
+        match octet {
+            b'"' => return false,
+            b'\\' if octets.next().is_none() => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+impl Hsts {
+    /// RFC 6797 §6.1 : un point-virgule entre guillemets ne sépare pas deux directives.
+    fn lire(valeur: &str) -> Option<Self> {
+        const ESPACES_HTTP: [char; 2] = [' ', '\t'];
+        let (mut guillemets, mut echappe) = (false, false);
+        let directives = valeur.split(|c| {
+            if std::mem::take(&mut echappe) {
+                return false;
+            }
+            match c {
+                '"' => guillemets = !guillemets,
+                '\\' if guillemets => echappe = true,
+                ';' if !guillemets => return true,
+                _ => {}
+            }
+            false
+        });
+        let (mut max_age, mut sous_domaines, mut preload) = (None, false, false);
+        for directive in directives
+            .map(|d| d.trim_matches(ESPACES_HTTP))
+            .filter(|d| !d.is_empty())
+        {
+            let (nom, argument) = directive
+                .split_once('=')
+                .map_or((directive, None), |(n, a)| {
+                    (
+                        n.trim_matches(ESPACES_HTTP),
+                        Some(a.trim_matches(ESPACES_HTTP)),
+                    )
+                });
+            if !jeton_http(nom) || !argument.is_none_or(argument_hsts) {
+                return None;
+            }
+            if nom.eq_ignore_ascii_case("max-age") {
+                let age = argument?;
+                let age = age
+                    .strip_prefix('"')
+                    .and_then(|a| a.strip_suffix('"'))
+                    .unwrap_or(age);
+                if max_age.is_some() || !age.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                max_age = Some(age.parse().ok()?);
+            } else if nom.eq_ignore_ascii_case("includeSubDomains") {
+                if sous_domaines || argument.is_some() {
+                    return None;
+                }
+                sous_domaines = true;
+            } else if nom.eq_ignore_ascii_case("preload") && argument.is_none() {
+                preload = true;
+            }
+        }
+        if guillemets {
             return None;
         }
-        age.trim().trim_matches('"').parse().ok()
-    })
+        Some(Self {
+            max_age: max_age?,
+            sous_domaines,
+            preload,
+        })
+    }
+
+    fn couvre(&self, attendu: &Self, max_age_minimal: u64) -> bool {
+        self.max_age > 0
+            && self.max_age >= attendu.max_age.max(max_age_minimal)
+            && (!attendu.sous_domaines || self.sous_domaines)
+            // Vérifie la directive publiée, pas l'inscription sur une liste de préchargement.
+            && (!attendu.preload || self.preload)
+    }
 }
 
 /// Les sources du premier `frame-ancestors` de chaque politique reçue.
@@ -593,7 +684,7 @@ fn ancetres(valeurs: &[String]) -> impl Iterator<Item = Vec<String>> + '_ {
     })
 }
 
-/// L'en-tête reçu protège-t-il déjà ? Sert à la proposition et à la vérification.
+/// L'en-tête reçu satisfait-il le gabarit ?
 fn satisfait(controle: Controle, gabarit: &Gabarit, valeurs: &[String]) -> bool {
     let mut jetons = valeurs
         .iter()
@@ -601,7 +692,10 @@ fn satisfait(controle: Controle, gabarit: &Gabarit, valeurs: &[String]) -> bool 
         .map(|j| j.trim().to_ascii_lowercase());
     match controle {
         // RFC 6797 §8.1 : seul le premier en-tête compte.
-        Controle::Hsts => valeurs.first().and_then(|v| max_age(v)) >= gabarit.max_age_minimal,
+        Controle::Hsts => valeurs
+            .first()
+            .and_then(|v| Hsts::lire(v))
+            .is_some_and(|p| p.max_age > 0 && p.max_age >= gabarit.max_age_minimal.unwrap_or(0)),
         Controle::Nosniff => jetons.next().as_deref() == Some("nosniff"),
         // Referrer Policy : la dernière politique reconnue l'emporte.
         Controle::ReferrerPolicy => jetons
@@ -810,6 +904,13 @@ impl Correctifs {
             }
             Controle::Dmarc => {
                 matches!(valeurs.as_slice(), [v] if dmarc_en_place(&correctif.attendu, v))
+            }
+            Controle::Hsts => {
+                // RFC 6797 §8.1 : seul le premier en-tête HTTPS compte.
+                let minimum = gabarit(controle)?.max_age_minimal.unwrap_or(0);
+                Hsts::lire(&correctif.attendu)
+                    .zip(valeurs.first().and_then(|v| Hsts::lire(v)))
+                    .is_some_and(|(attendu, publie)| publie.couvre(&attendu, minimum))
             }
             _ => satisfait(controle, gabarit(controle)?, &valeurs),
         };

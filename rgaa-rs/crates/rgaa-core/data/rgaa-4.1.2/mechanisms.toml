@@ -39,17 +39,19 @@ axe_rules = ["image-alt", "image-redundant-alt"]
 provenance = { source = "axe-core 4.9.1 rule-descriptions.md", validated_by = "automated cross-reference", validated_at = "2026-08-24", notes = "All 2 axe rules validated" }
 
 [[mechanism]]
+# Partiel : un cadre d'un shadow DOM nommé par `aria-label`, sans `title`, passe.
+# Son silence ne prouve pas le critère.
 id        = "axe-2-1"
 criterion = "2.1"
 kind      = "axe-native"
 engine    = "obscura"
-coverage  = "complete"
-tests     = []
-outcomes  = ["fail", "pass"]
+coverage  = "partial"
+tests     = ["2.1.1"]
+outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
 axe_rules = ["frame-title", "frame-title-unique", "frame-focusable-content"]
-provenance = { source = "axe-core rule metadata, tag RGAAv4 (axe_rules.json) + issue #201 assignment table", validated_by = "every rule id cross-checked against axe_rules.json; criterion number checked against criteres.json topic maxima", validated_at = "2026-09-27", notes = "Complete: the criterion has one test - every frame has a frame title - and frame-title decides exactly that, so axe's silence proves it. This is what disproves the NotAutomatable label (#201 AC4)." }
+provenance = { source = "axe-core rule metadata, tag RGAAv4 (axe_rules.json) + issue #201 assignment table", validated_by = "every rule id cross-checked against axe_rules.json; criterion number checked against criteres.json topic maxima", validated_at = "2026-09-27", notes = "Partial: frame-title accepts aria-label as a frame name, while test 2.1.1 requires a title attribute, so axe's silence does not prove the criterion. Its violations still disprove the NotAutomatable label (#201 AC4)." }
 
 [[mechanism]]
 # 3.2 est resté « complète » jusqu'ici pour deux raisons distinctes, chacune suffisante :
@@ -87,13 +89,15 @@ axe_rules = ["color-contrast"]
 provenance = { source = "axe-core 4.9.1 rule-descriptions.md", validated_by = "automated cross-reference", validated_at = "2026-08-24", notes = "All 1 axe rules validated. Coverage corrected complete -> partial (#256): color-contrast measures text only (already what 3.2 relies on), so axe's silence measured no interface component and must not produce a Pass for 3.3." }
 
 [[mechanism]]
+# Partiel : une piste de sous-titres introuvable ou un lecteur en <iframe> passent.
+# Son silence ne prouve pas le critère.
 id        = "axe-4-3"
 criterion = "4.3"
 kind      = "axe-native"
 engine    = "obscura"
-coverage  = "complete"
-tests     = []
-outcomes  = ["fail", "pass"]
+coverage  = "partial"
+tests     = ["4.3.1", "4.3.2"]
+outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
 axe_rules = ["video-caption"]
@@ -365,13 +369,15 @@ axe_rules = ["meta-viewport"]
 provenance = { source = "axe-core rule metadata, tag RGAAv4 (axe_rules.json) + issue #201 assignment table", validated_by = "every rule id cross-checked against axe_rules.json; criterion number checked against criteres.json topic maxima", validated_at = "2026-09-27", notes = "Partial: meta-viewport only. Becomes the mechanism of record in place of the unsound gap-fix snippet." }
 
 [[mechanism]]
+# Partiel : un champ nommé par `aria-label` seul, sans étiquette visible, passe (test 11.1.3).
+# Son silence ne prouve pas le critère.
 id        = "axe-11-1"
 criterion = "11.1"
 kind      = "axe-native"
 engine    = "obscura"
-coverage  = "complete"
-tests     = []
-outcomes  = ["fail", "pass"]
+coverage  = "partial"
+tests     = ["11.1.1", "11.1.2", "11.1.3"]
+outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
 axe_rules = ["label", "label-title-only", "input-image-alt", "select-name", "aria-input-field-name", "aria-toggle-field-name", "form-field-multiple-labels"]
@@ -539,13 +545,15 @@ fixtures  = []
 legacy    = true
 
 [[mechanism]]
+# Partiel : la sonde ne traverse pas le shadow DOM.
+# Son silence ne prouve pas le critère.
 id        = "gapfix-2-1"
 criterion = "2.1"
 kind      = "js-static"
 engine    = "obscura"
-coverage  = "complete"
-tests     = []
-outcomes  = ["fail", "pass"]
+coverage  = "partial"
+tests     = ["2.1.1"]
+outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
 
@@ -605,24 +613,28 @@ fixtures  = []
 legacy    = true
 
 [[mechanism]]
+# Partiel : un champ nommé par `aria-label` seul, sans étiquette visible, passe (test 11.1.3).
+# Son silence ne prouve pas le critère.
 id        = "gapfix-11-1"
 criterion = "11.1"
 kind      = "js-static"
 engine    = "obscura"
-coverage  = "complete"
-tests     = []
-outcomes  = ["fail", "pass"]
+coverage  = "partial"
+tests     = ["11.1.1", "11.1.2", "11.1.3"]
+outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
 
 [[mechanism]]
+# Partiel : seule la distance verticale est mesurée : une étiquette à 900 px à gauche passe.
+# Son silence ne prouve pas le critère.
 id        = "gapfix-11-4"
 criterion = "11.4"
 kind      = "js-static"
 engine    = "obscura"
-coverage  = "complete"
-tests     = []
-outcomes  = ["fail", "pass"]
+coverage  = "partial"
+tests     = ["11.4.1", "11.4.2", "11.4.3"]
+outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
 
@@ -640,13 +652,15 @@ fixtures  = []
 legacy    = true
 
 [[mechanism]]
+# Partiel : Obscura ignore `styleSheet.disabled` : la sonde ne peut jamais échouer.
+# Son silence ne prouve pas le critère.
 id        = "gapfix-10-2"
 criterion = "10.2"
 kind      = "js-static"
 engine    = "obscura"
-coverage  = "complete"
-tests     = []
-outcomes  = ["fail", "pass"]
+coverage  = "partial"
+tests     = ["10.2.1"]
+outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
 
@@ -684,13 +698,15 @@ fixtures  = []
 legacy    = true
 
 [[mechanism]]
+# Partiel : une règle `:hover` placée dans `@media` n'est pas vue.
+# Son silence ne prouve pas le critère.
 id        = "gapfix-10-14"
 criterion = "10.14"
 kind      = "js-static"
 engine    = "obscura"
-coverage  = "complete"
-tests     = []
-outcomes  = ["fail", "pass"]
+coverage  = "partial"
+tests     = ["10.14.1", "10.14.2"]
+outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
 
