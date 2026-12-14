@@ -472,20 +472,31 @@ impl ApiKeyValidator for StorageApiKeys {
             });
         }
 
-        match repo.validate_api_key(key, required_scope).await {
-            Ok(Some(row)) => Some(AuthContext {
-                org_id: row.org_id,
-                key_id: row.id,
-                scopes: row.scopes,
-            }),
+        let validated = match repo.validate_api_key(key, required_scope).await {
+            Ok(Some(row)) => Some(row),
+            // Preserve access for existing account integrations while new
+            // clients can use the narrower audit scope.
+            Ok(None) if required_scope == AUDIT_SCOPE => {
+                match repo.validate_api_key(key, COMPTE_SCOPE).await {
+                    Ok(row) => row,
+                    Err(error) => {
+                        tracing::error!(error = %error, "API key validation failed");
+                        None
+                    }
+                }
+            }
             Ok(None) => None,
             Err(e) => {
-                // Refused (401) either way, but a DB outage must not look
-                // like a wrong key in the logs.
                 tracing::error!(error = %e, "API key validation failed");
                 None
             }
-        }
+        };
+
+        validated.map(|row| AuthContext {
+            org_id: row.org_id,
+            key_id: row.id,
+            scopes: row.scopes,
+        })
     }
 }
 

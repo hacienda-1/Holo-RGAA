@@ -11,6 +11,9 @@ const KEYRING_API_KEY_ITEM: &str = "myia_api_key";
 const SYSTEMD_CREDENTIAL_NAME: &str = "llm_api_key";
 const SYSTEMD_CREDENTIALS_DIRECTORY_ENV: &str = "CREDENTIALS_DIRECTORY";
 
+#[cfg(test)]
+pub(crate) static TEST_CWD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 const API_KEY_ENVS: &[&str] = &[
     API_KEY_ENV,
     "MYIA_API_KEY",
@@ -624,6 +627,10 @@ mod tests {
     fn loads_a_relative_secret_filename_from_the_current_directory() {
         use std::os::unix::fs::OpenOptionsExt;
 
+        let _cwd_lock = TEST_CWD_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock is after UNIX epoch")
@@ -636,9 +643,26 @@ mod tests {
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
             .expect("secure test directory");
         let original_directory = std::env::current_dir().expect("current directory");
+        let key = format!("RGAA_RELATIVE_TEST_{unique}");
+        struct RestoreTestProcessState {
+            cwd: PathBuf,
+            directory: PathBuf,
+            key: String,
+        }
+        impl Drop for RestoreTestProcessState {
+            fn drop(&mut self) {
+                let _ = std::env::set_current_dir(&self.cwd);
+                std::env::remove_var(&self.key);
+                let _ = fs::remove_dir_all(&self.directory);
+            }
+        }
+        let _restore = RestoreTestProcessState {
+            cwd: original_directory,
+            directory: directory.clone(),
+            key: key.clone(),
+        };
         std::env::set_current_dir(&directory).expect("enter private test directory");
         let name = format!("rgaa-mcp-relative-{unique}.env");
-        let key = format!("RGAA_RELATIVE_TEST_{unique}");
         let path = PathBuf::from(&name);
         let mut file = std::fs::OpenOptions::new()
             .write(true)
@@ -652,10 +676,7 @@ mod tests {
         check_secret_directories(Path::new(".")).expect("check relative parent ancestors");
         load_secret_files([path.clone()]).expect("load relative secret file");
         assert_eq!(std::env::var(&key).as_deref(), Ok("synthetic"));
-        std::env::remove_var(key);
         fs::remove_file(path).expect("remove fixture");
-        std::env::set_current_dir(original_directory).expect("restore current directory");
-        fs::remove_dir(directory).expect("remove test directory");
     }
 
     #[cfg(unix)]
