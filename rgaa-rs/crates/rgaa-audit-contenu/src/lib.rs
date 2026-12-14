@@ -18,6 +18,11 @@ use sha2::{Digest, Sha256};
 
 const DONNEES: &str = include_str!("../controles.toml");
 const LONGUEUR_EXTRAIT: usize = 200;
+// L'algorithme exact est destiné aux lots de quelques centaines de pages.
+const MAX_PAIRES: usize = 100_000;
+const MAX_CONSTATS_DOUBLONS: usize = 1_000;
+// Chaque URL est recopiée dans la paire de preuve et dans la proposition.
+const MAX_OCTETS_URL_DOUBLONS: usize = 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AuditError {
@@ -27,6 +32,10 @@ pub enum AuditError {
     ControleSansCode(String),
     #[error("contrôle {controle} : seuil « {seuil} » non déclaré")]
     SeuilNonDeclare { controle: String, seuil: String },
+    #[error("budget de comparaison des doublons dépassé ({MAX_PAIRES} paires)")]
+    BudgetComparaisonsDoublons,
+    #[error("budget de preuves des doublons dépassé ({MAX_CONSTATS_DOUBLONS} constats ou {MAX_OCTETS_URL_DOUBLONS} octets d'URL cumulés)")]
+    BudgetPreuvesDoublons,
 }
 
 /// Seul niveau admis ici : un contrôle de contenu est un jugement (PRD DC-3).
@@ -141,6 +150,11 @@ impl ContenuAuditor {
 
     /// Les constats, contrôle par contrôle dans l'ordre de déclaration, puis page par page.
     /// `annee_reference` est l'année de l'audit, passée explicitement (aucune horloge lue).
+    ///
+    /// # Errors
+    ///
+    /// Renvoie une erreur si un contrôle est invalide ou si le budget de comparaisons
+    /// ou de preuves des doublons est dépassé. Aucun résultat partiel n'est renvoyé.
     pub fn auditer(pages: &[Page], annee_reference: i32) -> Result<Vec<Constat>, AuditError> {
         let mut constats = Vec::new();
         for controle in Self::controles()? {
@@ -296,24 +310,40 @@ fn trigrammes(mots: &[String]) -> std::collections::BTreeSet<&[String]> {
 fn doublons(controle: &Controle, pages: &[Page]) -> Result<Vec<Trouve>, AuditError> {
     let ressemblance_min = controle.seuil("ressemblance_min")?;
     let mots_min = controle.seuil("mots_min")?;
-    let mots: Vec<Vec<String>> = pages.iter().map(|p| jetons(&p.texte)).collect();
-    let ensembles: Vec<_> = mots.iter().map(|m| trigrammes(m)).collect();
+    let mut candidats = Vec::new();
+    let mut paires = 0;
+    for page in pages {
+        let mots = jetons(&page.texte);
+        if (mots.len() as f64) >= mots_min {
+            // Une nouvelle page ajoute une paire avec chaque candidat précédent,
+            // y compris celles dont la boucle devra vérifier l'égalité des URL.
+            paires += candidats.len();
+            if paires > MAX_PAIRES {
+                return Err(AuditError::BudgetComparaisonsDoublons);
+            }
+            candidats.push((page, mots));
+        }
+    }
+    let ensembles: Vec<_> = candidats
+        .iter()
+        .map(|(page, mots)| (page, trigrammes(mots), OnceLock::new()))
+        .collect();
     let mut trouves = Vec::new();
-    // shortcut: comparaison de toutes les paires, O(n²) ; passer à MinHash au-delà de
-    // quelques centaines de pages.
-    for i in 0..pages.len() {
-        for j in i + 1..pages.len() {
-            let (a, b) = (&pages[i], &pages[j]);
-            if a.url == b.url
-                || (mots[i].len() as f64) < mots_min
-                || (mots[j].len() as f64) < mots_min
-            {
+    let mut octets_url_restants = MAX_OCTETS_URL_DOUBLONS;
+    for (i, (a, ensemble_a, empreinte_a)) in ensembles.iter().enumerate() {
+        for (b, ensemble_b, empreinte_b) in &ensembles[i + 1..] {
+            if a.url == b.url {
                 continue;
             }
-            let communs = ensembles[i].intersection(&ensembles[j]).count();
-            let union = ensembles[i].len() + ensembles[j].len() - communs;
+            let communs = ensemble_a.intersection(ensemble_b).count();
+            let union = ensemble_a.len() + ensemble_b.len() - communs;
             let ressemblance = communs as f64 / union as f64;
             if ressemblance >= ressemblance_min {
+                let octets_url = a.url.len().saturating_add(b.url.len());
+                if trouves.len() == MAX_CONSTATS_DOUBLONS || octets_url > octets_url_restants {
+                    return Err(AuditError::BudgetPreuvesDoublons);
+                }
+                octets_url_restants -= octets_url;
                 trouves.push((
                     format!(
                         "{} et {} ont un contenu quasi identique (ressemblance {:.2})",
@@ -321,7 +351,10 @@ fn doublons(controle: &Controle, pages: &[Page]) -> Result<Vec<Trouve>, AuditErr
                     ),
                     Preuve {
                         pages: vec![a.url.clone(), b.url.clone()],
-                        empreintes: vec![empreinte(&a.texte), empreinte(&b.texte)],
+                        empreintes: vec![
+                            empreinte_a.get_or_init(|| empreinte(&a.texte)).clone(),
+                            empreinte_b.get_or_init(|| empreinte(&b.texte)).clone(),
+                        ],
                         extrait: tronquer(a.texte.trim(), LONGUEUR_EXTRAIT),
                         mesure: Mesure {
                             nom: "ressemblance_jaccard_3_grammes".into(),
