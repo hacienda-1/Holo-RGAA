@@ -60,5 +60,16 @@ try {
   assert.equal(await page.content(), before);
   const miss = await run("#absent", null);
   assert.equal(miss.ok, false);
+  await page.setContent('<script type="application/json" title="original">{}</script><iframe title="original"></iframe>');
+  const activeBefore = await page.content();
+  for (const selector of ['script', 'iframe']) {
+    const result = await run(selector, { attributes: { 'data-preview': 'test', title: null } });
+    assert.equal(result.ok, false, `attributs acceptés sur ${selector}`);
+    assert.equal(await page.content(), activeBefore, 'une cible refusée ne doit pas être modifiée');
+  }
+  assert.equal((await run('iframe', { attributes: { title: 'Carte' } })).ok, true);
+  assert.equal(await page.locator('iframe').getAttribute('title'), 'Carte');
+  await page.evaluate(clearPreview);
+  assert.equal(await page.content(), activeBefore);
   console.log('preview ok');
 } finally { await browser.close(); }
