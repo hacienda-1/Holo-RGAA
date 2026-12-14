@@ -99,7 +99,14 @@ impl Montees {
                 montee.manifeste
             )));
         }
-        let chemin = depot.racine.join(relatif);
+        let racine = fs::canonicalize(depot.racine)?;
+        let chemin = fs::canonicalize(depot.racine.join(relatif))?;
+        if !chemin.starts_with(&racine) {
+            return Err(ErreurMontee::Inapplicable(format!(
+                "manifeste hors du dépôt: {}",
+                montee.manifeste
+            )));
+        }
         let avant = fs::read_to_string(&chemin)?;
         let (apres, diff) = appliquer(&avant, montee)?;
 
