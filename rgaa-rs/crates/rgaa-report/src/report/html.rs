@@ -922,7 +922,7 @@ mod tests {
 
         let html = generate_html_report(&bundle);
         assert!(html.contains("Observations SEO / AEO"));
-        assert!(html.contains("needs_review"));
+        assert!(html.contains("Seo — issue"));
         assert!(html.contains("https://example.test/&lt;page&gt;"));
         assert!(html.contains("spider &lt;HTTP&gt; response"));
         assert!(html.contains("Aucune métrique RGAA n’a été calculée"));

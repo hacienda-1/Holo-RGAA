@@ -2066,7 +2066,7 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
     if cap > 0 {
         if let (Some(root), Ok(client)) = (urls.first(), sitemap_links::audit_link_client()) {
             if let Ok(root_url) = url::Url::parse(root) {
-                let already_observed: std::collections::HashSet<&str> = observations
+                let already_observed: std::collections::HashSet<String> = observations
                     .iter()
                     .filter(|observation| {
                         matches!(
@@ -2074,31 +2074,47 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                             "audit page HEAD" | "sitemap link HEAD"
                         )
                     })
-                    .map(|observation| observation.subject_url.as_str())
+                    .filter_map(|observation| {
+                        url::Url::parse(&observation.subject_url)
+                            .ok()
+                            .map(|mut url| {
+                                url.set_fragment(None);
+                                url.to_string()
+                            })
+                    })
                     .collect();
                 let mut by_origin: std::collections::BTreeMap<String, Vec<String>> =
                     std::collections::BTreeMap::new();
                 let mut candidate_count = 0;
-                for page in urls
-                    .iter()
-                    .filter(|page| !already_observed.contains(page.as_str()))
-                {
+                let mut selected = std::collections::HashSet::with_capacity(cap);
+                for page in urls {
                     if candidate_count >= cap {
                         break;
                     }
-                    let Ok(page_url) = url::Url::parse(page) else {
+                    let Ok(mut page_url) = url::Url::parse(page) else {
                         continue;
                     };
-                    if page_url.host_str() != root_url.host_str()
-                        || !rgaa_spider::public_http_url(page)
-                        || client.validate_audit_probe_url(page).await.is_err()
+                    page_url.set_fragment(None);
+                    let normalized_page = page_url.to_string();
+                    if already_observed.contains(&normalized_page)
+                        || selected.contains(&normalized_page)
                     {
                         continue;
                     }
+                    if page_url.host_str() != root_url.host_str()
+                        || !rgaa_spider::public_http_url(&normalized_page)
+                        || client
+                            .validate_audit_probe_url(&normalized_page)
+                            .await
+                            .is_err()
+                    {
+                        continue;
+                    }
+                    selected.insert(normalized_page.clone());
                     by_origin
                         .entry(page_url.origin().ascii_serialization())
                         .or_default()
-                        .push(page.clone());
+                        .push(normalized_page);
                     candidate_count += 1;
                 }
 

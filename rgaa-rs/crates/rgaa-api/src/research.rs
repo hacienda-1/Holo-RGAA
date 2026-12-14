@@ -58,17 +58,31 @@ pub struct CrossCheckGscResponse {
     pub lignes_a_revoir: usize,
     /// Opportunities are absent when the organization has not enabled AEO.
     pub opportunites: Option<Vec<OpportuniteGscResponse>>,
+    /// Distinct offers referenced by the opportunities, included once each.
+    pub offres: Option<Vec<rgaa_catalogue::Offre>>,
     pub configuration_active: bool,
 }
 
 #[derive(Debug, Serialize)]
 pub struct OpportuniteGscResponse {
     pub regle_id: String,
-    pub offre: rgaa_catalogue::Offre,
+    pub offre_id: String,
     pub actif: String,
     pub levier_id: String,
     pub pourquoi_maintenant: Option<String>,
     pub preuves: Vec<String>,
+}
+
+fn offres_distinctes(
+    opportunites: &[rgaa_opportunites::Opportunite],
+) -> Vec<rgaa_catalogue::Offre> {
+    let mut offres = std::collections::BTreeMap::new();
+    for opportunite in opportunites {
+        offres
+            .entry(opportunite.offre.id.clone())
+            .or_insert_with(|| opportunite.offre.clone());
+    }
+    offres.into_values().collect()
 }
 
 #[derive(Debug, Deserialize)]
@@ -160,6 +174,7 @@ pub async fn cross_check_gsc(
             constats: None,
             lignes_a_revoir: export.nombre_lignes(),
             opportunites: None,
+            offres: None,
             configuration_active: configuration.is_some(),
         }));
     }
@@ -167,6 +182,7 @@ pub async fn cross_check_gsc(
     let (candidats, lignes_a_revoir) = candidats_seo(&export, &audit.domain_observations);
     let gaps_confirmes =
         rgaa_research::confirmer_gaps(&export, &candidats, &rgaa_research::Seuils::default());
+    let mut offres = None;
     let opportunites = match configuration.as_ref() {
         Some(configuration) => {
             let (regles, catalogue, leviers) = parser_configuration_aeo(configuration)?;
@@ -176,24 +192,26 @@ pub async fn cross_check_gsc(
                 .iter()
                 .map(rgaa_research::GapConfirme::constat)
                 .collect::<Vec<_>>();
+            let resultats = rgaa_opportunites::evaluate(
+                &regles,
+                &catalogue,
+                &leviers,
+                &constats,
+                Utc::now().date_naive(),
+            );
+            offres = Some(offres_distinctes(&resultats));
             Some(
-                rgaa_opportunites::evaluate(
-                    &regles,
-                    &catalogue,
-                    &leviers,
-                    &constats,
-                    Utc::now().date_naive(),
-                )
-                .into_iter()
-                .map(|opportunite| OpportuniteGscResponse {
-                    regle_id: opportunite.regle_id,
-                    offre: opportunite.offre,
-                    actif: opportunite.actif,
-                    levier_id: opportunite.levier_id,
-                    pourquoi_maintenant: opportunite.pourquoi_maintenant,
-                    preuves: opportunite.preuves,
-                })
-                .collect(),
+                resultats
+                    .into_iter()
+                    .map(|opportunite| OpportuniteGscResponse {
+                        regle_id: opportunite.regle_id,
+                        offre_id: opportunite.offre.id,
+                        actif: opportunite.actif,
+                        levier_id: opportunite.levier_id,
+                        pourquoi_maintenant: opportunite.pourquoi_maintenant,
+                        preuves: opportunite.preuves,
+                    })
+                    .collect::<Vec<_>>(),
             )
         }
         _ => None,
@@ -222,6 +240,7 @@ pub async fn cross_check_gsc(
         constats,
         lignes_a_revoir,
         opportunites,
+        offres,
         configuration_active,
     }))
 }
@@ -1115,6 +1134,34 @@ mod tests {
                 .expect_err("un levier non relu ne doit pas être utilisable")
                 .0,
             StatusCode::PRECONDITION_FAILED
+        );
+    }
+
+    #[test]
+    fn opportunites_ne_repetent_pas_les_offres_completes() {
+        let offre = rgaa_catalogue::Offre {
+            id: "offre-1".into(),
+            intitule: "Audit SEO".into(),
+            description: "description longue".into(),
+            unite: "page".into(),
+            validation: None,
+            prix: None,
+        };
+        let opportunite = || rgaa_opportunites::Opportunite {
+            regle_id: "regle".into(),
+            offre: offre.clone(),
+            actif: "https://example.test/page".into(),
+            levier_id: "levier".into(),
+            pourquoi_maintenant: None,
+            preuves: vec![],
+            impact_relecteur: None,
+            proposition_impact_machine: None,
+            prix: None,
+        };
+
+        assert_eq!(
+            offres_distinctes(&[opportunite(), opportunite()]),
+            vec![offre]
         );
     }
 

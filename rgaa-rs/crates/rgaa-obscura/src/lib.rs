@@ -4923,7 +4923,7 @@ mod tests {
         assert!(script.contains("slice(0, 80)"));
         assert!(script.contains("slice(0, 10)"));
         assert!(script.contains("truncateAeo(normalizedTitle, 2000)"));
-        assert!(script.contains("truncateAeo(aeoText(h), 1000)"));
+        assert!(script.contains("truncateAeo(h.text, 1000)"));
         assert!(script.contains("truncateAeo(mainText, 16000)"));
         assert!(script.contains("truncateAeo(text, 8000)"));
         assert!(script.contains("main_text_truncated: mainText.length > 16000"));

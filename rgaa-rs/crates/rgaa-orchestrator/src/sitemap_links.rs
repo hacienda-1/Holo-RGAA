@@ -745,7 +745,8 @@ mod tests {
     async fn check_targets_includes_a_target_equal_to_its_reference_url() {
         let (base, server) = serve().await;
         let targets = vec![base.clone()];
-        let check = check_targets(&link_client().expect("client"), &base, &targets, 1, None).await;
+        let check =
+            check_candidates(&link_client().expect("client"), &base, targets, 1, None).await;
 
         assert_eq!(check.checked, 1);
         assert_eq!(check.statuses[0].0, base);
