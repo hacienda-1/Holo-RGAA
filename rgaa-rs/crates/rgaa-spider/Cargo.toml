@@ -7,7 +7,11 @@ edition = "2021"
 rust-version.workspace = true
 
 [dependencies]
-spider = { version = "2.53", default-features = false, features = ["reqwest_rustls_tls"] }
+# Spider exposes its middleware client through cache_mem; caching is disabled
+# in SpiderTool. Keep the cache dependencies aligned with Spider's lockfile.
+spider = { version = "2.53", default-features = false, features = ["reqwest_rustls_tls", "cache_mem"] }
+async-trait = "0.1"
+http = "1"
 tokio = { workspace = true }
 futures = { workspace = true }
 serde = { workspace = true }
