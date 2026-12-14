@@ -16,8 +16,10 @@
 //! `file:line` sends a developer to edit the wrong element, which is worse
 //! than admitting the tool cannot tell.
 
+use crate::server::McpFailure;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Files above this size are skipped rather than scanned. A minified bundle or
@@ -38,6 +40,14 @@ const MAX_FILES: usize = 4_000;
 /// exhaust the server's memory, so the scan stops accepting files once it has
 /// read this much and reports the rest as skipped.
 const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Bound extraction before parsing caller-controlled markup and selectors.
+const MAX_QUERY_BYTES: usize = 16 * 1024;
+const MAX_LITERALS: usize = 128;
+
+/// Shared across all literal searches in a request. Allows several passes
+/// over a large source tree, or many searches over small projects.
+const MAX_MATCH_WORK: usize = 256 * 1024 * 1024;
 
 /// Directory nesting limit; cheap insurance against a pathological tree.
 const MAX_DEPTH: usize = 32;
@@ -235,6 +245,72 @@ struct SourceTree {
     skipped: Vec<SkippedFile>,
 }
 
+fn total_budget_reason() -> String {
+    format!("cumulative scan budget of {MAX_TOTAL_BYTES} bytes reached")
+}
+
+fn file_budget_reason() -> String {
+    format!("larger than {MAX_FILE_BYTES} bytes")
+}
+
+fn read_source_text(reader: impl Read, total_bytes: &mut u64) -> Result<String, String> {
+    let remaining = MAX_TOTAL_BYTES - *total_bytes;
+    // Allow one byte to detect per-file overflow, within the aggregate cap.
+    let mut reader = reader.take((MAX_FILE_BYTES + 1).min(remaining));
+    let mut bytes = Vec::new();
+    let result = reader.read_to_end(&mut bytes);
+    let consumed = bytes.len() as u64;
+    // Charge bytes even if the read failed or the content is discarded.
+    *total_bytes += consumed;
+    result.map_err(|error| format!("not readable as UTF-8 text: {error}"))?;
+    if consumed > MAX_FILE_BYTES {
+        return Err(file_budget_reason());
+    }
+    if consumed == remaining {
+        // Take reports EOF at its limit; there is no budget left to verify
+        // that this is a complete file.
+        return Err(total_budget_reason());
+    }
+    String::from_utf8(bytes).map_err(|error| format!("not readable as UTF-8 text: {error}"))
+}
+
+fn read_source(path: &Path, total_bytes: &mut u64) -> Result<String, String> {
+    let remaining = MAX_TOTAL_BYTES - *total_bytes;
+    if remaining == 0 {
+        return Err(total_budget_reason());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // The entry can change between symlink_metadata and open. In
+        // particular, opening a FIFO must not wait for a writer.
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options
+        .open(path)
+        .map_err(|error| format!("unreadable: {error}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|error| format!("unreadable: {error}"))?;
+    if !meta.is_file() {
+        return Err("not a regular file".into());
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(file_budget_reason());
+    }
+    if meta.len() > remaining {
+        return Err(total_budget_reason());
+    }
+    read_source_text(file, total_bytes)
+}
+
 /// Collect the candidate templates under `root`.
 ///
 /// Symlinks are skipped outright rather than resolved: a link inside the
@@ -293,6 +369,13 @@ fn collect_sources(root: &Path) -> std::io::Result<SourceTree> {
             let Some(flavor) = flavor_for(&name) else {
                 continue;
             };
+            if !meta.is_file() {
+                skipped.push(SkippedFile {
+                    file: relative_to(root, &path),
+                    reason: "not a regular file".into(),
+                });
+                continue;
+            }
             if files.len() >= MAX_FILES {
                 skipped.push(SkippedFile {
                     file: relative_to(root, &path),
@@ -300,33 +383,17 @@ fn collect_sources(root: &Path) -> std::io::Result<SourceTree> {
                 });
                 continue;
             }
-            if meta.len() > MAX_FILE_BYTES {
-                skipped.push(SkippedFile {
-                    file: relative_to(root, &path),
-                    reason: format!("larger than {MAX_FILE_BYTES} bytes"),
-                });
-                continue;
-            }
-            if total_bytes + meta.len() > MAX_TOTAL_BYTES {
-                skipped.push(SkippedFile {
-                    file: relative_to(root, &path),
-                    reason: format!("cumulative scan budget of {MAX_TOTAL_BYTES} bytes reached"),
-                });
-                continue;
-            }
-            match std::fs::read_to_string(&path) {
+            match read_source(&path, &mut total_bytes) {
                 Ok(text) => {
-                    total_bytes += meta.len();
                     files.push(SourceFile {
                         relative: relative_to(root, &path),
                         flavor,
                         lines: text.lines().map(str::to_owned).collect(),
                     });
                 }
-                // Non-UTF-8 lands here; there is nothing to match line-wise.
-                Err(error) => skipped.push(SkippedFile {
+                Err(reason) => skipped.push(SkippedFile {
                     file: relative_to(root, &path),
-                    reason: format!("not readable as UTF-8 text: {error}"),
+                    reason,
                 }),
             }
         }
@@ -394,6 +461,7 @@ struct Literal {
 struct ElementQuery {
     tag: Option<String>,
     literals: Vec<Literal>,
+    too_many_literals: bool,
 }
 
 const LABEL_ATTRS: &[&str] = &[
@@ -419,7 +487,14 @@ fn is_template_expression(value: &str) -> bool {
 }
 
 impl ElementQuery {
-    fn from_finding(finding: &SourceMapFindingInput) -> Self {
+    fn from_finding(finding: &SourceMapFindingInput) -> Result<Self, McpFailure> {
+        let html_bytes = finding.html.as_ref().map_or(0, String::len);
+        let selector_bytes = finding.selector.as_ref().map_or(0, String::len);
+        if html_bytes.saturating_add(selector_bytes) > MAX_QUERY_BYTES {
+            return Err(McpFailure::invalid(format!(
+                "a finding's HTML and selector may total at most {MAX_QUERY_BYTES} bytes"
+            )));
+        }
         let mut query = Self::default();
         if let Some(html) = finding.html.as_deref() {
             query.absorb_html(html);
@@ -428,8 +503,12 @@ impl ElementQuery {
             query.absorb_selector(selector);
         }
         query.literals.sort_by_key(|l| l.kind);
-        query.literals.dedup_by(|a, b| a.value == b.value);
-        query
+        if query.too_many_literals {
+            return Err(McpFailure::invalid(format!(
+                "a finding may contain at most {MAX_LITERALS} distinct search literals"
+            )));
+        }
+        Ok(query)
     }
 
     fn push(&mut self, kind: LiteralKind, label: String, value: &str) {
@@ -438,6 +517,10 @@ impl ElementQuery {
             return;
         }
         if self.literals.iter().any(|l| l.value == value) {
+            return;
+        }
+        if self.literals.len() == MAX_LITERALS {
+            self.too_many_literals = true;
             return;
         }
         self.literals.push(Literal {
@@ -636,52 +719,73 @@ struct Candidate {
     column_byte: usize,
 }
 
-/// Every occurrence of `value`, corroborated by the element's tag appearing on
-/// the same line or just above it.
-fn find_candidates(tree: &SourceTree, value: &str, tag: Option<&str>) -> (usize, Vec<Candidate>) {
-    let mut raw = 0usize;
-    let mut corroborated = Vec::new();
+#[derive(Default)]
+struct Candidates {
+    raw: usize,
+    corroborated: usize,
+    examples: Vec<Candidate>,
+}
+
+fn spend_match_work(remaining: &mut usize, units: usize) -> Result<(), McpFailure> {
+    *remaining = remaining.checked_sub(units).ok_or_else(|| {
+        McpFailure::incomplete(
+            "source_map matching budget exhausted; narrow the source root or reduce the findings",
+        )
+    })?;
+    Ok(())
+}
+
+fn find_candidates(
+    tree: &SourceTree,
+    value: &str,
+    tag: Option<&str>,
+    remaining: &mut usize,
+) -> Result<Candidates, McpFailure> {
+    spend_match_work(remaining, 1 + value.len() + tag.map_or(0, str::len))?;
+    let needle = tag.map(|tag| format!("<{tag}"));
+    let mut matches = Candidates::default();
     for (file_index, file) in tree.files.iter().enumerate() {
+        spend_match_work(remaining, 1)?;
+        let mut last_tag_line = None;
         for (index, line) in file.lines.iter().enumerate() {
-            let mut from = 0usize;
-            while let Some(offset) = line[from..].find(value) {
-                let column_byte = from + offset;
-                raw += 1;
-                if tag_is_nearby(&file.lines, index, column_byte, tag) {
-                    corroborated.push(Candidate {
-                        file_index,
-                        line: index,
-                        column_byte,
-                    });
+            // This covers both linear searches and their occurrences. Charge
+            // even empty lines, and charge before touching the line contents.
+            spend_match_work(remaining, 1 + line.len())?;
+            let tag_above =
+                last_tag_line.is_some_and(|previous| index - previous <= TAG_LOOKBACK_LINES);
+            let tag_end = needle
+                .as_ref()
+                .filter(|needle| needle.len() <= line.len())
+                .and_then(|needle| {
+                    line.to_ascii_lowercase()
+                        .find(needle.as_str())
+                        .map(|start| start + needle.len())
+                });
+            if tag_end.is_some() {
+                last_tag_line = Some(index);
+            }
+
+            if value.len() > line.len() {
+                continue;
+            }
+            for (column_byte, _) in line.match_indices(value) {
+                matches.raw += 1;
+                // On this line the entire tag prefix must precede the
+                // literal; a later opening tag doesn't corroborate it.
+                if needle.is_none() || tag_above || tag_end.is_some_and(|end| end <= column_byte) {
+                    matches.corroborated += 1;
+                    if matches.examples.len() < 3 {
+                        matches.examples.push(Candidate {
+                            file_index,
+                            line: index,
+                            column_byte,
+                        });
+                    }
                 }
-                from = column_byte + value.len().max(1);
             }
         }
     }
-    (raw, corroborated)
-}
-
-/// Is the element's opening tag above the occurrence at `column_byte`?
-///
-/// Bound to the occurrence, not to the line. Searching the whole line accepts
-/// a tag that opens *after* the literal, so
-/// `<img alt="Fermer"> <button>` would corroborate a `button` query against
-/// the image's `alt` and point the developer at the wrong element. Only text
-/// preceding the match on its own line can be the tag that opens it.
-fn tag_is_nearby(lines: &[String], line: usize, column_byte: usize, tag: Option<&str>) -> bool {
-    // Without a tag there is nothing to corroborate against; the literal alone
-    // has to carry the match, which only the strong literal kinds do.
-    let Some(tag) = tag else {
-        return true;
-    };
-    let needle = format!("<{tag}");
-    if contains_ignore_ascii_case(&lines[line][..column_byte], &needle) {
-        return true;
-    }
-    let start = line.saturating_sub(TAG_LOOKBACK_LINES);
-    lines[start..line]
-        .iter()
-        .any(|candidate| contains_ignore_ascii_case(candidate, &needle))
+    Ok(matches)
 }
 
 /// The right-most compound of a selector, splitting only on combinators that
@@ -729,40 +833,34 @@ fn rightmost_compound(selector: &str) -> &str {
     }
 }
 
-fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
-    if needle.len() > haystack.len() {
-        return false;
-    }
-    let haystack = haystack.to_ascii_lowercase();
-    haystack.contains(&needle.to_ascii_lowercase())
-}
-
 fn map_one(
     tree: &SourceTree,
     finding: &SourceMapFindingInput,
-) -> Result<MappedFinding, UnmappableFinding> {
-    let query = ElementQuery::from_finding(finding);
+    remaining: &mut usize,
+) -> Result<Result<MappedFinding, UnmappableFinding>, McpFailure> {
+    let query = ElementQuery::from_finding(finding)?;
     if query.literals.is_empty() {
-        return Err(UnmappableFinding {
+        return Ok(Err(UnmappableFinding {
             finding_id: finding.id.clone(),
             reason: UnmappableReason::NoDistinguishingLiteral,
             detail: "the finding carries no id, label, asset name, text or class to search for; \
                      a purely structural selector cannot be traced to a template"
                 .into(),
-        });
+        }));
     }
 
     let mut best_failure: Option<UnmappableFinding> = None;
     // Literals are ordered strongest first, so the first one that resolves
     // unambiguously wins and weaker literals are never consulted.
     for literal in &query.literals {
-        let (raw, candidates) = find_candidates(tree, &literal.value, query.tag.as_deref());
-        let failure = match candidates.len() {
+        let candidates = find_candidates(tree, &literal.value, query.tag.as_deref(), remaining)?;
+        let raw = candidates.raw;
+        let failure = match candidates.corroborated {
             1 => {
-                let candidate = &candidates[0];
+                let candidate = &candidates.examples[0];
                 let file = &tree.files[candidate.file_index];
                 let text = file.lines.get(candidate.line).map_or("", String::as_str);
-                return Ok(MappedFinding {
+                return Ok(Ok(MappedFinding {
                     finding_id: finding.id.clone(),
                     source_location: SourceLocationDto {
                         file: file.relative.clone(),
@@ -773,7 +871,7 @@ fn map_one(
                     confidence: literal.kind.confidence(),
                     matched_on: literal.label.clone(),
                     framework: file.flavor.into(),
-                });
+                }));
             }
             0 if raw == 0 => UnmappableFinding {
                 finding_id: finding.id.clone(),
@@ -796,8 +894,8 @@ fn map_one(
             },
             n => {
                 let mut where_ = candidates
+                    .examples
                     .iter()
-                    .take(3)
                     .map(|c| format!("{}:{}", tree.files[c.file_index].relative, c.line + 1))
                     .collect::<Vec<_>>()
                     .join(", ");
@@ -825,7 +923,9 @@ fn map_one(
         }
     }
 
-    Err(best_failure.expect("literals is non-empty, so the loop produced a failure"))
+    Ok(Err(best_failure.expect(
+        "literals is non-empty, so the loop produced a failure",
+    )))
 }
 
 /// Environment variable naming the directories `source_root` may live under,
@@ -910,6 +1010,7 @@ pub fn map_findings_within(
     findings: &[SourceMapFindingInput],
     allowed: &[PathBuf],
 ) -> Result<SourceMapResponse, crate::server::McpFailure> {
+    SourceMapRequest::validate_finding_count(findings.len())?;
     let root = confine_root_within(source_root, allowed)?;
     let tree = collect_sources(&root).map_err(|error| {
         crate::server::McpFailure::execution(format!("scanning {source_root:?}: {error}"))
@@ -917,8 +1018,9 @@ pub fn map_findings_within(
 
     let mut mapped = Vec::new();
     let mut unmappable = Vec::new();
+    let mut remaining = MAX_MATCH_WORK;
     for finding in findings {
-        match map_one(&tree, finding) {
+        match map_one(&tree, finding, &mut remaining)? {
             Ok(hit) => mapped.push(hit),
             Err(miss) => unmappable.push(miss),
         }
@@ -935,6 +1037,40 @@ pub fn map_findings_within(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_source_at_the_per_file_limit_is_accepted_but_extra_bytes_are_rejected() {
+        let mut total = 0;
+        let at_limit = std::io::repeat(b'a').take(MAX_FILE_BYTES);
+        assert_eq!(
+            read_source_text(at_limit, &mut total).unwrap().len() as u64,
+            MAX_FILE_BYTES
+        );
+        assert_eq!(total, MAX_FILE_BYTES);
+
+        let oversized = std::io::repeat(b'a');
+        assert_eq!(
+            read_source_text(oversized, &mut total).unwrap_err(),
+            file_budget_reason()
+        );
+        assert_eq!(total, 2 * MAX_FILE_BYTES + 1);
+    }
+
+    #[test]
+    fn rejected_text_still_consumes_the_remaining_scan_budget() {
+        let mut total = MAX_TOTAL_BYTES - 5;
+        let invalid_utf8 = [0xffu8];
+        assert!(read_source_text(&invalid_utf8[..], &mut total).is_err());
+        assert_eq!(total, MAX_TOTAL_BYTES - 4);
+
+        let mut source = &b"abcdef"[..];
+        assert_eq!(
+            read_source_text(&mut source, &mut total).unwrap_err(),
+            total_budget_reason()
+        );
+        assert_eq!(source, b"ef");
+        assert_eq!(total, MAX_TOTAL_BYTES);
+    }
+
     fn finding(id: &str, html: Option<&str>, selector: Option<&str>) -> SourceMapFindingInput {
         SourceMapFindingInput {
             id: id.into(),
@@ -944,12 +1080,67 @@ mod tests {
     }
 
     #[test]
+    fn finding_limits_apply_to_combined_input_and_distinct_literals() {
+        let html = " ".repeat(MAX_QUERY_BYTES);
+        assert!(ElementQuery::from_finding(&finding("oversize", Some(&html), Some("a"))).is_err());
+
+        let classes = (0..=MAX_LITERALS)
+            .map(|i| format!("class-{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let html = format!(r#"<div class="{classes}">"#);
+        assert!(ElementQuery::from_finding(&finding("many-classes", Some(&html), None)).is_err());
+    }
+
+    #[test]
+    fn corroboration_counts_all_matches_but_keeps_only_three_examples() {
+        let mut lines = vec!["label <BUTTON> label label label".to_owned()];
+        lines.resize(TAG_LOOKBACK_LINES, String::new());
+        lines.extend(["label".to_owned(), "label".to_owned()]);
+        let tree = source_tree(lines);
+        let mut remaining = MAX_MATCH_WORK;
+        let matches = find_candidates(&tree, "label", Some("button"), &mut remaining).unwrap();
+
+        assert_eq!(matches.raw, 6);
+        assert_eq!(matches.corroborated, 4);
+        assert_eq!(matches.examples.len(), 3);
+        assert_eq!(matches.examples[0].column_byte, "label <BUTTON> ".len());
+    }
+
+    #[test]
+    fn matching_budget_is_shared_across_findings_and_incomplete_search_is_an_error() {
+        let tree = source_tree(vec![
+            "<button>first</button>".into(),
+            "<button>other</button>".into(),
+        ]);
+        // Enough to finish one search and see its match in the next search,
+        // but not enough to check the next search for a second occurrence.
+        let mut remaining = 100;
+        let input = finding("button", None, Some("button#first"));
+        assert!(map_one(&tree, &input, &mut remaining).unwrap().is_ok());
+        let error = map_one(&tree, &input, &mut remaining).unwrap_err();
+        assert_eq!(error.code(), "INCOMPLETE_RESULT");
+    }
+
+    fn source_tree(lines: Vec<String>) -> SourceTree {
+        SourceTree {
+            files: vec![SourceFile {
+                relative: "index.html".into(),
+                flavor: SourceFlavor::Html,
+                lines,
+            }],
+            skipped: Vec::new(),
+        }
+    }
+
+    #[test]
     fn the_strongest_literal_is_tried_first() {
         let query = ElementQuery::from_finding(&finding(
             "f1",
             Some(r#"<img class="thumb rounded" src="/assets/logo.png" id="hero">"#),
             None,
-        ));
+        ))
+        .unwrap();
         assert_eq!(query.tag.as_deref(), Some("img"));
         let kinds: Vec<_> = query.literals.iter().map(|l| l.kind).collect();
         assert_eq!(
@@ -966,7 +1157,8 @@ mod tests {
     #[test]
     fn only_the_rightmost_selector_compound_describes_the_element() {
         let query =
-            ElementQuery::from_finding(&finding("f2", None, Some("main#page > ul li#target")));
+            ElementQuery::from_finding(&finding("f2", None, Some("main#page > ul li#target")))
+                .unwrap();
         assert_eq!(query.tag.as_deref(), Some("li"));
         let values: Vec<_> = query.literals.iter().map(|l| l.value.as_str()).collect();
         assert_eq!(values, vec!["target"]);
@@ -975,7 +1167,8 @@ mod tests {
     #[test]
     fn a_structural_selector_yields_no_literal_to_search_for() {
         let query =
-            ElementQuery::from_finding(&finding("f3", None, Some("div > p:nth-child(3) > a")));
+            ElementQuery::from_finding(&finding("f3", None, Some("div > p:nth-child(3) > a")))
+                .unwrap();
         assert!(query.literals.is_empty());
         assert_eq!(query.tag.as_deref(), Some("a"));
     }
@@ -986,7 +1179,8 @@ mod tests {
             "f4",
             Some(r#"<img alt={product.name} src="{{ item.url }}">"#),
             None,
-        ));
+        ))
+        .unwrap();
         assert!(
             query.literals.is_empty(),
             "unexpected literals: {:?}",
@@ -1000,7 +1194,8 @@ mod tests {
             "f5",
             Some(r#"<img src="https://cdn.example/static/a1b2/banner.png?v=3">"#),
             None,
-        ));
+        ))
+        .unwrap();
         assert_eq!(query.literals[0].value, "banner.png");
     }
 }

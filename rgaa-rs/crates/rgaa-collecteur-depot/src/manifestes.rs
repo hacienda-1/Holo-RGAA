@@ -104,18 +104,34 @@ fn epingler(dependance: &mut Dependance, version: Option<&str>) {
     }
 }
 
-/// Un lockfile liste aussi les dépendances directes : on ne les répète pas comme transitives.
-fn ajouter_transitives(directes: &mut Vec<Dependance>, verrouillees: Vec<Dependance>) {
-    let vues: BTreeSet<_> = directes
+type IdentiteVerrou = (Ecosysteme, String, Option<String>, Origine);
+
+fn identite_verrou(d: &Dependance) -> IdentiteVerrou {
+    (d.ecosysteme, d.nom.clone(), d.version.clone(), d.origine)
+}
+
+fn index_verrous(directes: &[Dependance], ecosysteme: Ecosysteme) -> BTreeSet<IdentiteVerrou> {
+    directes
         .iter()
-        .filter(|d| d.source_version == Some(SourceVersion::Verrou))
-        .map(|d| (d.ecosysteme, d.nom.clone(), d.version.clone(), d.origine))
-        .collect();
-    directes.extend(
-        verrouillees.into_iter().filter(|d| {
-            !vues.contains(&(d.ecosysteme, d.nom.clone(), d.version.clone(), d.origine))
-        }),
+        .filter(|d| d.ecosysteme == ecosysteme && d.source_version == Some(SourceVersion::Verrou))
+        .map(identite_verrou)
+        .collect()
+}
+
+/// Un lockfile liste aussi les dépendances directes : on ne les répète pas comme transitives.
+fn ajouter_transitives(
+    dependances: &mut Vec<Dependance>,
+    vues: &mut BTreeSet<IdentiteVerrou>,
+    verrouillees: Vec<Dependance>,
+) {
+    let debut = dependances.len();
+    dependances.extend(
+        verrouillees
+            .into_iter()
+            .filter(|d| !vues.contains(&identite_verrou(d))),
     );
+    // Le filtrage d'un verrou ne tient compte que des manifestes et des verrous précédents.
+    vues.extend(dependances[debut..].iter().map(identite_verrou));
 }
 
 pub(crate) fn analyser(textes: &Textes, lacunes: &mut Vec<Lacune>) -> Vec<Dependance> {
@@ -162,7 +178,7 @@ pub(crate) fn analyser(textes: &Textes, lacunes: &mut Vec<Lacune>) -> Vec<Depend
     cargo(&tomls, &mut dependances);
     npm(&jsons, &mut dependances);
     composer(&jsons, &mut dependances);
-    maven(textes, &mut dependances, lacunes);
+    maven(textes, &mut dependances, lacunes, MAX_OCTETS_MAVEN);
     for (chemin, valeur) in &tomls {
         if decouper(chemin).1 == "pyproject.toml" {
             pyproject(chemin, valeur, &mut dependances);
@@ -262,6 +278,7 @@ fn cargo(tomls: &BTreeMap<&str, Toml>, dependances: &mut Vec<Dependance>) {
         }
     }
 
+    let mut vues = index_verrous(dependances, Ecosysteme::Cargo);
     for (chemin, verrou) in tomls {
         if decouper(chemin).1 != "Cargo.lock" {
             continue;
@@ -275,7 +292,7 @@ fn cargo(tomls: &BTreeMap<&str, Toml>, dependances: &mut Vec<Dependance>) {
                     .then(|| verrouillee(Ecosysteme::Cargo, nom, version, chemin, origine_cargo(p)))
             })
             .collect();
-        ajouter_transitives(dependances, verrouillees);
+        ajouter_transitives(dependances, &mut vues, verrouillees);
     }
 }
 
@@ -370,6 +387,7 @@ fn npm(jsons: &BTreeMap<&str, Json>, dependances: &mut Vec<Dependance>) {
         }
     }
 
+    let mut vues = index_verrous(dependances, Ecosysteme::Npm);
     for (chemin, verrou) in jsons {
         let (dossier, nom) = decouper(chemin);
         let masque = nom == "package-lock.json"
@@ -395,7 +413,7 @@ fn npm(jsons: &BTreeMap<&str, Json>, dependances: &mut Vec<Dependance>) {
         } else {
             arbre_v1(verrou, chemin, &mut verrouillees);
         }
-        ajouter_transitives(dependances, verrouillees);
+        ajouter_transitives(dependances, &mut vues, verrouillees);
     }
 }
 
@@ -477,13 +495,14 @@ fn composer(jsons: &BTreeMap<&str, Json>, dependances: &mut Vec<Dependance>) {
             }
         }
     }
+    let mut vues = index_verrous(dependances, Ecosysteme::Composer);
     for (chemin, verrou) in jsons {
         if decouper(chemin).1 == "composer.lock" {
             let verrouillees = paquets(verrou)
                 .iter()
                 .map(|(n, v, o)| verrouillee(Ecosysteme::Composer, n, v, chemin, *o))
                 .collect();
-            ajouter_transitives(dependances, verrouillees);
+            ajouter_transitives(dependances, &mut vues, verrouillees);
         }
     }
 }
@@ -498,6 +517,17 @@ fn est_exacte(contrainte: &str) -> bool {
 }
 
 // --- Maven ---
+
+const MAX_CHAMP_MAVEN: usize = 4 * 1024;
+// Tous les POM partagent ce budget : leurs dépendances restent en mémoire ensemble.
+const MAX_OCTETS_MAVEN: usize = 20 * 1024 * 1024;
+
+fn interpoler<'a>(brut: &'a str, proprietes: &HashMap<String, &'a str>) -> &'a str {
+    brut.strip_prefix("${")
+        .and_then(|c| c.strip_suffix('}'))
+        .and_then(|c| proprietes.get(c).copied())
+        .unwrap_or(brut)
+}
 
 fn enfant<'a, 'i>(noeud: roxmltree::Node<'a, 'i>, nom: &str) -> Option<roxmltree::Node<'a, 'i>> {
     noeud.children().find(|n| n.tag_name().name() == nom)
@@ -518,7 +548,12 @@ fn liste<'a, 'i>(
 
 // shortcut: les propriétés héritées d'un POM parent ne sont pas résolues (version `None`,
 // donc « à revoir ») ; résoudre la chaîne des parents le jour où un dépôt réel le demande.
-fn maven(textes: &Textes, dependances: &mut Vec<Dependance>, lacunes: &mut Vec<Lacune>) {
+fn maven(
+    textes: &Textes,
+    dependances: &mut Vec<Dependance>,
+    lacunes: &mut Vec<Lacune>,
+    mut budget: usize,
+) {
     let mut documents = Vec::new();
     for (chemin, texte) in textes {
         if decouper(chemin).1 != "pom.xml" {
@@ -553,17 +588,10 @@ fn maven(textes: &Textes, dependances: &mut Vec<Dependance>, lacunes: &mut Vec<L
         }
         // Un dépôt déclaré dans le POM peut servir des artefacts privés.
         let depots_declares = enfant(projet, "repositories").is_some();
-        let interpoler = |brut: &str| -> String {
-            brut.strip_prefix("${")
-                .and_then(|c| c.strip_suffix('}'))
-                .and_then(|c| proprietes.get(c))
-                .map_or_else(|| brut.to_string(), |v| (*v).to_string())
-        };
-        let nom = |d: roxmltree::Node| {
-            Some(format!(
-                "{}:{}",
-                interpoler(valeur(d, "groupId")?),
-                interpoler(valeur(d, "artifactId")?)
+        let nom = |d| {
+            Some((
+                interpoler(valeur(d, "groupId")?, &proprietes),
+                interpoler(valeur(d, "artifactId")?, &proprietes),
             ))
         };
         let geres: Vec<_> = enfant(projet, "dependencyManagement")
@@ -582,29 +610,118 @@ fn maven(textes: &Textes, dependances: &mut Vec<Dependance>, lacunes: &mut Vec<L
             )
             .chain(parent.map(|p| (p, "parent")));
 
+        let mut champ_trop_long = false;
         for (noeud, portee) in declarees {
-            let Some(coordonnees) = nom(noeud) else {
+            let Some((groupe, artefact)) = nom(noeud) else {
                 lacunes.push(lacune(chemin, "dépendance sans groupId ou artifactId"));
                 continue;
             };
+            if groupe.len() > MAX_CHAMP_MAVEN || artefact.len() > MAX_CHAMP_MAVEN {
+                champ_trop_long = true;
+                continue;
+            }
+            let coordonnees = format!("{groupe}:{artefact}");
             let brute = valeur(noeud, "version").or_else(|| {
                 geres
                     .iter()
-                    .find(|g| nom(**g).as_ref() == Some(&coordonnees))
+                    .find(|g| {
+                        nom(**g).is_some_and(|(groupe, artefact)| {
+                            coordonnees
+                                .strip_prefix(groupe)
+                                .and_then(|suite| suite.strip_prefix(':'))
+                                == Some(artefact)
+                        })
+                    })
                     .and_then(|g| valeur(*g, "version"))
             });
+            let resolue = brute.map(|v| interpoler(v, &proprietes));
+            if brute.is_some_and(|v| v.len() > MAX_CHAMP_MAVEN)
+                || resolue.is_some_and(|v| v.len() > MAX_CHAMP_MAVEN)
+            {
+                champ_trop_long = true;
+                continue;
+            }
+            let version = resolue.filter(|v| {
+                !v.is_empty()
+                    && !v.contains(['$', '[', '(', ','])
+                    && !matches!(*v, "LATEST" | "RELEASE")
+            });
+            // Compter les trois chaînes avant de les copier, y compris la contrainte et
+            // la version si elles ont la même valeur. sans_secret ne peut que réduire la taille.
+            let cout = coordonnees.len() + brute.map_or(0, str::len) + version.map_or(0, str::len);
+            let Some(reste) = budget.checked_sub(cout) else {
+                lacunes.push(lacune(chemin, "budget des dépendances Maven dépassé"));
+                break;
+            };
+            budget = reste;
             let mut dependance = directe(Ecosysteme::Maven, &coordonnees, brute, portee, chemin);
             if internes.contains(&coordonnees) || portee == "system" || depots_declares {
                 dependance.origine = Origine::Autre;
             }
-            let version = brute.map(interpoler).filter(|v| {
-                !v.is_empty()
-                    && !v.contains(['$', '[', '(', ','])
-                    && !matches!(v.as_str(), "LATEST" | "RELEASE")
-            });
-            epingler(&mut dependance, version.as_deref());
+            epingler(&mut dependance, version);
             dependances.push(dependance);
         }
+        if champ_trop_long {
+            lacunes.push(lacune(chemin, "champ de dépendance Maven trop long"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_maven {
+    use super::*;
+
+    #[test]
+    fn budget_maven_partage_entre_pom() {
+        let pom = |artefact| {
+            format!(
+                "<project><properties><revision>1.0</revision></properties><dependencies>
+                    <dependency><groupId>test</groupId><artifactId>{artefact}</artifactId>
+                    <version>${{revision}}</version></dependency>
+                </dependencies></project>"
+            )
+        };
+        let textes = BTreeMap::from([
+            ("a/pom.xml".to_string(), pom("lib-a")),
+            ("b/pom.xml".to_string(), pom("lib-b")),
+        ]);
+        let mut dependances = Vec::new();
+        let mut lacunes = Vec::new();
+        let budget = "test:lib-a".len() + "${revision}".len() + "1.0".len();
+
+        maven(&textes, &mut dependances, &mut lacunes, budget);
+
+        assert_eq!(dependances.len(), 1);
+        assert_eq!(dependances[0].nom, "test:lib-a");
+        assert_eq!(dependances[0].version.as_deref(), Some("1.0"));
+        assert_eq!(lacunes.len(), 1);
+        assert_eq!(lacunes[0].chemin, "b/pom.xml");
+        assert!(lacunes[0].motif.contains("budget"));
+    }
+
+    #[test]
+    fn champ_maven_hors_limite_signale_sans_ecarter_les_autres_dependances() {
+        let longue = "v".repeat(MAX_CHAMP_MAVEN + 1);
+        let texte = format!(
+            "<project><dependencies>
+                <dependency><groupId>test</groupId><artifactId>hors-limite</artifactId>
+                <version>{longue}</version></dependency>
+                <dependency><groupId>test</groupId><artifactId>lib</artifactId>
+                <version>1.0</version></dependency>
+            </dependencies></project>"
+        );
+        let mut lacunes = Vec::new();
+
+        let dependances = analyser(
+            &BTreeMap::from([("pom.xml".to_string(), texte)]),
+            &mut lacunes,
+        );
+
+        assert_eq!(dependances.len(), 1);
+        assert_eq!(dependances[0].nom, "test:lib");
+        assert_eq!(lacunes.len(), 1);
+        assert_eq!(lacunes[0].chemin, "pom.xml");
+        assert!(lacunes[0].motif.contains("trop long"));
     }
 }
 

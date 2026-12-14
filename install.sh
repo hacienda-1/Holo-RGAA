@@ -16,6 +16,7 @@ REPO="jamon8888/Holo-RGAA"
 RELEASE_TAG="${RGAA_VERSION:-latest}"
 PLUGIN_REF="${RGAA_VERSION:-latest}"
 if [[ "$PLUGIN_REF" == "latest" ]]; then PLUGIN_REF="master"; fi
+LOCAL_PLUGIN_ROOT=""
 INSTALL_DIR="${RGAA_INSTALL_DIR:-$HOME/.local/bin}"
 PLUGIN_DIR="${HOME}/.claude/plugins/rgaa-accessibility"
 # Installs before the plugin trees were deduplicated put the old `rgaa-audit`
@@ -395,48 +396,45 @@ install_plugin() {
 # Claude Code: register this repository as a plugin marketplace, install the
 # plugin at user scope (its .mcp.json brings rgaa-mcp along), and fall back to
 # a user-scope MCP registration when the plugin cannot be installed.
-install_claude_code() {
+install_claude_code() (
     if ! check_dep claude; then
         warn "Claude Code CLI not found; skipping Claude Code setup."
-        warn "  After installing it: claude plugin marketplace add ${REPO}"
+        warn "  After installing it: claude plugin marketplace add ${REPO}#${PLUGIN_REF}"
         warn "                       claude plugin install ${CLAUDE_PLUGIN_ID} --scope user"
         return 0
     fi
 
     info "Installing Claude Code plugin..."
-    local script_dir marketplace_src
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    # A checkout installs what it holds; `curl | bash` installs from GitHub.
-    if [[ -f "${script_dir}/.claude-plugin/marketplace.json" ]]; then
-        marketplace_src="$script_dir"
-    else
-        marketplace_src="$REPO"
-    fi
+    local work_dir marketplace_src="${LOCAL_PLUGIN_ROOT:-${REPO}#${PLUGIN_REF}}"
+    local bin_dir="$INSTALL_DIR"
+    [[ "$bin_dir" = /* ]] || bin_dir="$(pwd -P)/${bin_dir}"
+    # Claude can read project settings; run user-scope commands outside the project.
+    work_dir="$(mktemp -d)"
+    trap 'rmdir -- "$work_dir" || true' EXIT
+    cd -- "$work_dir"
 
-    if claude plugin marketplace add "$marketplace_src" >/dev/null 2>&1 \
-        || claude plugin marketplace update "$CLAUDE_MARKETPLACE" >/dev/null 2>&1; then
+    if claude plugin marketplace add "$marketplace_src" --scope user >/dev/null 2>&1; then
         ok "Marketplace ${CLAUDE_MARKETPLACE} registered (${marketplace_src})"
+        if claude plugin install "$CLAUDE_PLUGIN_ID" --scope user >/dev/null 2>&1; then
+            ok "Claude Code plugin installed: ${CLAUDE_PLUGIN_ID} (user scope)"
+            # The plugin declares rgaa-mcp, so avoid a duplicate user-scope entry.
+            claude mcp remove rgaa-mcp --scope user >/dev/null 2>&1 || true
+            return
+        fi
+        warn "Claude Code plugin install failed."
     else
         warn "Could not register the ${CLAUDE_MARKETPLACE} marketplace from ${marketplace_src}."
     fi
 
-    if claude plugin install "$CLAUDE_PLUGIN_ID" --scope user >/dev/null 2>&1 \
-        || claude plugin list 2>/dev/null | grep -q "$CLAUDE_PLUGIN_ID"; then
-        ok "Claude Code plugin installed: ${CLAUDE_PLUGIN_ID} (user scope)"
-        # The plugin declares rgaa-mcp itself; a second user-scope entry would
-        # run two copies of the same server.
-        claude mcp remove rgaa-mcp --scope user >/dev/null 2>&1 || true
+    info "Registering rgaa-mcp alone (user scope)."
+    claude mcp remove rgaa-mcp --scope user >/dev/null 2>&1 || true
+    if claude mcp add rgaa-mcp --scope user \
+        -e "RGAA_OBSCURA_BIN=${bin_dir}/obscura" -- "${bin_dir}/rgaa-mcp" >/dev/null 2>&1; then
+        ok "Claude Code MCP server registered: rgaa-mcp"
     else
-        warn "Plugin install failed; registering rgaa-mcp alone (user scope)."
-        claude mcp remove rgaa-mcp --scope user >/dev/null 2>&1 || true
-        if claude mcp add rgaa-mcp --scope user \
-            -e "RGAA_OBSCURA_BIN=${INSTALL_DIR}/obscura" -- "${INSTALL_DIR}/rgaa-mcp" >/dev/null 2>&1; then
-            ok "Claude Code MCP server registered: rgaa-mcp"
-        else
-            warn "Could not register rgaa-mcp with Claude Code."
-        fi
+        warn "Could not register rgaa-mcp with Claude Code."
     fi
-}
+)
 
 # Where Claude Desktop keeps its MCP servers, per OS. Empty when unknown.
 claude_desktop_config_path() {
@@ -612,22 +610,15 @@ install_codex_plugin() {
         return
     fi
 
-    local script_dir plugin_source fetched_root="" repo_root=""
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    plugin_source="${script_dir}/rgaa-rs/plugins/rgaa-codex"
-
-    if [[ ! -d "$plugin_source" ]]; then
-        plugin_source="$(pwd)/rgaa-rs/plugins/rgaa-codex"
-    fi
-    if [[ ! -d "$plugin_source" ]]; then
+    local plugin_source fetched_root="" repo_root="$LOCAL_PLUGIN_ROOT"
+    if [[ -z "$repo_root" ]]; then
         info "Fetching Codex plugin from GitHub (${PLUGIN_REF})..."
         local codextmp
         codextmp="$(mktemp -d)"
-        if curl -fSL -o "${codextmp}/repo.tar.gz" "https://codeload.github.com/${REPO}/tar.gz/${PLUGIN_REF}"; then
-            tar -xzf "${codextmp}/repo.tar.gz" -C "$codextmp"
+        if curl -fSL -o "${codextmp}/repo.tar.gz" "https://codeload.github.com/${REPO}/tar.gz/${PLUGIN_REF}" \
+            && tar -xzf "${codextmp}/repo.tar.gz" -C "$codextmp"; then
             repo_root="$(find "$codextmp" -maxdepth 1 -mindepth 1 -type d -name 'Holo-RGAA-*' | head -1)"
             if [[ -n "$repo_root" && -d "${repo_root}/rgaa-rs/plugins/rgaa-codex" ]]; then
-                plugin_source="${repo_root}/rgaa-rs/plugins/rgaa-codex"
                 fetched_root="$codextmp"
             fi
         fi
@@ -637,6 +628,7 @@ install_codex_plugin() {
             return
         fi
     fi
+    plugin_source="${repo_root}/rgaa-rs/plugins/rgaa-codex"
 
     local package_dir="${CODEX_MARKETPLACE_DIR}/rgaa-rs/plugins/rgaa-codex"
     rm -rf "$CODEX_MARKETPLACE_DIR"
@@ -664,10 +656,7 @@ path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 PY
     fi
 
-    local marketplace_manifest="${script_dir}/.agents/plugins/marketplace.json"
-    if [[ ! -f "$marketplace_manifest" && -n "$repo_root" ]]; then
-        marketplace_manifest="${repo_root}/.agents/plugins/marketplace.json"
-    fi
+    local marketplace_manifest="${repo_root}/.agents/plugins/marketplace.json"
     if [[ -f "$marketplace_manifest" ]]; then
         cp "$marketplace_manifest" "${CODEX_MARKETPLACE_DIR}/.agents/plugins/marketplace.json"
     else
@@ -968,6 +957,8 @@ Usage:
   install.sh --build      Build from source (requires Rust)
   install.sh --uninstall  Remove installed files
   install.sh --help       Show this help
+  install.sh [--build] --local-plugins <checkout>
+                           Install both plugins from an explicitly trusted checkout
 
 Environment variables:
   RGAA_VERSION          Release tag to install (default: latest)
@@ -985,25 +976,35 @@ EOF
 main() {
     local mode="download"
 
-    case "${1:-}" in
-        --build|-b)
-            mode="build"
-            ;;
-        --uninstall|-u)
-            uninstall
-            exit 0
-            ;;
-        --help|-h)
-            usage
-            exit 0
-            ;;
-        "")
-            mode="download"
-            ;;
-        *)
-            die "Unknown option: $1. Use --help for usage."
-            ;;
-    esac
+    while (( $# )); do
+        case "$1" in
+            --build|-b)
+                mode="build"
+                ;;
+            --uninstall|-u)
+                uninstall
+                exit 0
+                ;;
+            --help|-h)
+                usage
+                exit 0
+                ;;
+            --local-plugins)
+                [[ -n "${2:-}" ]] || die "--local-plugins requires a checkout directory."
+                LOCAL_PLUGIN_ROOT="$(CDPATH='' cd -- "$2" && pwd -P)" \
+                    || die "Cannot open local plugin checkout: $2"
+                [[ -f "${LOCAL_PLUGIN_ROOT}/.claude-plugin/marketplace.json" && \
+                   -f "${LOCAL_PLUGIN_ROOT}/rgaa-rs/plugins/rgaa-codex/.mcp.json" && \
+                   -f "${LOCAL_PLUGIN_ROOT}/rgaa-rs/plugins/rgaa-codex/.codex-plugin/plugin.json" ]] \
+                    || die "Local checkout must contain the Claude marketplace and Codex plugin: ${LOCAL_PLUGIN_ROOT}"
+                shift
+                ;;
+            *)
+                die "Unknown option: $1. Use --help for usage."
+                ;;
+        esac
+        shift
+    done
 
     echo -e "${BOLD}rgaa-rs installer${NC}"
     echo ""

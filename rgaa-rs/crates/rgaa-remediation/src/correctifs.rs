@@ -646,7 +646,8 @@ fn directives_hsts(mut texte: &str) -> Option<DirectivesHsts> {
             }
             "includesubdomains" if valeur.is_none() => directives.sous_domaines = true,
             "includesubdomains" => return None,
-            "preload" => directives.preload = valeur.is_none(),
+            "preload" if valeur.is_none() => directives.preload = true,
+            "preload" => return None,
             _ => {}
         }
         if !noms.insert(nom) {
@@ -656,6 +657,18 @@ fn directives_hsts(mut texte: &str) -> Option<DirectivesHsts> {
             return Some(directives);
         }
         texte = texte.strip_prefix(';')?;
+    }
+}
+
+impl DirectivesHsts {
+    fn couvre(&self, attendu: &Self, max_age_minimal: u64) -> bool {
+        let (Some(max_age), Some(age_attendu)) = (self.max_age, attendu.max_age) else {
+            return false;
+        };
+        max_age > 0
+            && max_age >= age_attendu.max(max_age_minimal)
+            && (!attendu.sous_domaines || self.sous_domaines)
+            && (!attendu.preload || self.preload)
     }
 }
 
@@ -671,7 +684,7 @@ fn ancetres(valeurs: &[String]) -> impl Iterator<Item = Vec<String>> + '_ {
     })
 }
 
-/// L'en-tête reçu protège-t-il déjà ? Sert à la proposition et à la vérification.
+/// L'en-tête reçu satisfait-il le gabarit ?
 fn satisfait(controle: Controle, gabarit: &Gabarit, valeurs: &[String]) -> bool {
     let mut jetons = valeurs
         .iter()
@@ -892,6 +905,13 @@ impl Correctifs {
             }
             Controle::Dmarc => {
                 matches!(valeurs.as_slice(), [v] if dmarc_en_place(&correctif.attendu, v))
+            }
+            Controle::Hsts => {
+                // RFC 6797 §8.1 : seul le premier en-tête HTTPS compte.
+                let minimum = gabarit(controle)?.max_age_minimal.unwrap_or(0);
+                directives_hsts(&correctif.attendu)
+                    .zip(valeurs.first().and_then(|v| directives_hsts(v)))
+                    .is_some_and(|(attendu, publie)| publie.couvre(&attendu, minimum))
             }
             _ => satisfait(controle, gabarit(controle)?, &valeurs),
         };
