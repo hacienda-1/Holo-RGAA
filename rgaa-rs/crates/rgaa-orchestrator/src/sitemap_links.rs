@@ -194,6 +194,128 @@ pub(crate) fn audit_link_client_with_timeout(
         .build()
 }
 
+/// Validate a URL before an audit link request, using local DNS only when reqwest will connect
+/// directly. Proxied target DNS is intentionally delegated to the configured proxy. A target
+/// hostname that is also a private proxy hostname is refused when `NO_PROXY` routes it directly,
+/// because the resolver cannot distinguish that target lookup from the proxy endpoint lookup.
+pub(crate) async fn validate_audit_probe_url(raw: &str) -> rgaa_core::Result<()> {
+    let Ok(url) = reqwest::Url::parse(raw) else {
+        return crate::egress::validate_audit_url(raw).await;
+    };
+    let Some(host) = url.host_str() else {
+        return crate::egress::validate_audit_url(raw).await;
+    };
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || rgaa_spider::forbidden_domain(host)
+        || url.host().is_some_and(|host| match host {
+            url::Host::Ipv4(ip) => rgaa_spider::is_forbidden_ip(ip.into()),
+            url::Host::Ipv6(ip) => rgaa_spider::is_forbidden_ip(ip.into()),
+            url::Host::Domain(_) => false,
+        })
+    {
+        return Err(rgaa_core::RgaaError::Egress(
+            "audit URL is not public".into(),
+        ));
+    }
+    match configured_proxy_host(&url) {
+        Some(_) if !proxy_target_is_bypassed(&url) => Ok(()),
+        _ if is_configured_proxy_host(host) => Err(rgaa_core::RgaaError::Egress(
+            "audit URL conflicts with a bypassed proxy host".into(),
+        )),
+        _ => crate::egress::validate_audit_url(raw).await,
+    }
+}
+
+fn configured_proxy_host(url: &reqwest::Url) -> Option<String> {
+    let (scheme_proxy, all_proxy) = if url.scheme() == "https" {
+        (
+            std::env::var("HTTPS_PROXY").or_else(|_| std::env::var("https_proxy")),
+            std::env::var("ALL_PROXY").or_else(|_| std::env::var("all_proxy")),
+        )
+    } else {
+        (
+            std::env::var("HTTP_PROXY").or_else(|_| std::env::var("http_proxy")),
+            std::env::var("ALL_PROXY").or_else(|_| std::env::var("all_proxy")),
+        )
+    };
+    let proxy = scheme_proxy.or(all_proxy).ok()?;
+    proxy_hostname(&proxy)
+}
+
+fn proxy_target_is_bypassed(url: &reqwest::Url) -> bool {
+    no_proxy_matches(url.host_str().unwrap_or_default(), &current_no_proxy())
+}
+
+fn current_no_proxy() -> String {
+    std::env::var("NO_PROXY")
+        .or_else(|_| std::env::var("no_proxy"))
+        .unwrap_or_default()
+}
+
+fn is_configured_proxy_host(host: &str) -> bool {
+    configured_proxy_hosts()
+        .iter()
+        .any(|proxy_host| host.eq_ignore_ascii_case(proxy_host))
+}
+
+fn configured_proxy_hosts() -> HashSet<String> {
+    [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ]
+    .into_iter()
+    .filter_map(|key| std::env::var(key).ok())
+    .filter_map(|proxy| proxy_hostname(&proxy))
+    .collect()
+}
+
+fn no_proxy_matches(host: &str, no_proxy: &str) -> bool {
+    let host = host.trim_matches(['[', ']']);
+    no_proxy.split(',').any(|entry| {
+        let entry = entry.trim();
+        if entry == "*" {
+            return true;
+        }
+        if let Ok(host_ip) = host.parse::<IpAddr>() {
+            if let Ok(entry_ip) = entry.parse::<IpAddr>() {
+                return host_ip == entry_ip;
+            }
+            if let Some((network, prefix)) = entry.split_once('/') {
+                if let (Ok(network), Ok(prefix)) = (network.parse::<IpAddr>(), prefix.parse::<u8>())
+                {
+                    return ip_in_network(host_ip, network, prefix);
+                }
+            }
+            return false;
+        }
+        let entry = entry.trim_start_matches('.');
+        host.eq_ignore_ascii_case(entry)
+            || host
+                .to_ascii_lowercase()
+                .ends_with(&format!(".{}", entry.to_ascii_lowercase()))
+    })
+}
+
+fn ip_in_network(address: IpAddr, network: IpAddr, prefix: u8) -> bool {
+    match (address, network) {
+        (IpAddr::V4(address), IpAddr::V4(network)) if prefix <= 32 => {
+            let mask = u32::MAX.checked_shl(u32::from(32 - prefix)).unwrap_or(0);
+            u32::from(address) & mask == u32::from(network) & mask
+        }
+        (IpAddr::V6(address), IpAddr::V6(network)) if prefix <= 128 => {
+            let mask = u128::MAX.checked_shl(u32::from(128 - prefix)).unwrap_or(0);
+            u128::from(address) & mask == u128::from(network) & mask
+        }
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 struct PublicResolver {
     trusted_proxy_hosts: HashSet<String>,
@@ -201,24 +323,8 @@ struct PublicResolver {
 
 impl PublicResolver {
     fn with_configured_proxies() -> Self {
-        let no_proxy = std::env::var("NO_PROXY")
-            .or_else(|_| std::env::var("no_proxy"))
-            .unwrap_or_default();
-        let trusted_proxy_hosts = [
-            "HTTP_PROXY",
-            "HTTPS_PROXY",
-            "ALL_PROXY",
-            "http_proxy",
-            "https_proxy",
-            "all_proxy",
-        ]
-        .into_iter()
-        .filter_map(|key| std::env::var(key).ok())
-        .filter_map(|proxy| proxy_hostname(&proxy))
-        .filter(|host| !proxy_host_bypassed(host, &no_proxy))
-        .collect();
         Self {
-            trusted_proxy_hosts,
+            trusted_proxy_hosts: configured_proxy_hosts(),
         }
     }
 
@@ -229,19 +335,6 @@ impl PublicResolver {
     fn allows_address(&self, host: &str, address: IpAddr) -> bool {
         self.trusts_proxy_host(host) || !rgaa_spider::is_forbidden_ip(address)
     }
-}
-
-fn proxy_host_bypassed(host: &str, no_proxy: &str) -> bool {
-    no_proxy.split(',').any(|entry| {
-        let entry = entry.trim();
-        if entry == "*" {
-            return true;
-        }
-        let Some(entry_host) = proxy_hostname(entry.strip_prefix('.').unwrap_or(entry)) else {
-            return false;
-        };
-        host == entry_host || host.ends_with(&format!(".{entry_host}"))
-    })
 }
 
 fn proxy_hostname(proxy: &str) -> Option<String> {
@@ -416,8 +509,11 @@ mod tests {
             proxy_hostname("proxy.internal:8080"),
             Some("proxy.internal".into())
         );
-        assert!(proxy_host_bypassed("proxy.internal", ".internal"));
-        assert!(!proxy_host_bypassed("proxy.internal", "other.internal"));
+        assert!(no_proxy_matches("proxy.internal", ".internal"));
+        assert!(no_proxy_matches("api.internal", "internal"));
+        assert!(!no_proxy_matches("notinternal", "internal"));
+        assert!(no_proxy_matches("192.168.1.9", "192.168.1.0/24"));
+        assert!(!no_proxy_matches("192.168.2.9", "192.168.1.0/24"));
     }
 
     #[test]
