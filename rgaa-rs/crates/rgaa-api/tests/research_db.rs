@@ -17,7 +17,8 @@ use uuid::Uuid;
 
 use rgaa_api::batch::{system_clock, BatchRunner, BatchService, InMemoryBatchStore};
 use rgaa_api::routes::{
-    ApiKeyValidator, AuthContext, StorageApiKeys, ADMIN_SCOPE, AUDIT_SCOPE, COMPTE_SCOPE,
+    cross_check_auth, ApiKeyValidator, AuthContext, StorageApiKeys, ADMIN_SCOPE, AUDIT_SCOPE,
+    COMPTE_SCOPE,
 };
 use rgaa_api::{build_app_with_api_keys, AppState};
 use rgaa_core::CrawlConfig;
@@ -122,7 +123,13 @@ async fn research_plan_est_relisible_et_isole_par_tenant() {
         .create_api_key_for_org(ORG_A, "legacy cross-check", &[COMPTE_SCOPE.into()], None)
         .await
         .expect("issue legacy account key");
-    let legacy_auth = StorageApiKeys::new(storage.clone())
+    let api_keys = Arc::new(StorageApiKeys::new(storage.clone()));
+    assert!(api_keys
+        .authenticate(&legacy_compte_key, AUDIT_SCOPE)
+        .await
+        .is_none());
+    let legacy_auth = cross_check_auth(api_keys)
+        .validator
         .authenticate(&legacy_compte_key, AUDIT_SCOPE)
         .await
         .expect("existing compte key remains authorized for same-tenant cross-check");
