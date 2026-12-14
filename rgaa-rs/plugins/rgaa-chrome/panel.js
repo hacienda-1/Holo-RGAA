@@ -3,6 +3,7 @@ import { TIERS, analyzeUrl, byCriterion, parseContract, persistedAudit, preview,
 const $ = (id) => document.getElementById(id);
 const say = (t) => { $('status').textContent = t; };
 let criteria = [];
+let auditSpec = null;
 let auditTabId = null; // l'onglet audité est fixé au chargement : changer d'onglet ne déplace pas l'aperçu
 let i = 0; // index du critère courant
 let userMarkedProposals = new Set(); // IDs des propositions marquées par l'utilisateur (stockage session)
@@ -125,15 +126,18 @@ async function load(spec, tabId) {
     await run(clearPreview, []); // annule l'aperçu de l'audit précédent, dans son onglet
     auditTabId = tabId ?? (await targetTab())?.id ?? null;
     currentSpec = persistedAudit(spec);
+    auditSpec = spec;
     criteria = byCriterion(spec.findings);
     userMarkedProposals.clear(); // les marques d'un audit ne valent pas pour le suivant
     if (!criteria.length) {
       i = 0;
+      $('export').hidden = true; $('export').disabled = true;
       $('review').hidden = true; $('findings').replaceChildren();
       $('prev').disabled = $('next').disabled = true;
       return say('Aucun finding.');
     }
     i = 0; $('review').hidden = false;
+    $('export').hidden = false; $('export').disabled = false;
     say(`${spec.findings.length} finding(s), ${criteria.length} critère(s) — ${spec.url ?? ''}`);
     show();
 }
@@ -188,3 +192,10 @@ $('analyze').onclick = async () => {
 };
 $('prev').onclick = () => { i = Math.max(0, i - 1); show(); };
 $('next').onclick = () => { i = Math.min(criteria.length - 1, i + 1); show(); };
+$('export').onclick = () => {
+  if (!auditSpec) return;
+  const payload = JSON.stringify({ ...auditSpec, user_marked_proposals: [...userMarkedProposals] }, null, 2);
+  const url = URL.createObjectURL(new Blob([payload], { type: 'application/json' }));
+  const link = h('a', { href: url, download: 'rgaa-audit.json' });
+  link.click(); URL.revokeObjectURL(url);
+};

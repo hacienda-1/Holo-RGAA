@@ -40,7 +40,7 @@ writeFileSync(join(dir, 'manifest.json'), JSON.stringify(mf));
 writeFileSync(join(dir, 'input.json'), JSON.stringify({ ...spec, url: siteUrl }));
 
 const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'rgaa-prof-')), {
-  channel: 'chromium', args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`],
+  channel: 'chromium', acceptDownloads: true, args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`],
 });
 let real;
 try {
@@ -62,6 +62,15 @@ try {
   // 1. Import du contrat, navigation par critère (1.1, 3.2 dans l'ordre).
   await panel.setInputFiles('#file', join(dir, 'input.json'));
   await panel.getByRole('heading', { name: 'Critère 1.1' }).waitFor();
+  await panel.getByRole('button', { name: '⟳ marquer' }).first().click();
+  const exported = panel.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Exporter l’audit (JSON)' }).click();
+  const download = await exported;
+  const exportPath = join(dir, 'export.json');
+  await download.saveAs(exportPath);
+  const exportSpec = JSON.parse(readFileSync(exportPath, 'utf8'));
+  assert.deepEqual(exportSpec.user_marked_proposals, ['fng_img-0']);
+  assert.equal(exportSpec.findings.length, spec.findings.length);
   await panel.locator('#next').evaluate((el) => {
     el.dispatchEvent(new Event('click'));
     el.dispatchEvent(new Event('click'));

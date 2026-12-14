@@ -1,6 +1,6 @@
 //! Assemblage déterministe d'un brief de compte à partir de passages et d'opportunités prouvées.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use chrono::NaiveDate;
 use rgaa_core::AuditBundle;
@@ -67,6 +67,7 @@ pub struct Brief {
 }
 
 /// Assemble un brief sans réseau ni génération de texte ; l'ordre des opportunités est conservé.
+/// Les constats prouvés de même actif et sujet sont appariés un à un dans leur ordre au sein de chaque passage.
 #[must_use]
 pub fn assemble(
     compte: &Compte,
@@ -292,37 +293,37 @@ fn empreinte_valide(empreinte: &str) -> bool {
 }
 
 fn comparer(avant: &[EtatProuve], apres: &[EtatProuve]) -> Vec<Ecart> {
-    fn cle(etat: &EtatProuve) -> (&str, &str) {
-        (&etat.actif, &etat.sujet)
+    let mut precedents = HashMap::<_, VecDeque<_>>::new();
+    for (index, ancien) in avant.iter().enumerate() {
+        precedents
+            .entry((ancien.actif.as_str(), ancien.sujet.as_str()))
+            .or_default()
+            .push_back(index);
     }
-
-    // Index borrowed keys once and keep the first previous observation for each key.
-    // Iterate the original slices to preserve order and multiplicity in the output.
-    let mut premiers_avant = HashMap::with_capacity(avant.len());
-    for ancien in avant {
-        premiers_avant.entry(cle(ancien)).or_insert(ancien);
-    }
-    let mut cles_apres = HashSet::with_capacity(apres.len());
+    let mut apparies = vec![false; avant.len()];
     let mut ecarts = Vec::new();
     for courant in apres {
-        let cle = cle(courant);
-        cles_apres.insert(cle);
-        match premiers_avant.get(&cle).copied() {
+        match precedents
+            .get_mut(&(courant.actif.as_str(), courant.sujet.as_str()))
+            .and_then(VecDeque::pop_front)
+        {
             None => ecarts.push(Ecart::Ajout(courant.clone())),
-            Some(ancien)
+            Some(index) => {
+                apparies[index] = true;
+                let ancien = &avant[index];
                 if ancien.description != courant.description
-                    || ancien.empreinte_preuve != courant.empreinte_preuve =>
-            {
-                ecarts.push(Ecart::Modification {
-                    avant: ancien.clone(),
-                    apres: courant.clone(),
-                });
+                    || ancien.empreinte_preuve != courant.empreinte_preuve
+                {
+                    ecarts.push(Ecart::Modification {
+                        avant: ancien.clone(),
+                        apres: courant.clone(),
+                    });
+                }
             }
-            Some(_) => {}
         }
     }
-    for ancien in avant {
-        if !cles_apres.contains(&cle(ancien)) {
+    for (ancien, apparie) in avant.iter().zip(apparies) {
+        if !apparie {
             ecarts.push(Ecart::Retrait(ancien.clone()));
         }
     }
@@ -495,47 +496,38 @@ mod tests {
     }
 
     #[test]
-    fn ecarts_conservent_le_premier_ancien_et_l_ordre_des_doublons() {
-        let observation = |actif: &str, sujet: &str, description: &str| EtatProuve {
-            actif: actif.into(),
-            sujet: sujet.into(),
-            description: description.into(),
-            empreinte_preuve: "sha256:fixture".into(),
+    fn les_constats_de_meme_cle_sont_apparies_un_a_un() {
+        let preuve = Some("sha256:fixture");
+        let premier = constat("premier état précédent", preuve);
+        let second = constat("second état précédent", preuve);
+        let precedent = Passage {
+            date: date(1),
+            constats: vec![premier.clone(), second.clone()],
         };
-        let premier = observation("site", "contraste", "initial");
-        let modifie = observation("site", "contraste", "modifié");
-        let autre_sujet = observation("site", "clavier", "ajouté");
-        let autre_actif = observation("app", "contraste", "retiré");
-        let autre_actif_doublon = observation("app", "contraste", "retiré aussi");
-        let avant = [
-            autre_actif.clone(),
-            premier.clone(),
-            modifie.clone(),
-            autre_actif_doublon.clone(),
-        ];
-        let apres = [
-            autre_sujet.clone(),
-            modifie.clone(),
-            premier.clone(),
-            modifie.clone(),
-        ];
+        let modifie = constat("état actualisé", preuve);
+        let ajoute = constat("état supplémentaire", preuve);
+        let mut courant = Passage {
+            date: date(2),
+            constats: vec![premier, modifie.clone(), ajoute.clone()],
+        };
 
-        assert_eq!(
-            comparer(&avant, &apres),
-            [
-                Ecart::Ajout(autre_sujet),
-                Ecart::Modification {
-                    avant: premier.clone(),
-                    apres: modifie.clone(),
-                },
-                Ecart::Modification {
-                    avant: premier,
-                    apres: modifie,
-                },
-                Ecart::Retrait(autre_actif),
-                Ecart::Retrait(autre_actif_doublon),
-            ]
-        );
+        let brief = assemble_test(&compte(false, true), &courant, Some(&precedent), &[]);
+        assert_eq!(brief.etat_prouve.len(), 3);
+        assert!(matches!(
+            brief.ecarts.as_deref(),
+            Some([Ecart::Modification { avant, apres }, Ecart::Ajout(etat)])
+                if avant.description == second.description
+                    && apres.description == modifie.description
+                    && etat.description == ajoute.description
+        ));
+        assert_eq!(brief.to_markdown().matches(&second.description).count(), 1);
+
+        courant.constats.truncate(1);
+        let brief = assemble_test(&compte(false, true), &courant, Some(&precedent), &[]);
+        assert!(matches!(
+            brief.ecarts.as_deref(),
+            Some([Ecart::Retrait(etat)]) if etat.description == second.description
+        ));
     }
 
     #[test]
