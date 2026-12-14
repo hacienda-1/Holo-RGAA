@@ -6,7 +6,7 @@ CREATE TABLE eaa_dossiers (
     archive BYTEA NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     expires_at TIMESTAMPTZ NOT NULL,
-    FOREIGN KEY (org_id, compte_id)
+    CONSTRAINT fk_eaa_dossiers_compte FOREIGN KEY (org_id, compte_id)
         REFERENCES comptes_clients(org_id, id)
         ON DELETE CASCADE
 );
