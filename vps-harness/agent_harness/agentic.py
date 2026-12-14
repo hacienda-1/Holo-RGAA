@@ -285,7 +285,7 @@ def compact_output(raw: str, kind: str, *, limit: int = 20) -> dict[str, Any]:
 
 
 def gatekeeper_steps(spec: TaskSpec) -> list[dict[str, str]]:
-    """The four verification stages; mutation is always restricted to the diff."""
+    """Verification command templates; Gatekeeper supplies the private patch path."""
     steps: list[dict[str, str]] = []
     if spec.rust:
         steps.extend(
@@ -300,7 +300,7 @@ def gatekeeper_steps(spec: TaskSpec) -> list[dict[str, str]]:
                 {
                     "name": "mutation-rust",
                     "scope": "diff",
-                    "command": "cargo mutants --in-diff git-diff.patch --minimum-test-suite-success-rate 85",
+                    "command": 'cargo mutants --in-diff "$patch" --minimum-test-suite-success-rate 85',
                 },
             ]
         )

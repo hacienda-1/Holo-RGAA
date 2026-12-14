@@ -3,6 +3,7 @@
 use crate::mesures::{Measurement, Mesures, Repere, ZoneRepetee};
 use crate::snapshot::{Node, Snapshot};
 use rgaa_analysis::{AxTree, Portee, Rect};
+use std::collections::HashSet;
 
 fn overlaps(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
@@ -52,6 +53,20 @@ pub fn analyze(snapshot: &Snapshot, ax_tree: Option<&AxTree>) -> Measurement {
         .filter(|(_, node)| node.is_landmark())
         .collect();
 
+    let landmark_boxes: Vec<_> = landmarks.iter().filter_map(|(_, node)| node.bbox).collect();
+    let ax_landmarks: HashSet<_> = snapshot
+        .ax
+        .iter()
+        .filter(|ax| is_landmark_role(Some(&ax.role)))
+        .map(|ax| ax.node)
+        .collect();
+    let ax_names: HashSet<_> = ax_tree
+        .into_iter()
+        .flat_map(|tree| &tree.nodes)
+        .filter(|ax| is_landmark_role(Some(&ax.role)))
+        .map(|ax| ax.name.trim())
+        .collect();
+
     let mut zones_repetees = Vec::new();
     for (index, node) in snapshot.nodes.iter().enumerate() {
         let (Some(bbox), true) = (node.bbox, node.repeat_count >= 2) else {
@@ -60,23 +75,12 @@ pub fn analyze(snapshot: &Snapshot, ax_tree: Option<&AxTree>) -> Measurement {
         if !node.is_visible() || !node.has_text() {
             continue;
         }
-        let ax_landmark = snapshot
-            .ax
-            .iter()
-            .any(|ax| ax.node == index && is_landmark_role(Some(&ax.role)));
-        let covered = landmarks.iter().any(|(_, landmark)| {
-            landmark
-                .bbox
-                .is_some_and(|landmark_box| overlaps(bbox, landmark_box))
-        });
         let repere = node.is_landmark()
-            || ax_landmark
-            || covered
-            || ax_tree.is_some_and(|tree| {
-                tree.nodes.iter().any(|ax_node| {
-                    is_landmark_role(Some(&ax_node.role)) && ax_node.name.trim() == node.text.trim()
-                })
-            });
+            || ax_landmarks.contains(&index)
+            || ax_names.contains(node.text.trim())
+            || landmark_boxes
+                .iter()
+                .any(|&landmark| overlaps(bbox, landmark));
         zones_repetees.push(ZoneRepetee {
             selecteur: node.selecteur.clone(),
             occurrences: node.repeat_count,
