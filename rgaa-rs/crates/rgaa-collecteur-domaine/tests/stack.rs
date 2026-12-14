@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rgaa_collecteur_domaine::{Composant, DetecteurStack, Observation};
+use rgaa_collecteur_domaine::{Composant, DetecteurStack, Observation, SourceStack};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -39,7 +39,14 @@ fn assert_prouve(compte: &StackDoree, composant: &Composant) {
         || compte
             .en_tetes
             .iter()
-            .any(|(nom, valeurs)| valeurs.iter().any(|v| *preuve == format!("{nom}: {v}")))
+            .any(|(nom, valeurs)| valeurs.iter().any(|v| {
+                if matches!(nom.as_str(), "server" | "x-powered-by") {
+                    v.split([' ', ','])
+                        .any(|jeton| *preuve == format!("{nom}: {jeton}"))
+                } else {
+                    *preuve == format!("{nom}: {v}")
+                }
+            }))
         // Les marqueurs HTML sont reconstruits autour de la valeur lue.
         || preuve
             .strip_prefix("meta generator: ")
@@ -169,4 +176,59 @@ fn un_sous_domaine_est_le_meme_site_et_deux_versions_sont_gardees() {
     });
     let versions: Vec<_> = trouves.iter().map(|c| c.version.as_deref()).collect();
     assert_eq!(versions, [Some("1.12.4"), Some("3.7.1")]);
+}
+
+#[test]
+fn les_entetes_de_produits_gardent_un_jeton_par_identite() {
+    let repete = format!(
+        "nginx,NGINX/v1.24.0,{} nginx/1.26.0",
+        "nginx/1.24.0 ".repeat(128)
+    );
+    let en_tetes = BTreeMap::from([
+        ("server".into(), vec![repete, "nginx/1.26.0".into()]),
+        (
+            "x-powered-by".into(),
+            vec!["nginx/1.24.0, PHP/8.1.2".into()],
+        ),
+    ]);
+    let trouves = DetecteurStack::detecter(Observation {
+        url: "https://www.exemple.fr/",
+        en_tetes: &en_tetes,
+        html: "",
+        requetes: &[],
+    });
+    let preuves: Vec<_> = trouves
+        .iter()
+        .map(|c| {
+            (
+                c.nom.as_str(),
+                c.version.as_deref(),
+                c.source,
+                c.preuve.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        preuves,
+        [
+            (
+                "nginx",
+                Some("1.24.0"),
+                SourceStack::EnTete,
+                "server: NGINX/v1.24.0"
+            ),
+            (
+                "nginx",
+                Some("1.26.0"),
+                SourceStack::EnTete,
+                "server: nginx/1.26.0"
+            ),
+            (
+                "php",
+                Some("8.1.2"),
+                SourceStack::EnTete,
+                "x-powered-by: PHP/8.1.2"
+            ),
+        ]
+    );
 }

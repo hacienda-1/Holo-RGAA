@@ -119,8 +119,12 @@ mod tests {
         // d'un contenu caché par CSS et non marqué aria-hidden.
         // 5.7 aussi : aucune règle axe ne vérifie la cohérence orientation/valeur de
         // scope ou role — une limite réelle d'axe-core, confirmée contre un vrai Chrome.
-        assert_eq!(EnginePlan::owned_by(PlanEngine::AxeCore).len(), 6);
-        assert_eq!(EnginePlan::owned_by(PlanEngine::Deterministic).len(), 60);
+        // Décision 4 (audit axe 4.9.1 + sondes sur du HTML minimal) : 2.1, 4.3 et 11.1
+        // passent d'AxeCore à Deterministic — leurs règles peuvent rester muettes alors
+        // qu'un test échoue. Ne restent AxeCore que 6.2, 8.3 et 8.5, les trois critères
+        // encore `complete` du registre (un test chacun).
+        assert_eq!(EnginePlan::owned_by(PlanEngine::AxeCore).len(), 3);
+        assert_eq!(EnginePlan::owned_by(PlanEngine::Deterministic).len(), 63);
         assert_eq!(EnginePlan::owned_by(PlanEngine::Holo).len(), 32);
 
         let human: std::collections::HashSet<&str> = EnginePlan::owned_by(PlanEngine::Human)
