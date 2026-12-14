@@ -89,7 +89,7 @@ pub fn assemble(
             .collect::<Vec<_>>()
     });
     let ecarts = precedent.map(|avant| comparer(&avant, &etat_prouve));
-    let questions = questions_fixes(compte, passage_courant);
+    let questions = questions_fixes(compte, &etat_prouve);
     Brief {
         compte: compte.nom.clone(),
         date: now,
@@ -330,17 +330,18 @@ fn comparer(avant: &[EtatProuve], apres: &[EtatProuve]) -> Vec<Ecart> {
     ecarts
 }
 
-fn questions_fixes(compte: &Compte, passage: &Passage) -> Vec<Question> {
+fn questions_fixes(compte: &Compte, etat_prouve: &[EtatProuve]) -> Vec<Question> {
     let mut questions = Vec::new();
     if compte.prospect && !compte.mandat {
         questions.push(Question::Mandat);
     }
+    if compte.actifs.is_empty() {
+        return questions;
+    }
+    let actifs_prouves: HashSet<&str> =
+        etat_prouve.iter().map(|etat| etat.actif.as_str()).collect();
     for actif in &compte.actifs {
-        if !passage
-            .constats
-            .iter()
-            .any(|constat| constat.actif == *actif && convertir_etat(constat).is_some())
-        {
+        if !actifs_prouves.contains(actif.as_str()) {
             questions.push(Question::PassageActif(actif.clone()));
         }
     }

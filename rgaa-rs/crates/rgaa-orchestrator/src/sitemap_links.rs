@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeSet;
+use std::net::IpAddr;
 use std::time::Duration;
 
 use rgaa_core::CriterionStatus;
@@ -46,27 +47,33 @@ pub(crate) fn robots_disallows(robots_txt: &str, path: &str) -> bool {
         .autorise
 }
 
-/// Same-host http(s) links, deduplicated in first-seen order, fragment removed.
-pub(crate) fn same_host_links(sitemap_url: &str, links: &[String]) -> Vec<String> {
+/// Same-origin http(s) links, deduplicated in first-seen order, fragment removed.
+fn same_origin_links(sitemap_url: &str, links: &[String], include_base: bool) -> Vec<String> {
     let Ok(base) = reqwest::Url::parse(sitemap_url) else {
         return Vec::new();
     };
+    let origin = base.origin();
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for link in links {
         let Ok(mut url) = reqwest::Url::parse(link) else {
             continue;
         };
-        if !matches!(url.scheme(), "http" | "https") || url.host_str() != base.host_str() {
+        if !matches!(url.scheme(), "http" | "https") || url.origin() != origin {
             continue;
         }
         url.set_fragment(None);
         let key = url.to_string();
-        if key != base.as_str() && seen.insert(key.clone()) {
+        if (include_base || key != base.as_str()) && seen.insert(key.clone()) {
             out.push(key);
         }
     }
     out
+}
+
+/// Same-origin links, excluding a sitemap's self-link.
+pub(crate) fn same_host_links(sitemap_url: &str, links: &[String]) -> Vec<String> {
+    same_origin_links(sitemap_url, links, false)
 }
 
 pub(crate) fn prioritized_links(
@@ -83,13 +90,35 @@ pub(crate) fn prioritized_links(
 /// Check at most `cap` links with `HEAD`. `robots_txt` is the site's robots file when it
 /// could be read; a link it forbids is skipped, not requested.
 pub(crate) async fn check_links(
-    client: &reqwest::Client,
+    client: &impl HeadRequestClient,
     sitemap_url: &str,
     links: &[String],
     cap: usize,
     robots_txt: Option<&str>,
 ) -> LinkCheck {
     let candidates = same_host_links(sitemap_url, links);
+    check_candidates(client, sitemap_url, candidates, cap, robots_txt).await
+}
+
+/// Check audited pages on the selected site's origin, including the root page.
+pub(crate) async fn check_audited_pages(
+    client: &AuditLinkClients,
+    root_url: &str,
+    pages: &[String],
+    cap: usize,
+    robots_txt: Option<&str>,
+) -> LinkCheck {
+    let candidates = same_origin_links(root_url, pages, true);
+    check_candidates(client, root_url, candidates, cap, robots_txt).await
+}
+
+async fn check_candidates(
+    client: &impl HeadRequestClient,
+    sitemap_url: &str,
+    candidates: Vec<String>,
+    cap: usize,
+    robots_txt: Option<&str>,
+) -> LinkCheck {
     let mut check = LinkCheck {
         sitemap_url: sitemap_url.to_string(),
         candidates: candidates.len(),
@@ -126,14 +155,289 @@ pub(crate) async fn check_links(
     check
 }
 
+pub(crate) trait HeadRequestClient {
+    fn head(&self, url: &str) -> reqwest::RequestBuilder;
+}
+
+impl HeadRequestClient for reqwest::Client {
+    fn head(&self, url: &str) -> reqwest::RequestBuilder {
+        reqwest::Client::head(self, url)
+    }
+}
+
+impl HeadRequestClient for AuditLinkClients {
+    fn head(&self, url: &str) -> reqwest::RequestBuilder {
+        AuditLinkClients::head(self, url)
+    }
+}
+
 /// A client suited to link checking: short timeouts, no hidden redirect loops.
 pub(crate) fn link_client() -> Result<reqwest::Client, reqwest::Error> {
+    link_client_with_timeout(Duration::from_secs(10))
+}
+
+pub(crate) fn link_client_with_timeout(
+    timeout: Duration,
+) -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder()
         .no_proxy()
-        .timeout(Duration::from_secs(10))
+        .dns_resolver(std::sync::Arc::new(PublicResolver))
+        .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("rgaa-rs-linkcheck")
         .build()
+}
+
+/// A client that respects configured proxies while guarding direct connections.
+///
+/// Direct and `NO_PROXY` destinations are checked when connected. Proxied target
+/// URLs are checked by the caller before sending; the configured proxy is trusted
+/// to enforce its own destination policy because it performs the target lookup.
+pub(crate) fn audit_link_client() -> Result<AuditLinkClients, reqwest::Error> {
+    audit_link_client_with_timeout(Duration::from_secs(10))
+}
+
+pub(crate) fn audit_link_client_with_timeout(
+    timeout: Duration,
+) -> Result<AuditLinkClients, reqwest::Error> {
+    let proxies_enabled = std::env::var_os("REQUEST_METHOD").is_none();
+    let no_proxy = current_no_proxy();
+    let http_proxy = if proxies_enabled {
+        configured_proxy_value("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
+            .map(|proxy| build_proxy_client(&proxy, timeout))
+            .transpose()?
+    } else {
+        None
+    };
+    let https_proxy = if proxies_enabled {
+        configured_proxy_value("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy")
+            .map(|proxy| build_proxy_client(&proxy, timeout))
+            .transpose()?
+    } else {
+        None
+    };
+    let direct = reqwest::Client::builder()
+        .no_proxy()
+        .dns_resolver(std::sync::Arc::new(PublicResolver))
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("rgaa-rs-linkcheck")
+        .build()?;
+    Ok(AuditLinkClients {
+        direct,
+        http_proxy,
+        https_proxy,
+        proxies_enabled,
+        no_proxy,
+    })
+}
+
+fn build_proxy_client(proxy: &str, timeout: Duration) -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .proxy(reqwest::Proxy::all(proxy)?)
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("rgaa-rs-linkcheck")
+        .build()
+}
+
+fn configured_proxy_value(
+    scheme_upper: &str,
+    scheme_lower: &str,
+    all_upper: &str,
+    all_lower: &str,
+) -> Option<String> {
+    let scheme_proxy = first_env_value(scheme_upper, scheme_lower);
+    let all_proxy = first_env_value(all_upper, all_lower);
+    choose_proxy_candidate(scheme_proxy, all_proxy)
+}
+
+fn choose_proxy_candidate(
+    scheme_proxy: Option<String>,
+    all_proxy: Option<String>,
+) -> Option<String> {
+    parsed_proxy_candidate(scheme_proxy).or_else(|| parsed_proxy_candidate(all_proxy))
+}
+
+fn first_env_value(upper: &str, lower: &str) -> Option<String> {
+    std::env::var(upper).or_else(|_| std::env::var(lower)).ok()
+}
+
+fn parsed_proxy_candidate(candidate: Option<String>) -> Option<String> {
+    let candidate = candidate?;
+    reqwest::Proxy::all(candidate.clone()).ok()?;
+    Some(candidate)
+}
+
+pub(crate) struct AuditLinkClients {
+    direct: reqwest::Client,
+    http_proxy: Option<reqwest::Client>,
+    https_proxy: Option<reqwest::Client>,
+    proxies_enabled: bool,
+    no_proxy: String,
+}
+
+impl AuditLinkClients {
+    fn uses_proxy(&self, url: &reqwest::Url) -> bool {
+        if !self.proxies_enabled
+            || no_proxy_matches(url.host_str().unwrap_or_default(), &self.no_proxy)
+        {
+            return false;
+        }
+        match url.scheme() {
+            "http" => self.http_proxy.is_some(),
+            "https" => self.https_proxy.is_some(),
+            _ => false,
+        }
+    }
+
+    fn client_for(&self, raw: &str) -> &reqwest::Client {
+        let Ok(url) = reqwest::Url::parse(raw) else {
+            return &self.direct;
+        };
+        if !self.uses_proxy(&url) {
+            return &self.direct;
+        }
+        match url.scheme() {
+            "http" => self.http_proxy.as_ref().unwrap_or(&self.direct),
+            "https" => self.https_proxy.as_ref().unwrap_or(&self.direct),
+            _ => &self.direct,
+        }
+    }
+
+    pub(crate) fn get(&self, raw: &str) -> reqwest::RequestBuilder {
+        self.client_for(raw).get(raw)
+    }
+
+    pub(crate) fn head(&self, raw: &str) -> reqwest::RequestBuilder {
+        self.client_for(raw).head(raw)
+    }
+
+    /// Check syntax and URL-level restrictions for every target. Direct requests also receive
+    /// DNS preflight and connection-time public-address checks; proxied target DNS is delegated
+    /// to the configured proxy because the proxy performs the target lookup.
+    pub(crate) async fn validate_audit_probe_url(&self, raw: &str) -> rgaa_core::Result<()> {
+        let Ok(url) = reqwest::Url::parse(raw) else {
+            return crate::egress::validate_audit_url(raw).await;
+        };
+        let Some(host) = url.host_str() else {
+            return crate::egress::validate_audit_url(raw).await;
+        };
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || rgaa_spider::forbidden_domain(host)
+            || url.host().is_some_and(|host| match host {
+                url::Host::Ipv4(ip) => rgaa_spider::is_forbidden_ip(ip.into()),
+                url::Host::Ipv6(ip) => rgaa_spider::is_forbidden_ip(ip.into()),
+                url::Host::Domain(_) => false,
+            })
+        {
+            return Err(rgaa_core::RgaaError::Egress(
+                "audit URL is not public".into(),
+            ));
+        }
+        if self.uses_proxy(&url) {
+            Ok(())
+        } else {
+            crate::egress::validate_audit_url(raw).await
+        }
+    }
+}
+
+fn current_no_proxy() -> String {
+    first_env_value("NO_PROXY", "no_proxy").unwrap_or_default()
+}
+
+fn no_proxy_matches(host: &str, no_proxy: &str) -> bool {
+    let host = host.trim_matches(['[', ']']);
+    no_proxy.split(',').any(|entry| {
+        let entry = entry.trim();
+        if entry == "*" {
+            return true;
+        }
+        if let Ok(host_ip) = host.parse::<IpAddr>() {
+            if let Ok(entry_ip) = entry.parse::<IpAddr>() {
+                return host_ip == entry_ip;
+            }
+            if let Some((network, prefix)) = entry.split_once('/') {
+                if let (Ok(network), Ok(prefix)) = (network.parse::<IpAddr>(), prefix.parse::<u8>())
+                {
+                    return ip_in_network(host_ip, network, prefix);
+                }
+            }
+            return false;
+        }
+        let entry = entry.trim_start_matches('.');
+        host.eq_ignore_ascii_case(entry)
+            || host
+                .to_ascii_lowercase()
+                .ends_with(&format!(".{}", entry.to_ascii_lowercase()))
+    })
+}
+
+fn ip_in_network(address: IpAddr, network: IpAddr, prefix: u8) -> bool {
+    match (address, network) {
+        (IpAddr::V4(address), IpAddr::V4(network)) if prefix <= 32 => {
+            let mask = u32::MAX.checked_shl(u32::from(32 - prefix)).unwrap_or(0);
+            u32::from(address) & mask == u32::from(network) & mask
+        }
+        (IpAddr::V6(address), IpAddr::V6(network)) if prefix <= 128 => {
+            let mask = u128::MAX.checked_shl(u32::from(128 - prefix)).unwrap_or(0);
+            u128::from(address) & mask == u128::from(network) & mask
+        }
+        _ => false,
+    }
+}
+
+/*
+ * The direct client never inherits proxy-host trust. Keeping the resolver shared with proxy
+ * clients would let a direct request to a proxy hostname inherit the proxy's private-address
+ * exception, which is unsafe because the resolver only receives the hostname, not the route.
+ */
+#[derive(Default)]
+struct PublicResolver;
+
+impl PublicResolver {
+    fn allows_address(address: IpAddr) -> bool {
+        !rgaa_spider::is_forbidden_ip(address)
+    }
+}
+
+impl reqwest::dns::Resolve for PublicResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            if rgaa_spider::forbidden_domain(&host) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "forbidden host",
+                )
+                .into());
+            }
+            let addresses = tokio::net::lookup_host((host.as_str(), 0)).await?;
+            let mut public = Vec::new();
+            for address in addresses {
+                if !PublicResolver::allows_address(address.ip()) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "forbidden address",
+                    )
+                    .into());
+                }
+                public.push(address);
+            }
+            if public.is_empty() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "host has no addresses",
+                )
+                .into());
+            }
+            Ok(Box::new(public.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
 }
 
 /// 12.3 verdict. `None` means no site-map page could be located or read.
@@ -224,17 +528,84 @@ mod tests {
     }
 
     #[test]
-    fn links_are_same_host_deduplicated_and_exclude_the_map_itself() {
+    fn links_are_same_origin_deduplicated_and_exclude_the_map_itself() {
         let links = vec![
             "https://a.test/plan".to_string(),
             "https://a.test/x#top".to_string(),
             "https://a.test/x".to_string(),
             "https://other.test/y".to_string(),
+            "https://a.test:444/x".to_string(),
             "mailto:me@a.test".to_string(),
         ];
         assert_eq!(
             same_host_links("https://a.test/plan", &links),
             vec!["https://a.test/x".to_string()]
+        );
+    }
+
+    #[test]
+    fn direct_resolver_rejects_private_proxy_hosts_without_rejecting_public_addresses() {
+        let private = IpAddr::from([10, 2, 3, 4]);
+        let public = IpAddr::from([93, 184, 216, 34]);
+
+        assert!(!PublicResolver::allows_address(private));
+        assert!(PublicResolver::allows_address(public));
+    }
+
+    #[test]
+    fn invalid_scheme_proxy_falls_back_to_a_valid_all_proxy() {
+        assert_eq!(
+            choose_proxy_candidate(
+                Some(String::new()),
+                Some("http://proxy.internal:8080".into())
+            ),
+            Some("http://proxy.internal:8080".into())
+        );
+        assert_eq!(
+            choose_proxy_candidate(Some("not a proxy".into()), None),
+            None
+        );
+    }
+
+    #[test]
+    fn direct_routes_keep_public_sites_even_when_the_host_is_also_a_proxy() {
+        let direct = reqwest::Client::builder().no_proxy().build().unwrap();
+        let proxy = reqwest::Client::builder().no_proxy().build().unwrap();
+        let clients = AuditLinkClients {
+            direct,
+            http_proxy: Some(proxy),
+            https_proxy: None,
+            proxies_enabled: true,
+            no_proxy: ".internal".into(),
+        };
+        let direct_target = reqwest::Url::parse("http://proxy.internal:8080/").unwrap();
+        assert!(!clients.uses_proxy(&direct_target));
+        let cgi_clients = AuditLinkClients {
+            direct: reqwest::Client::builder().no_proxy().build().unwrap(),
+            http_proxy: Some(reqwest::Client::builder().no_proxy().build().unwrap()),
+            https_proxy: None,
+            proxies_enabled: false,
+            no_proxy: String::new(),
+        };
+        assert!(!cgi_clients.uses_proxy(&direct_target));
+        assert!(no_proxy_matches("proxy.internal", ".internal"));
+        assert!(no_proxy_matches("api.internal", "internal"));
+        assert!(!no_proxy_matches("notinternal", "internal"));
+        assert!(no_proxy_matches("192.168.1.9", "192.168.1.0/24"));
+        assert!(!no_proxy_matches("192.168.2.9", "192.168.1.0/24"));
+    }
+
+    #[test]
+    fn audited_page_candidates_include_root_and_remove_fragments() {
+        let pages = vec![
+            "https://a.test/#home".into(),
+            "https://a.test/#other".into(),
+            "https://a.test:444/other".into(),
+        ];
+
+        assert_eq!(
+            same_origin_links("https://a.test/", &pages, true),
+            vec!["https://a.test/".to_string()]
         );
     }
 
