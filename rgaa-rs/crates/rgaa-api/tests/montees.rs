@@ -189,6 +189,40 @@ fn manifeste_hors_du_depot_refuse() {
     });
 }
 
+#[cfg(unix)]
+#[test]
+fn manifeste_symlink_hors_du_depot_refuse() {
+    use std::os::unix::fs::symlink;
+
+    let depot = depot_fixture();
+    let exterieur = tempfile::NamedTempFile::new().expect("fichier externe");
+    fs::write(exterieur.path(), "rand = \"0.8\"\n").unwrap();
+    fs::remove_file(depot.path().join("Cargo.toml")).unwrap();
+    symlink(exterieur.path(), depot.path().join("Cargo.toml")).unwrap();
+    let commande = tests_du_depot();
+    let local = DepotLocal {
+        racine: depot.path(),
+        commande_tests: &commande,
+    };
+    let montee = Montee {
+        manifeste: "Cargo.toml".into(),
+        nom: "rand".into(),
+        de: "0.8".into(),
+        vers: "0.9".into(),
+    };
+
+    avec_mandat(&["open_pull_request".into()], |compte| {
+        assert!(matches!(
+            Montees::proposer(compte, &local, &montee),
+            Err(ErreurMontee::Inapplicable(_))
+        ));
+    });
+    assert_eq!(
+        fs::read_to_string(exterieur.path()).unwrap(),
+        "rand = \"0.8\"\n"
+    );
+}
+
 #[test]
 fn version_cible_injectee_refusee() {
     let depot = depot_fixture();
