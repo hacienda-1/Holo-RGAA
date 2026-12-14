@@ -1364,8 +1364,11 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 48] {
+    pub const fn tool_names() -> [&'static str; 51] {
         [
+            "seo.list_rules",
+            "seo.evaluate",
+            "seo.collect_performance",
             "eaa.get_profile",
             "eaa.get_requirement",
             "a11y.analyze",
@@ -1418,9 +1421,12 @@ impl ToolServer {
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 49] {
+    pub const fn tool_names() -> [&'static str; 52] {
         [
             "explore",
+            "seo.list_rules",
+            "seo.evaluate",
+            "seo.collect_performance",
             "eaa.get_profile",
             "eaa.get_requirement",
             "a11y.analyze",
@@ -1649,6 +1655,21 @@ macro_rules! tool_router_impl {
         #[tool_router(vis = "pub")]
         impl ToolServer {
             $($extra_tool)*
+                #[tool(name = "seo.list_rules", description = "Read the versioned catalogue of deterministic SEO, AEO, GEO, structured-data and RGAA-crosswalk rules: stable ID, family, data source, nature (norme or heuristique) and which engine evaluates it.")]
+                pub fn seo_list_rules(&self) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("seo.list_rules")?;
+                    crate::tools::seo::seo_list_rules().map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "seo.evaluate", description = "Evaluate every deterministic SEO/AEO/GEO/schema rule on a frozen snapshot (captured pages, robots.txt, sitemaps, Search Console, GA4, CrUX, PageSpeed and Trends exports). Pure and replayable: the same snapshot yields the same report and SHA-256. Verdicts are conforme, non_conforme, needs_review or non_applicable; no aggregated score. Search queries only appear as SHA-256 fingerprints.")]
+                pub fn seo_evaluate(&self, request: rmcp::handler::server::wrapper::Parameters<EvaluateSeoInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("seo.evaluate")?;
+                    crate::tools::seo::seo_evaluate(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "seo.collect_performance", description = "Collect PageSpeed Insights (mobile and desktop: performance, SEO, accessibility audits) and CrUX field data (URL, then origin) for one public URL with the agency Google API key, and return the `psi`, `crux` and `crux_absents` snapshot sections to merge before `seo.evaluate`. Reads no client data.")]
+                pub async fn seo_collect_performance(&self, request: rmcp::handler::server::wrapper::Parameters<CollectPerformanceInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("seo.collect_performance")?;
+                    crate::tools::seo::seo_collect_performance(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
                 #[tool(name = "eaa.get_profile", description = "Read the embedded EAA e-commerce profile and its sources. The profile is a technical draft and records no operator applicability, conformity or presumption.")]
                 pub fn eaa_get_profile(&self) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("eaa.get_profile")?;

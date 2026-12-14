@@ -18,6 +18,11 @@ pub const JOURS_COURANT: i64 = 28;
 pub trait Connecteur {
     /// L'identifiant dans le catalogue.
     const ID: &'static str;
+    /// L'accord OAuth utilisé : celui d'un autre connecteur quand les deux
+    /// partagent le même consentement (URL Inspection sous Search Console).
+    const ACCORD: &'static str = Self::ID;
+    /// Lecture en `GET` sans corps, au lieu de `POST` JSON.
+    const GET: bool = false;
     type Demande;
     type Rapport: DeserializeOwned;
 
@@ -65,7 +70,7 @@ impl Periode {
     }
 }
 
-fn sous(api: &Url, segments: &[&str]) -> Result<Url, Erreur> {
+pub(crate) fn sous(api: &Url, segments: &[&str]) -> Result<Url, Erreur> {
     let mut url = api.clone();
     url.path_segments_mut()
         .map_err(|()| Erreur::Demande("adresse d'API inutilisable"))?
@@ -200,12 +205,7 @@ impl Connecteur for SearchConsole {
     fn appel(api: &Url, demande: &DemandeRecherche) -> Result<(Url, Value), Erreur> {
         demande.verifier()?;
         let propriete = demande.propriete.as_str();
-        if !["https://", "http://", "sc-domain:"]
-            .iter()
-            .any(|prefixe| propriete.starts_with(prefixe))
-        {
-            return Err(Erreur::Demande("propriété Search Console non reconnue"));
-        }
+        verifier_propriete(propriete)?;
 
         let mut dimensions = demande.dimensions.clone();
         let has_device = demande.device.is_some();
@@ -295,6 +295,61 @@ impl Connecteur for Ga4 {
                 "metrics": noms(&demande.mesures),
             }),
         ))
+    }
+}
+
+/// Inspection d'une URL (`urlInspection.index.inspect`), sous l'accord Search Console.
+pub struct InspectionUrl;
+
+#[derive(Debug, Clone)]
+pub struct DemandeInspection {
+    /// La propriété Search Console qui couvre l'URL.
+    pub propriete: String,
+    pub url: Url,
+}
+
+impl Connecteur for InspectionUrl {
+    const ID: &'static str = "search-console-inspection";
+    const ACCORD: &'static str = SearchConsole::ID;
+    type Demande = DemandeInspection;
+    type Rapport = Value;
+
+    fn appel(api: &Url, demande: &DemandeInspection) -> Result<(Url, Value), Erreur> {
+        verifier_propriete(&demande.propriete)?;
+        if !matches!(demande.url.scheme(), "http" | "https") {
+            return Err(Erreur::Demande("URL inspectée : http ou https"));
+        }
+        Ok((
+            sous(api, &["urlInspection", "index:inspect"])?,
+            json!({ "inspectionUrl": demande.url, "siteUrl": demande.propriete }),
+        ))
+    }
+}
+
+/// Sitemaps soumis d'une propriété (`sitemaps.list`), en `GET`.
+pub struct SitemapsGsc;
+
+impl Connecteur for SitemapsGsc {
+    const ID: &'static str = SearchConsole::ID;
+    const GET: bool = true;
+    /// La propriété Search Console.
+    type Demande = String;
+    type Rapport = Value;
+
+    fn appel(api: &Url, propriete: &String) -> Result<(Url, Value), Erreur> {
+        verifier_propriete(propriete)?;
+        Ok((sous(api, &["sites", propriete, "sitemaps"])?, Value::Null))
+    }
+}
+
+fn verifier_propriete(propriete: &str) -> Result<(), Erreur> {
+    if ["https://", "http://", "sc-domain:"]
+        .iter()
+        .any(|prefixe| propriete.starts_with(prefixe))
+    {
+        Ok(())
+    } else {
+        Err(Erreur::Demande("propriété Search Console non reconnue"))
     }
 }
 

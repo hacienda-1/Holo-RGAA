@@ -1,0 +1,846 @@
+//! Analyse des pages et règles qui se décident sur une page seule.
+
+use crate::html::{analyser as analyser_html, Analyse, Bloc};
+use crate::texte::{self, est_question, mots};
+use crate::{Instantane, Page, Sortie, Verdict};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use url::Url;
+
+pub(crate) struct PageAnalysee<'a> {
+    pub page: &'a Page,
+    pub url: Option<Url>,
+    pub brut: Analyse,
+    pub rendu: Option<Analyse>,
+    /// Sans `noindex` dans les meta robots ni dans `X-Robots-Tag`.
+    pub indexable: bool,
+    pub dans_sitemap: bool,
+}
+
+impl PageAnalysee<'_> {
+    pub(crate) fn ok(&self) -> bool {
+        (200..300).contains(&self.page.statut) && !self.page.html.is_empty()
+    }
+
+    /// Le canonical résolu, s'il y en a exactement un lisible.
+    pub(crate) fn canonical(&self) -> Option<String> {
+        let (href, _) = self.brut.canonicals.first()?;
+        resoudre(self.url.as_ref(), href)
+    }
+
+    pub(crate) fn x_robots(&self) -> String {
+        self.page
+            .en_tetes
+            .get("x-robots-tag")
+            .map(|v| v.to_lowercase())
+            .unwrap_or_default()
+    }
+}
+
+pub(crate) struct SitemapLu {
+    pub url: String,
+    pub bien_forme: bool,
+    pub locs: Vec<String>,
+    pub lastmods: Vec<String>,
+    pub octets: u64,
+}
+
+pub(crate) struct Contexte<'a> {
+    pub pages: Vec<PageAnalysee<'a>>,
+    pub sitemaps: Vec<SitemapLu>,
+    pub urls_sitemap: BTreeSet<String>,
+    pub site: Option<Url>,
+}
+
+impl Contexte<'_> {
+    pub(crate) fn page(&self, url: &str) -> Option<&PageAnalysee<'_>> {
+        let cle = cle(url)?;
+        self.pages
+            .iter()
+            .find(|p| cle_page(p).as_ref() == Some(&cle))
+    }
+}
+
+/// URL sans fragment, pour comparer deux adresses.
+pub(crate) fn cle(url: &str) -> Option<String> {
+    let mut u = Url::parse(url).ok()?;
+    u.set_fragment(None);
+    Some(u.to_string())
+}
+
+pub(crate) fn cle_page(p: &PageAnalysee<'_>) -> Option<String> {
+    p.url.as_ref().and_then(|u| cle(u.as_str()))
+}
+
+pub(crate) fn resoudre(base: Option<&Url>, href: &str) -> Option<String> {
+    let u = match base {
+        Some(b) => b.join(href.trim()).ok()?,
+        None => Url::parse(href.trim()).ok()?,
+    };
+    cle(u.as_str())
+}
+
+pub(crate) fn meme_hote(a: &Url, b: &Url) -> bool {
+    a.host_str() == b.host_str()
+}
+
+fn lire_sitemap(url: &str, contenu: &str, octets: Option<u64>) -> SitemapLu {
+    let mut lu = SitemapLu {
+        url: url.to_owned(),
+        bien_forme: false,
+        locs: Vec::new(),
+        lastmods: Vec::new(),
+        octets: octets.unwrap_or(contenu.len() as u64),
+    };
+    if let Ok(doc) = roxmltree::Document::parse(contenu) {
+        lu.bien_forme = true;
+        for n in doc.descendants().filter(roxmltree::Node::is_element) {
+            let texte = n.text().unwrap_or_default().trim().to_owned();
+            match n.tag_name().name() {
+                "loc" => lu.locs.push(texte),
+                "lastmod" => lu.lastmods.push(texte),
+                _ => {}
+            }
+        }
+    }
+    lu
+}
+
+pub(crate) fn analyser(instantane: &Instantane) -> Contexte<'_> {
+    let sitemaps: Vec<SitemapLu> = instantane
+        .sitemaps
+        .iter()
+        .filter(|f| (200..300).contains(&f.statut))
+        .map(|f| lire_sitemap(&f.url, &f.contenu, f.octets))
+        .collect();
+    let urls_sitemap: BTreeSet<String> = sitemaps
+        .iter()
+        .flat_map(|s| s.locs.iter().filter_map(|l| cle(l)))
+        .collect();
+    let pages = instantane
+        .pages
+        .iter()
+        .map(|page| {
+            let url = Url::parse(&page.url).ok();
+            let brut = analyser_html(&page.html, url.as_ref());
+            let rendu = page
+                .rendu
+                .as_deref()
+                .map(|r| analyser_html(r, url.as_ref()));
+            let x_robots = page
+                .en_tetes
+                .get("x-robots-tag")
+                .map(|v| v.to_lowercase())
+                .unwrap_or_default();
+            let indexable = !brut.meta_robots.iter().any(|m| m.contains("noindex"))
+                && !x_robots.contains("noindex");
+            let dans_sitemap = url
+                .as_ref()
+                .and_then(|u| cle(u.as_str()))
+                .is_some_and(|c| urls_sitemap.contains(&c));
+            PageAnalysee {
+                page,
+                url,
+                brut,
+                rendu,
+                indexable,
+                dans_sitemap,
+            }
+        })
+        .collect();
+    Contexte {
+        pages,
+        sitemaps,
+        urls_sitemap,
+        site: Url::parse(&instantane.site).ok(),
+    }
+}
+
+fn longueur(t: &str) -> usize {
+    t.chars().count()
+}
+
+fn hreflang_valide(code: &str) -> bool {
+    if code.eq_ignore_ascii_case("x-default") {
+        return true;
+    }
+    let parties: Vec<&str> = code.split('-').collect();
+    let langue = parties[0];
+    if !(2..=3).contains(&langue.len()) || !langue.chars().all(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    let mut reste = &parties[1..];
+    if let Some(script) = reste.first() {
+        if script.len() == 4 && script.chars().all(|c| c.is_ascii_alphabetic()) {
+            reste = &reste[1..];
+        }
+    }
+    match reste {
+        [] => true,
+        [region] => {
+            (region.len() == 2 && region.chars().all(|c| c.is_ascii_alphabetic()))
+                || (region.len() == 3 && region.chars().all(|c| c.is_ascii_digit()))
+        }
+        _ => false,
+    }
+}
+
+/// Numéro de page lu dans l'URL (`?page=3`, `/page/3/`), s'il dépasse 1.
+fn numero_page(url: &Url) -> Option<u32> {
+    let par_requete = url
+        .query_pairs()
+        .find(|(k, _)| k == "page" || k == "p" || k == "paged")
+        .and_then(|(_, v)| v.parse().ok());
+    let par_chemin = url.path_segments().and_then(|s| {
+        let v: Vec<&str> = s.collect();
+        v.windows(2)
+            .find(|w| w[0] == "page")
+            .and_then(|w| w[1].parse().ok())
+    });
+    par_requete.or(par_chemin).filter(|n: &u32| *n > 1)
+}
+
+const CTA: &[&str] = &[
+    "contact",
+    "devis",
+    "essai",
+    "essayer",
+    "acheter",
+    "commander",
+    "réserver",
+    "reserver",
+    "inscri",
+    "télécharger",
+    "telecharger",
+    "demander",
+    "démo",
+    "demo",
+    "buy",
+    "order",
+    "book",
+    "sign up",
+    "get started",
+    "try",
+    "download",
+    "request",
+    "subscribe",
+];
+
+pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sortie) {
+    let seuils = &instantane.seuils;
+    for p in &ctx.pages {
+        let sujet = p.page.url.as_str();
+        let page = p.page;
+
+        // T12, T13 : chaîne de redirections.
+        if !page.redirections.is_empty() {
+            let sauts = page
+                .redirections
+                .iter()
+                .filter(|r| (300..400).contains(&r.statut))
+                .count();
+            s.heuristique("T12", sauts <= 1, sujet, json!({ "sauts": sauts }));
+            let mut vus = BTreeSet::new();
+            let boucle = page.redirections.iter().any(|r| !vus.insert(r.url.clone()));
+            s.si(
+                "T13",
+                !boucle,
+                sujet,
+                json!({ "chaine": page.redirections.iter().map(|r| &r.url).collect::<Vec<_>>() }),
+            );
+        }
+        if let Some(url) = &p.url {
+            // T20, T21 : forme de l'URL.
+            let session = url.query_pairs().any(|(k, _)| {
+                matches!(
+                    k.to_lowercase().as_str(),
+                    "phpsessid" | "jsessionid" | "sid" | "sessionid" | "aspsessionid"
+                )
+            }) || url.path().to_lowercase().contains(";jsessionid=");
+            s.si("T20", !session, sujet, json!({}));
+            s.si(
+                "T21",
+                url.as_str().len() <= 2048,
+                sujet,
+                json!({ "longueur": url.as_str().len() }),
+            );
+        }
+        if !p.ok() {
+            continue;
+        }
+        let a = &p.brut;
+
+        // T16 : meta robots contre X-Robots-Tag.
+        let x = p.x_robots();
+        if !x.is_empty() && !a.meta_robots.is_empty() {
+            let meta = a.meta_robots.join(",");
+            let dit = |t: &str, mot: &str| t.split(',').any(|d| d.trim() == mot);
+            let conflit = (dit(&meta, "noindex") && dit(&x, "index"))
+                || (dit(&meta, "index") && dit(&x, "noindex"));
+            s.si(
+                "T16",
+                !conflit,
+                sujet,
+                json!({ "meta": meta, "x_robots_tag": x }),
+            );
+        }
+        // T17 : soft 404.
+        let h1s: Vec<&String> = a
+            .titres
+            .iter()
+            .filter(|(n, _)| *n == 1)
+            .map(|(_, t)| t)
+            .collect();
+        let soft = a.titles.iter().chain(h1s.iter().copied()).any(|t| {
+            let t = t.to_lowercase();
+            t.contains("404") || t.contains("introuvable") || t.contains("not found")
+        });
+        s.heuristique("T17", !soft, sujet, json!({}));
+        // T18 : profondeur.
+        if let Some(prof) = page.profondeur {
+            s.heuristique(
+                "T18",
+                prof <= seuils.profondeur_max,
+                sujet,
+                json!({ "profondeur": prof }),
+            );
+        }
+        // T22, O22, O23 : liens.
+        let internes: Vec<_> = a
+            .liens
+            .iter()
+            .filter(|l| {
+                l.url
+                    .as_ref()
+                    .zip(p.url.as_ref())
+                    .is_some_and(|(u, b)| meme_hote(u, b))
+            })
+            .collect();
+        let nofollow = internes.iter().filter(|l| l.nofollow).count();
+        s.heuristique(
+            "T22",
+            nofollow == 0,
+            sujet,
+            json!({ "liens_internes_nofollow": nofollow }),
+        );
+        if !a.liens.is_empty() {
+            let illisibles: Vec<&str> = a
+                .liens
+                .iter()
+                .filter(|l| l.url.is_none())
+                .map(|l| l.brut.as_str())
+                .collect();
+            s.si(
+                "O22",
+                illisibles.is_empty(),
+                sujet,
+                json!({ "href": illisibles }),
+            );
+        }
+        s.heuristique(
+            "O23",
+            !internes.is_empty(),
+            sujet,
+            json!({ "liens_internes": internes.len() }),
+        );
+        // T26 : contenu mixte.
+        if p.url.as_ref().is_some_and(|u| u.scheme() == "https") {
+            let mut mixtes: Vec<&str> = page
+                .ressources
+                .iter()
+                .filter(|r| r.url.starts_with("http://"))
+                .map(|r| r.url.as_str())
+                .collect();
+            mixtes.extend(
+                a.images
+                    .iter()
+                    .filter(|i| i.src.starts_with("http://"))
+                    .map(|i| i.src.as_str()),
+            );
+            if !page.ressources.is_empty() || !a.images.is_empty() {
+                s.si(
+                    "T26",
+                    mixtes.is_empty(),
+                    sujet,
+                    json!({ "ressources": mixtes }),
+                );
+            }
+        }
+        // T28 : Content-Type.
+        if let Some(ct) = page.en_tetes.get("content-type") {
+            let ct = ct.to_lowercase();
+            let ok = ct.contains("text/html")
+                && (ct.contains("charset=") || page.html.to_lowercase().contains("<meta charset"));
+            s.si("T28", ok, sujet, json!({ "content_type": ct }));
+        }
+        // T29, T31 : hreflang.
+        if !a.hreflang.is_empty() {
+            let invalides: Vec<&str> = a
+                .hreflang
+                .iter()
+                .filter(|(l, _)| !hreflang_valide(l))
+                .map(|(l, _)| l.as_str())
+                .collect();
+            s.si(
+                "T29",
+                invalides.is_empty(),
+                sujet,
+                json!({ "invalides": invalides }),
+            );
+            let langues: BTreeSet<String> = a
+                .hreflang
+                .iter()
+                .map(|(l, _)| l.to_lowercase())
+                .filter(|l| l != "x-default")
+                .collect();
+            if langues.len() >= 2 {
+                let xd = a
+                    .hreflang
+                    .iter()
+                    .any(|(l, _)| l.eq_ignore_ascii_case("x-default"));
+                s.heuristique("T31", xd, sujet, json!({ "langues": langues }));
+            }
+        }
+        // T33 : pagination.
+        if let (Some(url), Some(canon)) = (&p.url, p.canonical()) {
+            if let Some(n) = numero_page(url) {
+                let vers_un = Url::parse(&canon)
+                    .ok()
+                    .and_then(|c| numero_page(&c))
+                    .is_none()
+                    && cle(url.as_str()) != Some(canon.clone());
+                s.heuristique(
+                    "T33",
+                    !vers_un,
+                    sujet,
+                    json!({ "page": n, "canonical": canon }),
+                );
+            }
+        }
+
+        // O01–O03 : title.
+        let title = a.titles.first().cloned().unwrap_or_default();
+        s.si("O01", !title.is_empty(), sujet, json!({ "title": title }));
+        s.si(
+            "O02",
+            a.titles.len() == 1,
+            sujet,
+            json!({ "nombre": a.titles.len() }),
+        );
+        if !title.is_empty() {
+            let n = longueur(&title);
+            s.heuristique(
+                "O03",
+                (seuils.title_min..=seuils.title_max).contains(&n),
+                sujet,
+                json!({ "caracteres": n }),
+            );
+        }
+        // O05, O06 : meta description.
+        let desc = a.descriptions.first().cloned().unwrap_or_default();
+        s.si("O05", !desc.is_empty(), sujet, json!({}));
+        if !desc.is_empty() {
+            let n = longueur(&desc);
+            s.heuristique(
+                "O06",
+                (seuils.description_min..=seuils.description_max).contains(&n),
+                sujet,
+                json!({ "caracteres": n }),
+            );
+        }
+        // O08, O09 : h1.
+        s.heuristique("O08", h1s.len() == 1, sujet, json!({ "nombre": h1s.len() }));
+        if let Some(h1) = h1s.first() {
+            let n = longueur(h1);
+            s.heuristique(
+                "O09",
+                (seuils.h1_min..=seuils.h1_max).contains(&n),
+                sujet,
+                json!({ "caracteres": n }),
+            );
+        }
+        // O10–O12, O15 : canonical.
+        s.si("O10", !a.canonicals.is_empty(), sujet, json!({}));
+        if !a.canonicals.is_empty() {
+            let dans_head = a.canonicals.iter().all(|(_, h)| *h);
+            s.si(
+                "O11",
+                a.canonicals.len() == 1 && dans_head,
+                sujet,
+                json!({ "nombre": a.canonicals.len(), "dans_head": dans_head }),
+            );
+            let href = &a.canonicals[0].0;
+            s.si(
+                "O12",
+                href.trim().starts_with("https://"),
+                sujet,
+                json!({ "href": href }),
+            );
+        }
+        if let Some(r) = &p.rendu {
+            let rendu = r
+                .canonicals
+                .first()
+                .and_then(|(h, _)| resoudre(p.url.as_ref(), h));
+            s.si(
+                "O15",
+                rendu == p.canonical(),
+                sujet,
+                json!({ "brut": p.canonical(), "rendu": rendu }),
+            );
+        }
+        // O16 : viewport.
+        let vp = a.viewport.clone().unwrap_or_default();
+        s.si(
+            "O16",
+            vp.replace(' ', "").contains("width=device-width"),
+            sujet,
+            json!({ "viewport": vp }),
+        );
+        // O17, O18 : Open Graph.
+        let manquants: Vec<&str> = ["og:title", "og:description", "og:image", "og:url"]
+            .into_iter()
+            .filter(|k| a.og.get(*k).map_or(true, |v| v.trim().is_empty()))
+            .collect();
+        s.heuristique(
+            "O17",
+            manquants.is_empty(),
+            sujet,
+            json!({ "manquants": manquants }),
+        );
+        if let (Some(og), Some(canon)) = (a.og.get("og:url"), p.canonical()) {
+            let og = resoudre(p.url.as_ref(), og);
+            s.si(
+                "O18",
+                og.as_deref() == Some(canon.as_str()),
+                sujet,
+                json!({ "og_url": og, "canonical": canon }),
+            );
+        }
+        // O19, O21 : images.
+        if !a.images.is_empty() {
+            let sans: Vec<&str> = a
+                .images
+                .iter()
+                .filter(|i| !i.dimensions)
+                .map(|i| i.src.as_str())
+                .collect();
+            s.si(
+                "O19",
+                sans.is_empty(),
+                sujet,
+                json!({ "sans_dimensions": sans }),
+            );
+        }
+        let images: Vec<_> = page
+            .ressources
+            .iter()
+            .filter(|r| {
+                r.type_mime
+                    .as_deref()
+                    .is_some_and(|t| t.starts_with("image/"))
+                    && r.octets.is_some()
+            })
+            .collect();
+        if !images.is_empty() {
+            let lourdes: Vec<Value> = images
+                .iter()
+                .filter(|r| r.octets.unwrap_or(0) > seuils.image_octets_max)
+                .map(|r| json!({ "url": r.url, "octets": r.octets }))
+                .collect();
+            s.heuristique(
+                "O21",
+                lourdes.is_empty(),
+                sujet,
+                json!({ "lourdes": lourdes }),
+            );
+        }
+
+        // C01–C06, C12 : contenu principal.
+        match &a.texte_principal {
+            None => s.ajouter(
+                "C01",
+                Verdict::NeedsReview,
+                sujet,
+                json!({ "raison": "ni main ni article" }),
+            ),
+            Some(t) => contenu(t, a, sujet, instantane, s),
+        }
+        // C09, C10 : date et auteur.
+        let jsonld_cle = |cle: &str| a.jsonld.iter().flatten().any(|v| contient_cle(v, cle));
+        s.heuristique(
+            "C09",
+            a.date_visible || jsonld_cle("dateModified") || jsonld_cle("datePublished"),
+            sujet,
+            json!({}),
+        );
+        s.heuristique(
+            "C10",
+            a.auteur_visible || jsonld_cle("author"),
+            sujet,
+            json!({}),
+        );
+
+        // A06–A09, A13 : forme des réponses.
+        aeo(a, sujet, instantane, s);
+        // A12 : snippets bloqués.
+        let directives = format!("{},{}", a.meta_robots.join(","), x);
+        let bloque = directives.contains("nosnippet")
+            || directives.replace(' ', "").contains("max-snippet:0");
+        if bloque {
+            s.si("A12", false, sujet, json!({ "directives": directives }));
+        } else if a.data_nosnippet {
+            s.ajouter(
+                "A12",
+                Verdict::NeedsReview,
+                sujet,
+                json!({ "data_nosnippet": true }),
+            );
+        } else {
+            s.si("A12", true, sujet, json!({}));
+        }
+        // G07, G08 : sources et citations.
+        let chiffres_sans_source = a
+            .blocs
+            .iter()
+            .filter(|b| matches!(b, Bloc::Paragraphe { texte, liens } if *liens == 0 && texte.chars().any(|c| c.is_ascii_digit()) && texte.contains('%')))
+            .count();
+        s.heuristique(
+            "G07",
+            chiffres_sans_source == 0,
+            sujet,
+            json!({ "paragraphes": chiffres_sans_source }),
+        );
+        if !a.citations.is_empty() {
+            let sans = a.citations.iter().filter(|c| !**c).count();
+            s.heuristique("G08", sans == 0, sujet, json!({ "sans_attribution": sans }));
+        }
+    }
+}
+
+pub(crate) fn contient_cle(v: &Value, cle: &str) -> bool {
+    match v {
+        Value::Object(m) => m.contains_key(cle) || m.values().any(|x| contient_cle(x, cle)),
+        Value::Array(a) => a.iter().any(|x| contient_cle(x, cle)),
+        _ => false,
+    }
+}
+
+fn contenu(t: &str, a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
+    let seuils = &instantane.seuils;
+    let nb = mots(t).len();
+    s.heuristique("C01", nb >= seuils.mots_min, sujet, json!({ "mots": nb }));
+    let langue = a.langue.clone().unwrap_or_default();
+    if langue.starts_with("fr") || langue.starts_with("en") {
+        if let Some(l) = texte::lisibilite(t, &langue) {
+            let l = (l * 10.0).round() / 10.0;
+            s.heuristique(
+                "C02",
+                l >= seuils.lisibilite_min,
+                sujet,
+                json!({ "indice": l, "langue": langue }),
+            );
+        }
+    } else {
+        s.ajouter(
+            "C02",
+            Verdict::NonApplicable,
+            sujet,
+            json!({ "langue": langue }),
+        );
+    }
+    let phrases = texte::phrases(t);
+    if !phrases.is_empty() {
+        let longueurs: Vec<usize> = phrases.iter().map(|p| mots(p).len()).collect();
+        let moyenne = longueurs.iter().sum::<usize>() as f64 / longueurs.len() as f64;
+        let moyenne = (moyenne * 10.0).round() / 10.0;
+        s.heuristique(
+            "C03",
+            moyenne <= seuils.phrase_moyenne_max,
+            sujet,
+            json!({ "moyenne": moyenne }),
+        );
+        let longues = longueurs
+            .iter()
+            .filter(|n| **n > seuils.phrase_longue)
+            .count();
+        s.heuristique(
+            "C04",
+            longues == 0,
+            sujet,
+            json!({ "phrases_longues": longues }),
+        );
+    }
+    let longs = a
+        .blocs
+        .iter()
+        .filter(|b| matches!(b, Bloc::Paragraphe { texte, .. } if mots(texte).len() > seuils.paragraphe_max))
+        .count();
+    s.heuristique(
+        "C05",
+        longs == 0,
+        sujet,
+        json!({ "paragraphes_longs": longs }),
+    );
+    if langue.starts_with("en") {
+        if let Some(part) = texte::part_passif_en(t) {
+            s.heuristique(
+                "C06",
+                part <= seuils.passif_max,
+                sujet,
+                json!({ "part": (part * 100.0).round() / 100.0 }),
+            );
+        }
+    } else {
+        s.ajouter(
+            "C06",
+            Verdict::NeedsReview,
+            sujet,
+            json!({ "raison": "passif mesuré en anglais seulement", "langue": langue }),
+        );
+    }
+    let debut = mots(t).into_iter().take(500).collect::<Vec<_>>().join(" ");
+    let cta = CTA.iter().any(|c| debut.contains(c));
+    s.heuristique("C12", cta, sujet, json!({}));
+}
+
+fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
+    let seuils = &instantane.seuils;
+    let suivant = |i: usize| a.blocs.get(i + 1);
+    let mut questions = Vec::new();
+    let mut definitions = Vec::new();
+    let mut comment = Vec::new();
+    for (i, b) in a.blocs.iter().enumerate() {
+        let Bloc::Titre(n, titre) = b else { continue };
+        if *n < 2 {
+            continue;
+        }
+        let bas = titre.to_lowercase();
+        if est_question(titre) {
+            let n = match suivant(i) {
+                Some(Bloc::Paragraphe { texte, .. }) => mots(texte).len(),
+                _ => 0,
+            };
+            questions.push((
+                titre.clone(),
+                (seuils.reponse_min..=seuils.reponse_max).contains(&n),
+                n,
+            ));
+        }
+        if bas.starts_with("qu'est-ce que")
+            || bas.starts_with("qu’est-ce que")
+            || bas.starts_with("what is")
+        {
+            let ok = matches!(suivant(i), Some(Bloc::Paragraphe { texte, .. })
+                if texte::phrases(texte).first().is_some_and(|p| { let p = format!(" {} ", p.to_lowercase()); p.contains(" est ") || p.contains(" is ") }));
+            definitions.push((titre.clone(), ok));
+        }
+        if bas.starts_with("comment") || bas.starts_with("how to") {
+            let ok = a.blocs[i + 1..]
+                .iter()
+                .take(2)
+                .any(|b| *b == Bloc::ListeOrdonnee);
+            comment.push((titre.clone(), ok));
+        }
+    }
+    let rendre = |s: &mut Sortie, id: &str, liste: Vec<Value>, total: usize| {
+        if total == 0 {
+            s.ajouter(id, Verdict::NonApplicable, sujet, json!({}));
+        } else {
+            s.heuristique(
+                id,
+                liste.is_empty(),
+                sujet,
+                json!({ "ecarts": liste, "titres": total }),
+            );
+        }
+    };
+    let total = questions.len();
+    rendre(
+        s,
+        "A06",
+        questions
+            .into_iter()
+            .filter(|q| !q.1)
+            .map(|q| json!({ "titre": q.0, "mots": q.2 }))
+            .collect(),
+        total,
+    );
+    let total = definitions.len();
+    rendre(
+        s,
+        "A07",
+        definitions
+            .into_iter()
+            .filter(|d| !d.1)
+            .map(|d| json!(d.0))
+            .collect(),
+        total,
+    );
+    let total = comment.len();
+    rendre(
+        s,
+        "A08",
+        comment
+            .into_iter()
+            .filter(|d| !d.1)
+            .map(|d| json!(d.0))
+            .collect(),
+        total,
+    );
+    let tableaux: Vec<bool> = a
+        .blocs
+        .iter()
+        .filter_map(|b| match b {
+            Bloc::Tableau { en_tetes } => Some(*en_tetes),
+            _ => None,
+        })
+        .collect();
+    if !tableaux.is_empty() {
+        let sans = tableaux.iter().filter(|t| !**t).count();
+        s.si("A09", sans == 0, sujet, json!({ "tableaux_sans_th": sans }));
+    }
+    if let Some(Bloc::Paragraphe { texte, .. }) = a
+        .blocs
+        .iter()
+        .find(|b| matches!(b, Bloc::Paragraphe { .. }))
+    {
+        let n = mots(texte).len();
+        s.heuristique("A13", n <= seuils.reponse_max, sujet, json!({ "mots": n }));
+    }
+}
+
+/// Lignes par page (agrégées) : `page -> valeur`.
+pub(crate) fn somme_par<T>(
+    lignes: &[T],
+    cle: impl Fn(&T) -> Option<String>,
+    val: impl Fn(&T) -> f64,
+) -> BTreeMap<String, f64> {
+    let mut m = BTreeMap::new();
+    for l in lignes {
+        if let Some(k) = cle(l) {
+            *m.entry(k).or_insert(0.0) += val(l);
+        }
+    }
+    m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hreflang_et_pagination() {
+        assert!(hreflang_valide("fr-FR"));
+        assert!(hreflang_valide("zh-Hant-TW"));
+        assert!(hreflang_valide("es-419"));
+        assert!(!hreflang_valide("french"));
+        assert!(!hreflang_valide("fr_FR"));
+        let u = Url::parse("https://ex.fr/blog/page/3/").unwrap();
+        assert_eq!(numero_page(&u), Some(3));
+        assert_eq!(
+            numero_page(&Url::parse("https://ex.fr/?page=1").unwrap()),
+            None
+        );
+    }
+}

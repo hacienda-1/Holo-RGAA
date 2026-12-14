@@ -22,6 +22,29 @@ scopes = ["https://www.googleapis.com/auth/analytics.readonly"]
 api = "https://analyticsdata.googleapis.com/v1beta/"
 source = "https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/runReport"
 
+# Même consentement que `search-console` : aucun accord séparé n'est demandé.
+[[connecteurs]]
+id = "search-console-inspection"
+actif = true
+scopes = ["https://www.googleapis.com/auth/webmasters.readonly"]
+api = "https://searchconsole.googleapis.com/v1/"
+source = "https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect"
+
+# Clé d'API d'agence (en-tête X-goog-api-key), aucune donnée du client.
+[[connecteurs]]
+id = "pagespeed"
+actif = true
+cle_api = true
+api = "https://www.googleapis.com/pagespeedonline/v5/"
+source = "https://developers.google.com/speed/docs/insights/rest/v5/pagespeedapi/runpagespeed"
+
+[[connecteurs]]
+id = "crux"
+actif = true
+cle_api = true
+api = "https://chromeuxreport.googleapis.com/v1/"
+source = "https://developer.chrome.com/docs/crux/api"
+
 # Aucun CRM cible désigné : désactivé, sans scope ni adresse.
 [[connecteurs]]
 id = "crm-generique"

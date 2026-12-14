@@ -46,6 +46,13 @@ Add to your `mcp.json`:
 | `verify_fix` | Re-verify corrected files against a reference audit |
 | `eaa.get_profile` | Read the embedded draft EAA e-commerce profile and its sources |
 | `eaa.get_requirement` | Read one EAA requirement, its controls and technical crosswalk |
+| `seo.list_rules` | Read the versioned catalogue of deterministic SEO/AEO/GEO/schema rules |
+| `seo.evaluate` | Evaluate every rule on a frozen snapshot; pure and replayable |
+| `seo.collect_performance` | Collect PSI (mobile, desktop) and CrUX (URL, origin) with the agency API key |
+
+`seo.evaluate` and `seo.collect_performance` require the `Research` licence
+feature (tool group `seo`); `seo.list_rules` is free. Snapshot format, rules and
+onboarding: [`docs/seo/README.md`](../seo/README.md).
 
 The EAA read tools require the `EaaDossier` licence feature (Professional tier or
 above). They do not record service applicability, technical findings, conformity,

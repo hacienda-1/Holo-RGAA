@@ -46,6 +46,8 @@ rgaa-catalogue = { path = "../rgaa-catalogue" }
 rgaa-connecteurs = { path = "../rgaa-connecteurs" }
 rgaa-leviers = { path = "../rgaa-leviers" }
 rgaa-research = { path = "../rgaa-research" }
+rgaa-seo = { path = "../rgaa-seo" }
+url = { version = "2" }
 rgaa-opportunites = { path = "../rgaa-opportunites" }
 rgaa-plugins = { path = "../rgaa-plugins", default-features = false }
 rgaa-core = { path = "../rgaa-core" }

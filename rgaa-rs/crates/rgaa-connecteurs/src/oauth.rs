@@ -118,6 +118,11 @@ impl Connecteurs {
     ) -> Result<Consentement, Erreur> {
         autorisation.verifier()?;
         let definition = self.catalogue.actif(&autorisation.connecteur)?;
+        if definition.cle_api {
+            return Err(Erreur::Demande(
+                "connecteur à clé d'API : aucun consentement OAuth",
+            ));
+        }
         let etat = aleatoire()?;
         let verificateur = aleatoire()?;
         let defi = URL_SAFE_NO_PAD.encode(Sha256::digest(verificateur.as_bytes()));
@@ -207,13 +212,17 @@ impl Connecteurs {
     ) -> Result<C::Rapport, Erreur> {
         let definition = self.catalogue.actif(C::ID)?;
         let api = definition.api.as_ref().ok_or(Erreur::Desactive)?;
-        let accord = self.accord(compte, C::ID)?;
+        let accord = self.accord(compte, C::ACCORD)?;
         let (url, corps) = C::appel(api, demande)?;
         // shortcut: un jeton d'accès par requête, sans cache ; à garder en
         // mémoire si la veille en enchaîne beaucoup.
         let acces = self.jeton_acces(&accord.rafraichissement).await?;
         tracing::info!(%compte, connecteur = C::ID, "lecture sous mandat");
-        let valeur = self.lire_json(url, &corps, &acces).await?;
+        let valeur = if C::GET {
+            self.lire_get(url, &acces).await?
+        } else {
+            self.lire_json(url, &corps, &acces).await?
+        };
         serde_json::from_value(valeur).map_err(|_| Erreur::Reponse)
     }
 
@@ -336,6 +345,20 @@ impl Connecteurs {
             ])
             .await?
             .access_token)
+    }
+
+    async fn lire_get(&self, url: Url, acces: &str) -> Result<serde_json::Value, Erreur> {
+        let reponse = self
+            .http
+            .get(url)
+            .bearer_auth(acces)
+            .send()
+            .await
+            .map_err(|_| Erreur::Reseau)?;
+        if !reponse.status().is_success() {
+            return Err(Erreur::Http(reponse.status().as_u16()));
+        }
+        reponse.json().await.map_err(|_| Erreur::Reponse)
     }
 
     async fn lire_json(

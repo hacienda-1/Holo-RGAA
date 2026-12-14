@@ -1,0 +1,640 @@
+//! Données structurées JSON-LD : contrôles par `@type` sur une liste de types figée.
+
+use crate::pages::{Contexte, PageAnalysee};
+use crate::site::date_w3c;
+use crate::texte::{est_question, normaliser};
+use crate::{Instantane, Sortie, Verdict};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
+
+/// Types schema.org reconnus (v1, relevés sur schema.org et Google Search Central, 2026-12).
+const TYPES: &[&str] = &[
+    "AboutPage",
+    "AggregateOffer",
+    "AggregateRating",
+    "Answer",
+    "Article",
+    "Audience",
+    "Blog",
+    "BlogPosting",
+    "Book",
+    "Brand",
+    "BreadcrumbList",
+    "Car",
+    "CheckoutPage",
+    "CollectionPage",
+    "ContactPage",
+    "ContactPoint",
+    "Corporation",
+    "Country",
+    "Course",
+    "CourseInstance",
+    "CreativeWork",
+    "DataCatalog",
+    "Dataset",
+    "DiscussionForumPosting",
+    "Duration",
+    "EducationalOrganization",
+    "EmployerAggregateRating",
+    "Event",
+    "FAQPage",
+    "GeoCoordinates",
+    "GovernmentOrganization",
+    "HowTo",
+    "HowToDirection",
+    "HowToSection",
+    "HowToStep",
+    "HowToSupply",
+    "HowToTool",
+    "ImageObject",
+    "ItemList",
+    "ItemPage",
+    "JobPosting",
+    "LearningResource",
+    "ListItem",
+    "LocalBusiness",
+    "Map",
+    "MedicalOrganization",
+    "MerchantReturnPolicy",
+    "MonetaryAmount",
+    "Movie",
+    "MusicGroup",
+    "NewsArticle",
+    "NewsMediaOrganization",
+    "NGO",
+    "OfferShippingDetails",
+    "Offer",
+    "OpeningHoursSpecification",
+    "Organization",
+    "Person",
+    "Place",
+    "PostalAddress",
+    "Product",
+    "ProductGroup",
+    "ProfilePage",
+    "PropertyValue",
+    "QAPage",
+    "QuantitativeValue",
+    "Question",
+    "Quiz",
+    "Rating",
+    "Recipe",
+    "Review",
+    "SearchAction",
+    "SearchResultsPage",
+    "Service",
+    "SiteNavigationElement",
+    "SoftwareApplication",
+    "SpeakableSpecification",
+    "Store",
+    "Thing",
+    "TechArticle",
+    "UnitPriceSpecification",
+    "VideoObject",
+    "VirtualLocation",
+    "WebApplication",
+    "WebPage",
+    "WebPageElement",
+    "WebSite",
+    "WPFooter",
+    "WPHeader",
+    "Restaurant",
+    "Hotel",
+    "Dentist",
+    "Physician",
+    "Attorney",
+    "AutoDealer",
+    "BeautySalon",
+    "ProfessionalService",
+    "RealEstateAgent",
+    "TravelAgency",
+    "HealthAndBeautyBusiness",
+    "FinancialService",
+    "HomeAndConstructionBusiness",
+    "SportsActivityLocation",
+    "School",
+    "CollegeOrUniversity",
+    "Library",
+    "Museum",
+    "Event",
+    "MusicEvent",
+    "BusinessEvent",
+    "EducationEvent",
+    "SportsEvent",
+    "Claim",
+    "ClaimReview",
+    "Speakable",
+    "EntryPoint",
+    "Language",
+    "DefinedTerm",
+    "DefinedTermSet",
+    "Episode",
+    "PodcastEpisode",
+    "PodcastSeries",
+];
+
+const ORGANISATIONS: &[&str] = &[
+    "Organization",
+    "Corporation",
+    "NGO",
+    "EducationalOrganization",
+    "GovernmentOrganization",
+    "NewsMediaOrganization",
+    "MedicalOrganization",
+];
+const ARTICLES: &[&str] = &["Article", "BlogPosting", "NewsArticle", "TechArticle"];
+const COMMERCES: &[&str] = &[
+    "LocalBusiness",
+    "Restaurant",
+    "Store",
+    "Hotel",
+    "Dentist",
+    "Physician",
+    "Attorney",
+    "AutoDealer",
+    "BeautySalon",
+    "ProfessionalService",
+    "RealEstateAgent",
+    "TravelAgency",
+    "FinancialService",
+];
+const ISO_4217: &[&str] = &[
+    "EUR", "USD", "GBP", "CHF", "CAD", "AUD", "JPY", "CNY", "SEK", "NOK", "DKK", "PLN", "CZK",
+    "HUF", "RON", "BGN", "MAD", "TND", "XOF", "XAF", "BRL", "MXN", "INR",
+];
+
+/// Tous les nœuds typés d'un bloc, `@graph` et imbrications compris.
+fn noeuds(v: &Value, sortie: &mut Vec<Map<String, Value>>) {
+    match v {
+        Value::Array(a) => a.iter().for_each(|x| noeuds(x, sortie)),
+        Value::Object(m) => {
+            if m.contains_key("@type") {
+                sortie.push(m.clone());
+            }
+            for (k, x) in m {
+                if k != "@context" {
+                    noeuds(x, sortie);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn types(m: &Map<String, Value>) -> Vec<String> {
+    match m.get("@type") {
+        Some(Value::String(t)) => vec![t.clone()],
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(|t| t.as_str().map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    }
+    .into_iter()
+    .map(|t| {
+        t.trim_start_matches("https://schema.org/")
+            .trim_start_matches("http://schema.org/")
+            .to_owned()
+    })
+    .collect()
+}
+
+fn est(m: &Map<String, Value>, liste: &[&str]) -> bool {
+    types(m).iter().any(|t| liste.contains(&t.as_str()))
+}
+
+fn texte(m: &Map<String, Value>, cle: &str) -> Option<String> {
+    match m.get(cle)? {
+        Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+        Value::Object(o) => o
+            .get("name")
+            .or_else(|| o.get("url"))
+            .or_else(|| o.get("@id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        Value::Array(a) => a.first().and_then(|x| match x {
+            Value::String(s) => Some(s.clone()),
+            Value::Object(o) => o
+                .get("name")
+                .or_else(|| o.get("url"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            _ => None,
+        }),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn nombre(m: &Map<String, Value>, cle: &str) -> Option<f64> {
+    match m.get(cle)? {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn liste(m: &Map<String, Value>, cle: &str) -> Vec<Value> {
+    match m.get(cle) {
+        Some(Value::Array(a)) => a.clone(),
+        Some(v) => vec![v.clone()],
+        None => Vec::new(),
+    }
+}
+
+/// Valeurs d'URL relatives dans les propriétés qui attendent une URL.
+fn urls_relatives(v: &Value, sortie: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m {
+                if matches!(
+                    k.as_str(),
+                    "url"
+                        | "logo"
+                        | "image"
+                        | "item"
+                        | "sameAs"
+                        | "@id"
+                        | "contentUrl"
+                        | "thumbnailUrl"
+                ) {
+                    for u in match x {
+                        Value::Array(a) => a.clone(),
+                        v => vec![v.clone()],
+                    } {
+                        if let Some(u) = u.as_str() {
+                            if !u.starts_with('#')
+                                && !u.starts_with("http://")
+                                && !u.starts_with("https://")
+                                && !u.starts_with("_:")
+                            {
+                                sortie.push(u.to_owned());
+                            }
+                        }
+                    }
+                }
+                urls_relatives(x, sortie);
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| urls_relatives(x, sortie)),
+        _ => {}
+    }
+}
+
+pub(crate) fn noeuds_page(p: &PageAnalysee<'_>) -> Vec<Map<String, Value>> {
+    let mut n = Vec::new();
+    for v in p.brut.jsonld.iter().flatten() {
+        noeuds(v, &mut n);
+    }
+    n
+}
+
+pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sortie) {
+    let mut personnes = false;
+    let mut nap: BTreeSet<String> = BTreeSet::new();
+    let mut nap_vu = false;
+    for p in ctx.pages.iter().filter(|p| p.ok()) {
+        let sujet = p.page.url.as_str();
+        let a = &p.brut;
+        // S18 : JSON-LD seulement après rendu.
+        if let Some(r) = &p.rendu {
+            let apres = !r.jsonld.is_empty();
+            if apres || !a.jsonld.is_empty() {
+                s.si(
+                    "S18",
+                    !a.jsonld.is_empty(),
+                    sujet,
+                    json!({ "brut": a.jsonld.len(), "rendu": r.jsonld.len() }),
+                );
+            }
+        }
+        // S20 : microdonnées ou RDFa.
+        if a.microdonnees {
+            s.ajouter(
+                "S20",
+                Verdict::NeedsReview,
+                sujet,
+                json!({ "microdonnees_ou_rdfa": true }),
+            );
+        } else {
+            s.si("S20", true, sujet, json!({}));
+        }
+        if a.jsonld.is_empty() {
+            continue;
+        }
+        for (i, bloc) in a.jsonld.iter().enumerate() {
+            let sujet_bloc = format!("{sujet}#jsonld-{i}");
+            let Ok(v) = bloc else { continue };
+            // S02 : @context.
+            let contexte = |v: &Value| match v.get("@context") {
+                Some(Value::String(c)) => c.contains("schema.org"),
+                Some(Value::Object(o)) => o
+                    .get("@vocab")
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| c.contains("schema.org")),
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .any(|c| c.as_str().is_some_and(|c| c.contains("schema.org"))),
+                _ => false,
+            };
+            let ok = match v {
+                Value::Array(a) => !a.is_empty() && a.iter().all(contexte),
+                v => contexte(v),
+            };
+            s.si("S02", ok, &sujet_bloc, json!({}));
+            // S03 : @type à la racine ou dans @graph.
+            let racines: Vec<&Value> = match v {
+                Value::Array(a) => a.iter().collect(),
+                Value::Object(m) => match m.get("@graph") {
+                    Some(Value::Array(g)) => g.iter().collect(),
+                    _ => vec![v],
+                },
+                _ => vec![v],
+            };
+            let sans_type = racines.iter().filter(|r| r.get("@type").is_none()).count();
+            s.si(
+                "S03",
+                sans_type == 0,
+                &sujet_bloc,
+                json!({ "noeuds_sans_type": sans_type }),
+            );
+            // S17 : URL relatives.
+            let mut relatives = Vec::new();
+            urls_relatives(v, &mut relatives);
+            s.si(
+                "S17",
+                relatives.is_empty(),
+                &sujet_bloc,
+                json!({ "relatives": relatives }),
+            );
+        }
+
+        let tous = noeuds_page(p);
+        // S04 : types connus.
+        let inconnus: BTreeSet<String> = tous
+            .iter()
+            .flat_map(types)
+            .filter(|t| !TYPES.contains(&t.as_str()))
+            .collect();
+        if inconnus.is_empty() {
+            s.si("S04", true, sujet, json!({}));
+        } else {
+            s.ajouter(
+                "S04",
+                Verdict::NeedsReview,
+                sujet,
+                json!({ "inconnus": inconnus }),
+            );
+        }
+        for n in &tous {
+            let t = types(n).join(",");
+            let sujet_n = format!("{sujet}#{t}");
+            if est(n, ORGANISATIONS) {
+                let manque: Vec<&str> = ["name", "url", "logo"]
+                    .into_iter()
+                    .filter(|k| texte(n, k).is_none())
+                    .collect();
+                s.si(
+                    "S05",
+                    manque.is_empty(),
+                    &sujet_n,
+                    json!({ "manquants": manque }),
+                );
+                let same = liste(n, "sameAs");
+                if !same.is_empty() {
+                    let ok = same.iter().all(|u| {
+                        u.as_str()
+                            .is_some_and(|u| u.starts_with("https://") || u.starts_with("http://"))
+                    });
+                    s.si("S06", ok, &sujet_n, json!({ "same_as": same }));
+                }
+                let entites = same.iter().any(|u| {
+                    u.as_str().is_some_and(|u| {
+                        ["wikidata.org", "wikipedia.org", "linkedin.com"]
+                            .iter()
+                            .any(|d| u.contains(d))
+                    })
+                });
+                s.heuristique("G04", entites, &sujet_n, json!({}));
+            }
+            if est(n, &["BreadcrumbList"]) {
+                let items = liste(n, "itemListElement");
+                let positions: Vec<i64> = items
+                    .iter()
+                    .filter_map(|i| {
+                        i.get("position")
+                            .and_then(|p| p.as_i64().or_else(|| p.as_str()?.parse().ok()))
+                    })
+                    .collect();
+                let suite = positions.len() == items.len()
+                    && positions
+                        .iter()
+                        .enumerate()
+                        .all(|(i, p)| *p == i as i64 + 1);
+                let hote = p.url.as_ref().and_then(|u| u.host_str().map(str::to_owned));
+                let ailleurs: Vec<String> = items
+                    .iter()
+                    .filter_map(|i| {
+                        let item = i.get("item")?;
+                        let u = item.as_str().or_else(|| item.get("@id")?.as_str())?;
+                        let h = url::Url::parse(u).ok()?.host_str()?.to_owned();
+                        (Some(&h) != hote.as_ref()).then(|| u.to_owned())
+                    })
+                    .collect();
+                s.si(
+                    "S07",
+                    suite && !items.is_empty() && ailleurs.is_empty(),
+                    &sujet_n,
+                    json!({ "positions": positions, "hors_hote": ailleurs }),
+                );
+            }
+            if est(n, ARTICLES) {
+                let date = texte(n, "datePublished");
+                let date_ok = date.as_deref().and_then(date_w3c).is_some();
+                let mut manque: Vec<&str> = ["headline", "image"]
+                    .into_iter()
+                    .filter(|k| texte(n, k).is_none())
+                    .collect();
+                if !date_ok {
+                    manque.push("datePublished");
+                }
+                if texte(n, "author").is_none() {
+                    manque.push("author.name");
+                }
+                s.si(
+                    "S08",
+                    manque.is_empty(),
+                    &sujet_n,
+                    json!({ "manquants": manque }),
+                );
+            }
+            if let (Some(pub_), Some(modif)) = (
+                texte(n, "datePublished").as_deref().and_then(date_w3c),
+                texte(n, "dateModified").as_deref().and_then(date_w3c),
+            ) {
+                s.si(
+                    "S09",
+                    modif >= pub_,
+                    &sujet_n,
+                    json!({ "datePublished": pub_, "dateModified": modif }),
+                );
+            }
+            if est(n, &["Product"]) {
+                let ok = texte(n, "name").is_some()
+                    && ["offers", "review", "aggregateRating"]
+                        .iter()
+                        .any(|k| n.contains_key(*k));
+                s.si("S10", ok, &sujet_n, json!({}));
+            }
+            if est(n, &["Offer"]) {
+                let prix = nombre(n, "price").is_some();
+                let devise = texte(n, "priceCurrency").is_some_and(|d| {
+                    ISO_4217.contains(&d.as_str())
+                        || (d.len() == 3 && d.chars().all(|c| c.is_ascii_uppercase()))
+                });
+                let dispo = texte(n, "availability").map_or(true, |d| {
+                    d.starts_with("https://schema.org/") || d.starts_with("http://schema.org/")
+                });
+                s.si(
+                    "S11",
+                    prix && devise && dispo,
+                    &sujet_n,
+                    json!({ "prix": prix, "devise": devise, "disponibilite": dispo }),
+                );
+            }
+            if est(n, &["AggregateRating"]) {
+                let pire = nombre(n, "worstRating").unwrap_or(1.0);
+                let meilleur = nombre(n, "bestRating").unwrap_or(5.0);
+                let note = nombre(n, "ratingValue");
+                let compte = nombre(n, "ratingCount")
+                    .or_else(|| nombre(n, "reviewCount"))
+                    .unwrap_or(0.0);
+                let ok = note.is_some_and(|v| v >= pire && v <= meilleur) && compte > 0.0;
+                s.si(
+                    "S12",
+                    ok,
+                    &sujet_n,
+                    json!({ "ratingValue": note, "count": compte }),
+                );
+            }
+            if est(n, &["FAQPage"]) {
+                let questions = liste(n, "mainEntity");
+                let sans = questions
+                    .iter()
+                    .filter(|q| {
+                        q.get("acceptedAnswer")
+                            .and_then(|a| a.get("text"))
+                            .and_then(Value::as_str)
+                            .map_or(true, |t| t.trim().is_empty())
+                    })
+                    .count();
+                s.si(
+                    "S13",
+                    !questions.is_empty() && sans == 0,
+                    &sujet_n,
+                    json!({ "questions": questions.len(), "sans_reponse": sans }),
+                );
+                // A10 : questions visibles.
+                let visibles: BTreeSet<String> = a
+                    .titres
+                    .iter()
+                    .filter(|(_, t)| est_question(t))
+                    .map(|(_, t)| normaliser(t).to_lowercase())
+                    .collect();
+                let absentes: Vec<String> = questions
+                    .iter()
+                    .filter_map(|q| q.get("name").and_then(Value::as_str))
+                    .map(|q| normaliser(q).to_lowercase())
+                    .filter(|q| !visibles.contains(q))
+                    .collect();
+                s.si(
+                    "A10",
+                    absentes.is_empty(),
+                    &sujet_n,
+                    json!({ "absentes_de_la_page": absentes }),
+                );
+            }
+            if est(n, &["HowTo"]) {
+                s.ajouter(
+                    "S14",
+                    Verdict::NeedsReview,
+                    &sujet_n,
+                    json!({ "raison": "résultat enrichi HowTo retiré par Google" }),
+                );
+            }
+            if est(n, COMMERCES) {
+                let adresse = n.get("address").is_some_and(|a| {
+                    a.get("@type").and_then(Value::as_str) == Some("PostalAddress")
+                        || a.get("streetAddress").is_some()
+                });
+                let tel = texte(n, "telephone");
+                s.si(
+                    "S15",
+                    adresse && tel.is_some(),
+                    &sujet_n,
+                    json!({ "adresse": adresse, "telephone": tel.is_some() }),
+                );
+                nap_vu = true;
+                let rue = n
+                    .get("address")
+                    .and_then(|a| a.get("streetAddress"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let chiffres: String = tel
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(char::is_ascii_digit)
+                    .collect();
+                nap.insert(format!(
+                    "{}|{}|{}",
+                    texte(n, "name").unwrap_or_default().to_lowercase(),
+                    normaliser(rue).to_lowercase(),
+                    chiffres
+                ));
+            }
+            if est(
+                n,
+                &[
+                    "Event",
+                    "MusicEvent",
+                    "BusinessEvent",
+                    "EducationEvent",
+                    "SportsEvent",
+                ],
+            ) {
+                let ok = texte(n, "startDate")
+                    .as_deref()
+                    .and_then(date_w3c)
+                    .is_some()
+                    && n.contains_key("location");
+                s.si("S16", ok, &sujet_n, json!({}));
+            }
+            if est(n, &["Person"]) {
+                personnes = true;
+            }
+            // S19 : name/headline contre h1/title.
+            if est(n, ARTICLES) || est(n, &["WebPage", "Product"]) {
+                if let Some(nom) = texte(n, "headline").or_else(|| texte(n, "name")) {
+                    let nom = normaliser(&nom).to_lowercase();
+                    let ok = a
+                        .titles
+                        .iter()
+                        .chain(a.titres.iter().filter(|(l, _)| *l == 1).map(|(_, t)| t))
+                        .any(|t| normaliser(t).to_lowercase() == nom);
+                    s.heuristique("S19", ok, &sujet_n, json!({}));
+                }
+            }
+        }
+    }
+    if nap_vu {
+        s.si(
+            "G05",
+            nap.len() == 1,
+            &instantane.site,
+            json!({ "variantes": nap.len() }),
+        );
+    }
+    if !ctx.pages.is_empty() {
+        s.heuristique("G06", personnes, &instantane.site, json!({}));
+    }
+}

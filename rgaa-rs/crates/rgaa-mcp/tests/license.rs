@@ -330,3 +330,31 @@ async fn invalid_account_audit_id_does_not_change_monthly_count() {
         .unwrap();
     assert_eq!(seen.followed, 1);
 }
+
+#[test]
+fn seo_tools_are_sold_with_research_and_the_catalogue_is_free() {
+    for name in ["seo.evaluate", "seo.collect_performance"] {
+        assert_eq!(
+            tool_license(name),
+            Some(ToolLicense::Metered(Feature::Research, 1))
+        );
+        assert_eq!(rgaa_mcp::groups::group_of_tool(name), Some("seo"));
+    }
+    assert_eq!(tool_license("seo.list_rules"), Some(ToolLicense::Exempt));
+    assert_eq!(Feature::from_group("seo"), Some(Feature::Research));
+    assert!(!Tier::Free.allows(Feature::Research));
+}
+
+#[test]
+fn free_tier_cannot_evaluate_a_seo_snapshot() {
+    let server = server(free_gate(false));
+    let input = rgaa_mcp::EvaluateSeoInput {
+        snapshot: serde_json::json!({ "date": "2026-12-01", "site": "https://ex.fr/" }),
+        familles: Vec::new(),
+        ecarts_seulement: false,
+    };
+    assert!(server
+        .seo_evaluate(rmcp::handler::server::wrapper::Parameters(input))
+        .is_err());
+    assert!(server.seo_list_rules().is_ok());
+}

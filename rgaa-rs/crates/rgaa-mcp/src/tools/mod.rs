@@ -7,6 +7,7 @@ pub mod igt;
 pub mod lint;
 pub(crate) mod path_guard;
 pub mod remediate;
+pub mod seo;
 pub mod source_map;
 pub mod verify_fix;
 
@@ -18,6 +19,7 @@ pub use explore::*;
 pub use igt::*;
 pub use lint::*;
 pub use remediate::*;
+pub use seo::{collecter_performance, CollectPerformanceInput, EvaluateSeoInput};
 pub use source_map::*;
 pub use verify_fix::*;
 

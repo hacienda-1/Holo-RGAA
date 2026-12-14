@@ -1,0 +1,9 @@
+[package]
+name = "rgaa-robots"
+description = "Lecteur robots.txt selon la RFC 9309, sans dépendance"
+license = "MIT"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+
+[dependencies]

@@ -32,6 +32,9 @@ pub struct Definition {
     #[serde(default)]
     pub scopes: Vec<String>,
     pub api: Option<Url>,
+    /// Authentifié par une clé d'API d'agence, sans OAuth ni scope (PSI, CrUX).
+    #[serde(default)]
+    pub cle_api: bool,
     pub source: String,
 }
 
@@ -59,7 +62,16 @@ impl Catalogue {
             {
                 return Err(Erreur::ScopeEcriture(scope.clone()));
             }
-            if definition.actif && (definition.scopes.is_empty() || definition.api.is_none()) {
+            if definition.cle_api && !definition.scopes.is_empty() {
+                return Err(Erreur::Catalogue(format!(
+                    "connecteur à clé d'API avec des scopes OAuth : {}",
+                    definition.id
+                )));
+            }
+            if definition.actif
+                && ((definition.scopes.is_empty() && !definition.cle_api)
+                    || definition.api.is_none())
+            {
                 return Err(Erreur::Catalogue(format!(
                     "connecteur actif sans scope ou sans API : {}",
                     definition.id

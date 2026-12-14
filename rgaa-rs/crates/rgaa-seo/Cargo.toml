@@ -1,0 +1,20 @@
+[package]
+name = "rgaa-seo"
+description = "Règles déterministes SEO, AEO, GEO et schéma, évaluées sur un instantané figé"
+license = "MIT"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+
+[dependencies]
+# Le parseur robots.txt partagé avec le spider (RFC 9309) : pas de second parseur.
+rgaa-robots = { path = "../rgaa-robots" }
+scraper = "0.27"
+roxmltree = "0.21"
+unicode-normalization = "0.1"
+sha2 = "0.10"
+url = { version = "2", features = ["serde"] }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }

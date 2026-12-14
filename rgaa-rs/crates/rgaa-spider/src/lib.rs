@@ -6,7 +6,6 @@
 mod egress;
 pub mod error;
 pub mod inventory;
-mod robots;
 pub mod spider_tool;
 pub mod types;
 
@@ -16,6 +15,7 @@ pub use egress::{
 };
 pub use error::SpiderError;
 pub use inventory::{inventory, measure_coverage, Asset, AssetCoverage, AssetInventory, AssetKind};
-pub use robots::{Decision, RobotsTxt};
+// Le parseur vit dans `rgaa-robots` pour les crates qui n'ont pas besoin du crawler.
+pub use rgaa_robots::{Decision, RobotsTxt};
 pub use spider_tool::SpiderTool;
 pub use types::{CrawlSiteArgs, CrawlSiteOutput, CrawlStats, PageSummary};
