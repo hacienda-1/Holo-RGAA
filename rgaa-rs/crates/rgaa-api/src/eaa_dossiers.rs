@@ -17,6 +17,8 @@ use zip::{CompressionMethod, ZipArchive};
 use crate::{routes::AuthContext, AppState};
 
 const MAX_EAA_DOSSIER_ARCHIVE_ENTRIES: usize = 4096;
+const ZIP_EOCD_FIXED_BYTES: usize = 22;
+const ZIP_EOCD_MAX_COMMENT_BYTES: usize = u16::MAX as usize;
 
 #[derive(Debug, Serialize)]
 pub struct EaaDossierCreated {
@@ -91,6 +93,7 @@ pub async fn download(
 }
 
 fn validate_archive(bytes: &[u8]) -> Result<EaaDossier, ()> {
+    validate_archive_entry_count_from_eocd(bytes)?;
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|_| ())?;
     validate_archive_entry_count(archive.len())?;
     let mut entries = std::collections::BTreeMap::new();
@@ -183,6 +186,36 @@ fn validate_archive_entry_count(count: usize) -> Result<(), ()> {
     Ok(())
 }
 
+fn validate_archive_entry_count_from_eocd(bytes: &[u8]) -> Result<(), ()> {
+    if bytes.len() < ZIP_EOCD_FIXED_BYTES {
+        return Err(());
+    }
+    let search_start = bytes
+        .len()
+        .saturating_sub(ZIP_EOCD_FIXED_BYTES + ZIP_EOCD_MAX_COMMENT_BYTES);
+    let last_start = bytes.len() - ZIP_EOCD_FIXED_BYTES;
+    let mut found_eocd = false;
+    for start in (search_start..=last_start).rev() {
+        if bytes.get(start..start + 4) != Some(b"PK\x05\x06") {
+            continue;
+        }
+        let comment_len = usize::from(u16::from_le_bytes([bytes[start + 20], bytes[start + 21]]));
+        if start + ZIP_EOCD_FIXED_BYTES + comment_len > bytes.len() {
+            continue;
+        }
+        found_eocd = true;
+        let disk_number = u16::from_le_bytes([bytes[start + 4], bytes[start + 5]]);
+        let central_directory_disk = u16::from_le_bytes([bytes[start + 6], bytes[start + 7]]);
+        // ZipArchive rejects multi-disk archives before allocating its entry table.
+        if disk_number != central_directory_disk {
+            continue;
+        }
+        let entries = usize::from(u16::from_le_bytes([bytes[start + 10], bytes[start + 11]]));
+        validate_archive_entry_count(entries)?;
+    }
+    found_eocd.then_some(()).ok_or(())
+}
+
 fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
     dossier
         .applicability_review
@@ -236,7 +269,9 @@ fn map_storage_error(error: StorageError) -> StatusCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_archive, validate_archive_entry_count, MAX_EAA_DOSSIER_ARCHIVE_ENTRIES};
+    use super::{
+        validate_archive, validate_archive_entry_count_from_eocd, MAX_EAA_DOSSIER_ARCHIVE_ENTRIES,
+    };
     use std::io::{Cursor, Write};
     use zip::{write::SimpleFileOptions, ZipWriter};
 
@@ -249,6 +284,19 @@ mod tests {
         writer.finish().expect("finish archive").into_inner()
     }
 
+    fn archive_with_entry_count(count: usize) -> Vec<u8> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..count {
+            writer
+                .start_file(
+                    format!("evidence/{index}"),
+                    SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+                )
+                .expect("start archive entry");
+        }
+        writer.finish().expect("finish archive").into_inner()
+    }
+
     #[test]
     fn archive_import_fails_closed_for_non_zip_input() {
         assert!(validate_archive(b"not a zip archive").is_err());
@@ -257,8 +305,58 @@ mod tests {
     }
 
     #[test]
-    fn archive_entry_count_is_bounded_before_collection() {
-        assert!(validate_archive_entry_count(MAX_EAA_DOSSIER_ARCHIVE_ENTRIES).is_ok());
-        assert!(validate_archive_entry_count(MAX_EAA_DOSSIER_ARCHIVE_ENTRIES + 1).is_err());
+    fn archive_entry_count_is_bounded_before_zip_parsing() {
+        let archive = archive_with_entry_count(MAX_EAA_DOSSIER_ARCHIVE_ENTRIES + 1);
+        assert!(validate_archive_entry_count_from_eocd(&archive).is_err());
+    }
+
+    #[test]
+    fn eocd_magic_in_a_valid_comment_does_not_trigger_the_limit() {
+        let mut archive = archive_with_entry("evidence/a", b"");
+        let eocd = archive.len() - ZIP_EOCD_FIXED_BYTES;
+        archive[eocd + 20..eocd + 22].copy_from_slice(&22u16.to_le_bytes());
+        let mut comment = [0u8; ZIP_EOCD_FIXED_BYTES];
+        comment[..4].copy_from_slice(b"PK\x05\x06");
+        archive.extend_from_slice(&comment);
+
+        assert!(validate_archive_entry_count_from_eocd(&archive).is_ok());
+    }
+
+    #[test]
+    fn oversized_eocd_in_a_comment_is_rejected_before_zip_parsing() {
+        let mut archive = archive_with_entry("evidence/a", b"");
+        let eocd = archive.len() - ZIP_EOCD_FIXED_BYTES;
+        archive[eocd + 20..eocd + 22].copy_from_slice(&22u16.to_le_bytes());
+        let mut comment = [0u8; ZIP_EOCD_FIXED_BYTES];
+        comment[..4].copy_from_slice(b"PK\x05\x06");
+        comment[10..12].copy_from_slice(&u16::MAX.to_le_bytes());
+        archive.extend_from_slice(&comment);
+
+        assert!(validate_archive_entry_count_from_eocd(&archive).is_err());
+    }
+
+    #[test]
+    fn truncated_eocd_fails_before_zip_parsing() {
+        assert!(validate_archive_entry_count_from_eocd(b"PK\x05\x06").is_err());
+    }
+
+    #[test]
+    fn zip64_entry_count_sentinel_is_rejected_before_zip_parsing() {
+        let mut archive = archive_with_entry("evidence/a", b"");
+        let eocd = archive.len() - ZIP_EOCD_FIXED_BYTES;
+        archive[eocd + 10..eocd + 12].copy_from_slice(&u16::MAX.to_le_bytes());
+        archive[eocd + 12..eocd + 16].copy_from_slice(&u32::MAX.to_le_bytes());
+
+        assert!(validate_archive_entry_count_from_eocd(&archive).is_err());
+    }
+
+    #[test]
+    fn multi_disk_archive_is_rejected_by_zip_parser_before_entry_allocation() {
+        let mut archive = archive_with_entry("evidence/a", b"");
+        let eocd = archive.len() - ZIP_EOCD_FIXED_BYTES;
+        archive[eocd + 4..eocd + 6].copy_from_slice(&1u16.to_le_bytes());
+
+        assert!(validate_archive_entry_count_from_eocd(&archive).is_ok());
+        assert!(validate_archive(&archive).is_err());
     }
 }
