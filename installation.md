@@ -322,8 +322,10 @@ l'environnement (systemd, CI) l'emporte sur `.env`.
 ### 5.2 Configuration des secrets
 
 `rgaa-mcp` (stdio, lancé par Claude Code ou Claude Desktop) charge le premier
-`.env` du projet uniquement avec l’option décrite ci-dessus, puis, dans
-`$XDG_CONFIG_HOME/rgaa` (par défaut `~/.config/rgaa`), `llm.env`, `compte.env`
+`.env` du répertoire courant ou parent uniquement avec `RGAA_TRUST_PROJECT_ENV=1`;
+seules les clés d'API LLM et `RGAA_TACTICAL_RPM` / `RGAA_REASONING_RPM` sont lues.
+Il lit ensuite, dans `$XDG_CONFIG_HOME/rgaa` (par défaut `~/.config/rgaa`),
+`llm.env`, `compte.env`
 et enfin `.env` pour compatibilité, puis l'ancien `~/.rgaa/env` du TUI. **La
 première valeur rencontrée gagne** :
 l'environnement du processus prime sur le `.env` du projet, qui prime sur
@@ -336,6 +338,11 @@ processus, identifiant systemd (HTTP seulement), trousseau système, puis fichie
 Les fichiers gardent entre eux l'ordre `.env` du projet, `llm.env`, `compte.env`,
 puis l'ancien `.env` utilisateur et, pour `MYIA_API_KEY`, le repli historique
 `~/.rgaa/env` du TUI, également lu par les serveurs MCP.
+
+Pour les serveurs MCP stdio et HTTP, déplacez les autres réglages du `.env`
+du projet vers l’environnement de lancement ou les fichiers utilisateur
+ci-dessus. Cela inclut `RGAA_OBSCURA_BIN`, les paramètres de routage LLM
+et les réglages réseau du navigateur.
 
 Créez les fichiers privés avec :
 
@@ -376,10 +383,10 @@ Sans identifiant, il essaie le trousseau puis les fichiers.
 
 | Binaire | Source de la clé / configuration vérifiée dans le code |
 |---|---|
-| `rgaa` (TUI/audit) et `rgaa-cli` (hors serveur MCP) | Variables du processus, puis `.env` du projet (si activé), puis `~/.config/rgaa/.env`; l’environnement déjà défini garde la priorité. Le TUI n'utilise pas l'entrée de trousseau pour les audits. |
-| `rgaa-mcp` (stdio) | Clé : variable du processus (générique ou native du fournisseur actif), trousseau `rgaa/myia_api_key` pour MyIA seulement, puis fichiers : `.env` du projet (si activé), `llm.env`, `compte.env`, `.env` sous `$XDG_CONFIG_HOME/rgaa`, puis `~/.rgaa/env` historique pour `MYIA_API_KEY`. |
-| `rgaa-api` | Variables du processus et `.env` du projet (si activé); licence via `RGAA_LICENSE_KEY` ou `~/.config/rgaa/license.toml`. |
-| `rgaa-mcp-http` (inclut `rgaa mcp-server`) | Clé : variable du processus (générique ou native du fournisseur actif), `LoadCredential=llm_api_key`, trousseau `rgaa/myia_api_key` pour MyIA seulement, puis fichiers dans le même ordre que `rgaa-mcp`, avec `~/.rgaa/env` en dernier pour `MYIA_API_KEY`. Les autres réglages lisent aussi `.env` du projet (si activé) et les fichiers utilisateur listés ci-dessus. |
+| `rgaa` (TUI/audit) et `rgaa-cli` (hors serveur MCP) | Variables du processus, puis `.env` du projet (répertoire courant ou parent, si `RGAA_TRUST_PROJECT_ENV=1`), puis `~/.config/rgaa/.env`; l’environnement déjà défini garde la priorité. Le TUI n'utilise pas l'entrée de trousseau pour les audits. |
+| `rgaa-mcp` (stdio) | Clé : variable du processus (générique ou native du fournisseur actif), trousseau `rgaa/myia_api_key` pour MyIA seulement, puis fichiers : `.env` du projet (si `RGAA_TRUST_PROJECT_ENV=1`, avec clés d'API LLM et limites RPM seulement), `llm.env`, `compte.env`, `.env` sous `$XDG_CONFIG_HOME/rgaa`, puis `~/.rgaa/env` historique pour `MYIA_API_KEY`. |
+| `rgaa-api` | Variables du processus et `.env` du répertoire courant ou d’un parent, si `RGAA_TRUST_PROJECT_ENV=1`; licence via `RGAA_LICENSE_KEY` ou `~/.config/rgaa/license.toml`. |
+| `rgaa-mcp-http` (inclut `rgaa mcp-server`) | Clé : variable du processus (générique ou native du fournisseur actif), `LoadCredential=llm_api_key`, trousseau `rgaa/myia_api_key` pour MyIA seulement, puis fichiers dans le même ordre que `rgaa-mcp`, avec `~/.rgaa/env` en dernier pour `MYIA_API_KEY`. Les autres réglages lisent aussi `.env` du projet (si `RGAA_TRUST_PROJECT_ENV=1`) et les fichiers utilisateur listés ci-dessus. |
 
 **Rotation** : créez une nouvelle clé chez le fournisseur, remplacez la valeur
 dans `llm.env` (ou dans la source d’environnement du service), redémarrez le
@@ -516,6 +523,10 @@ L'installeur effectue les étapes suivantes :
 
 Variables d'environnement prises en compte : `RGAA_VERSION` (tag de release) et
 `RGAA_INSTALL_DIR`. Pour désinstaller : `./install.sh --uninstall`.
+
+Par défaut, les plugins Claude Code et Codex proviennent de GitHub (`master`,
+ou le tag choisi avec `RGAA_VERSION`). Pour les installer depuis une copie
+locale de confiance, utilisez `./install.sh --local-plugins .` à sa racine.
 
 ### 9.2 À la main
 

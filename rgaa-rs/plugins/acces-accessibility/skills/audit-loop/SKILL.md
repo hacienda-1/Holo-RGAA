@@ -199,21 +199,21 @@ Restated selectors make every round look like progress.
 ## A clean loop is not conformity
 
 These tools *reach* about 66 of the 106 RGAA criteria, but reaching is not
-deciding. A clean loop lets you conclude **conforming for 32 criteria**. The
-other 74 break down as:
+deciding. A clean loop lets you conclude **conforming for 28 criteria**. The
+other 78 break down as:
 
 - **40 never evaluated here** — 32 need the LLM, which only `audit_url` invokes,
   and 8 need a person.
-- **34 partially covered** — violations are findable, but silence proves
+- **38 partially covered** — violations are findable, but silence proves
   **nothing**: a residual judgement remains.
 
-So a loop ending at zero findings is evidence about 32 criteria, not a claim
+So a loop ending at zero findings is evidence about 28 criteria, not a claim
 about 106. **Never report it as RGAA conformity.** This is a regulatory context;
 the difference is not pedantry.
 
 Consult the generated [coverage map](../usage/references/coverage-map.md) for
 which criteria you actually decided and what each one's silence proves. Do not
-guess, and do not round 32 up to 66.
+guess, and do not round 28 up to 66.
 
 ## The report
 
