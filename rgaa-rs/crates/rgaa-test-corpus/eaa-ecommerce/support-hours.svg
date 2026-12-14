@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="60" viewBox="0 0 240 60">
+  <rect width="240" height="60" fill="#fff"/>
+  <text x="8" y="24" font-family="sans-serif" font-size="14">Weekdays, 9 am to 5 pm</text>
+  <text x="8" y="46" font-family="sans-serif" font-size="14">Fictional local support</text>
+</svg>

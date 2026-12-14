@@ -1,5 +1,6 @@
 pub mod analyze;
 pub mod compte;
+pub mod eaa;
 #[cfg(feature = "dev-explore")]
 pub mod explore;
 pub mod igt;
@@ -11,6 +12,7 @@ pub mod verify_fix;
 
 pub use analyze::*;
 pub use compte::*;
+pub use eaa::*;
 #[cfg(feature = "dev-explore")]
 pub use explore::*;
 pub use igt::*;

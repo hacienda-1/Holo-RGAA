@@ -1,0 +1,195 @@
+# Source-grounded technical crosswalk for the consumer e-commerce profile.
+# This is a technical reference only; it is not a legal opinion or a conformity result.
+[crosswalk]
+id = "eaa:ecommerce-consumer-v1-crosswalk"
+version = "1.0.0"
+profile_id = "eaa:ecommerce-consumer-v1"
+profile_version = "1.0.0-draft"
+status = "draft_incomplete"
+created_at = "2026-12-13"
+legal_effect = "not_assessed"
+conformity_or_presumption_claimed = false
+completion_policy = "A requirement remains incomplete until its applicability, complete technical coverage, evidence method, and defensible RGAA links or justified out-of-engine treatment are reviewed."
+
+[[source]]
+id = "eu-eaa-2019-882"
+kind = "legal"
+version = "OJ L 151, 7 June 2019, pp. 70-115; CELEX 32019L0882"
+url = "https://eur-lex.europa.eu/eli/dir/2019/882/oj"
+role = "requirement_text_and_service_scope"
+
+[[source]]
+id = "en-301-549-v4-1-1"
+kind = "technical_reference"
+version = "ETSI EN 301 549 V4.1.1 (2026-09)"
+url = "https://www.etsi.org/deliver/etsi_en/301500_301599/301549/04.01.01_60/en_301549v040101p.pdf"
+role = "annex_zb_relationship_tables_and_technical_clauses"
+pdf_pages = "ZB.4: 267-269; ZB.5: 270-273"
+legal_effect = "not_assessed"
+
+# Page numbers below are the printed page numbers in the ETSI PDF.
+# EN clauses are the clause references printed in the relevant Annex ZB row.
+# A clause reference does not imply that the clause applies in every instance;
+# use each requirement's self-scoping condition and the ICT facts.
+[[requirement]]
+id = "eaa:annex-i-iii-a"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section III(a)"
+legal_pdf_pages = "OJ L 151, pp. 100-101"
+annex_zb_table = "ZB.4"
+annex_zb_row = "1"
+annex_zb_pdf_page = 267
+en_clauses = []
+en_clause_scope = "All clauses referenced in Tables ZB.1, ZB.2 and ZB.3 that apply to inventoried products and their information; Table ZB.4 row 1 does not enumerate a fixed clause list."
+mapping_status = "incomplete"
+mapping_limits = [
+  "The EAA requirement concerns products used to provide the service; their identity, product category, and applicable Sections I/II requirements must be established first.",
+  "The Annex ZB row refers dynamically to Tables ZB.1-ZB.3 and does not provide a fixed clause set for this service profile.",
+  "Product evaluation is outside the current web audit engine; the inventory control does not evaluate products."
+]
+eaa_control_ids = ["EAA-C-III-A-PRODUCT-INVENTORY"]
+rgaa_mapping_status = "unproved"
+rgaa_links = []
+rgaa_mapping_limit = "No RGAA criterion is asserted to cover product accessibility requirements; product scope and the relevant product controls are not mapped to RGAA."
+
+[[requirement]]
+id = "eaa:annex-i-iii-b"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section III(b), points (i)-(vii)"
+legal_pdf_pages = "OJ L 151, pp. 101-102"
+annex_zb_table = "ZB.4"
+annex_zb_rows = ["2 (b)(i)", "3 (b)(ii)", "4 (b)(iii)", "5 (b)(iv)", "6 (b)(v)", "7 (b)(vi)", "8 (b)(vii)"]
+annex_zb_pdf_pages = "267-268"
+en_clauses_by_row = [
+  { row = "2 (b)(i)", clauses = ["4.2", "5.1", "5.2", "5.3", "5.4", "5.5", "5.6", "6", "7", "9.1", "10.1", "11.1", "12.3", "13.1"] },
+  { row = "3 (b)(ii)", clauses = ["4.2.10", "9.3", "10.3", "11.3", "12.3"] },
+  { row = "4 (b)(iii)", clauses = ["4.2.1", "4.2.2", "4.2.3", "4.2.4", "4.2.5", "5.1.3", "5.1.4", "5.1.5", "5.4", "6", "7", "9.1", "10.1", "11.1", "12.3", "13.1"] },
+  { row = "5 (b)(iv)", clauses = ["4.2.1", "4.2.2", "4.2.3", "4.2.4", "4.2.5", "5.4", "5.10", "9.1.1", "10.1,1. (as printed; ambiguous)", "11.1.1", "11.5.2.10"] },
+  { row = "6 (b)(v)", clauses = ["4.2.2", "9.1.4.3", "10.1.4.3", "11.1.4.3", "9.1.4.4", "10.1.4.4", "11.1.4.4", "9.1.4.12", "10.1.4.12", "11.1.4.12", "11.5.2.10", "9.7", "10.7", "11.7"] },
+  { row = "7 (b)(vi)", clauses = ["4.2.1", "4.2.2", "4.2.3", "4.2.4", "4.2.5", "5.1.3", "5.1.5", "5.10", "9.1", "10.1", "11.1", "9.2", "10.2", "11.2", "9.1.4.1", "10.1.4.1", "11.1.4.1", "9.1.4.3", "10.1.4.3", "11.1.4.3", "9.1.4.5", "10.1.4.5", "11.1.4.5"] },
+  { row = "8 (b)(vii)", clauses = ["4.2", "12.2"] }
+]
+en_clause_scope_by_row = [
+  { row = "8 (b)(vii)", additional_scope = "Clause 12.2 links the applicability of clause 9 for web information, clause 10 for non-web documents, and clause 11 for software to information within this requirement's scope; those clauses are conditional on the information and ICT type." }
+]
+mapping_status = "incomplete"
+mapping_limits = [
+  "The seven legal subpoints are carried as distinct ZB.4 rows; the broad clause sets are not evidence that any control was executed or that every requirement applies.",
+  "Some EN clauses concern non-web documents or non-web software and need an information/ICT inventory; the web profile does not cover those artefacts by itself.",
+  "ZB.4 row 5 prints the token `10.1,1.`; it is retained as printed and is not normalized to a clause identifier without authoritative confirmation.",
+  "The EN clauses reference WCAG 2.2 for web content, while the current RGAA catalogue is based on WCAG 2.1; no equivalence is inferred from topic similarity."
+]
+eaa_control_ids = [
+  "EAA-C-III-B-BASE-SERVICE-PRODUCT-INFORMATION",
+  "EAA-C-III-B-I-MULTI-SENSORY",
+  "EAA-C-III-B-II-UNDERSTANDABLE",
+  "EAA-C-III-B-III-PERCEIVABLE",
+  "EAA-C-III-B-IV-ASSISTIVE-TEXT-FORMATS",
+  "EAA-C-III-B-V-READABLE-TEXT-PRESENTATION",
+  "EAA-C-III-B-VI-NONTEXT-ALTERNATIVE",
+  "EAA-C-III-B-VII-ELECTRONIC-INFORMATION"
+]
+rgaa_mapping_status = "unproved"
+rgaa_links = []
+rgaa_mapping_limit = "The Annex ZB rows link broad service-information duties to multiple technical clauses; a control-to-criterion mapping has not been validated against the RGAA test conditions."
+
+[[requirement]]
+id = "eaa:annex-i-iii-c"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section III(c)"
+legal_pdf_pages = "OJ L 151, p. 102"
+annex_zb_table = "ZB.4"
+annex_zb_row = "9 (c)"
+annex_zb_pdf_page = 269
+en_clauses = ["4.2", "9", "11"]
+mapping_status = "incomplete"
+mapping_limits = [
+  "The row cites clauses 9 and 11; it does not cite clause 10, so the table does not by itself establish coverage of non-web documents.",
+  "Clause 9 and clause 11 apply to ICT types defined by their self-scoping conditions; the profile must inventory web pages, related online applications, and mobile applications.",
+  "The EN web requirements align with WCAG 2.2, while the current RGAA catalogue is based on WCAG 2.1; no equivalence is inferred."
+]
+eaa_control_ids = ["EAA-C-III-C-INTERFACE-COVERAGE"]
+rgaa_mapping_status = "unproved"
+rgaa_links = []
+rgaa_mapping_limit = "No complete RGAA control set has been verified for the full service interface scope, including process completeness and non-web software."
+
+[[requirement]]
+id = "eaa:annex-i-iii-d"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section III(d)"
+legal_pdf_pages = "OJ L 151, p. 102"
+annex_zb_table = "ZB.4"
+annex_zb_row = "10 (d)"
+annex_zb_pdf_page = 269
+en_clauses = ["4.2", "11.5.2", "12.3", "13.1"]
+mapping_status = "incomplete"
+mapping_limits = [
+  "The legal duty is conditional on support services being available; availability and channels require service-specific review.",
+  "The referenced clauses cover accessibility support/interoperability topics but do not define a complete checklist for every help desk, call centre, relay, or training service."
+]
+eaa_control_ids = ["EAA-C-III-D-SUPPORT-INFORMATION", "EAA-C-III-D-SUPPORT-MODES"]
+rgaa_mapping_status = "unproved"
+rgaa_links = []
+rgaa_mapping_limit = "No direct RGAA criterion set is established for support-channel accessibility and assistive-technology compatibility."
+
+[[requirement]]
+id = "eaa:annex-i-iv-g-i"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section IV(g)(i)"
+legal_pdf_pages = "OJ L 151, p. 103"
+annex_zb_table = "ZB.5"
+annex_zb_row = "10 (g)(i)"
+annex_zb_pdf_page = 273
+en_clauses = ["4.2", "5.4", "12.1", "12.2", "12.3"]
+mapping_status = "incomplete"
+mapping_limits = [
+  "The legal condition is limited to accessibility information supplied by the responsible economic operator; responsibility and availability must be traced per offer.",
+  "The Annex ZB row describes accessible presentation of digital information; it expressly notes that other harmonised standards may add requirements for specific product/service information categories.",
+  "The profile does not establish whether listed information falls within the cited EN clauses or whether additional category-specific technical requirements apply."
+]
+eaa_control_ids = ["EAA-C-IV-G-I-SELLER-INFORMATION"]
+rgaa_mapping_status = "unproved"
+rgaa_links = []
+rgaa_mapping_limit = "The clauses concern information delivery and documentation/support; no RGAA criteria have been verified as covering the substance, provenance, and seller-responsibility condition."
+
+[[requirement]]
+id = "eaa:annex-i-iv-g-ii"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section IV(g)(ii)"
+legal_pdf_pages = "OJ L 151, p. 103"
+annex_zb_table = "ZB.5"
+annex_zb_row = "11 (g)(ii)"
+annex_zb_pdf_page = 273
+en_clauses = ["4.2", "5", "9", "10", "11"]
+en_clause_emphasis = ["5.1"]
+mapping_status = "incomplete"
+mapping_limits = [
+  "The EAA requirement applies when identification, security, and payment functionality is delivered as part of the service instead of as a product; the service/product boundary must be established for each function.",
+  "The referenced clauses are broad and self-scoping; the row does not enumerate a complete set of applicable subclauses for every implementation.",
+  "Authenticated or third-party steps require evidence and responsibility boundaries; no provider or function is presumed covered."
+]
+eaa_control_ids = ["EAA-C-IV-G-II-SERVICE-FUNCTIONS"]
+rgaa_mapping_status = "unproved"
+rgaa_links = []
+rgaa_mapping_limit = "No full RGAA linkage has been demonstrated for identification, security, payment, and their service/product boundary; broad WCAG topic overlap is insufficient."
+
+[[requirement]]
+id = "eaa:annex-i-iv-g-iii"
+legal_source = "eu-eaa-2019-882"
+legal_pinpoint = "Annex I, Section IV(g)(iii)"
+legal_pdf_pages = "OJ L 151, p. 103"
+annex_zb_table = "ZB.5"
+annex_zb_row = "12 (g)(iii)"
+annex_zb_pdf_page = 273
+en_clauses = ["4.2", "5", "5.2", "9", "10", "11"]
+en_clause_emphasis = ["4.2.12", "5.1"]
+mapping_status = "incomplete"
+mapping_limits = [
+  "The legal requirement concerns the accessibility of identification methods, electronic signatures, and payment services; the offered methods and providers must be inventoried.",
+  "The row's broad clauses and emphasized clauses do not provide a complete, service-specific assessment plan; applicable requirements remain subject to EN self-scoping conditions.",
+  "Supplier-level evidence and interoperability with assistive technology are not established by identifying a method or provider."
+]
+eaa_control_ids = ["EAA-C-IV-G-III-METHOD-INVENTORY"]
+rgaa_mapping_status = "unproved"
+rgaa_links = []
+rgaa_mapping_limit = "No RGAA mapping has been proven for e-signature methods, payment services, provider boundaries, and assistive-technology interoperability as a whole."

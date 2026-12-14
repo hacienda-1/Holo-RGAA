@@ -8,6 +8,7 @@ pub use repository::{
 };
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use rgaa_core::{AuditBundle, AuditResult, ReviewDecision};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -41,6 +42,17 @@ pub enum StorageError {
     InvalidAuditId,
     #[error("review decisions are not supported by this storage")]
     UnsupportedReviewDecisions,
+    #[error("EAA dossier storage is not supported by this backend")]
+    UnsupportedEaaDossiers,
+}
+
+#[derive(Debug, Clone)]
+pub struct EaaDossierArchive {
+    pub id: Uuid,
+    pub dossier: Value,
+    pub archive: Vec<u8>,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
 }
 
 #[async_trait]
@@ -158,6 +170,30 @@ pub trait Storage: Send + Sync {
         org_id: Uuid,
         audit_id: &str,
     ) -> Result<Option<AuditBundle>, StorageError>;
+
+    async fn save_eaa_dossier(
+        &self,
+        _org_id: Uuid,
+        _compte_id: Uuid,
+        _dossier: &Value,
+        _archive: &[u8],
+        _expires_at: DateTime<Utc>,
+    ) -> Result<Uuid, StorageError> {
+        Err(StorageError::UnsupportedEaaDossiers)
+    }
+
+    async fn get_eaa_dossier(
+        &self,
+        _org_id: Uuid,
+        _compte_id: Uuid,
+        _id: Uuid,
+    ) -> Result<Option<EaaDossierArchive>, StorageError> {
+        Err(StorageError::UnsupportedEaaDossiers)
+    }
+
+    async fn purge_expired_eaa_dossiers(&self, _now: DateTime<Utc>) -> Result<u64, StorageError> {
+        Err(StorageError::UnsupportedEaaDossiers)
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

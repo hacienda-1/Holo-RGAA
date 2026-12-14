@@ -1,0 +1,1382 @@
+//! Draft EAA dossier records and a conservative export-readiness gate.
+//!
+//! This module records measurements and Annex V information separately. Passing
+//! the gate means only that required dossier fields are present; it makes no
+//! legal, compliance, certificate, or presumption claim and performs no I/O.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+use rgaa_core::{
+    EaaApplicabilityStatus, EaaCoverageStatus, EaaProfile, EaaRequirementClassification,
+    EaaTechnicalOutcome,
+};
+
+/// Service-level EAA data for a technical report without a legal conclusion.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EaaDossier {
+    pub service_id: String,
+    pub profile_id: String,
+    pub profile_version: String,
+    pub reference_version: String,
+    /// Identifier/version metadata for the legal lever snapshot used by the operator.
+    /// Presence records provenance only; it does not validate or approve the lever.
+    pub lever_reference: String,
+    pub lever_version: String,
+    pub lever_reviewed_at: String,
+    pub assessed_at: String,
+    pub limitations: Vec<String>,
+    pub applicability_review: Option<EaaApplicabilityDecision>,
+    pub requirements: Vec<EaaRequirementRecord>,
+    /// Informational Annex V material, intentionally not a measurement result.
+    pub annex_v_information: Vec<AnnexVInformation>,
+    /// Public service information made available in accessible written and oral forms.
+    #[serde(default)]
+    pub public_information: Vec<EaaPublicInformation>,
+    /// Local technical observations for public documents linked from sampled pages.
+    #[serde(default)]
+    pub document_observations: Vec<EaaDocumentObservation>,
+    /// Retention rules by information type, separate from measurement outcomes.
+    pub retention_policies: Vec<EaaRetentionPolicy>,
+}
+
+/// Build a stable evidence reference from the exact local artifact bytes.
+///
+/// The resulting digest identifies bytes; callers remain responsible for retaining the
+/// artifact itself in the audit bundle so it can be retrieved and re-hashed later.
+#[must_use]
+pub fn hashed_evidence_reference(artifact_id: &str, bytes: &[u8]) -> String {
+    format!("sha256:{}:{artifact_id}", rgaa_analysis::sha256_hex(bytes))
+}
+
+/// Human-reviewed applicability decision for a requirement.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EaaApplicabilityDecision {
+    pub status: EaaApplicabilityStatus,
+    pub rationale: String,
+    pub method: String,
+    pub reviewed_by: String,
+    pub reviewed_at: String,
+    pub evidence: Vec<String>,
+}
+
+/// One profile requirement with mapping metadata and optional measured result.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EaaRequirementRecord {
+    pub requirement_id: String,
+    pub mapping_status: String,
+    pub mapping_references: Vec<String>,
+    pub applicability: Option<EaaApplicabilityDecision>,
+    pub measurement: Option<EaaMeasurement>,
+    pub exception: Option<EaaException>,
+}
+
+/// Measurement details. These fields describe observations, not legal status.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EaaMeasurement {
+    pub outcome: EaaTechnicalOutcome,
+    pub finding: String,
+    pub method: String,
+    pub measured_at: String,
+    pub evidence: Vec<String>,
+    pub limitations: Vec<String>,
+}
+
+/// Exception request and its documented review; no legal exemption is inferred.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EaaException {
+    pub rationale: String,
+    pub evidence: Vec<String>,
+    pub reviewed_by: String,
+    pub reviewed_at: String,
+}
+
+/// Informational content intended for the dossier's Annex V section.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AnnexVInformation {
+    pub topic: String,
+    pub content: String,
+    pub source: String,
+    pub recorded_at: String,
+}
+
+/// Operator-recorded public information channel required by consumer law D. 412-57(2).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EaaPublicInformation {
+    pub format: EaaPublicInformationFormat,
+    pub content: String,
+    pub accessibility: String,
+    pub source: String,
+    pub recorded_at: String,
+    pub evidence: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EaaDocumentObservation {
+    pub source_url_sha256: String,
+    pub source_page_evidence: String,
+    pub source_page_truncated: bool,
+    pub document_evidence: Option<String>,
+    pub probe_evidence: Option<String>,
+    pub inspection_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EaaPublicInformationFormat {
+    Written,
+    Oral,
+}
+
+/// Record category whose retention treatment must be considered separately.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum EaaRetentionCategory {
+    #[serde(alias = "annex_v_service_information")]
+    PublicServiceInformation,
+    FundamentalAlterationAssessment,
+    TechnicalEvidence,
+}
+
+/// Retention treatment recorded for one information category.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EaaRetentionPolicy {
+    pub category: EaaRetentionCategory,
+    pub rule: EaaRetentionRule,
+    /// Operator detail or the review needed to settle an individual policy.
+    pub details: String,
+    pub trigger: String,
+    pub source: String,
+    pub reviewed_by: String,
+    pub reviewed_at: String,
+}
+
+/// EAA retention treatment expressed without free-form duration claims.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EaaRetentionRule {
+    WhileServiceAvailable,
+    FiveYearsAfterLastServiceProvision,
+    ToBeDefinedByOperator,
+}
+
+/// A concrete reason the dossier is not ready for export.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EaaReadinessIssue(pub String);
+
+/// Dedicated conservative gate for EAA dossier export readiness.
+pub struct EaaReadinessGate;
+
+impl EaaReadinessGate {
+    /// Check dossier completeness against the selected profile requirements.
+    ///
+    /// This gate does not establish legal validity or authorize a legal claim.
+    pub fn check(profile: &EaaProfile, dossier: &EaaDossier) -> Result<(), Vec<EaaReadinessIssue>> {
+        let mut issues = Vec::new();
+        if let Err(error) = profile.validate_for_technical_dossier() {
+            issues.push(EaaReadinessIssue(error.to_string()));
+        }
+        for (field, value) in [
+            ("service_id", dossier.service_id.as_str()),
+            ("profile_id", dossier.profile_id.as_str()),
+            ("profile_version", dossier.profile_version.as_str()),
+            ("reference_version", dossier.reference_version.as_str()),
+            ("lever_reference", dossier.lever_reference.as_str()),
+            ("lever_version", dossier.lever_version.as_str()),
+            ("lever_reviewed_at", dossier.lever_reviewed_at.as_str()),
+            ("assessed_at", dossier.assessed_at.as_str()),
+        ] {
+            if !nonempty(value) {
+                issues.push(EaaReadinessIssue(format!("dossier {field} missing")));
+            }
+        }
+        if dossier.profile_id != profile.profile.id.to_string() {
+            issues.push(EaaReadinessIssue(
+                "dossier profile_id does not match profile".into(),
+            ));
+        }
+        if dossier.profile_version != profile.profile.version {
+            issues.push(EaaReadinessIssue(
+                "dossier profile_version does not match profile".into(),
+            ));
+        }
+        if !has_nonblank(&dossier.limitations) {
+            issues.push(EaaReadinessIssue("dossier limitations missing".into()));
+        }
+        let review_present = dossier
+            .applicability_review
+            .as_ref()
+            .is_some_and(applicability_complete);
+        if !review_present {
+            issues.push(EaaReadinessIssue(
+                "applicability review missing or incomplete".into(),
+            ));
+        }
+
+        let profile_ids: BTreeSet<_> = profile
+            .requirement
+            .iter()
+            .map(|requirement| requirement.id.to_string())
+            .collect();
+        let mut dossier_ids = BTreeSet::new();
+        for record in &dossier.requirements {
+            if !profile_ids.contains(&record.requirement_id) {
+                issues.push(EaaReadinessIssue(format!(
+                    "unknown requirement {} in dossier",
+                    record.requirement_id
+                )));
+            }
+            if !dossier_ids.insert(record.requirement_id.as_str()) {
+                issues.push(EaaReadinessIssue(format!(
+                    "duplicate requirement {} in dossier",
+                    record.requirement_id
+                )));
+            }
+        }
+
+        for requirement in &profile.requirement {
+            let id = requirement.id.to_string();
+            let Some(record) = dossier
+                .requirements
+                .iter()
+                .find(|row| row.requirement_id == id)
+            else {
+                issues.push(EaaReadinessIssue(format!(
+                    "requirement {id} missing from dossier"
+                )));
+                continue;
+            };
+
+            if requirement.technical_mapping_status != "complete"
+                || requirement.classification == EaaRequirementClassification::Unclassified
+                || !has_nonblank(&requirement.technical_mapping_references)
+                || record.mapping_status != "complete"
+                || !has_nonblank(&record.mapping_references)
+            {
+                issues.push(EaaReadinessIssue(format!(
+                    "requirement {id} mapping incomplete"
+                )));
+            }
+
+            let Some(applicability) = record.applicability.as_ref() else {
+                issues.push(EaaReadinessIssue(format!(
+                    "requirement {id} applicability unreviewed"
+                )));
+                continue;
+            };
+            if !applicability_complete(applicability) {
+                issues.push(EaaReadinessIssue(format!(
+                    "requirement {id} applicability review incomplete"
+                )));
+                continue;
+            }
+            if !review_present {
+                continue;
+            }
+            if applicability.status == EaaApplicabilityStatus::Applicable
+                && requirement.classification != EaaRequirementClassification::OutOfEngine
+            {
+                match &record.measurement {
+                    Some(measurement)
+                        if nonempty(&measurement.finding)
+                            && nonempty(&measurement.method)
+                            && nonempty(&measurement.measured_at)
+                            && has_hashed_evidence(&measurement.evidence)
+                            && measurement.outcome != EaaTechnicalOutcome::RequiresReview => {}
+                    _ => issues.push(EaaReadinessIssue(format!(
+                        "applicable requirement {id} lacks measurement or evidence"
+                    ))),
+                }
+            }
+            if let Some(exception) = &record.exception {
+                if !nonempty(&exception.rationale)
+                    || !has_hashed_evidence(&exception.evidence)
+                    || !nonempty(&exception.reviewed_by)
+                    || !nonempty(&exception.reviewed_at)
+                {
+                    issues.push(EaaReadinessIssue(format!(
+                        "requirement {id} exception lacks evidence or review"
+                    )));
+                }
+            }
+        }
+
+        for required in &profile.profile.dossier_information.annex_v.required_content {
+            if !dossier.annex_v_information.iter().any(|information| {
+                information.topic == *required
+                    && nonempty(&information.content)
+                    && nonempty(&information.source)
+                    && nonempty(&information.recorded_at)
+            }) {
+                issues.push(EaaReadinessIssue(format!(
+                    "Annex V information missing or incomplete: {required}"
+                )));
+            }
+        }
+        for format in [
+            EaaPublicInformationFormat::Written,
+            EaaPublicInformationFormat::Oral,
+        ] {
+            if !dossier.public_information.iter().any(|information| {
+                information.format == format
+                    && nonempty(&information.content)
+                    && nonempty(&information.accessibility)
+                    && nonempty(&information.source)
+                    && nonempty(&information.recorded_at)
+                    && has_hashed_evidence(&information.evidence)
+            }) {
+                issues.push(EaaReadinessIssue(format!(
+                    "public service information missing or incomplete: {format:?}"
+                )));
+            }
+        }
+        for (index, document) in dossier.document_observations.iter().enumerate() {
+            let source_url_hash_valid = document.source_url_sha256.len() == 64
+                && document
+                    .source_url_sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit());
+            let source_page_ref_valid =
+                has_hashed_evidence(std::slice::from_ref(&document.source_page_evidence));
+            let document_ref_valid = document
+                .document_evidence
+                .as_ref()
+                .is_some_and(|reference| has_hashed_evidence(std::slice::from_ref(reference)));
+            let probe_ref_valid = document
+                .probe_evidence
+                .as_ref()
+                .is_some_and(|reference| has_hashed_evidence(std::slice::from_ref(reference)));
+            let has_error = document.inspection_error.as_deref().is_some_and(nonempty);
+            let result_is_recorded = match (
+                document.document_evidence.is_some(),
+                document.probe_evidence.is_some(),
+                has_error,
+            ) {
+                (true, true, false) => document_ref_valid && probe_ref_valid,
+                (true, false, true) => document_ref_valid,
+                (false, false, true) => true,
+                _ => false,
+            };
+            if !source_url_hash_valid || !source_page_ref_valid || !result_is_recorded {
+                issues.push(EaaReadinessIssue(format!(
+                    "public document observation {index} has incomplete evidence"
+                )));
+            }
+        }
+        let required_retention_categories = [
+            EaaRetentionCategory::PublicServiceInformation,
+            EaaRetentionCategory::FundamentalAlterationAssessment,
+            EaaRetentionCategory::TechnicalEvidence,
+        ];
+        let mut retention_categories = BTreeSet::new();
+        for policy in &dossier.retention_policies {
+            if !retention_categories.insert(policy.category) {
+                issues.push(EaaReadinessIssue(format!(
+                    "duplicate retention policy for {:?}",
+                    policy.category
+                )));
+            }
+            let rule_matches_category = matches!(
+                (policy.category, policy.rule),
+                (
+                    EaaRetentionCategory::PublicServiceInformation,
+                    EaaRetentionRule::WhileServiceAvailable
+                ) | (
+                    EaaRetentionCategory::FundamentalAlterationAssessment,
+                    EaaRetentionRule::FiveYearsAfterLastServiceProvision
+                ) | (
+                    EaaRetentionCategory::TechnicalEvidence,
+                    EaaRetentionRule::ToBeDefinedByOperator
+                )
+            );
+            if !rule_matches_category {
+                issues.push(EaaReadinessIssue(format!(
+                    "retention rule does not match {:?}",
+                    policy.category
+                )));
+            }
+            if !nonempty(&policy.details)
+                || !nonempty(&policy.trigger)
+                || !nonempty(&policy.source)
+                || !nonempty(&policy.reviewed_by)
+                || !nonempty(&policy.reviewed_at)
+            {
+                issues.push(EaaReadinessIssue(format!(
+                    "retention policy for {:?} is incomplete",
+                    policy.category
+                )));
+            }
+        }
+        for category in required_retention_categories {
+            if !retention_categories.contains(&category) {
+                issues.push(EaaReadinessIssue(format!(
+                    "retention policy missing for {category:?}"
+                )));
+            }
+        }
+        if issues.is_empty() {
+            Ok(())
+        } else {
+            Err(issues)
+        }
+    }
+}
+
+/// Render a locally stored EAA dossier as semantic HTML after the readiness gate passes.
+///
+/// The output records technical inputs only and contains no compliance or legal conclusion.
+///
+/// # Errors
+///
+/// Returns an input error when the dossier is not ready for export.
+pub fn render_eaa_dossier_html(
+    profile: &EaaProfile,
+    dossier: &EaaDossier,
+) -> Result<String, crate::ReportError> {
+    EaaReadinessGate::check(profile, dossier)
+        .map_err(|issues| crate::ReportError::invalid_input(format_readiness_issues(&issues)))?;
+    let mut html = String::from(
+        "<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Dossier technique EAA</title></head><body><main><h1>Dossier technique EAA</h1>",
+    );
+    html.push_str("<p>Service : ");
+    html.push_str(&escape_html(&dossier.service_id));
+    html.push_str("</p><p>Profil : ");
+    html.push_str(&escape_html(&dossier.profile_id));
+    html.push_str(" (version ");
+    html.push_str(&escape_html(&dossier.profile_version));
+    html.push_str("). Référentiel : ");
+    html.push_str(&escape_html(&dossier.reference_version));
+    html.push_str(". Levier enregistré : ");
+    html.push_str(&escape_html(&dossier.lever_reference));
+    html.push_str(" (version ");
+    html.push_str(&escape_html(&dossier.lever_version));
+    html.push_str(", revue déclarée le ");
+    html.push_str(&escape_html(&dossier.lever_reviewed_at));
+    html.push(')');
+    html.push_str(". Date de mesure : ");
+    html.push_str(&escape_html(&dossier.assessed_at));
+    html.push_str(".</p><section aria-labelledby=\"applicability\"><h2 id=\"applicability\">Revue d’applicabilité</h2>");
+    render_applicability_html(&mut html, dossier.applicability_review.as_ref());
+    html.push_str("</section><section aria-labelledby=\"requirements\"><h2 id=\"requirements\">Exigences et mesures techniques</h2>");
+    for record in &dossier.requirements {
+        let Some(requirement) = profile
+            .requirement
+            .iter()
+            .find(|requirement| requirement.id.to_string() == record.requirement_id)
+        else {
+            continue;
+        };
+        html.push_str("<section><h3>Exigence <code>");
+        html.push_str(&escape_html(&record.requirement_id));
+        html.push_str("</code></h3>");
+        render_applicability_html(&mut html, record.applicability.as_ref());
+        html.push_str("<p>Références de mapping technique : ");
+        render_values_html(&mut html, &record.mapping_references);
+        html.push_str("</p><p>Informations de mapping du référentiel : ");
+        html.push_str(&escape_html(&requirement.technical_mapping_status));
+        if let Some(references) = crosswalk_reference_text(profile, &record.requirement_id) {
+            html.push_str("</p><p>Références normatives détaillées : ");
+            html.push_str(&escape_html(&references));
+        }
+        html.push_str("</p><p>Contrôles métier déclarés (non exécutés par leur seule présence) : ");
+        render_values_html(&mut html, &requirement.existing_controls);
+        html.push_str("</p><p>Classement et résultat des contrôles : ");
+        html.push_str(requirement.classification.as_str());
+        html.push_str(" — ");
+        html.push_str(coverage_label(coverage_status(
+            requirement.classification,
+            record,
+        )));
+        html.push_str(".</p>");
+        if let Some(measurement) = &record.measurement {
+            html.push_str("<h4>Observation technique</h4><p>");
+            html.push_str(&escape_html(&measurement.finding));
+            html.push_str("</p><p>Méthode et date : ");
+            html.push_str(&escape_html(&measurement.method));
+            html.push_str(" — ");
+            html.push_str(&escape_html(&measurement.measured_at));
+            html.push_str(".</p><p>Références des éléments de preuve : ");
+            render_values_html(&mut html, &measurement.evidence);
+            html.push_str("</p>");
+            render_list_html(&mut html, "Limites de la mesure", &measurement.limitations);
+        }
+        if let Some(exception) = &record.exception {
+            html.push_str("<h4>Informations d’exception communiquées</h4><p>Aucune décision n’est formulée.</p><p>Motif communiqué : ");
+            html.push_str(&escape_html(&exception.rationale));
+            html.push_str(". Références de preuve : ");
+            render_values_html(&mut html, &exception.evidence);
+            html.push_str(". Revue enregistrée par ");
+            html.push_str(&escape_html(&exception.reviewed_by));
+            html.push_str(" le ");
+            html.push_str(&escape_html(&exception.reviewed_at));
+            html.push_str(".</p>");
+        }
+        html.push_str("</section>");
+    }
+    render_list_html(&mut html, "Limites du dossier", &dossier.limitations);
+    html.push_str("</section><section aria-labelledby=\"annex-v\"><h2 id=\"annex-v\">Informations distinctes relatives à l’annexe V</h2>");
+    for item in &dossier.annex_v_information {
+        html.push_str("<section><h3>");
+        html.push_str(&escape_html(&item.topic));
+        html.push_str("</h3><p>");
+        html.push_str(&escape_html(&item.content));
+        html.push_str("</p><p>Source : ");
+        html.push_str(&escape_html(&item.source));
+        html.push_str(". Enregistré le ");
+        html.push_str(&escape_html(&item.recorded_at));
+        html.push_str(".</p></section>");
+    }
+    html.push_str("<section aria-labelledby=\"public-information\"><h2 id=\"public-information\">Information publique sur le service</h2>");
+    for item in &dossier.public_information {
+        let format = match item.format {
+            EaaPublicInformationFormat::Written => "Écrit",
+            EaaPublicInformationFormat::Oral => "Oral",
+        };
+        html.push_str("<section><h3>Format ");
+        html.push_str(format);
+        html.push_str("</h3><p>");
+        html.push_str(&escape_html(&item.content));
+        html.push_str("</p><p>Accessibilité déclarée : ");
+        html.push_str(&escape_html(&item.accessibility));
+        html.push_str(". Source : ");
+        html.push_str(&escape_html(&item.source));
+        html.push_str(". Enregistré le ");
+        html.push_str(&escape_html(&item.recorded_at));
+        html.push_str(". Références de preuve : ");
+        render_values_html(&mut html, &item.evidence);
+        html.push_str(".</p></section>");
+    }
+    html.push_str("<section aria-labelledby=\"public-documents\"><h2 id=\"public-documents\">Documents PDF publics observés</h2>");
+    for document in &dossier.document_observations {
+        html.push_str(
+            "<section><h3>Observation documentaire</h3><p>Empreinte SHA-256 de l’URL source : ",
+        );
+        html.push_str(&escape_html(&document.source_url_sha256));
+        html.push_str(". Preuve de la page échantillonnée : ");
+        html.push_str(&escape_html(&document.source_page_evidence));
+        if document.source_page_truncated {
+            html.push_str(" (capture tronquée)");
+        }
+        if let Some(reference) = &document.document_evidence {
+            html.push_str(". Preuve du PDF : ");
+            html.push_str(&escape_html(reference));
+        }
+        if let Some(reference) = &document.probe_evidence {
+            html.push_str(". Rapport d’observation local : ");
+            html.push_str(&escape_html(reference));
+        }
+        if let Some(error) = &document.inspection_error {
+            html.push_str(". Erreur d’inspection : ");
+            html.push_str(&escape_html(error));
+        }
+        html.push_str(". Observations techniques uniquement; revue humaine requise.</p></section>");
+    }
+    html.push_str("</section>");
+    html.push_str("<section aria-labelledby=\"retention\"><h2 id=\"retention\">Conservation par type d’information</h2><ul>");
+    for policy in &dossier.retention_policies {
+        html.push_str("<li><strong>");
+        html.push_str(&escape_html(retention_category_label(policy.category)));
+        html.push_str("</strong> : ");
+        html.push_str(retention_rule_label(policy.rule));
+        html.push_str(": ");
+        html.push_str(&escape_html(&policy.details));
+        html.push_str(" Déclencheur : ");
+        html.push_str(&escape_html(&policy.trigger));
+        html.push_str(" Source : ");
+        html.push_str(&escape_html(&policy.source));
+        html.push_str(". Revue : ");
+        html.push_str(&escape_html(&policy.reviewed_by));
+        html.push_str(" le ");
+        html.push_str(&escape_html(&policy.reviewed_at));
+        html.push_str(".</li>");
+    }
+    html.push_str("</ul></section>");
+    html.push_str("</section></main></body></html>");
+    Ok(html)
+}
+
+/// Render an EAA dossier as tagged PDF/UA using the crate's validated native renderer.
+///
+/// `font` must be supplied from a local font source. No network access is performed.
+///
+/// # Errors
+///
+/// Returns an input error when the dossier fails the readiness gate, or a rendering error
+/// when the native PDF/UA renderer rejects the font or document.
+#[cfg(feature = "pdf-native")]
+pub fn render_eaa_dossier_pdf(
+    profile: &EaaProfile,
+    dossier: &EaaDossier,
+    font: &[u8],
+) -> Result<Vec<u8>, crate::ReportError> {
+    EaaReadinessGate::check(profile, dossier)
+        .map_err(|issues| crate::ReportError::invalid_input(format_readiness_issues(&issues)))?;
+    let blocks = eaa_dossier_blocks(profile, dossier);
+    crate::pdf_native::render_pdf("Dossier technique EAA", "fr", &blocks, font)
+}
+
+#[cfg(feature = "pdf-native")]
+fn eaa_dossier_blocks(profile: &EaaProfile, dossier: &EaaDossier) -> Vec<crate::pdf_native::Block> {
+    use crate::pdf_native::Block;
+
+    let mut blocks = vec![
+        Block::Title("Dossier technique EAA".into()),
+        Block::Paragraph(format!("Service : {}.", dossier.service_id)),
+        Block::Paragraph(format!(
+            "Profil : {} (version {}). Référentiel : {}. Date de mesure : {}.",
+            dossier.profile_id,
+            dossier.profile_version,
+            dossier.reference_version,
+            dossier.assessed_at
+        )),
+        Block::Heading(2, "Revue d’applicabilité".into()),
+    ];
+    push_applicability_blocks(&mut blocks, dossier.applicability_review.as_ref());
+    blocks.push(Block::Heading(2, "Exigences et mesures techniques".into()));
+    for record in &dossier.requirements {
+        let Some(requirement) = profile
+            .requirement
+            .iter()
+            .find(|requirement| requirement.id.to_string() == record.requirement_id)
+        else {
+            continue;
+        };
+        blocks.push(Block::Heading(
+            3,
+            format!("Exigence {}", record.requirement_id),
+        ));
+        push_applicability_blocks(&mut blocks, record.applicability.as_ref());
+        blocks.push(Block::Paragraph(format!(
+            "Références de mapping technique : {}. Contrôles métier déclarés (non exécutés par leur seule présence) : {}. Informations de mapping du référentiel : {}. Classement et résultat des contrôles : {} — {}.",
+            record.mapping_references.join(", "),
+            requirement.existing_controls.join(", "),
+            requirement.technical_mapping_status,
+            requirement.classification.as_str(),
+            coverage_label(coverage_status(requirement.classification, record))
+        )));
+        if let Some(references) = crosswalk_reference_text(profile, &record.requirement_id) {
+            blocks.push(Block::Paragraph(format!(
+                "Références normatives détaillées : {references}"
+            )));
+        }
+        if let Some(measurement) = &record.measurement {
+            blocks.push(Block::Heading(4, "Observation technique".into()));
+            blocks.push(Block::Paragraph(measurement.finding.clone()));
+            blocks.push(Block::Paragraph(format!(
+                "Méthode : {}. Mesuré le {}. Références des éléments de preuve : {}.",
+                measurement.method,
+                measurement.measured_at,
+                measurement.evidence.join(", ")
+            )));
+            push_list_blocks(
+                &mut blocks,
+                4,
+                "Limites de la mesure",
+                &measurement.limitations,
+            );
+        }
+        if let Some(exception) = &record.exception {
+            blocks.push(Block::Heading(
+                4,
+                "Informations d’exception communiquées".into(),
+            ));
+            blocks.push(Block::Paragraph("Aucune décision n’est formulée.".into()));
+            blocks.push(Block::Paragraph(format!(
+                "Motif communiqué : {}. Références de preuve : {}. Revue enregistrée par {} le {}.",
+                exception.rationale,
+                exception.evidence.join(", "),
+                exception.reviewed_by,
+                exception.reviewed_at
+            )));
+        }
+    }
+    push_list_blocks(&mut blocks, 3, "Limites du dossier", &dossier.limitations);
+    blocks.push(Block::Heading(
+        2,
+        "Informations distinctes relatives à l’annexe V".into(),
+    ));
+    for item in &dossier.annex_v_information {
+        blocks.push(Block::Heading(3, item.topic.clone()));
+        blocks.push(Block::Paragraph(item.content.clone()));
+        blocks.push(Block::Paragraph(format!(
+            "Source : {}. Enregistré le {}.",
+            item.source, item.recorded_at
+        )));
+    }
+    blocks.push(Block::Heading(
+        2,
+        "Information publique sur le service".into(),
+    ));
+    for item in &dossier.public_information {
+        let format = match item.format {
+            EaaPublicInformationFormat::Written => "Écrit",
+            EaaPublicInformationFormat::Oral => "Oral",
+        };
+        blocks.push(Block::Heading(3, format.into()));
+        blocks.push(Block::Paragraph(item.content.clone()));
+        blocks.push(Block::Paragraph(format!(
+            "Accessibilité déclarée : {}. Source : {}. Enregistré le {}. Références de preuve : {}.",
+            item.accessibility,
+            item.source,
+            item.recorded_at,
+            item.evidence.join(", ")
+        )));
+    }
+    blocks.push(Block::Heading(2, "Documents PDF publics observés".into()));
+    for document in &dossier.document_observations {
+        blocks.push(Block::Heading(3, "Observation documentaire".into()));
+        let mut references = vec![
+            format!("Empreinte URL source : {}", document.source_url_sha256),
+            format!("Preuve page source : {}", document.source_page_evidence),
+        ];
+        if document.source_page_truncated {
+            references.push("Capture de la page source tronquée".into());
+        }
+        if let Some(reference) = &document.document_evidence {
+            references.push(format!("Preuve PDF : {reference}"));
+        }
+        if let Some(reference) = &document.probe_evidence {
+            references.push(format!("Rapport d’observation local : {reference}"));
+        }
+        if let Some(error) = &document.inspection_error {
+            references.push(format!("Erreur d’inspection : {error}"));
+        }
+        references.push("Observations techniques uniquement; revue humaine requise.".into());
+        blocks.push(Block::Paragraph(references.join(". ")));
+    }
+    blocks.push(Block::Heading(
+        2,
+        "Conservation par type d’information".into(),
+    ));
+    for policy in &dossier.retention_policies {
+        blocks.push(Block::Heading(
+            3,
+            retention_category_label(policy.category).into(),
+        ));
+        blocks.push(Block::Paragraph(format!(
+            "{} : {}. Déclencheur : {}. Source : {}. Revue : {} le {}.",
+            retention_rule_label(policy.rule),
+            policy.details,
+            policy.trigger,
+            policy.source,
+            policy.reviewed_by,
+            policy.reviewed_at
+        )));
+    }
+    blocks
+}
+
+fn retention_category_label(category: EaaRetentionCategory) -> &'static str {
+    match category {
+        EaaRetentionCategory::PublicServiceInformation => {
+            "Informations publiques sur le service (dont annexe V)"
+        }
+        EaaRetentionCategory::FundamentalAlterationAssessment => {
+            "Évaluation de modification fondamentale ou charge disproportionnée"
+        }
+        EaaRetentionCategory::TechnicalEvidence => "Mesures et preuves techniques",
+    }
+}
+
+fn retention_rule_label(rule: EaaRetentionRule) -> &'static str {
+    match rule {
+        EaaRetentionRule::WhileServiceAvailable => "Pendant la disponibilité du service",
+        EaaRetentionRule::FiveYearsAfterLastServiceProvision => {
+            "Cinq ans après la dernière fourniture du service"
+        }
+        EaaRetentionRule::ToBeDefinedByOperator => "Durée à définir par l’opérateur",
+    }
+}
+
+fn format_readiness_issues(issues: &[EaaReadinessIssue]) -> String {
+    let mut message = String::from("dossier EAA non exportable : ");
+    for (index, issue) in issues.iter().enumerate() {
+        if index > 0 {
+            message.push_str("; ");
+        }
+        message.push_str(&issue.0);
+    }
+    message
+}
+
+fn render_applicability_html(html: &mut String, review: Option<&EaaApplicabilityDecision>) {
+    if let Some(review) = review {
+        html.push_str("<p>Décision de revue humaine : ");
+        html.push_str(applicability_label(review.status));
+        html.push_str(". Motif : ");
+        html.push_str(&escape_html(&review.rationale));
+        html.push_str(". Méthode : ");
+        html.push_str(&escape_html(&review.method));
+        html.push_str(". Revue par ");
+        html.push_str(&escape_html(&review.reviewed_by));
+        html.push_str(" le ");
+        html.push_str(&escape_html(&review.reviewed_at));
+        html.push_str(". Références de preuve : ");
+        render_values_html(html, &review.evidence);
+        html.push_str("</p>");
+    }
+}
+
+#[cfg(feature = "pdf-native")]
+fn push_applicability_blocks(
+    blocks: &mut Vec<crate::pdf_native::Block>,
+    review: Option<&EaaApplicabilityDecision>,
+) {
+    use crate::pdf_native::Block;
+
+    if let Some(review) = review {
+        blocks.push(Block::Paragraph(format!(
+            "Décision de revue humaine : {}. Motif : {}. Méthode : {}. Revue par {} le {}. Références de preuve : {}.",
+            applicability_label(review.status),
+            review.rationale,
+            review.method,
+            review.reviewed_by,
+            review.reviewed_at,
+            review.evidence.join(", ")
+        )));
+    }
+}
+
+fn render_list_html(html: &mut String, heading: &str, values: &[String]) {
+    html.push_str("<h3>");
+    html.push_str(heading);
+    html.push_str("</h3><ul>");
+    for value in values {
+        html.push_str("<li>");
+        html.push_str(&escape_html(value));
+        html.push_str("</li>");
+    }
+    html.push_str("</ul>");
+}
+
+fn render_values_html(html: &mut String, values: &[String]) {
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            html.push_str(", ");
+        }
+        html.push_str(&escape_html(value));
+    }
+}
+
+fn crosswalk_reference_text(profile: &EaaProfile, requirement_id: &str) -> Option<String> {
+    let crosswalk = profile.technical_crosswalk.as_ref()?;
+    let mapping = crosswalk
+        .requirement
+        .iter()
+        .find(|mapping| mapping.id.to_string() == requirement_id)?;
+    let rows = if mapping.annex_zb_rows.is_empty() {
+        mapping.annex_zb_row.iter().cloned().collect::<Vec<_>>()
+    } else {
+        mapping.annex_zb_rows.clone()
+    };
+    let annex_pages = mapping
+        .annex_zb_pdf_pages
+        .as_deref()
+        .map(str::to_owned)
+        .or_else(|| mapping.annex_zb_pdf_page.map(|page| page.to_string()))
+        .unwrap_or_else(|| "non précisée".into());
+    let en_clauses = if mapping.en_clauses_by_row.is_empty() {
+        mapping.en_clauses.join(", ")
+    } else {
+        mapping
+            .en_clauses_by_row
+            .iter()
+            .map(|row| format!("{} : {}", row.row, row.clauses.join(", ")))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let en_clauses = if mapping.en_clause_emphasis.is_empty() {
+        en_clauses
+    } else {
+        format!(
+            "{en_clauses}; emphase : {}",
+            mapping.en_clause_emphasis.join(", ")
+        )
+    };
+    let mut details = format!(
+        "{} v{} ({}); source légale {} § {} (pages PDF {}); Annexe {} lignes {} (pages PDF {}); clauses EN 301 549 {} ; état RGAA {}",
+        crosswalk.crosswalk.id,
+        crosswalk.crosswalk.version,
+        crosswalk.crosswalk.status,
+        mapping.legal_source,
+        mapping.legal_pinpoint,
+        mapping.legal_pdf_pages,
+        mapping.annex_zb_table,
+        rows.join(", "),
+        annex_pages,
+        if en_clauses.is_empty() { "à établir" } else { &en_clauses },
+        mapping.rgaa_mapping_status,
+    );
+    if !mapping.rgaa_links.is_empty() {
+        details.push_str(" (liens : ");
+        details.push_str(&mapping.rgaa_links.join(", "));
+        details.push(')');
+    }
+    for source in crosswalk
+        .source
+        .iter()
+        .filter(|source| source.id == mapping.legal_source || source.kind == "technical_reference")
+    {
+        details.push_str(&format!(
+            "; source {} v{} ({}) : {} — {}",
+            source.id, source.version, source.role, source.url, source.kind
+        ));
+        if let Some(pages) = &source.pdf_pages {
+            details.push_str("; pages de référence : ");
+            details.push_str(pages);
+        }
+    }
+    if !mapping.en_clause_scope_by_row.is_empty() {
+        details.push_str("; portée conditionnelle : ");
+        details.push_str(
+            &mapping
+                .en_clause_scope_by_row
+                .iter()
+                .map(|scope| format!("{} : {}", scope.row, scope.additional_scope))
+                .collect::<Vec<_>>()
+                .join("; "),
+        );
+    }
+    if let Some(scope) = &mapping.en_clause_scope {
+        details.push_str("; portée EN : ");
+        details.push_str(scope);
+    }
+    details.push_str("; limite RGAA : ");
+    details.push_str(&mapping.rgaa_mapping_limit);
+    details.push_str("; limites : ");
+    details.push_str(&mapping.mapping_limits.join("; "));
+    details.push_str(". Pas de conclusion de conformité ni de présomption.");
+    Some(details)
+}
+
+#[cfg(feature = "pdf-native")]
+fn push_list_blocks(
+    blocks: &mut Vec<crate::pdf_native::Block>,
+    level: u16,
+    heading: &str,
+    values: &[String],
+) {
+    use crate::pdf_native::Block;
+
+    blocks.push(Block::Heading(level, heading.into()));
+    for value in values {
+        blocks.push(Block::Paragraph(format!("• {value}")));
+    }
+}
+
+fn escape_html(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn nonempty(value: &str) -> bool {
+    !value.trim().is_empty()
+}
+
+fn applicability_complete(review: &EaaApplicabilityDecision) -> bool {
+    nonempty(&review.rationale)
+        && nonempty(&review.method)
+        && nonempty(&review.reviewed_by)
+        && nonempty(&review.reviewed_at)
+        && (review.status == EaaApplicabilityStatus::ToEstablish
+            || has_hashed_evidence(&review.evidence))
+}
+
+fn applicability_label(status: EaaApplicabilityStatus) -> &'static str {
+    match status {
+        EaaApplicabilityStatus::Applicable => "applicable selon la revue documentée",
+        EaaApplicabilityStatus::Exempted => "exemption invoquée et documentée par l’opérateur",
+        EaaApplicabilityStatus::OutOfScope => "hors champ selon la revue documentée",
+        EaaApplicabilityStatus::ToEstablish => "à établir",
+    }
+}
+
+fn coverage_status(
+    classification: EaaRequirementClassification,
+    record: &EaaRequirementRecord,
+) -> EaaCoverageStatus {
+    match record
+        .applicability
+        .as_ref()
+        .map(|decision| decision.status)
+    {
+        Some(EaaApplicabilityStatus::Exempted | EaaApplicabilityStatus::OutOfScope) => {
+            EaaCoverageStatus::NotApplicable
+        }
+        Some(EaaApplicabilityStatus::ToEstablish) | None => EaaCoverageStatus::ReviewRequired,
+        Some(EaaApplicabilityStatus::Applicable) => {
+            if classification == EaaRequirementClassification::OutOfEngine {
+                return EaaCoverageStatus::OutsideEngine;
+            }
+            match record
+                .measurement
+                .as_ref()
+                .map(|measurement| measurement.outcome)
+            {
+                Some(EaaTechnicalOutcome::FindingObserved) => EaaCoverageStatus::FindingObserved,
+                Some(EaaTechnicalOutcome::NoFindingObserved) => {
+                    EaaCoverageStatus::NoFindingOnMappedControls
+                }
+                Some(EaaTechnicalOutcome::RequiresReview) | None => {
+                    EaaCoverageStatus::ReviewRequired
+                }
+            }
+        }
+    }
+}
+
+fn coverage_label(status: EaaCoverageStatus) -> &'static str {
+    match status {
+        EaaCoverageStatus::NoFindingOnMappedControls => {
+            "aucun écart observé sur les contrôles cartographiés"
+        }
+        EaaCoverageStatus::FindingObserved => "écart observé",
+        EaaCoverageStatus::ReviewRequired => "à revoir",
+        EaaCoverageStatus::OutsideEngine => "hors moteur, revue manuelle requise",
+        EaaCoverageStatus::NotApplicable => "non applicable selon la décision documentée",
+    }
+}
+
+fn has_nonblank(values: &[String]) -> bool {
+    !values.is_empty() && values.iter().all(|value| nonempty(value))
+}
+
+fn has_hashed_evidence(values: &[String]) -> bool {
+    !values.is_empty()
+        && values.iter().all(|value| {
+            let Some((prefix, artifact_id)) = value
+                .strip_prefix("sha256:")
+                .and_then(|v| v.split_once(':'))
+            else {
+                return false;
+            };
+            prefix.len() == 64
+                && prefix.bytes().all(|byte| byte.is_ascii_hexdigit())
+                && nonempty(artifact_id)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn review(applicable: bool) -> EaaApplicabilityDecision {
+        EaaApplicabilityDecision {
+            status: if applicable {
+                EaaApplicabilityStatus::Applicable
+            } else {
+                EaaApplicabilityStatus::OutOfScope
+            },
+            rationale: "reviewed scope".into(),
+            method: "human review".into(),
+            reviewed_by: "reviewer".into(),
+            reviewed_at: "2026-12-10".into(),
+            evidence: vec![hashed_evidence_reference("scope-record", b"scope")],
+        }
+    }
+
+    fn dossier(profile: &EaaProfile) -> EaaDossier {
+        EaaDossier {
+            service_id: "service-1".into(),
+            profile_id: profile.profile.id.to_string(),
+            profile_version: profile.profile.version.clone(),
+            reference_version: "draft".into(),
+            lever_reference: "eaa-2019-882".into(),
+            lever_version: "synthetic-1".into(),
+            lever_reviewed_at: "2026-12-10".into(),
+            assessed_at: "2026-12-10".into(),
+            limitations: vec!["technical draft".into()],
+            applicability_review: Some(review(true)),
+            requirements: profile
+                .requirement
+                .iter()
+                .map(|requirement| EaaRequirementRecord {
+                    requirement_id: requirement.id.to_string(),
+                    mapping_status: "complete".into(),
+                    mapping_references: requirement.technical_mapping_references.clone(),
+                    applicability: Some(review(true)),
+                    measurement: Some(EaaMeasurement {
+                        outcome: EaaTechnicalOutcome::FindingObserved,
+                        finding: "observed".into(),
+                        method: "manual".into(),
+                        measured_at: "2026-12-10".into(),
+                        evidence: vec![hashed_evidence_reference("evidence-1", b"evidence")],
+                        limitations: vec![],
+                    }),
+                    exception: None,
+                })
+                .collect(),
+            annex_v_information: profile
+                .profile
+                .dossier_information
+                .annex_v
+                .required_content
+                .iter()
+                .map(|topic| AnnexVInformation {
+                    topic: topic.clone(),
+                    content: "information only".into(),
+                    source: "operator-record".into(),
+                    recorded_at: "2026-12-10".into(),
+                })
+                .collect(),
+            public_information: vec![
+                EaaPublicInformation {
+                    format: EaaPublicInformationFormat::Written,
+                    content: "Information publique écrite".into(),
+                    accessibility: "format accessible déclaré".into(),
+                    source: "operator-record".into(),
+                    recorded_at: "2026-12-10".into(),
+                    evidence: vec![hashed_evidence_reference("public-info", b"public-info")],
+                },
+                EaaPublicInformation {
+                    format: EaaPublicInformationFormat::Oral,
+                    content: "Information publique orale".into(),
+                    accessibility: "modalité accessible déclarée".into(),
+                    source: "operator-record".into(),
+                    recorded_at: "2026-12-10".into(),
+                    evidence: vec![hashed_evidence_reference("public-info", b"public-info")],
+                },
+            ],
+            document_observations: vec![],
+            retention_policies: vec![
+                EaaRetentionPolicy {
+                    category: EaaRetentionCategory::PublicServiceInformation,
+                    rule: EaaRetentionRule::WhileServiceAvailable,
+                    details: "Conserver les informations publiques requises, dont celles de l’annexe V".into(),
+                    trigger: "Durée de disponibilité du service".into(),
+                    source: "Directive (UE) 2019/882, article 13(2); Code de la consommation, D. 412-57".into(),
+                    reviewed_by: "fixture".into(),
+                    reviewed_at: "2026-12-10".into(),
+                },
+                EaaRetentionPolicy {
+                    category: EaaRetentionCategory::FundamentalAlterationAssessment,
+                    rule: EaaRetentionRule::FiveYearsAfterLastServiceProvision,
+                    details: "Résultats de l’évaluation concernée".into(),
+                    trigger: "Dernière fourniture du service".into(),
+                    source: "Directive (UE) 2019/882, article 14(3); Code de la consommation, D. 412-60".into(),
+                    reviewed_by: "fixture".into(),
+                    reviewed_at: "2026-12-10".into(),
+                },
+                EaaRetentionPolicy {
+                    category: EaaRetentionCategory::TechnicalEvidence,
+                    rule: EaaRetentionRule::ToBeDefinedByOperator,
+                    details: "Définir selon les finalités et autres obligations applicables; aucune durée uniforme n’est fixée ici par l’EAA".into(),
+                    trigger: "Politique de conservation documentée par l’opérateur".into(),
+                    source: "Règle opérateur à documenter; revue juridique requise".into(),
+                    reviewed_by: "fixture".into(),
+                    reviewed_at: "2026-12-10".into(),
+                },
+            ],
+        }
+    }
+
+    // Completes only the requirement fields used by these focused gate tests;
+    // the embedded profile-level crosswalk remains intentionally incomplete.
+    fn profile_with_complete_mapping_fields() -> EaaProfile {
+        let mut profile = EaaProfile::embedded().expect("embedded profile loads");
+        for requirement in &mut profile.requirement {
+            requirement.technical_mapping_status = "complete".into();
+            requirement.technical_mapping_references = vec!["eu-eaa-2019-882".into()];
+            if requirement.classification == EaaRequirementClassification::Unclassified {
+                requirement.classification = EaaRequirementClassification::ManualReview;
+            }
+        }
+        profile.conditional_mechanism.technical_mapping_status = "complete".into();
+        profile.conditional_mechanism.technical_mapping_references = vec!["eu-eaa-2019-882".into()];
+        profile
+    }
+
+    fn first_in_engine_requirement(profile: &EaaProfile) -> usize {
+        profile
+            .requirement
+            .iter()
+            .position(|requirement| {
+                requirement.classification != EaaRequirementClassification::OutOfEngine
+            })
+            .expect("profile has an in-engine requirement")
+    }
+
+    #[test]
+    fn gate_blocks_profile_mapping_gaps_and_missing_applicability_review() {
+        let mut profile = EaaProfile::embedded().expect("embedded profile loads");
+        profile.requirement[0].technical_mapping_status = "incomplete".into();
+        profile.requirement[0].technical_mapping_references.clear();
+        profile.requirement[0].classification = EaaRequirementClassification::Unclassified;
+        let mut dossier = dossier(&profile);
+        dossier.applicability_review = None;
+        let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(issues
+            .iter()
+            .any(|issue| issue.0.contains("applicability review")));
+        assert!(issues
+            .iter()
+            .any(|issue| issue.0.contains("mapping incomplete")
+                || issue.0.contains("complete technical method")));
+    }
+
+    #[test]
+    fn gate_blocks_applicable_measurement_and_unreviewed_exception() {
+        let mut profile = EaaProfile::embedded().expect("embedded profile loads");
+        // Isolate gate behavior from the draft catalogue's intentionally open mappings.
+        for requirement in &mut profile.requirement {
+            requirement.technical_mapping_references = vec!["eu-eaa-2019-882".into()];
+        }
+        let mut dossier = dossier(&profile);
+        let index = first_in_engine_requirement(&profile);
+        dossier.requirements[index].measurement = None;
+        dossier.requirements[index].exception = Some(EaaException {
+            rationale: "requested".into(),
+            evidence: vec![],
+            reviewed_by: String::new(),
+            reviewed_at: String::new(),
+        });
+        let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(issues
+            .iter()
+            .any(|issue| issue.0.contains("lacks measurement or evidence")));
+        assert!(issues
+            .iter()
+            .any(|issue| issue.0.contains("exception lacks evidence or review")));
+    }
+
+    #[test]
+    fn embedded_draft_profile_is_rejected_for_technical_dossier() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let dossier = dossier(&profile);
+        assert!(EaaReadinessGate::check(&profile, &dossier).is_err());
+    }
+
+    #[test]
+    fn gate_rejects_unknown_duplicate_ids_and_missing_dossier_metadata() {
+        let mut profile = EaaProfile::embedded().expect("embedded profile loads");
+        for requirement in &mut profile.requirement {
+            requirement.technical_mapping_references = vec!["eu-eaa-2019-882".into()];
+        }
+        let mut dossier = dossier(&profile);
+        dossier.requirements.push(dossier.requirements[0].clone());
+        dossier.requirements.push(EaaRequirementRecord {
+            requirement_id: "eaa:unknown".into(),
+            mapping_status: "complete".into(),
+            mapping_references: vec!["control".into()],
+            applicability: Some(review(true)),
+            measurement: None,
+            exception: None,
+        });
+        dossier.reference_version.clear();
+        dossier.limitations.clear();
+
+        let errors = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|issue| issue.0.contains("duplicate requirement")));
+        assert!(errors
+            .iter()
+            .any(|issue| issue.0.contains("unknown requirement")));
+        assert!(errors
+            .iter()
+            .any(|issue| issue.0.contains("reference_version missing")));
+        assert!(errors
+            .iter()
+            .any(|issue| issue.0.contains("limitations missing")));
+    }
+
+    #[test]
+    fn gate_rejects_blank_evidence_even_when_references_are_present() {
+        let mut profile = EaaProfile::embedded().expect("embedded profile loads");
+        for requirement in &mut profile.requirement {
+            requirement.technical_mapping_references = vec!["eu-eaa-2019-882".into()];
+        }
+        let mut dossier = dossier(&profile);
+        let index = first_in_engine_requirement(&profile);
+        dossier.requirements[index]
+            .measurement
+            .as_mut()
+            .expect("fixture has measurement")
+            .evidence = vec!["  ".into()];
+        let errors = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|issue| issue.0.contains("lacks measurement or evidence")));
+    }
+
+    #[test]
+    fn annex_v_information_is_separate_from_measurement_findings() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let dossier = dossier(&profile);
+        assert!(!dossier.annex_v_information.is_empty());
+        assert!(dossier
+            .requirements
+            .iter()
+            .all(|row| row.measurement.is_some()));
+    }
+
+    #[test]
+    fn gate_requires_accessible_public_information_in_both_formats() {
+        let profile = profile_with_complete_mapping_fields();
+        let mut dossier = dossier(&profile);
+        dossier
+            .public_information
+            .retain(|item| item.format != EaaPublicInformationFormat::Oral);
+        let errors = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(errors.iter().any(|error| error
+            .0
+            .contains("public service information missing or incomplete: Oral")));
+        assert_eq!(
+            serde_json::from_str::<EaaRetentionCategory>("\"annex_v_service_information\"")
+                .unwrap(),
+            EaaRetentionCategory::PublicServiceInformation
+        );
+    }
+
+    #[test]
+    fn gate_requires_hashed_evidence_for_public_information() {
+        let profile = profile_with_complete_mapping_fields();
+        let mut dossier = dossier(&profile);
+        dossier.public_information[0].evidence.clear();
+        let errors = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(errors.iter().any(|error| error
+            .0
+            .contains("public service information missing or incomplete: Written")));
+    }
+
+    #[test]
+    fn gate_requires_provenance_for_public_document_observations() {
+        let profile = profile_with_complete_mapping_fields();
+        let mut dossier = dossier(&profile);
+        dossier.document_observations.push(EaaDocumentObservation {
+            source_url_sha256: "a".repeat(64),
+            source_page_evidence: "unhashed-page".into(),
+            source_page_truncated: false,
+            document_evidence: None,
+            probe_evidence: None,
+            inspection_error: None,
+        });
+
+        let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(issues
+            .iter()
+            .any(|issue| issue.0.contains("public document observation 0")));
+    }
+
+    #[test]
+    fn html_rendering_rejects_the_embedded_draft_profile() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let dossier = dossier(&profile);
+        assert!(render_eaa_dossier_html(&profile, &dossier).is_err());
+    }
+
+    #[cfg(feature = "pdf-native")]
+    #[test]
+    fn tagged_pdf_renderer_rejects_the_embedded_draft_profile() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let dossier = dossier(&profile);
+        assert!(render_eaa_dossier_pdf(&profile, &dossier, &[]).is_err());
+    }
+}

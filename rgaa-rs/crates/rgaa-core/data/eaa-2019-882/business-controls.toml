@@ -1,0 +1,114 @@
+# Documented business controls in the draft EAA profile. Each control is a
+# human-reviewed evidence procedure; registering it does not produce a result.
+[[control]]
+id = "EAA-C-III-A-PRODUCT-INVENTORY"
+requirement_id = "eaa:annex-i-iii-a"
+kind = "manual_review"
+method = "Inventorier les produits utilisés pour fournir le service et distinguer leur évaluation de celle du service."
+evidence_expected = ["Inventaire daté des produits", "Références des dossiers d'accessibilité produit disponibles"]
+
+[[control]]
+id = "EAA-C-III-B-BASE-SERVICE-PRODUCT-INFORMATION"
+requirement_id = "eaa:annex-i-iii-b"
+kind = "manual_review"
+method = "Relever l'information sur le fonctionnement du service, le lien avec les produits utilisés, et les informations d'accessibilité et d'interopérabilité avec les aides techniques lorsqu'elles sont fournies."
+evidence_expected = ["Exemple sourcé d'information de fonctionnement", "Lien avec les produits utilisés", "Informations disponibles sur accessibilité et interopérabilité"]
+
+[[control]]
+id = "EAA-C-III-B-I-MULTI-SENSORY"
+requirement_id = "eaa:annex-i-iii-b"
+kind = "manual_review"
+method = "Vérifier si l'information est disponible par plus d'un canal sensoriel."
+evidence_expected = ["Exemple sourcé des canaux sensoriels disponibles"]
+
+[[control]]
+id = "EAA-C-III-B-II-UNDERSTANDABLE"
+requirement_id = "eaa:annex-i-iii-b"
+kind = "manual_review"
+method = "Revoir si l'information est présentée de façon compréhensible; le contrôle ne déduit pas un niveau normatif ou linguistique sans méthode adaptée."
+evidence_expected = ["Exemple sourcé", "Revue humaine documentée"]
+
+[[control]]
+id = "EAA-C-III-B-III-PERCEIVABLE"
+requirement_id = "eaa:annex-i-iii-b"
+kind = "manual_review"
+method = "Revoir si l'information est présentée aux utilisateurs de façons qu'ils peuvent percevoir."
+evidence_expected = ["Artefact échantillonné", "Revue humaine documentée"]
+
+[[control]]
+id = "EAA-C-III-B-IV-ASSISTIVE-TEXT-FORMATS"
+requirement_id = "eaa:annex-i-iii-b"
+kind = "manual_review"
+method = "Revoir si le contenu de l'information est disponible en formats texte utilisables pour générer des formats d'assistance alternatifs et présentables par différents moyens."
+evidence_expected = ["Artefact échantillonné", "Formats texte disponibles et limite de la revue"]
+
+[[control]]
+id = "EAA-C-III-B-V-READABLE-TEXT-PRESENTATION"
+requirement_id = "eaa:annex-i-iii-b"
+kind = "manual_review"
+method = "Revoir la taille et la forme des caractères, le contraste et l'espacement ajustable indiqués pour l'information échantillonnée."
+evidence_expected = ["Artefact échantillonné", "Observations sur typographie, contraste et espacement"]
+
+[[control]]
+id = "EAA-C-III-B-VI-NONTEXT-ALTERNATIVE"
+requirement_id = "eaa:annex-i-iii-b"
+kind = "manual_review"
+method = "Revoir si le contenu non textuel de l'information est accompagné d'une présentation alternative."
+evidence_expected = ["Exemple de contenu non textuel", "Présentation alternative ou constat d'absence"]
+
+[[control]]
+id = "EAA-C-III-B-VII-ELECTRONIC-INFORMATION"
+requirement_id = "eaa:annex-i-iii-b"
+kind = "assisted_review"
+method = "Revoir si les informations électroniques nécessaires à la fourniture du service sont cohérentes et adéquates et perceptibles, utilisables, compréhensibles et robustes."
+evidence_expected = ["Échantillon d'information électronique nécessaire", "Mesures techniques disponibles", "Revue humaine des limites"]
+
+[[control]]
+id = "EAA-C-III-C-INTERFACE-COVERAGE"
+requirement_id = "eaa:annex-i-iii-c"
+kind = "assisted_review"
+method = "Inventorier sites, applications en ligne associées, interfaces mobiles, états et parcours; joindre les mesures RGAA disponibles et expliciter leurs limites EAA."
+evidence_expected = ["Inventaire d'interfaces et d'états", "Résultats d'outils et revue humaine séparés"]
+axe_rule_ids = ["image-alt"]
+
+[[control]]
+id = "EAA-C-III-D-SUPPORT-INFORMATION"
+requirement_id = "eaa:annex-i-iii-d"
+kind = "manual_review"
+method = "Conditionnellement aux services d'assistance disponibles, examiner l'information d'accessibilité du service et sa compatibilité avec les aides techniques."
+evidence_expected = ["Inventaire des services d'assistance disponibles ou constat d'absence", "Information publiée et source"]
+
+[[control]]
+id = "EAA-C-III-D-SUPPORT-MODES"
+requirement_id = "eaa:annex-i-iii-d"
+kind = "manual_review"
+method = "Décrire les modes de communication accessibles effectivement proposés par les services d'assistance."
+evidence_expected = ["Canaux observés", "Mode de communication et limites"]
+
+[[control]]
+id = "EAA-C-IV-G-I-SELLER-INFORMATION"
+requirement_id = "eaa:annex-i-iv-g-i"
+kind = "manual_review"
+method = "Pour un échantillon d'offres, déterminer si l'opérateur responsable fournit une information d'accessibilité et tracer sa source."
+evidence_expected = ["Offre échantillonnée", "Information ou constat d'absence", "Source/responsabilité déclarée"]
+
+[[control]]
+id = "EAA-C-IV-G-II-SERVICE-FUNCTIONS"
+requirement_id = "eaa:annex-i-iv-g-ii"
+kind = "assisted_review"
+method = "Inventorier les fonctions d'identification, de sécurité et de paiement fournies comme partie du service; observer les interfaces pertinentes selon leur présence."
+evidence_expected = ["Fonctions et responsabilité qualifiées", "Parcours observé ou étape non configurée", "Mandat pour toute étape authentifiée"]
+
+[[control]]
+id = "EAA-C-IV-G-III-METHOD-INVENTORY"
+requirement_id = "eaa:annex-i-iv-g-iii"
+kind = "manual_review"
+method = "Inventorier méthodes d'identification, signatures électroniques et services de paiement réellement proposés; examiner leurs interfaces et limites."
+evidence_expected = ["Inventaire des méthodes et fournisseurs", "Observations et preuves liées"]
+
+[[control]]
+id = "EAA-C-VII-FUNCTIONAL-PERFORMANCE"
+requirement_id = "eaa:annex-i-vii-functional-performance"
+kind = "conditional_manual_review"
+method = "N'activer qu'après revue documentée qu'une fonction n'est pas couverte par les Sections I à VI; sélectionner les critères fonctionnels pertinents et documenter toute substitution selon les conditions du profil."
+evidence_expected = ["Fonction et lacune documentées", "Critères pertinents", "Revue humaine de la condition d'activation"]

@@ -8431,6 +8431,7 @@ dependencies = [
  "rgaa-opportunites",
  "rgaa-orchestrator",
  "rgaa-remediation",
+ "rgaa-report",
  "rgaa-research",
  "rgaa-spider",
  "rgaa-storage",
@@ -8449,6 +8450,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -8974,11 +8976,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "unicode-normalization",
  "url",
  "uuid",
+ "zip",
 ]
 
 [[package]]

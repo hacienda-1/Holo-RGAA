@@ -15,6 +15,7 @@ pub type ScreenshotWriter = dyn Fn(&str, &[u8]) -> Result<(), String> + Send + S
 pub mod cdp_pool;
 pub mod config;
 mod contrast;
+pub mod eaa_journeys;
 pub mod evidence;
 pub mod flash_probe;
 pub mod guided;

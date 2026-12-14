@@ -6,7 +6,7 @@ use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
 /// Préfixes reconnus. `rgesn` est réservé ; aucun critère RGESN n'est défini ici.
-pub const KNOWN_REFERENTIALS: &[&str] = &["rgaa", "rgesn"];
+pub const KNOWN_REFERENTIALS: &[&str] = &["rgaa", "rgesn", "eaa"];
 
 /// Référence qualifiée, affichée sous la forme `referentiel:identifiant`.
 ///
@@ -146,5 +146,40 @@ mod tests {
         for (input, expected) in cases {
             assert_eq!(input.parse::<QualifiedId>(), Err(expected));
         }
+    }
+
+    #[test]
+    fn eaa_parsing_is_canonical() {
+        let parsed: QualifiedId = "eaa:9.1.2".parse().unwrap();
+
+        assert_eq!(parsed.referential(), "eaa");
+        assert_eq!(parsed.id(), "9.1.2");
+        assert_eq!(parsed.to_string(), "eaa:9.1.2");
+    }
+
+    #[test]
+    fn malformed_and_unknown_eaa_references_have_typed_errors() {
+        let cases = [
+            ("eaa:", QualifiedIdError::EmptyIdentifier),
+            ("eaa:9/1", QualifiedIdError::InvalidCharacter),
+            (
+                "unknown:9.1.2",
+                QualifiedIdError::UnknownReferential("unknown".into()),
+            ),
+        ];
+
+        for (input, expected) in cases {
+            assert_eq!(input.parse::<QualifiedId>(), Err(expected));
+        }
+    }
+
+    #[test]
+    fn eaa_serde_round_trip_preserves_qualified_spelling() {
+        let parsed: QualifiedId = "eaa:9.1.2".parse().unwrap();
+        let serialized = serde_json::to_string(&parsed).unwrap();
+
+        assert_eq!(serialized, r#""eaa:9.1.2""#);
+        let deserialized: QualifiedId = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(deserialized, parsed);
     }
 }

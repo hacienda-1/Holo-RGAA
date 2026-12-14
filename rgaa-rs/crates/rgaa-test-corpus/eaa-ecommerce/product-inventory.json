@@ -1,0 +1,13 @@
+{
+  "sample": "fictional-atelier-boreal-ecommerce",
+  "products_used_to_provide_service": [
+    {
+      "name": "Synthetic storefront frontend",
+      "supplier": "Atelier Boréal fixture",
+      "accessibility_assessment": "not_assessed"
+    }
+  ],
+  "limitations": [
+    "Inventory presence does not establish applicability or product conformity."
+  ]
+}

@@ -119,6 +119,44 @@ async fn tools_list_returns_every_registered_tool() {
     assert!(tools[0]["inputSchema"].is_object());
 }
 
+#[tokio::test]
+async fn eaa_profile_and_requirement_are_readable_over_http() {
+    let (addr, _h) = spawn(Duration::ZERO).await;
+    let profile = rpc(
+        addr,
+        serde_json::json!({
+            "jsonrpc":"2.0","id":2,"method":"tools/call",
+            "params":{"name":"eaa.get_profile","arguments":{}}
+        }),
+    )
+    .await;
+    assert_eq!(
+        profile["result"]["structuredContent"]["profile"]["status"],
+        "draft"
+    );
+    assert_eq!(
+        profile["result"]["structuredContent"]["profile"]["dossier_output_allowed"],
+        false
+    );
+    assert!(profile["result"]["structuredContent"]["sources"].is_array());
+
+    let requirement = rpc(
+        addr,
+        serde_json::json!({
+            "jsonrpc":"2.0","id":3,"method":"tools/call",
+            "params":{"name":"eaa.get_requirement","arguments":{"requirement_id":"eaa:annex-i-iii-c"}}
+        }),
+    )
+    .await;
+    let structured = &requirement["result"]["structuredContent"];
+    assert_eq!(structured["requirement"]["id"], "eaa:annex-i-iii-c");
+    assert!(structured["business_controls"].is_array());
+    assert_eq!(
+        structured["conformity_or_presumption_status"],
+        "not_assessed"
+    );
+}
+
 /// The HTTP transport dispatches tools through a hand-written match, so a tool
 /// registered on `ToolServer` is still unreachable here until an arm is added.
 /// `tools/list` advertising it is not evidence that calling it works — this test

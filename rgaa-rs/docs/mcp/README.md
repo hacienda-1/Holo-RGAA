@@ -44,6 +44,23 @@ Add to your `mcp.json`:
 | `get_audit_result` | Retrieve a stored audit by ID |
 | `list_criteria` | List all 106 RGAA criteria |
 | `verify_fix` | Re-verify corrected files against a reference audit |
+| `eaa.get_profile` | Read the embedded draft EAA e-commerce profile and its sources |
+| `eaa.get_requirement` | Read one EAA requirement, its controls and technical crosswalk |
+
+The EAA read tools require the `EaaDossier` licence feature (Professional tier or
+above). They do not record service applicability, technical findings, conformity,
+exceptions or presumption decisions. The embedded profile is a draft; its dossier
+export remains disabled while the technical crosswalk is incomplete.
+
+The authenticated API accepts a validated local ZIP at
+`POST /v1/comptes/{id}/eaa-dossiers` and serves it from
+`GET /v1/comptes/{id}/eaa-dossiers/{dossier_id}`. Both routes require the
+account scope and `EaaDossier` feature. Configure a positive
+`RGAA_EAA_DOSSIER_RETENTION_DAYS` value for the API to accept uploads; without
+that operator setting, creation returns `503`. Expired archives are hidden
+immediately and removed by the hourly retention worker. The API rejects
+archives unless their dossier passes the embedded technical gate and every
+evidence hash matches its archived bytes.
 
 ---
 
