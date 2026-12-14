@@ -292,3 +292,22 @@ async fn stdio_dispatch_carries_the_licence_error() {
     drop(client_write);
     running.abort();
 }
+
+#[tokio::test]
+async fn invalid_account_audit_id_does_not_change_monthly_count() {
+    let gate = free_gate(false);
+    let server = server(Arc::clone(&gate));
+    let result = server
+        .auditer_compte_client(Parameters(rgaa_mcp::tools::AuditerCompteClientInput {
+            compte_id: "invalid".into(),
+            groupes: vec![],
+        }))
+        .await;
+    let error = result.err().expect("invalid account ID must be rejected");
+    assert!(error.message.ends_with("invalid account identifier"));
+
+    let seen = gate
+        .track_followed_account("deadbeef-0000-0000-0000-000000000001")
+        .unwrap();
+    assert_eq!(seen.followed, 1);
+}

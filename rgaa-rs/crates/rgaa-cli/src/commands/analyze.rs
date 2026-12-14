@@ -215,44 +215,66 @@ fn render_output(result: &rgaa_core::AuditResult, format: &str) -> Result<String
 
 fn render_table(result: &rgaa_core::AuditResult) -> String {
     let mut out = String::new();
-    let _ = writeln!(&mut out, "=== RGAA Audit Results ===");
+    let domain_only = result.pages.is_empty()
+        && result.site_criteria.is_empty()
+        && !result.domain_observations.is_empty();
+    let _ = writeln!(&mut out, "=== Audit Results ===");
     let _ = writeln!(&mut out);
     let _ = writeln!(&mut out, "Audit ID: {}", result.audit_id);
     let _ = writeln!(&mut out, "URL: {}", result.url);
-    let _ = writeln!(
-        &mut out,
-        "Audit Type: {} ({} criteria)",
-        result.audit_type.label(),
-        result.audit_type.count()
-    );
-    let _ = writeln!(&mut out, "Conformity: {}", result.etat_conformite);
-    if let Some(notice) = result.audit_type.partial_notice() {
-        let _ = writeln!(&mut out, "Notice: {notice}");
+    if domain_only {
+        let _ = writeln!(&mut out, "No RGAA criteria were evaluated.");
+    } else {
+        let _ = writeln!(
+            &mut out,
+            "Audit Type: {} ({} criteria)",
+            result.audit_type.label(),
+            result.audit_type.count()
+        );
+        let _ = writeln!(&mut out, "Conformity: {}", result.etat_conformite);
+        if let Some(notice) = result.audit_type.partial_notice() {
+            let _ = writeln!(&mut out, "Notice: {notice}");
+        }
+        let _ = writeln!(&mut out, "Global Rate: {:.1}%", result.taux_global);
+        let _ = writeln!(&mut out, "Coverage: {:.1}%", result.coverage_percent);
+        let _ = writeln!(&mut out);
+        let _ = writeln!(&mut out, "--- Results ---");
+        let _ = writeln!(&mut out, "Passed:   {}", result.passed);
+        let _ = writeln!(&mut out, "Failed:   {}", result.failed);
+        let _ = writeln!(&mut out, "N/A:      {}", result.na);
+        let _ = writeln!(&mut out, "Total:    {}", result.total_criteria);
+        let _ = writeln!(&mut out);
+        let _ = writeln!(&mut out, "--- Pages ---");
+        for page in &result.pages {
+            let _ = writeln!(&mut out, "{}", page.url);
+            for criterion in &page.criteria {
+                let status_symbol = match criterion.status {
+                    rgaa_core::CriterionStatus::Pass => "[PASS]",
+                    rgaa_core::CriterionStatus::Fail => "[FAIL]",
+                    rgaa_core::CriterionStatus::NotApplicable => "[N/A]",
+                    rgaa_core::CriterionStatus::NeedsReview => "[REVIEW]",
+                    _ => "[??]",
+                };
+                let _ = writeln!(
+                    &mut out,
+                    "  {} {} - {}",
+                    status_symbol, criterion.criterion_id, criterion.title
+                );
+            }
+        }
     }
-    let _ = writeln!(&mut out, "Global Rate: {:.1}%", result.taux_global);
-    let _ = writeln!(&mut out, "Coverage: {:.1}%", result.coverage_percent);
-    let _ = writeln!(&mut out);
-    let _ = writeln!(&mut out, "--- Results ---");
-    let _ = writeln!(&mut out, "Passed:   {}", result.passed);
-    let _ = writeln!(&mut out, "Failed:   {}", result.failed);
-    let _ = writeln!(&mut out, "N/A:      {}", result.na);
-    let _ = writeln!(&mut out, "Total:    {}", result.total_criteria);
-    let _ = writeln!(&mut out);
-    let _ = writeln!(&mut out, "--- Pages ---");
-    for page in &result.pages {
-        let _ = writeln!(&mut out, "{}", page.url);
-        for criterion in &page.criteria {
-            let status_symbol = match criterion.status {
-                rgaa_core::CriterionStatus::Pass => "[PASS]",
-                rgaa_core::CriterionStatus::Fail => "[FAIL]",
-                rgaa_core::CriterionStatus::NotApplicable => "[N/A]",
-                rgaa_core::CriterionStatus::NeedsReview => "[REVIEW]",
-                _ => "[??]",
-            };
+    if !result.domain_observations.is_empty() {
+        let _ = writeln!(&mut out, "\n--- SEO / AEO Observations ---");
+        for observation in &result.domain_observations {
             let _ = writeln!(
                 &mut out,
-                "  {} {} - {}",
-                status_symbol, criterion.criterion_id, criterion.title
+                "{:?} — {:?}: {} (source: {}, complete: {})\n  Evidence: {}",
+                observation.domain,
+                observation.state,
+                observation.subject_url,
+                observation.source,
+                observation.complete,
+                observation.detail
             );
         }
     }
@@ -384,6 +406,47 @@ mod tests {
         assert_ne!(audit_exit_code(&result), 0);
         result.audit_complete = true;
         assert_eq!(audit_exit_code(&result), 0);
+    }
+
+    #[test]
+    fn table_renders_domain_observations_without_an_rgaa_score() {
+        let result = rgaa_core::AuditResult {
+            audit_id: "seo-audit".into(),
+            navigateur_audit: None,
+            url: "https://example.test".into(),
+            pages: vec![],
+            site_criteria: vec![],
+            total_criteria: 0,
+            passed: 0,
+            failed: 0,
+            na: 0,
+            overall_compliance: 0.0,
+            taux_global: 0.0,
+            coverage_percent: 0.0,
+            automatic_verdict_coverage_percent: 0.0,
+            test_evidence_coverage_percent: 0.0,
+            verified_compliance_percent: 0.0,
+            etat_conformite: "non conforme".into(),
+            duration_ms: 0,
+            audit_complete: true,
+            audit_type: AuditType::Complet,
+            domain_observations: vec![rgaa_core::DomainObservation {
+                domain: AuditDomain::Seo,
+                subject_url: "https://example.test/robots.txt".into(),
+                source: "robots".into(),
+                state: rgaa_core::DomainObservationState::Observed,
+                detail: serde_json::json!({"allowed": true}),
+                observed_at: "2026-12-13T00:00:00Z".into(),
+                complete: true,
+                evidence_sha256: None,
+            }],
+        };
+
+        let output = render_table(&result);
+        assert!(output.contains("SEO / AEO Observations"));
+        assert!(output.contains("https://example.test/robots.txt"));
+        assert!(!output.contains("Global Rate:"));
+        assert!(!output.contains("Conformity:"));
     }
 
     #[test]
