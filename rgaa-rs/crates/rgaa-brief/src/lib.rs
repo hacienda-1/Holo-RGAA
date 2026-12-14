@@ -1,6 +1,6 @@
 //! Assemblage déterministe d'un brief de compte à partir de passages et d'opportunités prouvées.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use chrono::NaiveDate;
 use rgaa_core::AuditBundle;
