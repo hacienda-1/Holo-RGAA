@@ -115,6 +115,21 @@ pub fn confirmer_gaps(
         return None;
     }
 
+    let mut candidats_par_cle: std::collections::BTreeMap<(&str, &str), Vec<&CandidatSeo>> =
+        std::collections::BTreeMap::new();
+    for candidat in candidats.iter().filter(|candidat| {
+        candidat.complet
+            && candidat.robot_autorise == Some(true)
+            && !candidat.url.is_empty()
+            && !candidat.robot_cible.is_empty()
+            && est_sha256(&candidat.preuve_sha256)
+    }) {
+        candidats_par_cle
+            .entry((candidat.requete_sha256.as_str(), candidat.url.as_str()))
+            .or_default()
+            .push(candidat);
+    }
+
     let mut gaps = std::collections::BTreeMap::new();
     for ligne in &export.lignes {
         if ligne.impressions < seuils.impressions_min {
@@ -123,18 +138,16 @@ pub fn confirmer_gaps(
         let Some(page) = ligne.page.as_deref() else {
             continue;
         };
-        for candidat in candidats.iter().filter(|candidat| {
-            candidat.requete_sha256 == ligne.requete_sha256
-                && page == candidat.url
-                && candidat.complet
-                && candidat.robot_autorise == Some(true)
-                && !candidat.url.is_empty()
-                && !candidat.robot_cible.is_empty()
-                && est_sha256(&candidat.preuve_sha256)
-        }) {
+        let Some(candidats_page) = candidats_par_cle.get(&(ligne.requete_sha256.as_str(), page))
+        else {
+            continue;
+        };
+        for candidat in candidats_page {
             let (statut_http, url_finale) = match &candidat.etat_page {
                 EtatPageCandidate::Absente => (None, None),
-                EtatPageCandidate::Http { statut: 404, .. } => (Some(404), None),
+                EtatPageCandidate::Http { statut, .. } if matches!(*statut, 404 | 410) => {
+                    (Some(*statut), None)
+                }
                 EtatPageCandidate::Http {
                     statut,
                     url_finale: Some(url_finale),
@@ -318,6 +331,9 @@ fn normaliser(
         return Err(ErreurImportGsc::Format);
     }
     let empreinte_sha256 = empreinte_fichier.unwrap_or(rapport.preuve_sha256);
+    if !est_sha256(&empreinte_sha256) {
+        return Err(ErreurImportGsc::Format);
+    }
     let mut lignes = Vec::with_capacity(rapport.lignes.len());
     for ligne in rapport.lignes {
         lignes.push(normaliser_ligne(
@@ -349,7 +365,7 @@ fn normaliser_ligne(
         || !ligne.impressions.is_finite()
         || ligne.impressions < 0.0
         || ligne.impressions.fract() != 0.0
-        || ligne.impressions > u64::MAX as f64
+        || ligne.impressions >= u64::MAX as f64
         || !ligne.position.is_finite()
         || ligne.position < 0.0
     {
@@ -479,6 +495,25 @@ mod tests {
             depuis_rapport(invalide, &["query".into()]).unwrap_err(),
             ErreurImportGsc::Ligne
         );
+
+        let mut hors_limite = rapport(false);
+        hors_limite.lignes[0].impressions = u64::MAX as f64;
+        assert_eq!(
+            depuis_rapport(hors_limite, &["query".into()]).unwrap_err(),
+            ErreurImportGsc::Ligne
+        );
+    }
+
+    #[test]
+    fn rapport_oauth_refuse_une_preuve_sha256_invalide() {
+        for preuve in [String::new(), "not-a-sha256".into()] {
+            let mut rapport = rapport(false);
+            rapport.preuve_sha256 = preuve;
+            assert_eq!(
+                depuis_rapport(rapport, &["query".into()]).unwrap_err(),
+                ErreurImportGsc::Format
+            );
+        }
     }
 
     #[test]
@@ -504,6 +539,14 @@ mod tests {
         assert_eq!(gaps[0].statut_http, Some(404));
         assert_eq!(gaps[0].robot_cible, "GPTBot");
         assert_eq!(gaps[0].preuve_gsc_sha256, "a".repeat(64));
+
+        let mut supprimee = candidat.clone();
+        supprimee.etat_page = EtatPageCandidate::Http {
+            statut: 410,
+            url_finale: None,
+        };
+        let gaps = confirmer_gaps(&export, &[supprimee], &Seuils::default()).unwrap();
+        assert_eq!(gaps[0].statut_http, Some(410));
 
         let mut interdit = candidat.clone();
         interdit.robot_autorise = Some(false);
@@ -568,5 +611,38 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn confirmer_gaps_indexe_les_candidats_en_gardant_la_premiere_preuve() {
+        let export = depuis_rapport(rapport_page(), &["query".into(), "page".into()]).unwrap();
+        let ligne = &export.lignes[0];
+        let mut candidat = CandidatSeo {
+            requete_sha256: ligne.requete_sha256.clone(),
+            url: "https://example.test/candidate".into(),
+            source_preuve: "premiere preuve".into(),
+            etat_page: EtatPageCandidate::Http {
+                statut: 404,
+                url_finale: None,
+            },
+            robot_cible: "GPTBot".into(),
+            robot_autorise: Some(true),
+            complet: true,
+            preuve_sha256: "b".repeat(64),
+        };
+        let mut candidats = vec![CandidatSeo {
+            requete_sha256: "requete-sans-match".into(),
+            url: "https://example.test/unrelated".into(),
+            ..candidat.clone()
+        }];
+        candidats.push(candidat.clone());
+        candidat.source_preuve = "seconde preuve".into();
+        candidat.preuve_sha256 = "c".repeat(64);
+        candidats.push(candidat);
+
+        let gaps = confirmer_gaps(&export, &candidats, &Seuils::default()).unwrap();
+        assert_eq!(gaps.len(), 1);
+        assert_eq!(gaps[0].source_seo, "premiere preuve");
+        assert_eq!(gaps[0].preuve_seo_sha256, "b".repeat(64));
     }
 }
