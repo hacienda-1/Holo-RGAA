@@ -16,7 +16,9 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use rgaa_api::batch::{system_clock, BatchRunner, BatchService, InMemoryBatchStore};
-use rgaa_api::routes::{ApiKeyValidator, AuthContext, COMPTE_SCOPE};
+use rgaa_api::routes::{
+    ApiKeyValidator, AuthContext, StorageApiKeys, ADMIN_SCOPE, AUDIT_SCOPE, COMPTE_SCOPE,
+};
 use rgaa_api::{build_app_with_api_keys, AppState};
 use rgaa_core::CrawlConfig;
 use rgaa_license::LicenseGate;
@@ -46,18 +48,18 @@ struct OrgKeys;
 #[async_trait::async_trait]
 impl ApiKeyValidator for OrgKeys {
     async fn authenticate(&self, key: &str, required_scope: &str) -> Option<AuthContext> {
-        if required_scope != COMPTE_SCOPE {
-            return None;
-        }
-        let org_id = match key {
-            "key-a" => ORG_A,
-            "key-b" => ORG_B,
+        let (org_id, scope) = match (key, required_scope) {
+            ("key-a", COMPTE_SCOPE) => (ORG_A, COMPTE_SCOPE),
+            ("key-a", AUDIT_SCOPE) => (ORG_A, COMPTE_SCOPE),
+            ("key-b", COMPTE_SCOPE) => (ORG_B, COMPTE_SCOPE),
+            ("admin-a", ADMIN_SCOPE) => (ORG_A, ADMIN_SCOPE),
+            ("admin-b", ADMIN_SCOPE) => (ORG_B, ADMIN_SCOPE),
             _ => return None,
         };
         Some(AuthContext {
             org_id,
             key_id: Uuid::new_v4(),
-            scopes: vec![COMPTE_SCOPE.to_string()],
+            scopes: vec![scope.to_string()],
         })
     }
 }
@@ -120,6 +122,15 @@ async fn research_plan_est_relisible_et_isole_par_tenant() {
     // Deux organisations et un compte client appartenant à la première.
     sqlx::query("INSERT INTO organizations (id, name, plan) VALUES ($1, 'research-a', 'professional'), ($2, 'research-b', 'professional') ON CONFLICT (id) DO NOTHING")
         .bind(ORG_A).bind(ORG_B).execute(storage.pool()).await.expect("organizations");
+    let (_, legacy_compte_key) = rgaa_storage::Repository::new(storage.pool())
+        .create_api_key_for_org(ORG_A, "legacy cross-check", &[COMPTE_SCOPE.into()], None)
+        .await
+        .expect("issue legacy account key");
+    let legacy_auth = StorageApiKeys::new(storage.clone())
+        .authenticate(&legacy_compte_key, AUDIT_SCOPE)
+        .await
+        .expect("existing compte key remains authorized for same-tenant cross-check");
+    assert_eq!(legacy_auth.org_id, ORG_A);
     let row = sqlx::query(
         "INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'client recherche') RETURNING id",
     )
@@ -129,7 +140,7 @@ async fn research_plan_est_relisible_et_isole_par_tenant() {
     .expect("compte client");
     let compte_id: Uuid = sqlx::Row::try_get(&row, "id").expect("compte id");
 
-    let app = app_with_storage(storage);
+    let app = app_with_storage(storage.clone());
     let corps = json!({
         "compte_id": compte_id,
         "description": "site vitrine",
@@ -198,6 +209,115 @@ async fn research_plan_est_relisible_et_isole_par_tenant() {
         StatusCode::NOT_FOUND,
         "compte d'un autre tenant"
     );
+
+    // AEO settings require the agency admin key and persist only under its org.
+    let refus_compte = send(
+        &app,
+        Method::GET,
+        "/v1/admin/research/seo-configuration",
+        "key-a",
+        None,
+    )
+    .await;
+    assert_eq!(refus_compte.status(), StatusCode::UNAUTHORIZED);
+    sqlx::query("DELETE FROM organization_aeo_config WHERE org_id = $1")
+        .bind(ORG_A)
+        .execute(storage.pool())
+        .await
+        .expect("reset persisted AEO configuration for repeatable integration run");
+    let activation_sans_offre = send(
+        &app,
+        Method::PATCH,
+        "/v1/admin/research/seo-configuration",
+        "admin-a",
+        Some(json!({ "enabled": true })),
+    )
+    .await;
+    assert_eq!(
+        activation_sans_offre.status(),
+        StatusCode::PRECONDITION_FAILED
+    );
+
+    let mut catalogue = rgaa_catalogue::gabarits().expect("catalogue template");
+    let offre = catalogue
+        .offres
+        .iter_mut()
+        .find(|offre| offre.id == "lisibilite-moteurs-ia")
+        .expect("AEO offer template");
+    offre.validation = Some(rgaa_catalogue::Validation {
+        relecteur: "responsable agence".into(),
+        date: chrono::Utc::now(),
+    });
+    let date = chrono::Utc::now().date_naive().to_string();
+    let catalogue_toml = toml::to_string(&catalogue).expect("catalogue serializes");
+    let leviers_toml = format!(
+        "schema_version = 1\n\n[[leviers]]\nid = \"seo-guidance\"\ntexte = \"Guide SEO\"\netat = \"orientation non réglementaire\"\ndate = \"{date}\"\nsource = \"https://example.invalid/seo\"\ndate_revue_humaine = \"{date}\"\n"
+    );
+    let sauvegarde = send(
+        &app,
+        Method::PUT,
+        "/v1/admin/research/seo-configuration",
+        "admin-a",
+        Some(json!({
+            "offre_id": "lisibilite-moteurs-ia",
+            "levier_id": "seo-guidance",
+            "catalogue_toml": catalogue_toml,
+            "leviers_toml": leviers_toml,
+        })),
+    )
+    .await;
+    assert_eq!(sauvegarde.status(), StatusCode::OK);
+    let configuration_a: Value = serde_json::from_slice(
+        &axum::body::to_bytes(sauvegarde.into_body(), usize::MAX)
+            .await
+            .expect("body"),
+    )
+    .expect("json");
+    assert_eq!(configuration_a["enabled"], true);
+    assert_eq!(configuration_a["schema_version"], 1);
+    assert_eq!(configuration_a["offre_id"], "lisibilite-moteurs-ia");
+    assert_eq!(configuration_a["levier_id"], "seo-guidance");
+
+    let desactivation = send(
+        &app,
+        Method::PATCH,
+        "/v1/admin/research/seo-configuration",
+        "admin-a",
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_eq!(desactivation.status(), StatusCode::OK);
+    let configuration_b = send(
+        &app,
+        Method::GET,
+        "/v1/admin/research/seo-configuration",
+        "admin-b",
+        None,
+    )
+    .await;
+    assert_eq!(configuration_b.status(), StatusCode::OK);
+    let configuration_b: Value = serde_json::from_slice(
+        &axum::body::to_bytes(configuration_b.into_body(), usize::MAX)
+            .await
+            .expect("body"),
+    )
+    .expect("json");
+    assert_eq!(configuration_b["enabled"], false);
+    assert_eq!(configuration_b["updated_at"], Value::Null);
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM organization_aeo_config WHERE org_id = $1")
+            .bind(ORG_A)
+            .fetch_one(storage.pool())
+            .await
+            .expect("AEO config row");
+    assert_eq!(count, 1);
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM organization_aeo_config WHERE org_id = $1")
+            .bind(ORG_B)
+            .fetch_one(storage.pool())
+            .await
+            .expect("other agency has no AEO config row");
+    assert_eq!(count, 0);
 
     std::env::remove_var("RGAA_RESEARCH_COUT_PAR_PAGE");
 }

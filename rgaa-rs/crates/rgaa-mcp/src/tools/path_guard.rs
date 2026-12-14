@@ -329,6 +329,9 @@ mod tests {
 
     #[test]
     fn refuses_traversal_and_oversized_documents() {
+        let _cwd_lock = crate::secrets::TEST_CWD_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let root = std::env::temp_dir().join(format!("rgaa-path-guard-{}", std::process::id()));
         let outside = root.with_extension("outside");
         let _ = std::fs::remove_dir_all(&root);

@@ -1790,6 +1790,7 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
         .as_ref()
         .map(|collection| collection.collectee_le.to_rfc3339())
         .unwrap_or(now);
+    let mut head_requests_used = 0usize;
     let mut observations: Vec<DomainObservation> =
         if let (Some(collection), Some(report)) = (collection.as_ref(), report.as_ref()) {
             report
@@ -1952,7 +1953,10 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                         // share the same request cap.
                         let same_host_links =
                             sitemap_links::prioritized_links(&sitemap_url, urls, &links);
-                        let link_cap = sitemap_links::link_cap_from_env();
+                        let link_cap = remaining_head_budget(
+                            sitemap_links::link_cap_from_env(),
+                            head_requests_used,
+                        );
                         let mut public_links = Vec::with_capacity(link_cap);
                         for link in same_host_links.iter().take(link_cap) {
                             if robots_policy_known
@@ -1983,6 +1987,7 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                             robots,
                         )
                         .await;
+                        head_requests_used = head_requests_used.saturating_add(check.checked);
                         for (link, http_status, location) in check.statuses {
                             let page_auditee = urls.iter().any(|url| {
                                 url::Url::parse(url).ok().is_some_and(|mut page| {
@@ -2057,82 +2062,114 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
     }
     // Audited page status evidence is independent of sitemap availability.
     // Reuse the same no-proxy, public-DNS client, robots gate, and shared cap.
-    let already_checked = observations
-        .iter()
-        .filter(|observation| {
-            matches!(
-                observation.source.as_str(),
-                "audit page HEAD" | "sitemap link HEAD"
-            )
-        })
-        .count();
-    let cap = sitemap_links::link_cap_from_env().saturating_sub(already_checked);
+    let cap = remaining_head_budget(sitemap_links::link_cap_from_env(), head_requests_used);
     if cap > 0 {
         if let (Some(root), Ok(client)) = (urls.first(), sitemap_links::audit_link_client()) {
             if let Ok(root_url) = url::Url::parse(root) {
-                let robots_file = collection.as_ref().and_then(|collection| {
-                    collection.preuve.fichiers.iter().find(|file| {
-                        url::Url::parse(&file.url)
-                            .ok()
-                            .is_some_and(|robots_url| robots_url.origin() == root_url.origin())
+                let already_observed: std::collections::HashSet<String> = observations
+                    .iter()
+                    .filter(|observation| {
+                        matches!(
+                            observation.source.as_str(),
+                            "audit page HEAD" | "sitemap link HEAD"
+                        )
                     })
-                });
-                let robots_policy_known = robots_file.is_some_and(|file| match &file.reponse {
-                    rgaa_collecteur_domaine::Lecture::Lue(response) => {
-                        ((200..300).contains(&response.statut) && !response.tronque)
-                            || matches!(response.statut, 404 | 410)
+                    .filter_map(|observation| {
+                        url::Url::parse(&observation.subject_url)
+                            .ok()
+                            .map(|mut url| {
+                                url.set_fragment(None);
+                                url.to_string()
+                            })
+                    })
+                    .collect();
+                let mut by_origin: std::collections::BTreeMap<String, Vec<String>> =
+                    std::collections::BTreeMap::new();
+                let mut candidate_count = 0;
+                let mut selected = std::collections::HashSet::with_capacity(cap);
+                for page in urls {
+                    if candidate_count >= cap {
+                        break;
                     }
-                    _ => false,
-                });
-                let robots = robots_file.and_then(|file| match &file.reponse {
-                    rgaa_collecteur_domaine::Lecture::Lue(response)
-                        if (200..300).contains(&response.statut) && !response.tronque =>
+                    let Ok(mut page_url) = url::Url::parse(page) else {
+                        continue;
+                    };
+                    page_url.set_fragment(None);
+                    let normalized_page = page_url.to_string();
+                    if already_observed.contains(&normalized_page)
+                        || selected.contains(&normalized_page)
                     {
-                        Some(response.contenu.as_str())
+                        continue;
                     }
-                    _ => None,
-                });
-                if robots_policy_known {
-                    let known: std::collections::HashSet<String> = observations
-                        .iter()
-                        .filter(|observation| {
-                            matches!(
-                                observation.source.as_str(),
-                                "audit page HEAD" | "sitemap link HEAD"
-                            )
+                    if page_url.host_str() != root_url.host_str()
+                        || !rgaa_spider::public_http_url(&normalized_page)
+                        || client
+                            .validate_audit_probe_url(&normalized_page)
+                            .await
+                            .is_err()
+                    {
+                        continue;
+                    }
+                    selected.insert(normalized_page.clone());
+                    by_origin
+                        .entry(page_url.origin().ascii_serialization())
+                        .or_default()
+                        .push(normalized_page);
+                    candidate_count += 1;
+                }
+
+                let mut remaining_cap = cap;
+                for (origin, candidates) in by_origin {
+                    if remaining_cap == 0 {
+                        break;
+                    }
+                    let robots_file = collection.as_ref().and_then(|collection| {
+                        collection.preuve.fichiers.iter().find(|file| {
+                            url::Url::parse(&file.url).ok().is_some_and(|robots_url| {
+                                robots_url.origin().ascii_serialization() == origin
+                            })
                         })
-                        .filter_map(|observation| url::Url::parse(&observation.subject_url).ok())
-                        .map(|mut url| {
-                            url.set_fragment(None);
-                            url.to_string()
-                        })
-                        .collect();
-                    let mut candidates = Vec::new();
-                    let mut seen = std::collections::HashSet::new();
-                    for page in urls {
-                        let Ok(mut page_url) = url::Url::parse(page) else {
-                            continue;
-                        };
-                        if page_url.origin() != root_url.origin() {
-                            continue;
+                    });
+                    let robots_policy_known = robots_file.is_some_and(|file| match &file.reponse {
+                        rgaa_collecteur_domaine::Lecture::Lue(response) => {
+                            ((200..300).contains(&response.statut) && !response.tronque)
+                                || matches!(response.statut, 404 | 410)
                         }
-                        page_url.set_fragment(None);
-                        let normalized = page_url.to_string();
-                        if known.contains(&normalized) || !seen.insert(normalized.clone()) {
-                            continue;
-                        }
-                        if rgaa_spider::public_http_url(page)
-                            && client.validate_audit_probe_url(page).await.is_ok()
+                        _ => false,
+                    });
+                    if !robots_policy_known {
+                        observations.push(DomainObservation {
+                            domain: AuditDomain::Seo,
+                            subject_url: origin,
+                            source: "audit page HEAD policy".into(),
+                            state: "needs_review".into(),
+                            detail: serde_json::json!({
+                                "reason": "robots.txt de cette origine absent ou incomplet",
+                                "candidate_count": candidates.len(),
+                            }),
+                            observed_at: observed_at.clone(),
+                            complete: false,
+                            evidence_sha256: None,
+                        });
+                        continue;
+                    }
+                    let robots = robots_file.and_then(|file| match &file.reponse {
+                        rgaa_collecteur_domaine::Lecture::Lue(response)
+                            if (200..300).contains(&response.statut) && !response.tronque =>
                         {
-                            candidates.push(normalized);
-                            if candidates.len() == cap {
-                                break;
-                            }
+                            Some(response.contenu.as_str())
                         }
-                    }
-                    let check =
-                        sitemap_links::check_audited_pages(&client, root, &candidates, cap, robots)
-                            .await;
+                        _ => None,
+                    });
+                    let check = sitemap_links::check_audited_pages(
+                        &client,
+                        &origin,
+                        &candidates,
+                        remaining_cap,
+                        robots,
+                    )
+                    .await;
+                    remaining_cap = remaining_cap.saturating_sub(check.checked);
                     for (link, status, location) in check.statuses {
                         push_http_status_observation(
                             &mut observations,
@@ -2177,6 +2214,10 @@ fn sitemap_policy_refusal_observation(
 }
 
 /// `<loc>` values of a sitemap, XML-unescaped (`&amp;` in a query string is `&`).
+fn remaining_head_budget(configured_cap: usize, requests_used: usize) -> usize {
+    configured_cap.saturating_sub(requests_used)
+}
+
 fn parse_sitemap_locs(bytes: &[u8]) -> (Vec<String>, bool) {
     let mut links = Vec::new();
     let mut reader = quick_xml::Reader::from_reader(bytes);
@@ -2352,7 +2393,9 @@ fn seo_content_observation(url: &str, rendered: Option<&serde_json::Value>) -> D
         .collect();
     let jsonld = crate::seo_content::extract_json_ld_bodies(&jsonld_bodies);
     let captured = rendered_content.is_some();
-    let rendered_truncated = rendered.is_some_and(crate::seo_content::rendered_main_text_truncated);
+    let rendered_truncated = rendered
+        .map(crate::seo_content::rendered_truncation)
+        .unwrap_or_default();
     DomainObservation {
         domain: AuditDomain::Seo,
         subject_url: url.to_owned(),
@@ -2379,13 +2422,13 @@ fn compare_raw_and_rendered(
         .get("rendered_content")
         .cloned()
         .and_then(|value| serde_json::from_value(value).ok());
-    let raw_content = page.map(|page| crate::seo_content::extract_page_content(&page.html));
-    let raw_truncated = page.is_some_and(|page| page.truncated);
     let rendered_truncated = observation
         .detail
         .get("rendered_truncated")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
+    let raw_content = page.map(|page| crate::seo_content::extract_page_content(&page.html));
+    let raw_truncated = page.is_some_and(|page| page.truncated);
     let comparison = crate::seo_content::compare_page_content(
         raw_content,
         raw_truncated,
@@ -3211,6 +3254,12 @@ mod routing_tests {
         assert!(est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::Seo]));
         assert!(!est_seo_uniquement(&[]));
         assert!(!est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::A11y]));
+    }
+
+    #[test]
+    fn sitemap_head_requests_reduce_the_audited_page_budget() {
+        assert_eq!(remaining_head_budget(5, 2), 3);
+        assert_eq!(remaining_head_budget(5, 6), 0);
     }
 
     #[test]
