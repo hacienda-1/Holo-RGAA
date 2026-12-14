@@ -361,15 +361,15 @@ pub fn build_app_with_api_keys(
             routes::auth_middleware,
         ));
 
-    // Cross-checking Search Console data reads a saved audit, so it requires
-    // the audit scope rather than the broader account-management scope.
+    // Cross-checking reads saved audits and accepts either the audit or
+    // existing compte scope; other audit routes retain exact-scope checks.
     let research_cross_check_routes = research::research_cross_check_router()
         .route_layer(middleware::from_fn_with_state(
             license_layer.clone(),
             enforce,
         ))
         .route_layer(middleware::from_fn_with_state(
-            audit_auth.clone(),
+            routes::cross_check_auth(api_keys.clone()),
             routes::auth_middleware,
         ));
 
@@ -429,9 +429,14 @@ pub fn build_app_with_api_keys(
         )
         .route("/v1/admin/comptes/purge", post(compte::purge))
         .route_layer(middleware::from_fn_with_state(
-            admin_auth,
+            admin_auth.clone(),
             routes::auth_middleware,
         ));
+
+    // AEO offer, lever and versioned rules belong to the authenticated agency.
+    let aeo_config_routes = research::aeo_config_router().route_layer(
+        middleware::from_fn_with_state(admin_auth, routes::auth_middleware),
+    );
 
     Ok(Router::new()
         .merge(public_routes)
@@ -439,6 +444,7 @@ pub fn build_app_with_api_keys(
         .merge(compte_routes)
         .merge(research_routes)
         .merge(research_cross_check_routes)
+        .merge(aeo_config_routes)
         .merge(legacy_routes)
         .merge(admin_routes)
         // `with_state` before merging the batch routes, not after: those

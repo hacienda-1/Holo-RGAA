@@ -13,6 +13,7 @@ path = "src/main.rs"
 dotenvy = { workspace = true }
 rgaa-core = { path = "../rgaa-core" }
 rgaa-catalogue = { path = "../rgaa-catalogue" }
+rgaa-leviers = { path = "../rgaa-leviers" }
 rgaa-opportunites = { path = "../rgaa-opportunites" }
 rgaa-research = { path = "../rgaa-research" }
 rgaa-collecteur-domaine = { path = "../rgaa-collecteur-domaine" }

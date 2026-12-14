@@ -51,6 +51,12 @@ pub use scan::Language;
 /// than a run that mysteriously takes a second per "file".
 pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
+/// Largest inline source label, in UTF-8 bytes.
+pub const MAX_INLINE_LABEL_BYTES: usize = 4 * 1024;
+
+/// Budget shared by all findings in one inline lint run.
+const INLINE_DIAGNOSTIC_BUDGET: usize = 8 * 1024 * 1024;
+
 /// Maximum cumulative work units for one lint run. Source bytes and repeated
 /// passes are charged to the same budget. Use the 64 MiB scan allowance of the
 /// MCP source map tool as the ceiling for this budget.
@@ -103,6 +109,12 @@ pub enum LintError {
     /// The caller asked for a run with nothing in it.
     #[error("no sources to lint: provide sources or source_files")]
     NothingToLint,
+    /// An inline label is too large to use in diagnostics.
+    #[error("inline source label exceeds the {MAX_INLINE_LABEL_BYTES} byte limit")]
+    InlineLabelTooLong,
+    /// The inline report would exceed the diagnostic budget.
+    #[error("inline lint diagnostic budget exceeded; lint fewer sources or smaller sections")]
+    DiagnosticBudgetExceeded,
     /// The cumulative budget was exhausted; no partial report is returned.
     #[error("lint work limit exceeded; lint fewer or less complex sources per run")]
     WorkLimitExceeded,
@@ -216,29 +228,61 @@ impl LintReport {
 
 /// Lints sources the caller already holds.
 ///
-/// Returns an error without a partial report if the run exceeds its work budget.
+/// Returns an error without a partial report if a label or the combined
+/// diagnostics exceed the inline limits or the run exceeds its work budget.
 pub fn lint_sources(sources: &[Source], options: &LintOptions) -> Result<LintReport, LintError> {
     if sources.is_empty() {
         return Err(LintError::NothingToLint);
     }
+    if sources
+        .iter()
+        .any(|source| source.path.len() > MAX_INLINE_LABEL_BYTES)
+    {
+        return Err(LintError::InlineLabelTooLong);
+    }
     let started = Instant::now();
     let mut files = Vec::with_capacity(sources.len());
     let mut findings = Vec::new();
+    let mut remaining = INLINE_DIAGNOSTIC_BUDGET;
     let mut budget = WorkBudget::new();
     for source in sources {
         let language =
             Language::from_path(&source.path).ok_or_else(|| LintError::UnsupportedLanguage {
                 path: PathBuf::from(&source.path),
             })?;
-        let (report, mut file_findings) = lint_one(
-            &source.path,
-            &source.content,
-            language,
-            options,
-            &mut budget,
+        let file_started = Instant::now();
+        budget.charge(
+            source
+                .content
+                .len()
+                .saturating_add(source.path.len())
+                .saturating_add(1),
         )?;
-        files.push(report);
-        findings.append(&mut file_findings);
+        let document =
+            scan::scan_with_budget(&source.content, language, |units| budget.charge(units))?;
+        let first_finding = findings.len();
+        rules::try_for_each_finding(
+            &document,
+            &source.path,
+            &options.config,
+            options.profile,
+            &mut budget,
+            |mut finding| {
+                remaining = remaining
+                    .checked_sub(diagnostic_cost(&finding, source.path.len()))
+                    .ok_or(LintError::DiagnosticBudgetExceeded)?;
+                finding.file = source.path.clone();
+                findings.push(finding);
+                Ok::<_, LintError>(())
+            },
+        )?;
+        files.push(FileReport {
+            path: source.path.clone(),
+            language,
+            bytes: source.content.len(),
+            duration_us: file_started.elapsed().as_micros(),
+            finding_count: findings.len() - first_finding,
+        });
     }
     Ok(LintReport::assemble(
         options.profile,
@@ -248,6 +292,35 @@ pub fn lint_sources(sources: &[Source], options: &LintOptions) -> Result<LintRep
         findings,
         started.elapsed().as_micros(),
     ))
+}
+
+fn diagnostic_cost(finding: &Finding, label_bytes: usize) -> usize {
+    // Charge owned storage and allow for JSON escaping (at most six output
+    // bytes per input byte). This is a diagnostic budget, not a wire size limit.
+    let mut bytes = label_bytes;
+    for text in [
+        &finding.message,
+        &finding.snippet,
+        &finding.fix_hint.action,
+        &finding.fix_hint.suggestion,
+    ] {
+        bytes = bytes.saturating_add(text.capacity());
+    }
+    for reference in &finding.references {
+        bytes = bytes
+            .saturating_add(reference.framework.capacity())
+            .saturating_add(reference.id.capacity())
+            .saturating_add(reference.detail.as_ref().map_or(0, String::capacity));
+    }
+    bytes
+        .saturating_mul(6)
+        .saturating_add(std::mem::size_of::<Finding>())
+        .saturating_add(
+            finding
+                .references
+                .capacity()
+                .saturating_mul(std::mem::size_of::<Reference>()),
+        )
 }
 
 /// Reads files from disk and lints them, mapping findings onto their real paths.

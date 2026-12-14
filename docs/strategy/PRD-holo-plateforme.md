@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Statut** | **v1 brouillon** (2026-12-04). Document chapeau : il **réunit** le [PRD Europe](PRD-holo-rgaa-europe.md) (socle d'audit, pilote M1) et le [PRD Holo Compte](PRD-holo-compte-agences-esn.md) (agences et ESN), et y ajoute l'**état réel du code mesuré le 2026-12-04**. Il ne réécrit pas leurs exigences : il les range dans un modèle commun et dit lesquelles passent en premier. Les questions encore ouvertes restent ouvertes (§14). |
+| **Statut** | **v2.9 brouillon** (2026-12-14). Document chapeau : il **réunit** le [PRD Europe](PRD-holo-rgaa-europe.md) v3.7 (version intermédiaire; la carte #401 vise une v4 après #414, #407, #413 et #567) et le [PRD Holo Compte](PRD-holo-compte-agences-esn.md) v2.3 (agences et ESN; validation juridique hc-10 et recherche de marque hc-12 restent ouvertes, hc-11 dépend de hc-10). Le `master` vérifié est à `6522d465`, qui fusionne #839 et le code #835–#837 avec l'import/croisement initial #827. Ces quatre issues restent ouvertes dans GitHub. PR #867 (`d7f38130`) est ouverte avec les checks principaux verts; CodeRabbit est `skipping`. PR #907 est ouverte et porte les règles TOML et la configuration organisationnelle pour #827; sa CI est encore en cours et l'intégration PostgreSQL doit être validée par CI avant clôture. Les tests ciblés précédents sur le worktree AEO comptaient 294 réussites et 8 ignorés; ils précèdent les corrections CodeRabbit en cours. Les portes Holo Compte restent ouvertes : parcours `/review` de démonstration à soumission désactivée, authentification sans distinction humain/agent, hook manquant, #572/#573/#574 et SkillEvaluator #738. Le worktree SERP cité dans les entrées antérieures est un état historique du 2026-12-12, non l'état courant d'AEO. Les validations et sujets explicitement différés sont listés en §14. |
 | **Portée** | Vision, modèle de plateforme, architecture, ordre des domaines, état réel et dette bloquante, jalons. |
-| **Entrées** | PRD Europe v3 · PRD Holo Compte v1.8 · [domaines cibles](domaines-cibles-et-ameliorations.md) · [socle d'audits métiers](socle-audits-metiers-agences-esn.md) · cartes Wayfinder ([PRD unique](../wayfinder/map-prd-unique-v3.1.md), [Holo Compte](../wayfinder/map-holo-compte.md)) · ADR 0004 à 0006 · [rapport de débogage du 2026-12-04](../audits/bugs-rgaa-mcp-2026-12-04.md) · **issues et PR GitHub ouvertes au 2026-12-04** (149 issues, PR #616 ; `origin/master` @ `be38f8d`), rapprochées en §7, §8 et l'annexe A. |
+| **Entrées** | PRD Europe v3.7 · PRD Holo Compte v2.3 · [domaines cibles](domaines-cibles-et-ameliorations.md) · [socle d'audits métiers](socle-audits-metiers-agences-esn.md) · cartes Wayfinder ([PRD unique](../wayfinder/map-prd-unique-v3.1.md), [Holo Compte](../wayfinder/map-holo-compte.md), [SEO/AEO](../wayfinder/map-seo-aeo.md)) · ADR 0004 à 0006, [0008](../adr/0008-statut-et-perimetre-du-rgesn.md), 0009, 0010 · [rapport de débogage du 2026-12-04](../audits/bugs-rgaa-mcp-2026-12-04.md) · AEO vérifié sur `master` @ `6522d465` le 2026-12-14; changements supplémentaires sur `jamon8888/AEO` et PR #867 suivis distinctement · PR #782/#785 fusionnées, §5.2, §8.3, §12 et annexe A. |
 | **Vocabulaire** | `GLOSSARY.md`, plus les termes de ce document : *Cycle*, *Étape du cycle*, *Domaine*, *Famille de domaines*, *Visibilité du site*, *Mode Local*, *Mode Instance*. |
 
 Convention de preuve, reprise du PRD Europe : **[code]** constaté dans le dépôt · **[mesure]** mesuré · **[débogage]** constaté pendant le débogage du 2026-12-04 · **[recherche]** note de recherche · **[hypothèse]** à valider · **[ouvert]** sans réponse.
@@ -13,13 +13,14 @@ Convention de preuve, reprise du PRD Europe : **[code]** constaté dans le dép�
 
 ## 0. Décisions
 
-### 0.1 Décisions héritées (inchangées)
+### 0.1 Décisions héritées et ADR de cadrage
 
 | Source | Décisions | Rappel |
 |---|---|---|
 | PRD Europe | D1 à D9 | Offres Souveraine et Confort ; l'agent guide, l'humain décide hors bande ; crédits à plafond dur ; pilote M1 sur cabinets d'audit RGAA/EAA ; Mistral Large 4 juge par défaut ; taux de réouverture ; alimenter Ara ; pas de démonstration avant les correctifs de D9 |
 | PRD Holo Compte | DC-1 à DC-12, S-1 à S-6, hc-06 à hc-09 | Instance gérée par agence (Confort, OVHcloud UE) ; BYOK par défaut ; une page de revue à trois files ; paliers, unité = compte client suivi ; nom Annalysa (antériorité en cours) |
-| ADR | [0004](../adr/0004-le-modele-ne-chiffre-pas-les-opportunites.md), [0005](../adr/0005-un-moteur-des-plugins-de-domaine.md), [0006](../adr/0006-skillevaluator-evalue-les-plugins.md) | Le modèle ne chiffre pas ; un seul moteur MCP ; SkillEvaluator évalue les plugins |
+| ADR 0008 (brouillon) | Statut et périmètre du RGESN | À compléter et faire accepter par une personne qualifiée avant de fixer critères, références légales ou numéros RGESN; #610 ouvert |
+| ADR | [0004](../adr/0004-le-modele-ne-chiffre-pas-les-opportunites.md), [0005](../adr/0005-un-moteur-des-plugins-de-domaine.md), [0006](../adr/0006-skillevaluator-evalue-les-plugins.md), [0009](../adr/0009-contrat-de-stockage-local-et-instance.md), [0010](../adr/0010-decision-de-revue-humaine-hors-du-chemin-agent.md) | Le modèle ne chiffre pas ; un seul moteur MCP ; SkillEvaluator évalue les plugins ; stockage Local/Instance ; revue signée hors chemin agent |
 
 ### 0.2 Décisions nouvelles (2026-12-04)
 
@@ -32,7 +33,7 @@ Convention de preuve, reprise du PRD Europe : **[code]** constaté dans le dép�
 | **U-5** | **Un jalon J-1 « Assainissement » précède tout le reste** : constats B1 à B11 (§7), dont trois déjà suivis en issues (#613, #560, #244), écoute par défaut de l'API (prd-04, reste de F-ASN-8), stockage des secrets. | Sans lui, un audit multi-pages échoue après la première analyse, et rien n'est conservé |
 | **U-6** | **Le parcours agence vit dans le plugin Compte**, organisé par persona (§4) et par étape du cycle (§5). | ADR 0005 et hc-09 : comptes clients, catalogue et brief relèvent du Compte |
 
-**Ce qui change dans les jalons du PRD Holo Compte** : J0a y commençait par la délivrabilité et la sécurité passive (PRD Compte §12). Avec U-2, **la famille Visibilité passe devant** ; délivrabilité et sécurité passive glissent d'un jalon. hc-08 (capacité) reste la contrainte : le socle commun d'abord, M1 inchangé. [ouvert] À confirmer par prd-05.
+**Ce qui change dans les jalons du PRD Holo Compte** : J0a y commençait par la délivrabilité et la sécurité passive (PRD Compte §12). Avec U-2, **la famille Visibilité passe devant** ; délivrabilité et sécurité passive glissent d'un jalon. Selon prd-05, M1 garde la revue humaine signée et le lint statique seul en CI; #572/#573 sont des portes de lancement. D5/CI avec IA passe en M2. La calibration 19→106 est retirée selon D7/F-LLM-9; le benchmark comparatif de #06 reste distinct. Les dates restent conditionnées à une estimation de capacité.
 
 ---
 
@@ -104,9 +105,9 @@ Les outils transverses restent : `list_criteria` / `list_controls`, `get_test_me
 | Domaine | Paramètre | Référentiel | Captures | Automatisation | État |
 |---|---|---|---|---|---|
 | Accessibilité | `a11y` | RGAA 4.1.2, EAA, WCAG 2.2 (mapping) | DOM, styles, AX, captures, IGT clavier | A / As / I | [code] existant, à assainir (§7) |
-| Éco-conception | `eco` | RGESN [ouvert : périmètre et statut réglementaire, map Compte] | Réseau (I1), DOM | A / As | À construire : capture réseau d'abord |
+| Éco-conception | `eco` | RGESN ([ADR 0008 en brouillon](../adr/0008-statut-et-perimetre-du-rgesn.md) : statut et périmètre à confirmer) | Réseau (I1), DOM | A / As | À construire après #610; capture réseau d'abord |
 | Performance structurelle | `perf` | Poids, requêtes, formats, cache, scripts bloquants | Réseau (I1) | A | À construire ; jamais de CWV (R14) |
-| SEO technique et moteurs IA | `seo` | Statuts, redirections, liens cassés, données structurées, robots et `llms.txt` (lecture) | DOM, réseau, robots | A / As | À construire ; F-AUD-5/6 (robots) |
+| SEO technique et moteurs IA | `seo` | Statuts, redirections, liens cassés, données structurées, directives robots par robot IA, `llms.txt` (lecture) ; visibilité du HTML brut face au rendu | DOM, réseau, robots | A / As | #835–#837 et l'import/croisement initial #827 sont intégrés à `master` par #839 (`6522d465`); leurs issues restent ouvertes. PR #907 ajoute les règles validées et la configuration par organisation de #827; revue et CI de cette PR en cours |
 
 Identifiants qualifiés par référentiel (`rgaa:1.1.1`, `rgesn:…`) : prérequis de `eco` ([socle](socle-audits-metiers-agences-esn.md) A1, F-REF-1).
 
@@ -210,11 +211,11 @@ Les exigences des deux PRD restent valables sous leurs identifiants. Celles-ci s
 
 | ID | Exigence | Prio | Critère d'acceptation |
 |---|---|---|---|
-| F-VISD-1 | Capture réseau dans Obscura : requêtes, poids, en-têtes, types (I1). **En cours** : [#608](https://github.com/jamon8888/Holo-RGAA/issues/608), PR [#616](https://github.com/jamon8888/Holo-RGAA/pull/616) (journal dédupliqué, non branché aux audits ; Obscura 0.2.4 ne donne ni octets décodés ni en-têtes de requête) | P0 | Fixtures `rgaa-test-corpus` ; limites hc-01 et #616 documentées ; branchement à la capture d'audit (PR suivante) |
-| F-VISD-2 | Domaine `perf` : poids, nombre de requêtes, formats d'image, cache, scripts bloquants ([#611](https://github.com/jamon8888/Holo-RGAA/issues/611), bloqué par #608) | P0 | Aucun libellé CWV dans les sorties (R14) ; seuils lus en données, validés par l'agence (à arbitrer dans #611) |
-| F-VISD-3 | Identifiants qualifiés par référentiel (F-REF-1 ; [#609](https://github.com/jamon8888/Holo-RGAA/issues/609) : tranche 1 `QualifiedId` fusionnée en [#615](https://github.com/jamon8888/Holo-RGAA/pull/615), tranche 2 à faire), puis domaine `eco` sur le RGESN ([#612](https://github.com/jamon8888/Holo-RGAA/issues/612)), **après** confirmation du statut et du périmètre ([#610](https://github.com/jamon8888/Holo-RGAA/issues/610), humain) | P1 | Fixtures pass/fail par critère RGESN couvert ; aucun numéro de critère écrit de mémoire |
-| F-VISD-4 | Domaine `seo` : statuts, redirections, liens cassés, données structurées, robots et lecture `llms.txt` (**aucune issue : à créer**, annexe A) | P1 | Fixtures ; aucun score de « visibilité IA » |
-| F-VISD-5 | Rapport Visibilité unique, quatre domaines, avec pour chacun taux ou maturité selon F-CYC-4 | P1 | Rapport sur un compte doré |
+| F-VISD-1 | Capture réseau dans Obscura : requêtes et mesures disponibles (I1). PR [#616](https://github.com/jamon8888/Holo-RGAA/pull/616) fusionnée ; `capture_network` et ses tests existent, mais l'orchestrateur ne consomme pas encore ce journal dans les résultats d'audit. L'issue [#608](https://github.com/jamon8888/Holo-RGAA/issues/608) est fermée. | P0 | Raccorder le journal à la capture/bundle d'audit et prouver les mesures par fixtures `rgaa-test-corpus` ; documenter les limites de la source réseau |
+| F-VISD-2 | Domaine `perf` : poids, nombre de requêtes, formats d'image, cache, scripts bloquants ([#611](https://github.com/jamon8888/Holo-RGAA/issues/611), toujours ouverte ; la dépendance de capture #608 est fermée) | P0 | Aucun libellé CWV dans les sorties (R14) ; seuils lus en données, validés par l'agence |
+| F-VISD-3 | Identifiants qualifiés par référentiel (F-REF-1 ; tranche 1 livrée par [#615](https://github.com/jamon8888/Holo-RGAA/pull/615), tranche 2 toujours suivie par [#609](https://github.com/jamon8888/Holo-RGAA/issues/609)), puis domaine `eco` sur le RGESN ([#612](https://github.com/jamon8888/Holo-RGAA/issues/612), ouverte), **après** confirmation du statut et du périmètre ([#610](https://github.com/jamon8888/Holo-RGAA/issues/610), décision humaine) | P1 | Fixtures pass/fail par critère RGESN couvert ; aucun numéro de critère écrit de mémoire |
+| F-VISD-4 | Domaine `seo` : [#626](https://github.com/hacienda-1/Holo-RGAA/issues/626) reste le parent; PR [#839](https://github.com/hacienda-1/Holo-RGAA/pull/839) est fusionnée dans `master` (`6522d465`) et apporte #835–#837 ainsi que l'import/croisement initial de #827. Ces quatre issues restent ouvertes dans GitHub. PR [#867](https://github.com/hacienda-1/Holo-RGAA/pull/867) (`d7f38130`) porte des corrections de revue CodeRabbit; elle reste ouverte avec Build & Test, Clippy, Format, E2E navigateur et garde Windows au vert, tandis que le statut CodeRabbit est `skipping`. Le worktree `jamon8888/AEO` ajoute une migration et des routes admin par organisation pour les règles TOML versionnées, ainsi que l'offre/levier validés et leur activation/désactivation; les tests ciblés passent (294, 8 ignorés), mais ces changements ne sont pas poussés, n'ont pas de PR ni de CI distante, et le test PostgreSQL n'a pas été exécuté faute de `DATABASE_URL`. OAuth Search Console et import JSON hors ligne à empreinte SHA-256 restent les sources; seuls les hashes des requêtes sont sérialisés. Les gaps exigent une ligne query/page, une preuve SEO complète et un robot autorisé; les autres cas restent à revoir. Voir la [carte Wayfinder](../wayfinder/map-seo-aeo.md) et la [spec](../superpowers/specs/2026-12-11-seo-aeo-domain-design.md). | P1 | Preuves par page et fixtures pour chaque statut ; aucun score de « visibilité IA » ni classement dans les réponses d'assistants. Les observations SEO n'entrent pas dans les métriques de conformité RGAA. |
+| F-VISD-5 | Rapport Visibilité unique, quatre domaines, avec pour chacun taux ou maturité selon F-CYC-4 | P1 | Rapport sur un compte doré ; non livré |
 
 ### 8.4 Parcours agence (`F-PAR`)
 
@@ -262,10 +263,10 @@ Ceux des deux PRD, plus :
 | Jalon | Contenu | Porte de sortie |
 |---|---|---|
 | **J-1 Assainissement** (nouveau, U-5) | F-ASN-1 à 10 | Reproductions B1 à B4 du rapport en échec → en succès ; un seul moteur ; API non exposée par défaut |
-| **Socle commun** (avant M1, PRD Compte) | Inchangé ([#572](https://github.com/jamon8888/Holo-RGAA/issues/572) ReviewEvent multi-cibles, [#573](https://github.com/jamon8888/Holo-RGAA/issues/573) approbation de livrable, [#574](https://github.com/jamon8888/Holo-RGAA/issues/574) instance OVHcloud, [#575](https://github.com/jamon8888/Holo-RGAA/issues/575) évaluation agentique) + F-ASN-3 (stockage) + F-PAR-0/1/2 sur l'accessibilité seule | Instance Confort opérationnelle ; parcours onboarding jusqu'au rapport sur un compte doré |
-| **M1** (PRD Europe) | Inchangé (cabinets d'audit, D5, D9) | Inchangée |
-| **J0 Visibilité** (remplace l'ouverture de J0a, U-2) | F-CYC-1/2, F-VISD-1/2 (#608 / PR #616, #611), F-PAR-3/4, socle Compte de J0a (portefeuille, catalogue, opportunités, contrôleur) | Un brief Visibilité (a11y + perf) prouvé et chiffré sur chaque compte doré |
-| **J1** | F-VISD-3/4/5 (#609, #610, #612 ; SEO à créer) + J0b et J1 du PRD Compte | Inchangée (agences payantes, seuils d'évaluation) |
+| **Socle commun** (avant M1, PRD Compte) | #774/#781 livrent une maquette de revue et une API qui persiste/signe des décisions; la page `/review` reste en démonstration (files factices, soumission désactivée), l'authentification ne distingue pas une action humaine d'un appel agent et le hook `PreToolUse` manque; [#572](https://github.com/hacienda-1/Holo-RGAA/issues/572) interdiction agent de signer et [#573](https://github.com/hacienda-1/Holo-RGAA/issues/573) garde d'approbation des correctifs restent ouvertes; [#574](https://github.com/hacienda-1/Holo-RGAA/issues/574) instance OVH encore ouverte; [#575](https://github.com/hacienda-1/Holo-RGAA/issues/575) évaluation agentique à compléter (rejeu doré #777 livré, Tier 1 SkillEvaluator #738 ouvert) + F-ASN-3 (stockage) + F-PAR-0/1/2 sur l'accessibilité seule | Instance Confort opérationnelle ; parcours onboarding jusqu'au rapport sur un compte doré |
+| **M1** (PRD Europe) | Pilote cabinets; revue humaine signée; lint statique seul dans la CI; D9 | Portes #572/#573 passées; premier pilote avec décisions opposables |
+| **J0 Visibilité** (remplace l'ouverture de J0a, U-2) | F-CYC-1/2, F-VISD-1/2 (#616 fusionnée mais intégration audit restante ; #611 ouverte), F-PAR-3/4, socle Compte de J0a (portefeuille, catalogue, opportunités, contrôleur) | Un brief Visibilité (a11y + perf) prouvé et chiffré sur chaque compte doré ; la capture réseau seule ne valide pas la porte de sortie |
+| **J1** | F-VISD-3/4/5 (#609, #610, #612, #626 ; #746 livré, #742 fusionnée ; SEO déjà suivi par #626) + J0b et J1 du PRD Compte | Inchangée (agences payantes, seuils d'évaluation) ; le croisement #827 dépend encore du domaine #626 |
 | **J2 Confiance** | Délivrabilité, sécurité passive, traceurs (glissés depuis J0a) + J2 ESN | Inchangée |
 | **J3** | Inchangé | Inchangée |
 
@@ -285,16 +286,27 @@ Aucune date (C-3) : les jalons s'enchaînent par leurs portes ; prd-05 fixe le s
 
 ---
 
-## 14. Questions ouvertes
+## 14. Décisions différées et gates externes
 
-Reprises sans changement : celles du PRD Europe §14 et du PRD Compte §14 ; tickets ouverts des cartes (prd-05, prd-06, prd-08 à prd-12 ; hc-10, hc-11, hc-12).
+Les décisions de produit de la Wayfinder principale sont prises. Les sujets ci-dessous sont explicitement différés avec déclencheur et responsable; ils ne sont pas des engagements de M1. Le PRD Europe v3.7 est intermédiaire : sa carte #401 reste ouverte et vise la v4 après #414 (coût/latence), #407 (crédits/marge), #413 (client pilote/contrat) et #567 (offre publique); les validations et reports non-M1 de son §14 restent suivis séparément. Pour Holo Compte, hc-10 (mandat/RGPD) et hc-12 (antériorité de marque) restent ouverts; hc-11 (prototype du brief) dépend de hc-10. Les conditions commerciales de Meta restent à vérifier avant tout connecteur J2. Les portes techniques #572/#573 et #574 restent également ouvertes.
 
-Nouvelles :
-- **Q-U1** : nom des outils du cycle (`audit` ou `holo_audit`) et calendrier de dépréciation des alias.
-- **Q-U2** : renommage des plugins (`holo-socle`, `holo-a11y`, `holo-compte`) avant ou après M1 ? (S-3 dit « après M1 » pour l'accessibilité.)
-- **Q-U3** : périmètre RGESN du premier jalon (quels critères sont mesurables par capture).
-- **Q-U4** : le Mode Local doit-il pouvoir pousser ses bundles vers une instance (montée en palier) dès J0 ?
-- **Q-U5** : confirmation par prd-05 que la famille Visibilité passe avant délivrabilité et sécurité passive.
+| Sujet | Disposition actuelle | Déclencheur et responsable |
+|---|---|---|
+| Noms des outils du cycle (Q-U1) | Le PRD nomme les actions par verbes (`capture`, `audit`, `evaluate`, `recommend`, etc.); ne pas imposer un préfixe `holo_` dans la spécification produit. Conserver des adaptateurs de compatibilité au moins jusqu'au pilote M1. | Gel de l'API avant M1; responsable plateforme. |
+| Renommage des plugins (Q-U2) | Après M1, conforme à S-3 du PRD Holo Compte. | Après le pilote; responsable plugin/plateforme. |
+| RGESN initial (Q-U3) | Pas de promesse de conformité ni de taux; seuls les critères mesurables avec preuve déterministe seront exposés comme maturité. ADR 0008 et #610 restent à compléter/valider avant tout numéro ou référence juridique; #611/#612 restent ouverts (#608 est fermée, #609 reste ouverte). | Avant le premier développement Eco; décision #610 par une personne qualifiée, puis responsable domaine Eco/accessibilité pour #611/#612. |
+| Mode Local vers Instance (Q-U4) | Pas de synchronisation automatique en J0. Seul un import/export explicitement déclenché par l'utilisateur est dans le contrat Local/Instance (ADR 0009). | Avant d'annoncer une migration de palier; responsable stockage. |
+| Vente directe aux e-commerçants | Différée après validation du canal agence/ESN; aucun prix ni package direct approuvé. | Après la porte commerciale J1; responsables produit et commercial. |
+| Packs pays hors France/DE/Benelux | Les 12 packs existants sont une capacité technique, pas une disponibilité commerciale. Aucune vente promise hors France P2 et DE/Benelux P3 avant validation locale et coût de maintenance. | Avant la commercialisation d'un autre pays; responsables produit et accessibilité. |
+| RGAA 5 et abonnement | Aucune migration majeure incluse ou tarifée par défaut dans l'abonnement; évaluer le delta au texte officiel et décider avant le renouvellement des contrats concernés. | Publication du texte officiel; responsables produit et juridique. |
+| Ara/DINUM | Import/export de fichiers uniquement; pas de test ni écriture sur l'instance publique sans accord écrit. | Accord écrit DINUM; responsable partenariats. |
+| Licence et gouvernance | Point de sortie à résoudre : README indique MIT, PRD Europe prévoit Apache-2.0 et aucun fichier `LICENSE` n'est présent. Ne pas publier de nouvelle distribution avec une licence revendiquée avant arbitrage et fichier de licence; formaliser aussi CODEOWNERS/protections de branche. | Avant la prochaine distribution publique; responsables mainteneurs et juridique. |
+| Guidage Chrome | M2, via les extensions des fournisseurs; pas d'extension Holo ni d'inscription Holo au Web Store prévue. | Avant M2, après vérification des conditions et disponibilité des fournisseurs; responsable produit. |
+| API Meta Ad Library | Pas de connecteur commercial avant lecture et validation des conditions; l'API n'est pas un connecteur sous mandat client. | Avant tout connecteur Meta (J2); responsables intégrations et juridique, recherche hc-05. |
+| Mandat et RGPD Holo Compte (hc-10) | Observation passive seulement; aucune action active sur un prospect ou un compte client sans mandat écrit. Faire valider le mandat, le DPA, les bases légales, la conservation et les points EAA/AI Act/CRA ouverts. | Avant J0b et toute action active; juriste/DPO avec produit. Le prototype hc-11 attend cette validation. |
+| Nom Annalysa (hc-12) | Pas d'usage public du nom dans le site, les paquets ou les rapports avant recherche de marques INPI/EUIPO/WIPO et avis sur la distinctivité. | Avant toute publication ou distribution sous ce nom; conseil en propriété industrielle et produit. |
+| Brief de compte (hc-11) | Ne pas conduire la validation auprès d'agences sur des comptes réels avant mandat validé; le prototype doit utiliser des comptes sous mandat. | Après hc-10, avant d'arrêter le format du brief; responsable produit/recherche. |
+| Ordre de priorité Visibilité (Q-U5) | Résolu par U-2 : Visibilité passe avant délivrabilité et sécurité passive; parallèles seulement si capacité disponible. | Décision prise; capacité pilotée par prd-05. |
 
 ---
 
@@ -310,7 +322,6 @@ Nouvelles :
 | fix(igt): dire « non exécutable » quand le focus ne bouge pas | B4 (complète #29) | F-ASN-4 |
 | fix(mcp): messages de licence et de configuration qui nomment l'outil et les variables | B5, B6 | F-ASN-5 |
 | fix(plugins): un seul plugin déclare le moteur | B8 | F-ASN-7 |
-| feat(seo): domaine SEO technique et lisibilité par les moteurs IA | F-VISD-4 | F-VISD-4 |
 | feat(mcp): outils du cycle avec paramètre `domains` et alias dépréciés | U-1 | F-CYC-1 à 3 |
 
 ### A.2 Issues à requalifier
@@ -322,27 +333,31 @@ Nouvelles :
 | [#86](https://github.com/jamon8888/Holo-RGAA/issues/86), [#159](https://github.com/jamon8888/Holo-RGAA/issues/159) (« réparer rgaa-mcp-http ») | Constaté le 2026-12-04 : `rgaa-mcp-http` répond (`/health`, `tools/list` 18 outils, 401 sans jeton), en service systemd | Vérifier le SSE (`/mcp/events`), puis fermer |
 | [#93](https://github.com/jamon8888/Holo-RGAA/issues/93), [#88](https://github.com/jamon8888/Holo-RGAA/issues/88), [#89](https://github.com/jamon8888/Holo-RGAA/issues/89), [#90](https://github.com/jamon8888/Holo-RGAA/issues/90) (mode MCP, `lint_static`, `verify_fix`, `source_map`) | Outils présents dans le serveur. Le 2026-12-04 : `lint_static` testé et fonctionnel, `source_map` refusé par la licence free (B5), `verify_fix` non testé faute d'audit relisible (B3) | Vérifier les critères d'acceptation après F-ASN-3, puis fermer |
 
-### A.3 Travaux en cours qui servent directement ce PRD
+### A.3 Livraisons et travaux en cours pour Visibilité/AEO (snapshot 2026-12-11)
 
-| Travail | Exigence |
-|---|---|
-| PR [#616](https://github.com/jamon8888/Holo-RGAA/pull/616) capture réseau | F-VISD-1 |
-| PR [#615](https://github.com/jamon8888/Holo-RGAA/pull/615) (fusionnée) identifiants qualifiés, tranche 1 | F-VISD-3 |
-| PR #597 (fusionnée) paquet `.mcpb`, et [#568](https://github.com/jamon8888/Holo-RGAA/issues/568) | U-4 (le paquet Claude Desktop est le plugin socle de ce client) |
-| PR #604, #606 (fusionnées) socle compte client, rétention | F-PAR-0, F-PAR-4 |
-| PR #598, #600 (fusionnées) marque blanche, remise approuvée des livrables | F-PAR-5 |
-| Epics [#562](https://github.com/jamon8888/Holo-RGAA/issues/562) à [#566](https://github.com/jamon8888/Holo-RGAA/issues/566) | F-PAR-0, F-PAR-5, F-PAR-6 |
+| Travail | État | Exigence |
+|---|---|---|
+| PR [#616](https://github.com/jamon8888/Holo-RGAA/pull/616), capture réseau | Fusionnée ; journal présent dans Obscura, intégration au résultat d'audit encore manquante | F-VISD-1 |
+| PR [#615](https://github.com/jamon8888/Holo-RGAA/pull/615), identifiants qualifiés tranche 1 | Fusionnée ; tranche 2 suit toujours l'issue [#609](https://github.com/hacienda-1/Holo-RGAA/issues/609) | F-VISD-3 |
+| PR [#746](https://github.com/hacienda-1/Holo-RGAA/pull/746), directives `robots.txt` par robot IA | Fusionnée ; le collecteur et l'auditeur sont raccordés au cycle SEO dans `seo_robots_observations` (#839) | F-VISD-4 |
+| Vérification de liens depuis le sitemap (`rgaa-orchestrator/src/sitemap_links.rs`) | Raccordée au cycle SEO par #839 : requêtes HEAD bornées, liens du même hôte, contrôle robots et observations de statut | F-VISD-4 |
+| Issues [#611](https://github.com/hacienda-1/Holo-RGAA/issues/611), [#612](https://github.com/hacienda-1/Holo-RGAA/issues/612), [#626](https://github.com/hacienda-1/Holo-RGAA/issues/626) | Ouvertes : performance, RGESN, domaine SEO/AEO | F-VISD-2 à 4 |
+| Issue [#827](https://github.com/hacienda-1/Holo-RGAA/issues/827) | Ouverte; import JSON haché et croisement initial sont dans `master` via #839. La PR #907 ajoute règles TOML validées et configuration offre/levier par organisation avec désactivation; CI et validation PostgreSQL restent requises avant clôture. Ses dépendances #746 (robots IA) et #742 (audit de contenu) sont fusionnées | F-VISD-4, recherche |
+| Issues [#835](https://github.com/hacienda-1/Holo-RGAA/issues/835), [#836](https://github.com/hacienda-1/Holo-RGAA/issues/836), [#837](https://github.com/hacienda-1/Holo-RGAA/issues/837) | Toujours ouvertes sous #626; leur code est livré dans `master` par la PR #839 fusionnée (`6522d465`) : intégration du domaine, signaux HTML/JSON-LD, lecture `llms.txt` | F-VISD-4 |
+| Worktree `SERP` (`jamon8888/SERP`, HEAD `df50ba0a9fceef3efd8c91466f10e394328eef60`, vérifié via Orca le 2026-12-11) | Le worktree est sale: changements locaux non commités dans Core, API/recherche, stockages, connecteurs, opportunités, rapport et plugins, plus les crates non suivis `rgaa-analysis-research`, `rgaa-benchmark` et `rgaa-skill-evaluator`. Un agent OpenCode révise actuellement le PRD. Rien de cet état local n'est compté comme livré sur `master` ou comme livraison AEO. Les PR [#782](https://github.com/hacienda-1/Holo-RGAA/pull/782) (migration) et [#785](https://github.com/hacienda-1/Holo-RGAA/pull/785) (propagation `compte_id`) sont fusionnées dans `master`; les réserves de test et de remplacement de bundle de #785 restent en §5.1 du PRD Holo Compte. #738 est ouverte; aucune livraison SkillEvaluator n'est attribuée au worktree sans fusion vérifiée. | Fondations Compte/Auto Research ; ne ferme pas #626 ni #827 |
+
+Le contrat local et les corps de #626/#836/#837 sont synchronisés : comparaison HTML déterministe champ par champ sans seuil, JSON-LD récursif sans validation Schema.org, lecture de llms.txt bornée à 256 KiB décodés. PR #839 est fusionnée dans `master`; les issues #835–#837 restent ouvertes malgré la présence de leur code dans `master`. Le code local de configuration complète la tranche #827, mais l'issue reste ouverte jusqu'à revue, CI distant, fusion et validation avec une base et des données d'agence.
 
 ## 15. Relation avec les autres documents
 
 | Document | Statut après ce PRD |
 |---|---|
 | [PRD Europe](PRD-holo-rgaa-europe.md) | Reste la référence du socle d'audit et du pilote M1 |
-| [PRD Holo Compte](PRD-holo-compte-agences-esn.md) | Reste la référence du Compte et des domaines ; §12 lu avec le §12 de ce document |
+| [PRD Holo Compte](PRD-holo-compte-agences-esn.md) | Reste la référence du Compte et des domaines ; v2.3 reflète `master` @ `430801a9`, dont #782/#785 fusionnées avec les réserves de vérification de #785, marque Q2 tranchée et reporte le connecteur Meta commercial jusqu'à validation des conditions; décrit l'interface de revue comme maquette incomplète; §12 lu avec le §12 de ce document |
 | [Domaines cibles](domaines-cibles-et-ameliorations.md) | Source de la famille Visibilité (V1) |
 | [Spec onboarding](../superpowers/specs/2026-12-04-onboarding-parcours-agence-design.md) | Mise en œuvre de F-PAR-1 à 3 et d'une partie de F-ASN-3 |
 | [Rapport de débogage](../audits/bugs-rgaa-mcp-2026-12-04.md) | Source de §7 et de F-ASN |
-| Cartes Wayfinder | Ce PRD alimente prd-12 (PRD unique) ; il ne la ferme pas |
+| [Wayfinder principale](../wayfinder/map-prd-unique-v3.1.md) | prd-12 a résolu la structure documentaire : ce PRD est normatif, les PRD Europe et Holo Compte sont ses annexes détaillées, et le v3.1 historique est non normatif. Le cadrage de la carte est fermé; ses gates d'exécution restent ouverts dans leurs issues. |
 
 ## 16. Journal des révisions
 
@@ -350,3 +365,20 @@ Nouvelles :
 |---|---|---|
 | v1 brouillon | 2026-12-04 | Création : cycle commun, famille Visibilité, stockage unique, plugin socle, jalon J-1 tiré du débogage |
 | v1.1 brouillon | 2026-12-04 | Rapprochement avec les issues et PR : B4 recausé d'après #29, constats B9 à B11 (#613, #560, #244), F-ASN-9/10, F-PAR-0/5/6 (epics #562 à #566), persona agent de service public, issues des domaines Visibilité (#608 à #612, PR #616), annexe A |
+| v1.2 brouillon | 2026-12-11 | Revue ciblée Visibilité/AEO sur `master` @ `811cb0d` et le worker SERP : PR #746 et helpers présents, #626/#827 encore ouvertes, capture réseau #616 fusionnée mais non branchée à l'audit, carte Wayfinder, spec et issues #835–#837 créées, travail en cours distingué du livré |
+| v1.3 brouillon | 2026-12-11 | Correction de l'état AEO après recherche des appelants : #746 et le helper sitemap fournissent des briques testées, mais aucun appel de production ne les raccorde au cycle; mise à jour de #626 et liens vers la carte/spec AEO |
+| v1.4 brouillon | 2026-12-11 | Contrat AEO précisé : observations de domaine avec complétude, source et preuve, séparées des critères et métriques RGAA; domaines sélectionnables dans l'entrée commune, avec `a11y` par défaut pour préserver les clients existants |
+| v1.5 brouillon | 2026-12-11 | Dépendances du socle Compte rapprochées du PRD v2.0 et de GitHub : #782 fusionnée, #785 encore ouverte, #573/#574/#738 toujours ouvertes ; worker SERP terminé mais changements de son worktree non fusionnés exclus de l'état livré |
+| v1.6 brouillon | 2026-12-11 | Snapshot avancé à `master` @ `430801a9` et PRD Holo Compte v2.1 : #785 fusionnée pour DC-12, avec les réserves de vérification explicitées; #573/#574/#738 restent ouvertes. Le statut du worktree SERP est vérifié séparément des livraisons. |
+| v1.7 brouillon | 2026-12-11 | Revue du parcours de décision sur le code de `master` @ `430801a9` : l'API signe une `ReviewDecision`, mais `/review` reste une maquette à soumission désactivée; l'authentification ne distingue pas une action humaine d'un appel agent, et le hook `PreToolUse` requis par V-6 manque. Alignement avec Holo Compte v2.2. |
+| v1.8 brouillon | 2026-12-11 | Séquencement PRD-05 : revue humaine signée incluse dans le pilote M1; lint statique seul en CI M1; D5/CI avec IA en M2; calibration 19→106 retirée selon D7/F-LLM-9; portes #572/#573 préalables; décisions différées avec responsables/déclencheurs en §14; ADR 0010 pour la frontière de confiance de la revue signée. |
+| v1.9 brouillon | 2026-12-11 | Audit séquentiel des annexes : précise que le PRD Europe v3.6 reste intermédiaire jusqu'à la v4 de #401 (#414/#407/#413/#567), que hc-10/hc-12 restent ouvertes et que hc-11 en dépend; Q2 Holo Compte marquée tranchée d'après hc-07, en conservant les portes d'implémentation #572/#573. |
+| v2.0 brouillon | 2026-12-11 | Aligne le PRD chapeau sur Holo Compte v2.3; consigne le report du connecteur commercial Meta jusqu'à validation des conditions, avant tout travail J2. |
+| v2.1 brouillon | 2026-12-11 | Rend explicites en §14 les déclencheurs et responsables des gates Holo Compte hc-10 à hc-12 : mandat/RGPD avant J0b, clearance de marque avant usage public, et prototype du brief après validation du mandat; qualifie l'état SERP de dernier snapshot observé à revérifier auprès d'Orca; relie le gate RGESN à l'ADR 0008 et aux issues #610–#612. |
+| v2.2 brouillon | 2026-12-11 | Aligne les références sur PRD Europe v3.7; distingue dans §14 les quatre tickets qui bloquent sa v4 des validations pré-pilote et sujets différés; consigne le nouveau HEAD `master` @ `e59a6c7b` (#838), sans changement de code applicatif. |
+| v2.3 brouillon | 2026-12-11 | Aligne §15 avec la résolution prd-12 de la Wayfinder principale; marque le v3.1 historique comme non normatif; consigne dans l'état AEO la divergence entre la règle locale sans seuil agrégé et le texte distant de #626, dont la correction est refusée par l'intégration GitHub. |
+| v2.4 brouillon | 2026-12-11 | Revérifie le worktree SERP dans Orca : inventorie les modifications locales et les trois crates non suivis; note qu'un agent OpenCode est en cours de revue PRD. Aucun changement local non fusionné n'est déclaré livré sur `master` ou comme tranche AEO. |
+| v2.5 brouillon | 2026-12-12 | Revalide `master` à `e59a6c7b`, les issues AEO #626/#827/#835–#837 et les worktrees Orca; les trois tranches AEO restent ouvertes, avec critères d'acceptation non cochés. |
+| v2.6 brouillon | 2026-12-12 | Synchronise les contrats détaillés de #626/#836/#837 avec la carte et la spec locales après accès d'édition via `gh`; clarifie que #827 attend à la fois les preuves SEO et l'export GSC haché. Les issues restent ouvertes et aucune implémentation AEO n'est déclarée livrée. |
+| v2.8 brouillon | 2026-12-14 | Vérifie la fusion de #839 (`6522d465`), l'état ouvert de #867 (`d7f38130`) et le CI; distingue le code #835–#837 dans `master`, les issues toujours ouvertes et les changements #827 encore locaux. Met à jour les tests ciblés AEO (294 passés, 8 ignorés) et l'absence de `DATABASE_URL`. |
+| v2.9 brouillon | 2026-12-14 | Réconcilie l'état des contrôles SkillEvaluator, l'intégration robots/sitemap livrée par #839 et les changements AEO désormais soumis dans la PR #907; consigne les limites de validation CI/PostgreSQL. |

@@ -37,7 +37,22 @@ pub(crate) enum HtmlFieldState {
     BrutSeulement,
     Different,
     NeedsReview,
+    CaptureIncomplete,
     AbsentDesDeux,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct RenderedTruncation {
+    pub title: bool,
+    pub headings: bool,
+    pub main_text: bool,
+}
+
+impl RenderedTruncation {
+    fn any(self) -> bool {
+        self.title || self.headings || self.main_text
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -53,7 +68,7 @@ pub(crate) struct HtmlComparison {
     pub fields: Vec<HtmlFieldComparison>,
     pub needs_review: bool,
     pub raw_truncated: bool,
-    pub rendered_truncated: bool,
+    pub rendered_truncated: RenderedTruncation,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,18 +174,24 @@ pub(crate) fn rendered_page_content(value: &Value) -> Option<PageContent> {
     })
 }
 
-pub(crate) fn rendered_main_text_truncated(value: &Value) -> bool {
+pub(crate) fn rendered_truncation(value: &Value) -> RenderedTruncation {
     value
-        .get("main_text_truncated")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+        .get("truncated")
+        .and_then(|truncated| serde_json::from_value(truncated.clone()).ok())
+        .unwrap_or_else(|| RenderedTruncation {
+            main_text: value
+                .get("main_text_truncated")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            ..RenderedTruncation::default()
+        })
 }
 
 pub(crate) fn compare_page_content(
     raw: Option<PageContent>,
     raw_truncated: bool,
     rendered: Option<PageContent>,
-    rendered_truncated: bool,
+    rendered_truncated: RenderedTruncation,
 ) -> HtmlComparison {
     let raw_capture_missing = raw.is_none();
     let rendered_capture_missing = rendered.is_none();
@@ -195,7 +216,15 @@ pub(crate) fn compare_page_content(
     ]
     .into_iter()
     .map(|(field, raw, rendered)| {
-        let state = if field == "main_text" && (raw_truncated || rendered_truncated) {
+        let field_truncated = match field {
+            "title" => rendered_truncated.title,
+            "headings" => rendered_truncated.headings,
+            "main_text" => rendered_truncated.main_text,
+            _ => false,
+        };
+        let state = if field_truncated {
+            HtmlFieldState::CaptureIncomplete
+        } else if field == "main_text" && raw_truncated {
             HtmlFieldState::NeedsReview
         } else {
             match (&raw, &rendered) {
@@ -220,7 +249,7 @@ pub(crate) fn compare_page_content(
     HtmlComparison {
         fields,
         needs_review: raw_truncated
-            || rendered_truncated
+            || rendered_truncated.any()
             || all_absent
             || raw_capture_missing
             || rendered_capture_missing,
@@ -354,13 +383,18 @@ mod tests {
             }],
             main_text: Some("Rendu".into()),
         };
-        let comparison = compare_page_content(Some(raw), true, Some(rendered), false);
+        let comparison = compare_page_content(
+            Some(raw),
+            true,
+            Some(rendered),
+            RenderedTruncation::default(),
+        );
         assert_eq!(comparison.fields[0].state, HtmlFieldState::Identique);
         assert_eq!(comparison.fields[1].state, HtmlFieldState::RenduSeulement);
         assert_eq!(comparison.fields[2].state, HtmlFieldState::NeedsReview);
         assert!(comparison.needs_review && comparison.raw_truncated);
 
-        let missing = compare_page_content(None, false, None, false);
+        let missing = compare_page_content(None, false, None, RenderedTruncation::default());
         assert!(missing.needs_review);
         assert!(missing
             .fields
@@ -379,12 +413,47 @@ mod tests {
             ..PageContent::default()
         };
 
-        let comparison = compare_page_content(Some(raw), false, Some(rendered), true);
+        let comparison = compare_page_content(
+            Some(raw),
+            false,
+            Some(rendered),
+            RenderedTruncation {
+                main_text: true,
+                ..RenderedTruncation::default()
+            },
+        );
 
-        assert_eq!(comparison.fields[2].state, HtmlFieldState::NeedsReview);
+        assert_eq!(
+            comparison.fields[2].state,
+            HtmlFieldState::CaptureIncomplete
+        );
         assert!(comparison.needs_review);
-        assert!(comparison.rendered_truncated);
+        assert!(comparison.rendered_truncated.main_text);
         assert!(!comparison.raw_truncated);
+    }
+
+    #[test]
+    fn rendu_tronque_est_incomplet_et_ne_devient_pas_une_difference() {
+        let content = PageContent {
+            title: Some("Même titre".into()),
+            headings: vec![],
+            main_text: Some("préfixe".into()),
+        };
+        let comparison = compare_page_content(
+            Some(content.clone()),
+            false,
+            Some(content),
+            RenderedTruncation {
+                main_text: true,
+                ..RenderedTruncation::default()
+            },
+        );
+
+        assert!(comparison.needs_review);
+        assert_eq!(
+            comparison.fields[2].state,
+            HtmlFieldState::CaptureIncomplete
+        );
     }
 
     #[test]

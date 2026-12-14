@@ -85,3 +85,24 @@ Verdicts : **conforme** · **partiel** · **non conforme**.
   seul leur reflet dans le code a été audité.
 - F-REF-1 (🟡 W13/W14) et `baseline::compare` sur contrôles (🟡 W7) ne sont pas des lignes ✅ et
   sortent du périmètre de cet audit ; ils gardent leur verdict 🟡 de la checklist.
+
+## Mise à jour après fusion (2026-12-11)
+
+Cet audit conserve les constats au 2026-12-09. Les PR suivantes modifient leur statut dans le code de `master` (`811cb0d`) :
+
+| Constat du 09-12 | État après fusion |
+|---|---|
+| R12 / F-CPT-2 : refus serveur absent | **Corrigé par #769** : mandat vérifié sur les cinq actions actives, refus `403` et tests serveur prospect. |
+| F-CPT-3 / NF-2 : tests PostgreSQL ignorés | **Couverture CI ajoutée par #769** pour les tests ciblés, dont l'import de 30 comptes et l'isolation; ne pas déduire leur succès effectif sans résultat du job CI concerné. |
+| F-LEV-1 : pas de registre réel | **Données versionnées ajoutées par #769**; aucun levier n'est humainement revu, donc aucun n'est utilisable sous R13 avant revue. |
+| F-OPP-1 : pas de règles réelles chargées | **`opportunites.toml` ajouté par #769**, avec validation des identifiants de contrôles et offres. |
+| F-MES-1 : capture absente d'`analyze` | **Partiellement corrigé par #769** : capture ajoutée au résultat d'analyse; contexte dédié, sans cookies/actions de la session exacte. |
+| F-MES-3 : pas de parcours preuve → bundle | **Parcours déterministe ajouté par #778** : capture → verdict → bundle → écart → citation. |
+| F-OPP-6 : pas d'interface tableau de bord | **Non corrigé** : calcul et endpoint existent; aucune interface livrée, test d'intégration encore à confirmer. |
+| F-DIST-5 : validation OAuth Google non établie | **Non corrigé** : l'approbation externe de l'application Google demeure à fournir. |
+| F-INFRA-1 : déploiement OVH incomplet | **Non corrigé par ces PR** : les critères de durée, restauration réelle et isolation inter-agence restent ouverts (#574). |
+| NF-7 : livrables accessibles | **Amélioré par #774/#781/#783** : page `/review`, décisions signées et persistées, audit Chromium de la page; conserver la réserve de #783 pour l'ordre des objets PDF testé par un binaire précompilé. |
+| NF-8 : rejeu incomplet | **Rejeu du corpus doré et job CI ajoutés par #777**; preuve limitée aux captures/cassettes et seuils du corpus. |
+| DC-12 : rattachement audit/bundle au compte client | Migration 017 fusionnée par #782; propagation dans les chemins d'écriture toujours **en PR ouverte #785** au 2026-12-11. |
+
+La PR #761 a également livré le brouillon de catalogue avec provenance, sans prix inventé, et la mémoire commerciale d'agence. Ces constats n'étaient pas couverts par l'audit W14. Aucun test local n'a été lancé pour cette mise à jour documentaire; les états de fusion viennent de GitHub et les limites sont celles des PR.
