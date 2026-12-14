@@ -1141,7 +1141,7 @@ impl Orchestrator {
         observer: BatchObserver,
     ) -> Result<HashMap<String, AuditResult>, String> {
         let (results, failures, _) = self
-            .run_batch_observed_scoped(urls, config, observer, None)
+            .run_batch_observed_scoped(urls, config, observer, true, None)
             .await?;
         if !failures.is_empty() {
             return Err(format_persistence_failures(&failures));
@@ -1173,7 +1173,7 @@ impl Orchestrator {
             return Err("tenant-scoped batch requires storage".to_string());
         }
         let (_, failures, _) = self
-            .run_batch_observed_scoped(urls, config, observer, Some((org_id, compte_id)))
+            .run_batch_observed_scoped(urls, config, observer, true, Some((org_id, compte_id)))
             .await?;
         if failures.is_empty() {
             Ok(())
@@ -1187,6 +1187,7 @@ impl Orchestrator {
         urls: &[String],
         config: &CrawlConfig,
         observer: BatchObserver,
+        collect_full_seo: bool,
         org_id: Option<(uuid::Uuid, Option<uuid::Uuid>)>,
     ) -> Result<
         (
@@ -1229,6 +1230,7 @@ impl Orchestrator {
                 let config = config.clone();
                 let observer = Arc::clone(&observer);
                 let navigateur_audit = navigateur_audit.clone();
+                let collect_full_seo = collect_full_seo;
                 async move {
                     let _permit = semaphore
                         .acquire()
@@ -1241,7 +1243,7 @@ impl Orchestrator {
                         url.clone(),
                         config,
                         Arc::new(|_| {}),
-                        false,
+                        collect_full_seo,
                     )
                     .await
                     .map(|mut audit| {
@@ -1495,7 +1497,7 @@ async fn audit_discovered_urls(
         }
     });
     let (mut batch_results, persistence_failures, navigateur_audit) = orchestrator
-        .run_batch_observed_scoped(&urls, config, observer, None)
+        .run_batch_observed_scoped(&urls, config, observer, false, None)
         .await?;
     let mut failures = failures
         .lock()
