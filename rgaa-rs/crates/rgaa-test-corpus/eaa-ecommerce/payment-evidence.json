@@ -1,0 +1,6 @@
+{
+  "sample_id": "fictional-atelier-boreal-ecommerce",
+  "payment_ui": "local-static-card-form",
+  "third_party_endpoint": null,
+  "note": "Fictional inventory record; no payment is processed."
+}

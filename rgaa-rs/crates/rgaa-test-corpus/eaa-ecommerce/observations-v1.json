@@ -1,0 +1,82 @@
+{
+  "dataset_id": "fictional-atelier-boreal-ecommerce",
+  "version": "1.2.0",
+  "sample_date": "2026-12-10",
+  "expected_requirement_outcomes": {
+    "eaa:annex-i-iii-a": "out_of_engine",
+    "eaa:annex-i-iii-b": "requires_review",
+    "eaa:annex-i-iii-c": "finding_observed",
+    "eaa:annex-i-iii-d": "requires_review",
+    "eaa:annex-i-iv-g-i": "requires_review",
+    "eaa:annex-i-iv-g-ii": "requires_review",
+    "eaa:annex-i-iv-g-iii": "requires_review"
+  },
+  "expected_requirement_applicability": {
+    "eaa:annex-i-iii-a": "applicable",
+    "eaa:annex-i-iii-b": "applicable",
+    "eaa:annex-i-iii-c": "applicable",
+    "eaa:annex-i-iii-d": "applicable",
+    "eaa:annex-i-iv-g-i": "applicable",
+    "eaa:annex-i-iv-g-ii": "applicable",
+    "eaa:annex-i-iv-g-iii": "applicable"
+  },
+  "observations": [
+    {
+      "id": "product-image-missing-alt",
+      "requirement_ids": ["eaa:annex-i-iii-c"],
+      "artifact": "product.html",
+      "observation": "The product image has no alt attribute.",
+      "technical_state": "defect_seeded",
+      "expected_axe_rule_ids": ["image-alt"]
+    },
+    {
+      "id": "checkout-label-mismatch",
+      "requirement_ids": ["eaa:annex-i-iv-g-ii"],
+      "artifact": "checkout.html",
+      "observation": "The visible label says 'Email' while the accessible name says 'Contact address'.",
+      "technical_state": "defect_seeded",
+      "expected_visible_label_candidates": [
+        {"visible_label": "Email", "aria_label": "Contact address"}
+      ]
+    },
+    {
+      "id": "support-hours-inaccessible-format",
+      "requirement_ids": ["eaa:annex-i-iii-b", "eaa:annex-i-iii-d"],
+      "artifact": "support.html",
+      "observation": "Support hours are presented as an image of text without an equivalent text description.",
+      "technical_state": "defect_seeded"
+    },
+    {
+      "id": "payment-method-inventory",
+      "requirement_ids": ["eaa:annex-i-iv-g-iii"],
+      "artifact": "payment-evidence.json",
+      "observation": "The fictional sample inventory lists a locally simulated card form and no third-party payment endpoint.",
+      "technical_state": "inventory_only"
+    },
+    {
+      "id": "service-product-inventory",
+      "requirement_ids": ["eaa:annex-i-iii-a"],
+      "artifact": "product-inventory.json",
+      "observation": "A fictional operator inventory records the product used to provide this sample service; applicability of product requirements is not assessed.",
+      "technical_state": "inventory_only",
+      "expected_human_review": true
+    },
+    {
+      "id": "seller-product-accessibility-information",
+      "requirement_ids": ["eaa:annex-i-iv-g-i"],
+      "artifact": "seller-product-info.html",
+      "observation": "The fictional seller page contains seller and product accessibility information for human review.",
+      "technical_state": "information_sample",
+      "expected_human_review": true
+    }
+  ],
+  "document_samples": [
+    {"id": "tagged-invoice", "artifact": "invoice-tagged.pdf", "technical_state": "synthetic_tagged_sample", "byte_length": 969, "fnv1a64": "6ab302d255fb8072", "tagged": true, "searchable_text": true},
+    {"id": "untagged-invoice", "artifact": "invoice-untagged.pdf", "technical_state": "synthetic_untagged_sample", "byte_length": 752, "fnv1a64": "1a01ff1427bd573e", "tagged": false, "searchable_text": true},
+    {"id": "scanned-invoice", "artifact": "invoice-scanned.pdf", "technical_state": "synthetic_image_only_sample", "byte_length": 990, "fnv1a64": "f2619f6f989f44b5", "tagged": false, "searchable_text": false}
+  ],
+  "claims": {
+    "legal_applicability": "not_assessed",
+    "conformity": "not_assessed"
+  }
+}

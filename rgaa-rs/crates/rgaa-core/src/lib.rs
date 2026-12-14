@@ -6,6 +6,7 @@ pub mod citations;
 pub mod completion;
 pub mod criteria;
 pub mod domain_observation;
+pub mod eaa;
 pub mod engine_plan;
 pub mod error;
 pub mod evidence;
@@ -32,6 +33,10 @@ pub use completion::{
 };
 pub use criteria::{Criterion, RgaaCriteria};
 pub use domain_observation::detail_sha256 as domain_observation_detail_sha256;
+pub use eaa::{
+    EaaApplicabilityStatus, EaaCoverageStatus, EaaProfile, EaaRequirement,
+    EaaRequirementClassification, EaaSource, EaaTechnicalOutcome,
+};
 pub use engine_plan::{EnginePlan, EnginePlanEntry, PlanEngine};
 pub use error::{Result, RgaaError};
 pub use evidence::*;

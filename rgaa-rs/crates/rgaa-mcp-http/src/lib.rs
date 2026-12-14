@@ -521,6 +521,19 @@ async fn call_tool(
 ) -> Result<Value, ErrorData> {
     let arguments = Value::Object(arguments.unwrap_or_default());
     let value: Value = match name {
+        "get_profile" => {
+            let McpJson(resp) = server.eaa_get_profile()?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(format!("serialize EAA profile response: {e}"), None)
+            })?
+        }
+        "get_requirement" => {
+            let req: rgaa_mcp::GetEaaRequirementInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.eaa_get_requirement(Parameters(req))?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(format!("serialize EAA requirement response: {e}"), None)
+            })?
+        }
         "analyze" | "a11y.analyze" => {
             let req: rgaa_mcp::AnalyzeRequest = parse_args(name, arguments)?;
             let McpJson(resp) = server.analyze(Parameters(req)).await?;

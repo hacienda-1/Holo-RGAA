@@ -1,0 +1,68 @@
+# Sources are pinned by publication/version/date and legal pinpoint. URLs point
+# to official publications; technical references do not imply legal presumption.
+
+[[source]]
+id = "eu-eaa-2019-882"
+kind = "legal"
+title = "Directive (UE) 2019/882 du Parlement européen et du Conseil du 17 avril 2019"
+version = "OJ L 151, 7 June 2019, pp. 70–115; CELEX 32019L0882"
+source_date = "2019-04-17"
+publication_date = "2019-06-07"
+consulted_at = "2026-12-10"
+url = "https://eur-lex.europa.eu/eli/dir/2019/882/oj"
+pinpoints = ["Article 3, point 30 (définition des services de commerce électronique)", "Article 4(3) (exigences des sections III et IV de l’annexe I pour les services)", "Annex I, Section III(a)–(d) (exigences générales des services)", "Annex I, Section IV(g)(i)–(iii) (exigences supplémentaires e-commerce)"]
+legal_status = "primary_eu_legislation"
+notes = "Paraphrases concises dans profile.toml; les décisions d’applicabilité et les avis juridiques ne sont pas fournis par ce catalogue."
+
+[[source]]
+id = "fr-consumer-code-l412-13"
+kind = "legal_transposition_reference"
+title = "Code de la consommation, article L. 412-13"
+version = "Version en vigueur depuis le 11 mars 2023; article créé par LOI n° 2023-171 du 9 mars 2023, article 16; données consultées au 10 décembre 2026"
+source_date = "2023-03-09"
+consulted_at = "2026-12-10"
+url = "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000047284913/"
+pinpoints = ["Article L. 412-13, I et II"]
+legal_status = "national_implementation_reference_needs_counsel_review"
+notes = "Référence française de transposition et d’exemptions/limites; ne détermine pas l’applicabilité à un opérateur ni le contenu réglementaire technique."
+
+[[source]]
+id = "eu-eaa-annex-v-service-information"
+kind = "legal_dossier_information_reference"
+title = "Directive (UE) 2019/882 — informations sur les services satisfaisant aux exigences d’accessibilité"
+version = "OJ L 151, 7 June 2019, pp. 70–115; CELEX 32019L0882"
+source_date = "2019-04-17"
+publication_date = "2019-06-07"
+consulted_at = "2026-12-10"
+url = "https://eur-lex.europa.eu/eli/dir/2019/882/oj"
+pinpoints = ["Annex V, point 1 and points 1(a)–(c) (service information in general terms/conditions or equivalent)", "Annex V, point 2 (use of referenced harmonised standards/technical specifications)", "Annex V, point 3 (service delivery and monitoring information)"]
+legal_status = "primary_eu_legislation"
+notes = "Separate source entry for dossier-information requirements; not a technical control or a conformity result."
+
+[[source]]
+id = "en-301-549-v3-2-1"
+kind = "technical_reference"
+title = "ETSI EN 301 549 V3.2.1, Accessibility requirements for ICT products and services"
+version = "V3.2.1 (2021-03)"
+source_date = "2021-03"
+consulted_at = "2026-12-10"
+url = "https://www.etsi.org/deliver/etsi_en/301500_301599/301549/03.02.01_60/en_301549v030201p.pdf"
+legal_status = "needs_counsel_review"
+role = "versioned_technical_reference_only"
+presumption_claimed = false
+mapping_status = "incomplete"
+notes = "Référence technique seulement. Aucune présomption EAA n’est revendiquée ni encodée; toute correspondance avec les exigences du profil reste à vérifier."
+
+[[source]]
+id = "en-301-549-v4-1-1"
+kind = "technical_reference"
+title = "ETSI EN 301 549 V4.1.1, Accessibility requirements for ICT products and services"
+version = "V4.1.1 (2026-09)"
+source_date = "2026-09"
+consulted_at = "2026-12-10"
+url = "https://www.etsi.org/deliver/etsi_en/301500_301599/301549/04.01.01_60/en_301549v040101p.pdf"
+legal_status = "technical_reference_only_no_eaa_presumption_claimed"
+role = "technical_reference_only"
+presumption_claimed = false
+mapping_status = "reference_for_manual_or_assisted_review"
+notes = "Annex ZB contains an EAA relationship table. This technical publication is not treated by this profile as an EAA harmonised-standard citation or as creating a presumption of conformity."

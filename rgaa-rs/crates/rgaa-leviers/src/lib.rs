@@ -12,6 +12,10 @@ use thiserror::Error;
 /// Taille maximale d'un registre de leviers.
 pub const MAX_REGISTRE_BYTES: usize = 1024 * 1024;
 
+/// Fraîcheur maximale d'une revue humaine pour l'usage opérationnel d'un levier.
+/// Cette échéance est une politique produit, pas une durée fixée par le droit.
+pub const FRAICHEUR_MAX_REVUE_JOURS: i64 = 365;
+
 /// Registre versionné livré avec le moteur (les leviers restent à revoir par
 /// une personne avant toute utilisation, conformément à R13).
 pub const REGISTRE_TOML: &str = include_str!("../leviers.toml");
@@ -132,14 +136,16 @@ pub fn validate(registre: &Registre) -> Result<(), Vec<Violation>> {
     }
 }
 
-/// Retourne les leviers relus par un humain à la date demandée.
+/// Retourne les leviers relus par un humain dans la fenêtre de fraîcheur
+/// opérationnelle à la date demandée.
 pub fn usable_levers(registre: &Registre, now: NaiveDate) -> impl Iterator<Item = &Levier> {
+    let seuil_fraicheur = now - chrono::Days::new(FRAICHEUR_MAX_REVUE_JOURS as u64);
     registre.leviers.iter().filter(move |levier| {
         levier
             .date_revue_humaine
             .as_deref()
             .and_then(parse_date)
-            .is_some_and(|date| date <= now)
+            .is_some_and(|date| date <= now && date >= seuil_fraicheur)
     })
 }
 
@@ -236,13 +242,44 @@ date_revue_humaine = "2026-01-02"
     }
 
     #[test]
+    fn revue_hors_fenetre_de_fraicheur_n_est_pas_utilisable() {
+        let now = NaiveDate::from_ymd_opt(2026, 12, 31).expect("date fixture valide");
+        let mut revue_expiree = levier("levier-test-revue-expiree");
+        revue_expiree.date_revue_humaine =
+            Some((now - chrono::Days::new(FRAICHEUR_MAX_REVUE_JOURS as u64 + 1)).to_string());
+        let mut revue_a_limite = levier("levier-test-revue-limite");
+        revue_a_limite.date_revue_humaine =
+            Some((now - chrono::Days::new(FRAICHEUR_MAX_REVUE_JOURS as u64)).to_string());
+        let registre = registre(vec![revue_expiree, revue_a_limite]);
+
+        let utilisables: Vec<_> = usable_levers(&registre, now).collect();
+        assert_eq!(
+            utilisables
+                .iter()
+                .map(|levier| levier.id.as_str())
+                .collect::<Vec<_>>(),
+            ["levier-test-revue-limite"]
+        );
+    }
+
+    #[test]
     fn registre_du_depot_contient_les_leviers_prd_sans_revue_humaine() {
         let registre = registre_du_depot().expect("registre livré valide");
-        assert_eq!(registre.leviers.len(), 5);
+        assert_eq!(registre.leviers.len(), 7);
         assert!(registre
             .leviers
             .iter()
             .all(|levier| levier.date_revue_humaine.is_none()));
+        assert!(registre.leviers.iter().any(|levier| {
+            levier.id == "eaa-fr-l412-13" && levier.source.contains("LEGIARTI000047284913")
+        }));
+        assert!(registre.leviers.iter().any(|levier| {
+            levier.id == "accessibilite-loi-2005-102-art47"
+                && levier.source.contains("LEGIARTI000048050213")
+        }));
+        assert!(usable_levers(&registre, Utc::now().date_naive())
+            .next()
+            .is_none());
         assert!(validate(&registre).is_ok());
     }
 }

@@ -10,7 +10,10 @@ mod robots;
 pub mod spider_tool;
 pub mod types;
 
-pub use egress::{forbidden_domain, is_forbidden_ip, public_http_url, PublicResolver};
+pub use egress::{
+    download_public_pdf, download_public_pdf_accounting, download_public_pdf_with_limit,
+    forbidden_domain, is_forbidden_ip, public_http_url, PublicResolver,
+};
 pub use error::SpiderError;
 pub use inventory::{inventory, measure_coverage, Asset, AssetCoverage, AssetInventory, AssetKind};
 pub use robots::{Decision, RobotsTxt};

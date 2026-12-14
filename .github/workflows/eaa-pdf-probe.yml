@@ -1,0 +1,92 @@
+name: EAA local PDF probe
+
+on:
+  pull_request:
+    paths:
+      - "rgaa-rs/tools/eaa_*.py"
+      - "rgaa-rs/tools/tests/test_eaa_*probe.py"
+      - "rgaa-rs/Cargo.toml"
+      - "rgaa-rs/crates/rgaa-core/**"
+      - "rgaa-rs/crates/rgaa-analysis/**"
+      - "rgaa-rs/crates/rgaa-rules/**"
+      - "rgaa-rs/crates/rgaa-obscura/**"
+      - "rgaa-rs/crates/rgaa-spider/**"
+      - "rgaa-rs/crates/rgaa-orchestrator/**"
+      - "rgaa-rs/crates/rgaa-report/**"
+      - "rgaa-rs/crates/rgaa-holo/**"
+      - "rgaa-rs/crates/rgaa-agent/**"
+      - "rgaa-rs/crates/rgaa-browser-tools/**"
+      - "rgaa-rs/crates/rgaa-storage/**"
+      - "rgaa-rs/Cargo.lock"
+      - "rgaa-rs/crates/rgaa-test-corpus/**"
+      - ".github/workflows/eaa-pdf-probe.yml"
+  push:
+    paths:
+      - "rgaa-rs/tools/eaa_*.py"
+      - "rgaa-rs/tools/tests/test_eaa_*probe.py"
+      - "rgaa-rs/Cargo.toml"
+      - "rgaa-rs/crates/rgaa-core/**"
+      - "rgaa-rs/crates/rgaa-analysis/**"
+      - "rgaa-rs/crates/rgaa-rules/**"
+      - "rgaa-rs/crates/rgaa-obscura/**"
+      - "rgaa-rs/crates/rgaa-spider/**"
+      - "rgaa-rs/crates/rgaa-orchestrator/**"
+      - "rgaa-rs/crates/rgaa-report/**"
+      - "rgaa-rs/crates/rgaa-holo/**"
+      - "rgaa-rs/crates/rgaa-agent/**"
+      - "rgaa-rs/crates/rgaa-browser-tools/**"
+      - "rgaa-rs/crates/rgaa-storage/**"
+      - "rgaa-rs/Cargo.lock"
+      - "rgaa-rs/crates/rgaa-test-corpus/**"
+      - ".github/workflows/eaa-pdf-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local-pdf-fixtures:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install local PDF inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes poppler-utils
+      - name: Inspect local PDF and service information fixtures
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -m unittest discover -s rgaa-rs/tools/tests -p 'test_eaa_*probe.py' -v
+  browser-journey:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rgaa-rs -> target
+      - uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
+        id: chrome
+        with:
+          install-dependencies: true
+      - name: Replay public EAA support journey in local Chromium
+        env:
+          CHROMIUM_BIN: ${{ steps.chrome.outputs.chrome-path }}
+        run: cargo test --locked --manifest-path rgaa-rs/Cargo.toml -p rgaa-obscura --test eaa_browser_replay -- --ignored --nocapture
+  pdf-capture-and-dossier:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rgaa-rs -> target
+      - name: Install local PDF inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes poppler-utils protobuf-compiler
+      - name: Verify sampled-page PDF capture, local probe and dossier evidence
+        run: cargo test --locked --manifest-path rgaa-rs/Cargo.toml -p rgaa-spider -p rgaa-orchestrator -p rgaa-report

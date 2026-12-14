@@ -113,11 +113,27 @@ async fn run() -> anyhow::Result<()> {
         }
     });
 
+    let eaa_retention_days = rgaa_api::configured_eaa_retention_days();
     let state = AppState {
         orchestrator,
         storage,
         batches,
+        eaa_retention_days,
     };
+
+    let retention_store = state.storage.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
+        loop {
+            interval.tick().await;
+            if let Err(error) = retention_store
+                .purge_expired_eaa_dossiers(chrono::Utc::now())
+                .await
+            {
+                tracing::error!(error = %error, "EAA dossier retention purge failed");
+            }
+        }
+    });
 
     let app = build_app(state, license)?;
 

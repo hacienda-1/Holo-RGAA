@@ -43,6 +43,13 @@ Check it with `claude plugin details rgaa-accessibility`, or `/plugin` inside
 Claude Code. `claude plugin validate rgaa-rs/plugins/rgaa-consultant` checks the
 manifest, the hooks file and every skill, agent and command before you install.
 
+The runtime hooks require Bash, Git and `jq`; they report a missing JSON
+parser on stderr. SessionStart can initialize `.rgaa/env` for a
+non-Git project under `CLAUDE_PROJECT_DIR` (or the hook working directory), but
+PostToolUse marks a file stale only when its canonical path is inside the
+active Git worktree. Symlink checks do not prevent a same-user process from
+swapping a path component concurrently between validation and a write.
+
 ### 2. Connect Your Tools
 
 **Option A — CLI (recommended for local development)**
