@@ -10,7 +10,9 @@ pub struct BaselineDiff {
     pub unresolved_findings: Vec<Finding>,
     pub regressions: Vec<Finding>,
     pub unchanged: Vec<Finding>,
+    /// Reserved for authorized waivers. Comparison currently has no waiver source.
     pub suppressed: Vec<Finding>,
+    /// Reserved for authorized waivers. Comparison currently has no waiver source.
     pub expired_suppressions: Vec<ExpiredSuppression>,
     pub new_controls: Vec<rgaa_core::ControlResult>,
     pub resolved_controls: Vec<rgaa_core::ControlResult>,
@@ -82,16 +84,6 @@ pub fn compare(
         if curr_map.contains_key(&fp) {
             continue;
         }
-        if is_suppressed(prev) {
-            let expires_at = extract_expiry(prev);
-            diff.expired_suppressions.push(ExpiredSuppression {
-                finding_id: prev.id.clone(),
-                fingerprint: fp,
-                reason: prev.details.clone().unwrap_or_default(),
-                expires_at,
-            });
-            continue;
-        }
         // A disappeared `Pass` says nothing was fixed — the criterion simply
         // is not reported any more — so only previously-open findings count.
         if matches!(
@@ -99,15 +91,6 @@ pub fn compare(
             CriterionStatus::Fail | CriterionStatus::NeedsReview
         ) {
             diff.resolved_findings.push(prev.clone());
-        }
-    }
-
-    // Check for suppressed findings in current
-    // Need to re-collect since we moved curr_findings
-    let curr_findings2 = collect_findings(current);
-    for curr in curr_findings2 {
-        if is_suppressed(curr) {
-            diff.suppressed.push(curr.to_owned());
         }
     }
 
@@ -181,21 +164,6 @@ fn collect_findings(bundle: &rgaa_core::AuditBundle) -> Vec<&Finding> {
         .iter()
         .chain(bundle.pages.iter().flat_map(|p| p.findings.iter()))
         .collect()
-}
-
-fn is_suppressed(finding: &Finding) -> bool {
-    finding
-        .details
-        .as_deref()
-        .is_some_and(|d| d.contains("suppressed:"))
-}
-
-fn extract_expiry(finding: &Finding) -> Option<String> {
-    finding.details.as_deref().and_then(|d| {
-        d.split("expires:")
-            .nth(1)
-            .map(|s| s.split_whitespace().next().unwrap_or("").into())
-    })
 }
 
 #[cfg(test)]
@@ -426,20 +394,25 @@ mod tests {
     }
 
     #[test]
-    fn detects_expired_suppression() {
+    fn diagnostic_details_do_not_change_baseline_classification() {
         let mut prev = rgaa_core::AuditBundle::new("p", "u", Default::default());
-        let mut f = Finding::new("suppressed");
+        let mut f = Finding::new("finding");
         f.rule = "rgaa-1.1".into();
         f.url = "https://example.test".into();
         f.target = "#main".into();
         f.status = CriterionStatus::Fail;
-        f.details = Some("suppressed: temporary waiver expires: 2025-01-01".into());
+        f.details = Some("Scanner diagnostic mentioning suppressed: and expires:".into());
         prev.findings.push(f);
+
+        let unchanged = compare(&prev, &prev);
+        assert_eq!(unchanged.unchanged.len(), 1);
+        assert!(unchanged.suppressed.is_empty());
 
         let curr = rgaa_core::AuditBundle::new("c", "u", Default::default());
         let diff = compare(&prev, &curr);
-        assert_eq!(diff.expired_suppressions.len(), 1);
-        assert!(diff.expired_suppressions[0].expires_at.is_some());
+        assert_eq!(diff.resolved_findings.len(), 1);
+        assert_eq!(diff.resolved_findings[0].id, "finding");
+        assert!(diff.expired_suppressions.is_empty());
     }
 
     #[test]
