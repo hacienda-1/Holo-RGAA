@@ -19,6 +19,9 @@ use crate::simulate::simulate_image;
 /// RGAA 4.1.2 tests served by this plugin, from the catalogue's `3.1.x` list.
 pub const TESTS: &[&str] = &["3.1.1", "3.1.2", "3.1.3", "3.1.4"];
 
+// At most 496 pairwise comparisons and evidence entries per chart.
+const MAX_COMPARED_SERIES: usize = 32;
+
 /// Per-call settings. There is no local model to download (R-P3).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorVisionOptions {
@@ -75,6 +78,7 @@ pub struct Mesures {
     pub simulations: Vec<SimulationMesure>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ratio_lien_texte: Option<f64>,
+    /// Pairwise evidence, omitted when a chart exceeds 32 series.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub series_confondues: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -253,7 +257,7 @@ impl ColorVisionPlugin {
 }
 
 fn confounded_series(candidate: &DomCandidate, threshold: f64) -> Option<Vec<String>> {
-    if candidate.series.len() < 2 {
+    if !(2..=MAX_COMPARED_SERIES).contains(&candidate.series.len()) {
         return None;
     }
     let mut found = Vec::new();
