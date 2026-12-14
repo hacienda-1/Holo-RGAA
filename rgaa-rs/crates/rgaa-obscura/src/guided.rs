@@ -120,6 +120,8 @@ pub struct GuidedRunResult {
     pub terminated_reason: TerminationReason,
     pub completed_steps: usize,
     pub evidence: Vec<EvidenceRef>,
+    #[serde(default)]
+    pub step_evidence: Vec<Vec<EvidenceRef>>,
     pub manual_review_required: bool,
     pub action_trace: Vec<GuidedAction>,
     pub criterion_mapping: Vec<String>,
@@ -175,6 +177,7 @@ impl GuidedTest {
         let mut index = 0;
         while index < self.steps.len() {
             let step = &self.steps[index];
+            let mut step_evidence = Vec::new();
             if is_mutating(step)
                 && !self
                     .steps
@@ -200,14 +203,16 @@ impl GuidedTest {
                         let bytes = serde_json::to_vec(&observation.tree_refs)
                             .map_err(|error| ObscuraError::Json(error.to_string()))?;
                         if let Some(store) = evidence_store {
-                            result
-                                .evidence
-                                .push(store.write(EvidenceArtifact::new("tree", bytes))?);
+                            let reference = store.write(EvidenceArtifact::new("tree", bytes))?;
+                            result.evidence.push(reference.clone());
+                            step_evidence.push(reference);
                         }
                     }
                     for artifact in observation.evidence {
                         if let Some(store) = evidence_store {
-                            result.evidence.push(store.write(artifact)?);
+                            let reference = store.write(artifact)?;
+                            result.evidence.push(reference.clone());
+                            step_evidence.push(reference);
                         }
                     }
                     if let GuidedStep::AssertState { expected } = step {
@@ -225,12 +230,16 @@ impl GuidedTest {
                     }
                 }
                 Err(error) => {
+                    result.step_evidence.push(step_evidence);
                     result.terminated_reason = reason_for(&error);
                     result.issues.push(error.to_string());
                     mark_unanalyzed(&mut result, &self.steps[index..]);
                     result.manual_review_required = true;
                     break;
                 }
+            }
+            if result.step_evidence.len() == index {
+                result.step_evidence.push(step_evidence);
             }
             index += 1;
         }
@@ -353,19 +362,31 @@ pub(crate) struct ObscuraGuidedExecutor<'a> {
     session_id: String,
     current_url: Option<String>,
     accessibility_refs: HashMap<String, u64>,
+    eaa_probes: bool,
 }
 
 impl<'a> ObscuraGuidedExecutor<'a> {
     pub(crate) async fn connect(
         bridge: &'a crate::ObscuraBridge,
     ) -> Result<ObscuraGuidedExecutor<'a>, ObscuraError> {
+        Self::connect_with_eaa_probes(bridge, false).await
+    }
+
+    pub(crate) async fn connect_with_eaa_probes(
+        bridge: &'a crate::ObscuraBridge,
+        eaa_probes: bool,
+    ) -> Result<ObscuraGuidedExecutor<'a>, ObscuraError> {
         let ws_url = bridge
             .get_browser_ws_url()
             .await
             .map_err(crate::ObscuraBridge::classify_error)?;
-        let (mut ws, _) = tokio_tungstenite::connect_async(ws_url)
-            .await
-            .map_err(|error| ObscuraError::CdpTransport(error.to_string()))?;
+        let (mut ws, _) = tokio::time::timeout(
+            CDP_COMMAND_TIMEOUT,
+            tokio_tungstenite::connect_async(ws_url),
+        )
+        .await
+        .map_err(|_| ObscuraError::Timeout("CDP WebSocket handshake timed out".into()))?
+        .map_err(|error| ObscuraError::CdpTransport(error.to_string()))?;
         let target = crate::ObscuraBridge::cdp_send(
             &mut ws,
             "Target.createTarget",
@@ -407,6 +428,7 @@ impl<'a> ObscuraGuidedExecutor<'a> {
             session_id,
             current_url: None,
             accessibility_refs: HashMap::new(),
+            eaa_probes,
         })
     }
 
@@ -586,6 +608,7 @@ impl GuidedExecutor for ObscuraGuidedExecutor<'_> {
         }
         match action {
             GuidedAction::Navigate { url } => {
+                let authorized_url = url::Url::parse(url);
                 let result = self
                     .send("Page.navigate", serde_json::json!({"url": url}))
                     .await?;
@@ -599,7 +622,37 @@ impl GuidedExecutor for ObscuraGuidedExecutor<'_> {
                 )
                 .await
                 .map_err(crate::ObscuraBridge::classify_error)?;
-                self.current_url = Some(url.clone());
+                let final_url = self
+                    .observe_state()
+                    .await?
+                    .get("url")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned);
+                self.current_url = final_url.clone();
+                if self.current_url.is_none() {
+                    return Err(ObscuraError::Navigation(
+                        "browser did not report its final URL".into(),
+                    ));
+                }
+                let final_url_in_scope = authorized_url
+                    .as_ref()
+                    .ok()
+                    .zip(
+                        final_url
+                            .as_deref()
+                            .and_then(|url| url::Url::parse(url).ok())
+                            .as_ref(),
+                    )
+                    .is_some_and(|(authorized, observed)| {
+                        authorized.origin() == observed.origin()
+                            && authorized.path().trim_end_matches('/')
+                                == observed.path().trim_end_matches('/')
+                    });
+                if self.eaa_probes && !final_url_in_scope {
+                    return Err(ObscuraError::Navigation(
+                        "EAA journey redirect left the authorized URL origin".into(),
+                    ));
+                }
                 Ok(GuidedObservation::default())
             }
             GuidedAction::AccessibilityTree => {
@@ -626,14 +679,17 @@ impl GuidedExecutor for ObscuraGuidedExecutor<'_> {
                 let tree_refs = refs.collect::<Vec<_>>();
                 let evidence = serde_json::to_vec(&value)
                     .map_err(|error| ObscuraError::Json(error.to_string()))?;
-                let axe_result = self.run_axe_evidence().await;
                 let mut notes = Vec::new();
-                let axe_evidence = match axe_result {
-                    Ok(result) => {
-                        let violation_count = serde_json::from_str::<serde_json::Value>(&result)
-                            .ok()
-                            .and_then(|value| value.get("violations")?.as_array().map(Vec::len));
-                        notes.push(violation_count.map_or_else(
+                let axe_evidence = if self.eaa_probes {
+                    match self.run_axe_evidence().await {
+                        Ok(result) => {
+                            let violation_count =
+                                serde_json::from_str::<serde_json::Value>(&result)
+                                    .ok()
+                                    .and_then(|value| {
+                                        value.get("violations")?.as_array().map(Vec::len)
+                                    });
+                            notes.push(violation_count.map_or_else(
                             || "Résultat axe-core joint; interprétation EAA à revue.".to_owned(),
                             |count| {
                                 format!(
@@ -641,38 +697,45 @@ impl GuidedExecutor for ObscuraGuidedExecutor<'_> {
                                 )
                             },
                         ));
-                        vec![EvidenceArtifact::new("axe", result.into_bytes())]
-                    }
-                    Err(error) => {
-                        notes.push(format!("Échec de la sonde axe-core : {error}"));
-                        Vec::new()
-                    }
-                };
-                let label_evidence = match self.visible_label_candidates().await {
-                    Ok(candidates) if !candidates.is_empty() => {
-                        let count = candidates.len();
-                        match serde_json::to_vec(&candidates) {
-                            Ok(bytes) => {
-                                notes.push(format!(
-                                        "{count} divergence(s) candidate(s) entre libellés visibles et aria-label; revue humaine requise."
-                                    ));
-                                vec![EvidenceArtifact::new("label-review", bytes)]
-                            }
-                            Err(error) => {
-                                notes.push(format!(
-                                    "Sérialisation des candidats de libellé impossible : {error}"
-                                ));
-                                Vec::new()
-                            }
+                            vec![EvidenceArtifact::new("axe", result.into_bytes())]
+                        }
+                        Err(error) => {
+                            notes.push(format!("Échec de la sonde axe-core : {error}"));
+                            Vec::new()
                         }
                     }
-                    Ok(_) => Vec::new(),
-                    Err(error) => {
-                        notes.push(format!(
-                            "Collecte des candidats de libellé incomplète : {error}"
-                        ));
-                        Vec::new()
+                } else {
+                    Vec::new()
+                };
+                let label_evidence = if self.eaa_probes {
+                    match self.visible_label_candidates().await {
+                        Ok(candidates) if !candidates.is_empty() => {
+                            let count = candidates.len();
+                            match serde_json::to_vec(&candidates) {
+                                Ok(bytes) => {
+                                    notes.push(format!(
+                                        "{count} divergence(s) candidate(s) entre libellés visibles et aria-label; revue humaine requise."
+                                    ));
+                                    vec![EvidenceArtifact::new("label-review", bytes)]
+                                }
+                                Err(error) => {
+                                    notes.push(format!(
+                                    "Sérialisation des candidats de libellé impossible : {error}"
+                                ));
+                                    Vec::new()
+                                }
+                            }
+                        }
+                        Ok(_) => Vec::new(),
+                        Err(error) => {
+                            notes.push(format!(
+                                "Collecte des candidats de libellé incomplète : {error}"
+                            ));
+                            Vec::new()
+                        }
                     }
+                } else {
+                    Vec::new()
                 };
                 let mut evidence = vec![EvidenceArtifact::new("tree", evidence)];
                 evidence.extend(axe_evidence);
@@ -681,7 +744,7 @@ impl GuidedExecutor for ObscuraGuidedExecutor<'_> {
                     tree_refs,
                     evidence,
                     notes,
-                    manual_review_required: true,
+                    manual_review_required: self.eaa_probes,
                     ..Default::default()
                 })
             }

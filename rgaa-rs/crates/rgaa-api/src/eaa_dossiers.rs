@@ -16,8 +16,6 @@ use zip::{CompressionMethod, ZipArchive};
 
 use crate::{routes::AuthContext, AppState};
 
-const MAX_ARCHIVE_BYTES: usize = 32 * 1024 * 1024;
-
 #[derive(Debug, Serialize)]
 pub struct EaaDossierCreated {
     pub id: Uuid,
@@ -38,7 +36,7 @@ pub async fn create(
     if body.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    if body.len() > MAX_ARCHIVE_BYTES {
+    if body.len() as u64 > rgaa_orchestrator::eaa_dossier::MAX_EAA_DOSSIER_ARCHIVE_BYTES {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
     let dossier = validate_archive(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
@@ -111,7 +109,9 @@ fn validate_archive(bytes: &[u8]) -> Result<EaaDossier, ()> {
         }
         uncompressed_total = uncompressed_total
             .checked_add(usize::try_from(file.size()).map_err(|_| ())?)
-            .filter(|total| *total <= MAX_ARCHIVE_BYTES)
+            .filter(|total| {
+                *total as u64 <= rgaa_orchestrator::eaa_dossier::MAX_EAA_DOSSIER_ARCHIVE_BYTES
+            })
             .ok_or(())?;
         let mut content = Vec::new();
         file.read_to_end(&mut content).map_err(|_| ())?;
@@ -184,6 +184,13 @@ fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
                 .iter()
                 .flat_map(|row| row.evidence.iter()),
         )
+        .chain(dossier.annex_v_information.iter().flat_map(|row| {
+            row.source.split("; ").filter_map(|part| {
+                part.strip_prefix("page=")
+                    .or_else(|| part.strip_prefix("probe="))
+                    .filter(|reference| reference.starts_with("sha256:"))
+            })
+        }))
         .chain(dossier.document_observations.iter().flat_map(|row| {
             std::iter::once(&row.source_page_evidence)
                 .chain(row.document_evidence.iter())

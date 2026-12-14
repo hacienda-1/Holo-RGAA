@@ -4,7 +4,7 @@
 //! create them, infer applicability, or make a conformity or legal assessment.
 
 use std::collections::BTreeMap;
-use std::io::{Seek, Write};
+use std::io::{Seek, SeekFrom, Write};
 
 use rgaa_core::{EaaProfile, QualifiedId};
 use rgaa_obscura::{EvidenceStore, ObscuraError};
@@ -21,6 +21,8 @@ use crate::eaa_review_readiness::{
     aggregate_eaa_review_readiness, EaaApplicabilityReview, EaaRequirementObservation,
     EaaReviewReadiness, EaaReviewReadinessError,
 };
+
+pub const MAX_EAA_DOSSIER_ARCHIVE_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Operator and run metadata needed to assemble a technical dossier draft.
 #[derive(Debug, Clone)]
@@ -63,6 +65,8 @@ pub enum EaaDossierArchiveError {
     Io(#[from] std::io::Error),
     #[error("invalid evidence artifact name in reference")]
     InvalidEvidenceName,
+    #[error("EAA dossier archive exceeds the 32 MiB upload limit")]
+    ArchiveTooLarge,
 }
 
 /// Write a gated, self-contained dossier ZIP containing its HTML, JSON, and verified evidence.
@@ -87,16 +91,7 @@ pub fn write_eaa_dossier_archive<W: Write + Seek>(
     let html = render_eaa_dossier_html(profile, dossier)?;
     let dossier_json = serde_json::to_vec_pretty(dossier)?;
     let crosswalk_json = serde_json::to_vec_pretty(&profile.technical_crosswalk)?;
-    let mut artifacts = BTreeMap::new();
-    for reference in dossier_evidence(dossier) {
-        let artifact_id = reference
-            .splitn(3, ':')
-            .nth(2)
-            .filter(|name| !name.is_empty() && !name.contains('/') && !name.contains('\\'))
-            .ok_or(EaaDossierArchiveError::InvalidEvidenceName)?;
-        drop(evidence_store.read_hashed_reference(reference)?);
-        artifacts.entry(artifact_id.to_owned()).or_insert(reference);
-    }
+    let artifacts = verified_dossier_evidence(dossier, evidence_store)?;
 
     let mut archive = ZipWriter::new(writer);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
@@ -114,7 +109,28 @@ pub fn write_eaa_dossier_archive<W: Write + Seek>(
         archive.start_file(format!("evidence/{artifact_id}"), options)?;
         archive.write_all(&bytes)?;
     }
-    Ok(archive.finish()?)
+    let mut writer = archive.finish()?;
+    if writer.seek(SeekFrom::End(0))? > MAX_EAA_DOSSIER_ARCHIVE_BYTES {
+        return Err(EaaDossierArchiveError::ArchiveTooLarge);
+    }
+    Ok(writer)
+}
+
+fn verified_dossier_evidence<'a>(
+    dossier: &'a EaaDossier,
+    evidence_store: &EvidenceStore,
+) -> Result<BTreeMap<String, &'a str>, EaaDossierArchiveError> {
+    let mut artifacts = BTreeMap::new();
+    for reference in dossier_evidence(dossier) {
+        let artifact_id = reference
+            .splitn(3, ':')
+            .nth(2)
+            .filter(|name| !name.is_empty() && !name.contains('/') && !name.contains('\\'))
+            .ok_or(EaaDossierArchiveError::InvalidEvidenceName)?;
+        drop(evidence_store.read_hashed_reference(reference)?);
+        artifacts.entry(artifact_id.to_owned()).or_insert(reference);
+    }
+    Ok(artifacts)
 }
 
 fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
@@ -128,6 +144,13 @@ fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
                 .iter()
                 .flat_map(|information| information.evidence.iter()),
         )
+        .chain(dossier.annex_v_information.iter().flat_map(|information| {
+            information.source.split("; ").filter_map(|part| {
+                part.strip_prefix("page=")
+                    .or_else(|| part.strip_prefix("probe="))
+                    .filter(|reference| reference.starts_with("sha256:"))
+            })
+        }))
         .chain(dossier.document_observations.iter().flat_map(|document| {
             std::iter::once(&document.source_page_evidence)
                 .chain(document.document_evidence.iter())
@@ -438,16 +461,39 @@ mod tests {
             !root.exists(),
             "blocked export does not read or write evidence"
         );
+    }
 
+    #[test]
+    fn dossier_archive_refuses_missing_evidence() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let root = std::env::temp_dir().join(format!(
+            "eaa-archive-missing-evidence-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = EvidenceStore::new(root.join("evidence"));
         let missing_reference = format!("sha256:{}:{}.bin", "0".repeat(64), "0".repeat(64));
         let dossier = archive_test_dossier(&profile, &missing_reference, &missing_reference);
-        let result =
-            write_eaa_dossier_archive(&profile, &dossier, &store, std::io::Cursor::new(Vec::new()));
+
+        let result = verified_dossier_evidence(&dossier, &store);
         assert!(matches!(result, Err(EaaDossierArchiveError::Evidence(_))));
         assert!(
             !root.exists(),
             "unresolved evidence does not create an archive"
         );
+    }
+
+    #[test]
+    fn archive_includes_service_information_evidence_references() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let mut dossier = archive_test_dossier(&profile, "review:evidence", "public:evidence");
+        let page = format!("sha256:{}:page.bin", "a".repeat(64));
+        let probe = format!("sha256:{}:probe.bin", "b".repeat(64));
+        dossier.annex_v_information[0].source = format!("source-url; page={page}; probe={probe}");
+
+        let references: Vec<_> = dossier_evidence(&dossier).collect();
+        assert!(references.contains(&page.as_str()));
+        assert!(references.contains(&probe.as_str()));
     }
 
     #[test]

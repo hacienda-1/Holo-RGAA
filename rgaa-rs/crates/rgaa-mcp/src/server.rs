@@ -270,6 +270,7 @@ impl McpFailure {
             | RgaaError::NonConformityNotFound(_)
             | RgaaError::Analysis { .. } => Self::invalid(err.to_string()),
             RgaaError::UnsupportedSchemaVersion(_) => Self::unsupported(err.to_string()),
+            RgaaError::EaaProfile(_) => Self::execution(err.to_string()),
             RgaaError::IncompleteEvidence(_) => Self::incomplete(err.to_string()),
             RgaaError::Egress(_) | RgaaError::License(_) => Self::policy(err.to_string()),
             RgaaError::Llm { .. }

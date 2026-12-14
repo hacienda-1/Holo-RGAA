@@ -177,7 +177,8 @@ impl EaaJourneyPlan {
         if self.requires_written_mandate() && !mandate.is_some_and(WrittenMandate::is_valid) {
             return Err(EaaJourneyError::WrittenMandateRequired);
         }
-        let mut executor = crate::guided::ObscuraGuidedExecutor::connect(bridge).await?;
+        let mut executor =
+            crate::guided::ObscuraGuidedExecutor::connect_with_eaa_probes(bridge, true).await?;
         let result = self
             .test
             .run(&mut executor, Some(evidence_store))
@@ -259,7 +260,7 @@ pub fn authenticated_identification_journey(base_url: &str) -> EaaJourneyPlan {
 }
 
 fn plan(id: &str, base_url: &str, requirements: &[&str], preconditions: &[&str]) -> EaaJourneyPlan {
-    let url = base_url.trim_end_matches('/');
+    let url = base_url;
     EaaJourneyPlan {
         test: GuidedTest {
             id: id.into(),
@@ -468,5 +469,14 @@ mod tests {
             ..Default::default()
         });
         assert!(!plan.requires_written_mandate());
+    }
+
+    #[test]
+    fn journey_templates_preserve_page_path_trailing_slashes() {
+        let journey = public_support_journey("https://example.test/support/");
+        assert!(matches!(
+            &journey.guided_test().steps[0],
+            GuidedStep::Navigate { url } if url == "https://example.test/support/"
+        ));
     }
 }
