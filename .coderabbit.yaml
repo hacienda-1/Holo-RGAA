@@ -1,3 +1,12 @@
+# CodeRabbit Configuration
+# This file configures automatic code reviews for pull requests
+
 reviews:
   auto_review:
+    enabled: true
     drafts: true
+    labels:
+      - auto-review
+    base_branches:
+      - "main"
+      - "master"

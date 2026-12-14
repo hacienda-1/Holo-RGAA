@@ -459,7 +459,7 @@ llm:
 
 ```
 rgaa-rs/
-  Cargo.toml              # Workspace root (17 crates)
+  Cargo.toml              # Workspace root (workspace members listed in Cargo.toml)
   crates/
     rgaa-core/           # Domain types, 106-criteria catalog
     rgaa-rules/           # axe-core integration, gap-fix snippets
