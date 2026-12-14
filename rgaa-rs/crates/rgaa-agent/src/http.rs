@@ -13,6 +13,7 @@
 use std::future::Future;
 
 use bytes::Bytes;
+use rgaa_core::LlmMode;
 use rig_core::http_client::{
     self, HttpClientExt, LazyBody, MultipartForm, Request, ReqwestClient, Response,
     StreamingResponse,
@@ -23,12 +24,27 @@ use serde_json::Value;
 /// rig's own `reqwest` client (0.13, not the workspace's 0.12) that normalises
 /// list-shaped `message.content`.
 #[derive(Clone, Debug, Default)]
-pub struct LlmHttpClient(ReqwestClient);
+pub struct LlmHttpClient {
+    inner: ReqwestClient,
+    mode: LlmMode,
+}
 
 impl LlmHttpClient {
+    /// Wraps the HTTP backend with the resolved permission for model calls.
     #[must_use]
-    pub fn new(inner: ReqwestClient) -> Self {
-        Self(inner)
+    pub fn new(inner: ReqwestClient, mode: LlmMode) -> Self {
+        Self { inner, mode }
+    }
+
+    fn guard(&self) -> http_client::Result<()> {
+        if self.mode.allows_model_calls() {
+            Ok(())
+        } else {
+            Err(http_client::Error::Instance(Box::new(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "RGAA_LLM_MODE=off: model calls are disabled",
+            ))))
+        }
     }
 }
 
@@ -41,12 +57,13 @@ impl HttpClientExt for LlmHttpClient {
         T: Into<Bytes> + WasmCompatSend,
         U: From<Bytes> + WasmCompatSend + 'static,
     {
-        let req = req.map(Into::into);
-        let (parts, body) = req.into_parts();
-        let req = Request::from_parts(parts, remove_null_temperature(body));
-        let response = self.0.send::<Bytes, Bytes>(req);
+        let response = self.guard().map(|()| {
+            let (parts, body) = req.map(Into::into).into_parts();
+            let req = Request::from_parts(parts, remove_null_temperature(body));
+            self.inner.send::<Bytes, Bytes>(req)
+        });
         async move {
-            let (parts, body) = response.await?.into_parts();
+            let (parts, body) = response?.await?.into_parts();
             let body: LazyBody<U> =
                 Box::pin(async move { Ok(U::from(flatten_content(body.await?))) });
             Ok(Response::from_parts(parts, body))
@@ -60,7 +77,8 @@ impl HttpClientExt for LlmHttpClient {
     where
         U: From<Bytes> + WasmCompatSend + 'static,
     {
-        self.0.send_multipart(req)
+        let response = self.guard().map(|()| self.inner.send_multipart(req));
+        async move { response?.await }
     }
 
     // shortcut: streamed chunks are passed through unchanged; the audit paths
@@ -72,7 +90,8 @@ impl HttpClientExt for LlmHttpClient {
     where
         T: Into<Bytes> + WasmCompatSend,
     {
-        self.0.send_streaming(req)
+        let response = self.guard().map(|()| self.inner.send_streaming(req));
+        async move { response?.await }
     }
 }
 
