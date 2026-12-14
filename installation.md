@@ -508,6 +508,10 @@ L'installeur effectue les étapes suivantes :
 Variables d'environnement prises en compte : `RGAA_VERSION` (tag de release) et
 `RGAA_INSTALL_DIR`. Pour désinstaller : `./install.sh --uninstall`.
 
+Par défaut, les plugins Claude Code et Codex proviennent de GitHub (`master`,
+ou le tag choisi avec `RGAA_VERSION`). Pour les installer depuis une copie
+locale de confiance, utilisez `./install.sh --local-plugins .` à sa racine.
+
 ### 9.2 À la main
 
 ```bash
