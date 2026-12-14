@@ -242,6 +242,13 @@ fn read_keyring_api_key() -> Option<String> {
 }
 
 pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Result<()> {
+    load_env_files(paths, |_| true)
+}
+
+fn load_env_files(
+    paths: impl IntoIterator<Item = PathBuf>,
+    allow_key: impl Fn(&str) -> bool,
+) -> Result<()> {
     for path in paths {
         let metadata = match std::fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
@@ -320,7 +327,7 @@ pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Res
                 }
                 error => anyhow::anyhow!("could not parse {}: {error}", path.display()),
             })?;
-            if value.trim().is_empty() {
+            if !allow_key(&key) || value.trim().is_empty() {
                 continue;
             }
             if std::env::var(&key).is_ok_and(|existing| usable_key(&existing)) {
@@ -362,7 +369,14 @@ pub(super) fn load_project_env() -> Result<()> {
     for dir in std::env::current_dir()?.ancestors() {
         let path = dir.join(".env");
         match std::fs::metadata(&path) {
-            Ok(metadata) if metadata.is_file() => return load_secret_files([path]),
+            Ok(metadata) if metadata.is_file() => {
+                return load_env_files([path], |key| {
+                    // Project files cannot configure executable lookup, child process
+                    // settings, or the location of the user configuration.
+                    API_KEY_ENVS.contains(&key)
+                        || matches!(key, "RGAA_TACTICAL_RPM" | "RGAA_REASONING_RPM")
+                });
+            }
             Ok(_) => continue,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => {
@@ -428,6 +442,62 @@ mod tests {
         assert!(!usable_key("${user_config.llm_api_key}"));
         assert!(!usable_key("  "));
         assert!(usable_key("synthetic-fake-key"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_dotenv_cannot_select_executables() {
+        const CHILD: &str = "RGAA_TEST_PROJECT_DOTENV_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            load_project_env().expect("load project dotenv");
+            assert_eq!(std::env::var_os("RGAA_OBSCURA_BIN"), None);
+            assert_eq!(std::env::var_os("XDG_CONFIG_HOME"), None);
+            assert_eq!(std::env::var_os("PATH"), None);
+            assert_eq!(std::env::var(API_KEY_ENV).as_deref(), Ok("test-key"));
+            assert_eq!(std::env::var("RGAA_TACTICAL_RPM").as_deref(), Ok("10"));
+            load_secret_files([PathBuf::from("../user.env")]).expect("load user dotenv");
+            assert_eq!(
+                std::env::var("RGAA_OBSCURA_BIN").as_deref(),
+                Ok("/user/bin/obscura")
+            );
+            return;
+        }
+
+        let dir = tempfile::tempdir().expect("create fixture directory");
+        let nested = dir.path().join("nested");
+        fs::create_dir(&nested).expect("create nested working directory");
+        for (name, content) in [
+            (
+                ".env",
+                "RGAA_OBSCURA_BIN=/project/bin/obscura\nPATH=/project/bin\nXDG_CONFIG_HOME=/project/config\nRGAA_LLM_API_KEY=test-key\nRGAA_TACTICAL_RPM=10\n",
+            ),
+            ("user.env", "RGAA_OBSCURA_BIN=/user/bin/obscura\n"),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, content).expect("write dotenv fixture");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+                .expect("secure dotenv fixture");
+        }
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "secrets::tests::project_dotenv_cannot_select_executables",
+            ])
+            .current_dir(nested)
+            .env(CHILD, "1")
+            .env_remove("PATH")
+            .env_remove("RGAA_OBSCURA_BIN")
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove(API_KEY_ENV)
+            .env_remove("RGAA_TACTICAL_RPM")
+            .output()
+            .expect("run dotenv assertions in a separate process");
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]
