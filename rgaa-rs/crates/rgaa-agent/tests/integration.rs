@@ -166,6 +166,7 @@ fn estimate_provider(
         write!(stream, "HTTP/1.1 {status} Stub\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
     });
     let config = AgentConfig {
+        mode: rgaa_core::LlmMode::Byok,
         provider: "custom".into(),
         base_url: format!("http://{address}/v1"),
         api_key: "mock-key".into(),
