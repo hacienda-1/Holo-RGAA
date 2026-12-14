@@ -13,7 +13,7 @@
 //! Partial mechanism: it can `fail` or ask for `review`, never `pass`. Carousel timers are
 //! not redirections and stay silent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rgaa_core::{Classification, CriterionResult, CriterionStatus};
 
@@ -662,7 +662,11 @@ pub fn parse_orientation_observation(snapshots: &[serde_json::Value]) -> Option<
         ("paysage", &p_texts, &l_texts),
         ("portrait", &l_texts, &p_texts),
     ] {
-        let lost: Vec<&String> = from.iter().filter(|t| !to.contains(t)).collect();
+        let present: HashSet<&str> = to.iter().map(String::as_str).collect();
+        let lost: Vec<&String> = from
+            .iter()
+            .filter(|t| !present.contains(t.as_str()))
+            .collect();
         if lost.is_empty() {
             continue;
         }
@@ -1062,6 +1066,19 @@ mod tests {
         assert_ne!(
             orientation_results(Some(&finding))["13.9"].status,
             CriterionStatus::Pass
+        );
+    }
+
+    #[test]
+    fn orientation_review_counts_missing_entries_and_samples_them_in_order() {
+        let portrait = view(false, &["z", "shared", "a", "z", "b"], &[]);
+        let landscape = view(true, &["shared"], &[]);
+        let finding = parse_orientation_observation(&[portrait, landscape]).unwrap();
+
+        assert_eq!(finding.status, PartialProbeStatus::NeedsReview);
+        assert_eq!(
+            finding.details,
+            "contenu masqué: 4 texte(s) sur 5 absent(s) en paysage: z | a | z"
         );
     }
 
