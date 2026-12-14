@@ -220,7 +220,7 @@ async fn invalid_action_ordering_is_incomplete() {
 }
 
 #[tokio::test]
-async fn failed_step_marks_all_remaining_steps_unanalyzed() {
+async fn failed_step_reports_unique_remaining_targets_in_plan_order() {
     let mut executor =
         FakeExecutor::new([Err(ObscuraError::Navigation("navigation failed".into()))]);
     let test = test_case(vec![
@@ -234,6 +234,11 @@ async fn failed_step_marks_all_remaining_steps_unanalyzed() {
             reference: "ax:42".into(),
         },
         GuidedStep::AccessibilityTree,
+        GuidedStep::FillRef {
+            reference: "ax:42".into(),
+            value: "example".into(),
+        },
+        GuidedStep::Screenshot,
     ]);
 
     let result = test
@@ -242,7 +247,18 @@ async fn failed_step_marks_all_remaining_steps_unanalyzed() {
         .expect("run returns envelope");
 
     assert_eq!(result.terminated_reason, TerminationReason::NavigationError);
-    assert_eq!(result.unanalyzed_elements.len(), 6);
+    assert_eq!(
+        result.unanalyzed_elements,
+        [
+            "navigate:https://example.test",
+            "accessibility-tree",
+            "key:Tab",
+            "ax:42",
+            "screenshot",
+            "evidence:tree",
+            "evidence:screenshot",
+        ]
+    );
 }
 
 #[test]
