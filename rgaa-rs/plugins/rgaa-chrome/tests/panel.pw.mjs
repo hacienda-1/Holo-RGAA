@@ -71,6 +71,16 @@ try {
   const exportSpec = JSON.parse(readFileSync(exportPath, 'utf8'));
   assert.deepEqual(exportSpec.user_marked_proposals, ['fng_img-0']);
   assert.equal(exportSpec.findings.length, spec.findings.length);
+  await panel.getByRole('button', { name: 'Sauvegarder cet audit sur cet appareil' }).click();
+  await panel.getByText('Audit sauvegardé localement. Le jeton et les captures ne sont pas enregistrés.').waitFor();
+  const markedAudit = await panel.evaluate(async () => (await chrome.storage.local.get('savedAudits')).savedAudits[0]);
+  assert.deepEqual(markedAudit.user_marked_proposals, ['fng_img-0']);
+  await panel.setInputFiles('#file', join(dir, 'input.json')); // un chargement normal efface les marques de session
+  await panel.locator('#saved-audits').selectOption(markedAudit.id);
+  await panel.getByRole('button', { name: 'Recharger' }).click();
+  await panel.getByRole('button', { name: '✓ retenue' }).waitFor();
+  await panel.getByRole('button', { name: 'Supprimer' }).click();
+  assert.deepEqual((await panel.evaluate(async () => chrome.storage.local.get('savedAudits'))).savedAudits, []);
   await panel.locator('#next').evaluate((el) => {
     el.dispatchEvent(new Event('click'));
     el.dispatchEvent(new Event('click'));
@@ -141,6 +151,7 @@ try {
 
   // 4. Sauvegarde explicite locale : aucun jeton/capture, restauration et suppression.
   await panel.getByRole('button', { name: 'Sauvegarder cet audit sur cet appareil' }).click();
+  await panel.getByText('Audit sauvegardé localement. Le jeton et les captures ne sont pas enregistrés.').waitFor();
   const local = await panel.evaluate(async () => chrome.storage.local.get('savedAudits'));
   assert.equal(local.savedAudits.length, 1);
   assert.equal(JSON.stringify(local).includes('secret'), false, 'jeton présent dans la sauvegarde locale');
