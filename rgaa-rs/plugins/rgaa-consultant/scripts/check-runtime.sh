@@ -16,6 +16,16 @@ log() {
   echo "[rgaa-runtime] $*" >&2
 }
 
+reject_symlink() {
+  if [[ -L "$1" ]]; then
+    log "Refusing symlink path: $1"
+    exit 1
+  fi
+}
+
+# These pathname checks cannot stop a same-user process swapping a component
+# between the check and a later write.
+
 # Environment values first: a hand invocation can still set them, and the
 # payload parsing below overwrites the same names.
 ENV_HOOK_EVENT="${HOOK_EVENT:-}"
@@ -29,11 +39,21 @@ if [[ ! -t 0 ]]; then
   PAYLOAD="$(cat || true)"
 fi
 
+if [[ -n $PAYLOAD ]]; then
+  command -v jq >/dev/null 2>&1 || {
+    log "jq is required to read Claude Code hook payloads"
+    exit 1
+  }
+  jq -e 'type == "object"' <<< "$PAYLOAD" >/dev/null 2>&1 || {
+    log "invalid Claude Code hook payload"
+    exit 1
+  }
+fi
+
 # Pull one dotted path out of the payload, empty when absent or unparsable.
 payload_field() {
   local path="$1"
   [[ -n $PAYLOAD ]] || return 0
-  command -v jq >/dev/null 2>&1 || return 0
   jq -r "$path // empty" <<< "$PAYLOAD" 2>/dev/null || true
 }
 
@@ -44,7 +64,45 @@ TOOL_NAME="${TOOL_NAME:-$ENV_TOOL_NAME}"
 FILE_PATH="$(payload_field '.tool_input.file_path')"
 FILE_PATH="${FILE_PATH:-$ENV_FILE_PATH}"
 PAYLOAD_CWD="$(payload_field '.cwd')"
-CLAUDE_PROJECT_DIR="${CLAUDE_PROJECT_DIR:-${PAYLOAD_CWD:-.}}"
+HOOK_CWD="${PAYLOAD_CWD:-$PWD}"
+if [[ "$HOOK_CWD" != /* ]]; then
+  HOOK_CWD="$PWD/$HOOK_CWD"
+fi
+if [[ ! -d "$HOOK_CWD" ]]; then
+  log "hook working directory is unavailable; skipping project state"
+  exit 0
+fi
+IS_GIT_WORKTREE=1
+PROJECT_ROOT="$(git -C "$HOOK_CWD" rev-parse --show-toplevel 2>/dev/null)" || {
+  IS_GIT_WORKTREE=0
+  PROJECT_ROOT="${CLAUDE_PROJECT_DIR:-$HOOK_CWD}"
+  [[ -d "$PROJECT_ROOT" ]] || PROJECT_ROOT="$HOOK_CWD"
+}
+while [[ "$PROJECT_ROOT" != "/" && "$PROJECT_ROOT" == */ ]]; do
+  PROJECT_ROOT="${PROJECT_ROOT%/}"
+done
+reject_symlink "$PROJECT_ROOT"
+PROJECT_ROOT="$(cd -- "$PROJECT_ROOT" && pwd -P)"
+CLAUDE_PROJECT_DIR="$PROJECT_ROOT"
+
+canonical_file_path() {
+  local file="$1" parent name
+  [[ "$file" == /* ]] || file="$HOOK_CWD/$file"
+  [[ -e "$file" ]] || return 1
+  if [[ -L "$file" ]]; then
+    log "Refusing symlink edit target: $file"
+    return 1
+  fi
+  parent="${file%/*}"
+  name="${file##*/}"
+  [[ -n "$parent" ]] || parent="/"
+  parent="$(cd -- "$parent" 2>/dev/null && pwd -P)" || return 1
+  if [[ "$parent" == "/" ]]; then
+    printf '/%s\n' "$name"
+  else
+    printf '%s/%s\n' "$parent" "$name"
+  fi
+}
 
 # Detect framework from project structure
 detect_framework() {
@@ -73,24 +131,35 @@ detect_framework() {
 # Mark audit state stale for files matching the edit
 mark_stale() {
   local file="$1"
+  local rgaa_dir="${CLAUDE_PROJECT_DIR}/.rgaa"
   local state_dir="${CLAUDE_PROJECT_DIR}/.rgaa/state"
+  local marker="${state_dir}/stale_$(basename "$file" | sed 's/[^a-zA-Z0-9]/_/g')_$(date +%s)"
+  reject_symlink "$CLAUDE_PROJECT_DIR"
+  reject_symlink "$rgaa_dir"
+  reject_symlink "$state_dir"
+  reject_symlink "$marker"
   mkdir -p "$state_dir"
   # In a real implementation, this would update a finding-to-file mapping
   # For now, just touch a stale marker
-  touch "${state_dir}/stale_$(basename "$file" | sed 's/[^a-zA-Z0-9]/_/g')_$(date +%s)"
+  touch "$marker"
   log "Marked audit state stale for $file"
 }
 
 # On SessionStart, detect framework and config
 if [[ "$HOOK_EVENT" == "SessionStart" ]]; then
+  rgaa_dir="${CLAUDE_PROJECT_DIR}/.rgaa"
+  reject_symlink "$CLAUDE_PROJECT_DIR"
+  reject_symlink "$rgaa_dir"
+  reject_symlink "${rgaa_dir}/env"
+  reject_symlink "${rgaa_dir}/config.yaml"
   framework=$(detect_framework "$CLAUDE_PROJECT_DIR")
   log "Detected framework: $framework"
   # Export for downstream skills/agents. The directory is created first: the
   # append used to fail outright on a project with no .rgaa/ yet, which is
   # every project on its first session.
-  mkdir -p "${CLAUDE_PROJECT_DIR}/.rgaa"
-  echo "RGAA_FRAMEWORK=$framework" >> "${CLAUDE_PROJECT_DIR}/.rgaa/env"
-  if [[ -f "${CLAUDE_PROJECT_DIR}/.rgaa/config.yaml" ]]; then
+  mkdir -p "$rgaa_dir"
+  echo "RGAA_FRAMEWORK=$framework" >> "${rgaa_dir}/env"
+  if [[ -f "${rgaa_dir}/config.yaml" ]]; then
     log "Found .rgaa/config.yaml"
   else
     log "No .rgaa/config.yaml found; using defaults"
@@ -100,7 +169,18 @@ fi
 # On PostToolUse Edit|Write, mark affected findings stale
 if [[ "$HOOK_EVENT" == "PostToolUse" ]]; then
   if [[ "$TOOL_NAME" =~ ^(Edit|Write|MultiEdit)$ ]] && [[ -n "$FILE_PATH" ]]; then
-    mark_stale "$FILE_PATH"
+    if [[ "$IS_GIT_WORKTREE" != 1 ]]; then
+      log "not in a Git worktree; skipping stale marker"
+      exit 0
+    fi
+    canonical_file="$(canonical_file_path "$FILE_PATH")" || {
+      log "could not resolve edited file path; skipping stale marker"
+      exit 0
+    }
+    case "$canonical_file" in
+      "$PROJECT_ROOT"/*) mark_stale "$canonical_file" ;;
+      *) log "edited file is outside the active Git worktree; skipping stale marker" ;;
+    esac
   fi
 fi
 

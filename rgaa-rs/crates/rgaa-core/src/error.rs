@@ -51,6 +51,8 @@ pub enum RgaaError {
     InvalidStatus(String),
     #[error("incomplete evidence for {0}")]
     IncompleteEvidence(String),
+    #[error("invalid EAA profile data: {0}")]
+    EaaProfile(String),
     /// An analysis plugin failed, or could not produce a usable proof.
     ///
     /// `plugin` names the plugin (or sidecar) responsible so the orchestrator

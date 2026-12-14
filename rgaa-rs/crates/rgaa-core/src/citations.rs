@@ -90,6 +90,19 @@ mod tests {
     }
 
     #[test]
+    fn eaa_referentiel_citation_round_trips() {
+        let citation = Citation::referentiel("eaa:9.1.2", "2024.1");
+        let json = serde_json::to_string(&citation).unwrap();
+
+        assert_eq!(
+            json,
+            r#"{"kind":"referentiel","test_id":"eaa:9.1.2","referentiel_version":"2024.1"}"#
+        );
+        let decoded: Citation = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, citation);
+    }
+
+    #[test]
     fn crawl_citation_round_trips() {
         let citation = Citation::crawl(
             "https://example.org/contact",

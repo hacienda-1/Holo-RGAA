@@ -186,6 +186,19 @@ mod tests {
     }
 
     #[test]
+    fn finding_eaa_criterion_id_keeps_qualified_wire_format() {
+        let mut finding = Finding::new("finding-eaa");
+        finding.criterion_id = Some("eaa:9.1.2".parse().unwrap());
+
+        let encoded = serde_json::to_string(&finding).unwrap();
+        assert!(encoded.contains(r#""criterion_id":"eaa:9.1.2""#));
+        let decoded: Finding = serde_json::from_str(&encoded).unwrap();
+
+        assert_eq!(decoded, finding);
+        assert_eq!(decoded.criterion_id.unwrap().to_string(), "eaa:9.1.2");
+    }
+
+    #[test]
     fn identical_findings_have_identical_fingerprints() {
         let mut left = Finding::new("finding-1");
         left.rule = "rgaa-1.1".into();

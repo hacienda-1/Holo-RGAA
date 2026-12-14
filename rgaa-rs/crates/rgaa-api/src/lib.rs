@@ -1,6 +1,7 @@
 pub mod alertes;
 pub mod batch;
 pub mod compte;
+pub mod eaa_dossiers;
 pub mod montees;
 pub mod opportunite;
 pub mod research;
@@ -40,6 +41,24 @@ pub struct AppState {
     /// reading them off `AppState`, so [`batch::batch_router`] can be
     /// served standalone in tests without a database or a live browser.
     pub batches: BatchService,
+    /// Operator-configured dossier lifetime; absent means the EAA API is disabled.
+    pub eaa_retention_days: Option<u32>,
+}
+
+#[must_use]
+pub fn configured_eaa_retention_days() -> Option<u32> {
+    parse_eaa_retention_days(
+        std::env::var("RGAA_EAA_DOSSIER_RETENTION_DAYS")
+            .ok()
+            .as_deref(),
+    )
+}
+
+#[must_use]
+pub fn parse_eaa_retention_days(value: Option<&str>) -> Option<u32> {
+    value
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|days| *days > 0)
 }
 
 /// Request timeout, in seconds, for every route. A long audit call cannot
@@ -147,6 +166,7 @@ pub fn classify_route(method: &Method, path: &str) -> Classification {
     let audits = path == "/v1/audits" || path.starts_with("/v1/audits/");
     let batches = path == "/v1/batches" || path.starts_with("/v1/batches/");
     let comptes = path == "/v1/comptes" || path.starts_with("/v1/comptes/");
+    let eaa_dossiers = path.starts_with("/v1/comptes/") && path.contains("/eaa-dossiers");
     let memoire = path == "/v1/agence/memoire";
 
     // A review page view or decision is not an audit: it must not burn quota.
@@ -168,6 +188,7 @@ pub fn classify_route(method: &Method, path: &str) -> Classification {
         _ if research => Classification::Access(Feature::Research),
         _ if audits => Classification::Access(Feature::FullAudit),
         _ if bundles => Classification::Access(Feature::FullAudit),
+        _ if eaa_dossiers => Classification::Access(Feature::EaaDossier),
         _ if comptes => Classification::Access(Feature::FullAudit),
         _ if memoire || review => Classification::Access(Feature::FullAudit),
         "/v1/findings" => Classification::Access(Feature::FullAudit),
@@ -334,6 +355,15 @@ pub fn build_app_with_api_keys(
         )
         .route("/v1/comptes/:id/mandat", post(compte::record_mandate))
         .route(
+            "/v1/comptes/:id/eaa-dossiers",
+            post(eaa_dossiers::create)
+                .layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
+        .route(
+            "/v1/comptes/:id/eaa-dossiers/:dossier_id",
+            get(eaa_dossiers::download),
+        )
+        .route(
             "/v1/comptes/:id/actions/:action",
             post(compte::active_action),
         )
@@ -441,8 +471,11 @@ pub fn build_app_with_api_keys(
 #[cfg(test)]
 mod cors_tests {
     use super::{
-        parse_cors_origins, request_timeout_secs, CorsConfigError, MAX_REQUEST_TIMEOUT_SECS,
+        classify_route, parse_cors_origins, parse_eaa_retention_days, request_timeout_secs,
+        CorsConfigError, MAX_REQUEST_TIMEOUT_SECS,
     };
+    use axum::http::Method;
+    use rgaa_license::{Classification, Feature};
 
     #[test]
     fn request_timeout_is_bounded_and_defaults_safely() {
@@ -505,5 +538,26 @@ mod cors_tests {
                 "{bad} must be a config error"
             );
         }
+    }
+
+    #[test]
+    fn eaa_retention_requires_a_positive_operator_value() {
+        assert_eq!(parse_eaa_retention_days(None), None);
+        assert_eq!(parse_eaa_retention_days(Some("")), None);
+        assert_eq!(parse_eaa_retention_days(Some("0")), None);
+        assert_eq!(parse_eaa_retention_days(Some("invalid")), None);
+        assert_eq!(parse_eaa_retention_days(Some("365")), Some(365));
+    }
+
+    #[test]
+    fn eaa_dossier_routes_use_their_own_access_feature() {
+        assert_eq!(
+            classify_route(&Method::POST, "/v1/comptes/123/eaa-dossiers"),
+            Classification::Access(Feature::EaaDossier)
+        );
+        assert_eq!(
+            classify_route(&Method::GET, "/v1/comptes/123/eaa-dossiers/456"),
+            Classification::Access(Feature::EaaDossier)
+        );
     }
 }

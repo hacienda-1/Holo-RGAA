@@ -72,6 +72,7 @@ fn app_with_storage(storage: Arc<dyn rgaa_storage::Storage>) -> Router {
             system_clock(),
             Arc::new(LicenseGate::unrestricted()),
         ),
+        eaa_retention_days: None,
     };
     build_app_with_api_keys(
         state,

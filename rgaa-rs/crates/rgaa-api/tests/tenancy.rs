@@ -306,6 +306,7 @@ fn app_with_storage(storage: Arc<dyn Storage>) -> Router {
             system_clock(),
             Arc::new(LicenseGate::unrestricted()),
         ),
+        eaa_retention_days: None,
     };
     build_app_with_api_keys(
         state,
@@ -1000,6 +1001,22 @@ async fn legacy_audit_routes_are_not_anonymous() {
         .await
         .status(),
         StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn eaa_dossier_api_requires_auth_and_operator_retention_configuration() {
+    let app = app();
+    let path = format!("/v1/comptes/{}/eaa-dossiers", Uuid::new_v4());
+    assert_eq!(
+        send(&app, Method::POST, &path, None, None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(&app, Method::POST, &path, Some("key-a-compte"), None)
+            .await
+            .status(),
+        StatusCode::SERVICE_UNAVAILABLE
     );
 }
 

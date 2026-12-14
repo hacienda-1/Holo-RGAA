@@ -1,3 +1,8 @@
+pub mod eaa_dossier;
+pub mod eaa_journey;
+pub mod eaa_pdf;
+pub mod eaa_review_readiness;
+pub mod eaa_service_info;
 pub mod egress;
 pub mod merge;
 pub mod pipeline;

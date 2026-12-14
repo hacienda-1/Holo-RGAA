@@ -474,6 +474,95 @@ async fn account_scoped_writes_refuse_foreign_orgs_foreign_accounts_and_reassign
 }
 
 #[tokio::test]
+#[ignore = "requires DATABASE_URL pointing at a disposable PostgreSQL database"]
+async fn eaa_dossiers_are_account_scoped_expire_and_cascade_on_account_delete() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    let storage = PostgresStorage::new(&url)
+        .await
+        .expect("connect and migrate schema");
+    let repo = Repository::new(storage.pool());
+    let org_name = format!("eaa-dossier-scope-test-{}", uuid::Uuid::new_v4());
+    let org = repo
+        .create_organization(&org_name, "professional")
+        .await
+        .expect("organization");
+    let account = uuid::Uuid::new_v4();
+    let other_account = uuid::Uuid::new_v4();
+    for id in [account, other_account] {
+        sqlx::query("INSERT INTO comptes_clients (id, org_id, nom, statut) VALUES ($1, $2, 'client', 'client')")
+            .bind(id)
+            .bind(org.id)
+            .execute(storage.pool())
+            .await
+            .expect("account");
+    }
+    let expires_at = chrono::Utc::now() + chrono::Duration::days(1);
+    let id = storage
+        .save_eaa_dossier(
+            org.id,
+            account,
+            &serde_json::json!({"profile_id":"eaa:test"}),
+            b"archive bytes",
+            expires_at,
+        )
+        .await
+        .expect("save dossier");
+    let stored = storage
+        .get_eaa_dossier(org.id, account, id)
+        .await
+        .expect("read dossier")
+        .expect("unexpired dossier");
+    assert_eq!(stored.dossier["profile_id"], "eaa:test");
+    assert_eq!(stored.archive, b"archive bytes");
+    assert!(storage
+        .get_eaa_dossier(org.id, other_account, id)
+        .await
+        .expect("read from other account")
+        .is_none());
+
+    let expired_id = storage
+        .save_eaa_dossier(
+            org.id,
+            other_account,
+            &serde_json::json!({"profile_id":"eaa:test"}),
+            b"expired archive",
+            chrono::Utc::now() - chrono::Duration::seconds(1),
+        )
+        .await
+        .expect("save expired dossier");
+    assert!(storage
+        .get_eaa_dossier(org.id, other_account, expired_id)
+        .await
+        .expect("expired read")
+        .is_none());
+    assert!(
+        storage
+            .purge_expired_eaa_dossiers(chrono::Utc::now())
+            .await
+            .expect("purge expired dossier")
+            >= 1
+    );
+
+    sqlx::query("DELETE FROM comptes_clients WHERE org_id = $1 AND id = $2")
+        .bind(org.id)
+        .bind(account)
+        .execute(storage.pool())
+        .await
+        .expect("delete owning account");
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM eaa_dossiers WHERE id = $1")
+        .bind(id)
+        .fetch_one(storage.pool())
+        .await
+        .expect("count cascaded dossier");
+    assert_eq!(remaining, 0);
+    sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(org.id)
+        .execute(storage.pool())
+        .await
+        .expect("cleanup organization");
+}
+
+#[tokio::test]
 #[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
 async fn account_purge_cascades_capture_dom_bundle_and_derivatives() {
     let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");

@@ -8,7 +8,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use crate::repository::compute_bundle_hash;
-use crate::{legacy_org_id, AuditSummary, Storage, StorageError};
+use crate::{legacy_org_id, AuditSummary, EaaDossierArchive, Storage, StorageError};
 
 /// Max simultaneous connections in the pool. Sized for the batch operating
 /// point (#42: 8 concurrent audits) plus headroom for `save_audit_log` and
@@ -613,5 +613,62 @@ impl Storage for PostgresStorage {
 
         row.map(|(data,)| serde_json::from_value(data).map_err(StorageError::from))
             .transpose()
+    }
+
+    async fn save_eaa_dossier(
+        &self,
+        org_id: Uuid,
+        compte_id: Uuid,
+        dossier: &Value,
+        archive: &[u8],
+        expires_at: DateTime<Utc>,
+    ) -> Result<Uuid, StorageError> {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO eaa_dossiers (id, org_id, compte_id, dossier, archive, expires_at) VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(id)
+        .bind(org_id)
+        .bind(compte_id)
+        .bind(dossier)
+        .bind(archive)
+        .bind(expires_at)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| compte_fk_error(error, Some(compte_id)))?;
+        Ok(id)
+    }
+
+    async fn get_eaa_dossier(
+        &self,
+        org_id: Uuid,
+        compte_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<EaaDossierArchive>, StorageError> {
+        let row = sqlx::query_as::<_, (Value, Vec<u8>, DateTime<Utc>, DateTime<Utc>)>(
+            "SELECT dossier, archive, created_at, expires_at FROM eaa_dossiers WHERE id = $1 AND org_id = $2 AND compte_id = $3 AND expires_at > NOW()",
+        )
+        .bind(id)
+        .bind(org_id)
+        .bind(compte_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(
+            |(dossier, archive, created_at, expires_at)| EaaDossierArchive {
+                id,
+                dossier,
+                archive,
+                created_at,
+                expires_at,
+            },
+        ))
+    }
+
+    async fn purge_expired_eaa_dossiers(&self, now: DateTime<Utc>) -> Result<u64, StorageError> {
+        let result = sqlx::query("DELETE FROM eaa_dossiers WHERE expires_at <= $1")
+            .bind(now)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected())
     }
 }

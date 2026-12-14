@@ -7,6 +7,25 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 const MAX_STEP_ATTEMPTS: usize = 3;
+const CDP_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const VISIBLE_LABEL_CANDIDATES_JS: &str = r#"(() => {
+    const normalize = value => String(value).normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+    return Array.from(document.querySelectorAll('input, textarea, select, button')).flatMap(element => {
+        const visibleLabel = Array.from(element.labels || [])
+            .filter(label => label.getClientRects().length > 0)
+            .map(label => label.innerText || label.textContent || '')
+            .join(' ').trim();
+        const ariaLabel = element.getAttribute('aria-label') || '';
+        if (!visibleLabel || !ariaLabel || normalize(ariaLabel).includes(normalize(visibleLabel))) return [];
+        return [{
+            tag: element.tagName.toLowerCase(),
+            id: element.id || null,
+            visible_label: visibleLabel,
+            aria_label: ariaLabel,
+            interpretation: 'candidate only; verify computed accessible name and human impact',
+        }];
+    });
+})()"#;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GuidedTest {
@@ -52,6 +71,10 @@ pub struct GuidedObservation {
     pub state: Option<serde_json::Value>,
     #[serde(default)]
     pub evidence: Vec<EvidenceArtifact>,
+    #[serde(default)]
+    pub notes: Vec<String>,
+    #[serde(default)]
+    pub manual_review_required: bool,
 }
 
 impl GuidedObservation {
@@ -91,6 +114,8 @@ pub enum TerminationReason {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct GuidedRunResult {
     pub issues: Vec<String>,
+    #[serde(default)]
+    pub notes: Vec<String>,
     pub unanalyzed_elements: Vec<String>,
     pub terminated_reason: TerminationReason,
     pub completed_steps: usize,
@@ -169,6 +194,8 @@ impl GuidedTest {
             match execute_bounded(executor, &action).await {
                 Ok(observation) => {
                     result.completed_steps += 1;
+                    result.notes.extend(observation.notes);
+                    result.manual_review_required |= observation.manual_review_required;
                     if !observation.tree_refs.is_empty() {
                         let bytes = serde_json::to_vec(&observation.tree_refs)
                             .map_err(|error| ObscuraError::Json(error.to_string()))?;
@@ -319,7 +346,8 @@ fn reason_for(error: &ObscuraError) -> TerminationReason {
     }
 }
 
-pub(crate) struct ObscuraGuidedExecutor {
+pub(crate) struct ObscuraGuidedExecutor<'a> {
+    bridge: &'a crate::ObscuraBridge,
     ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
     target_id: String,
     session_id: String,
@@ -327,8 +355,10 @@ pub(crate) struct ObscuraGuidedExecutor {
     accessibility_refs: HashMap<String, u64>,
 }
 
-impl ObscuraGuidedExecutor {
-    pub(crate) async fn connect(bridge: &crate::ObscuraBridge) -> Result<Self, ObscuraError> {
+impl<'a> ObscuraGuidedExecutor<'a> {
+    pub(crate) async fn connect(
+        bridge: &'a crate::ObscuraBridge,
+    ) -> Result<ObscuraGuidedExecutor<'a>, ObscuraError> {
         let ws_url = bridge
             .get_browser_ws_url()
             .await
@@ -371,6 +401,7 @@ impl ObscuraGuidedExecutor {
             }
         };
         Ok(Self {
+            bridge,
             ws,
             target_id,
             session_id,
@@ -390,9 +421,69 @@ impl ObscuraGuidedExecutor {
         method: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, ObscuraError> {
-        crate::ObscuraBridge::cdp_send_session(&mut self.ws, &self.session_id, method, params)
-            .await
-            .map_err(crate::ObscuraBridge::classify_error)
+        tokio::time::timeout(
+            CDP_COMMAND_TIMEOUT,
+            crate::ObscuraBridge::cdp_send_session(&mut self.ws, &self.session_id, method, params),
+        )
+        .await
+        .map_err(|_| ObscuraError::Timeout(format!("CDP command {method} timed out")))?
+        .map_err(crate::ObscuraBridge::classify_error)
+    }
+
+    async fn run_axe_evidence(&mut self) -> Result<String, String> {
+        tokio::time::timeout(CDP_COMMAND_TIMEOUT, async {
+            let source = self.bridge.fetch_axe_source();
+            crate::ObscuraBridge::wait_for_load(
+                &mut self.ws,
+                &self.session_id,
+                CDP_COMMAND_TIMEOUT,
+            )
+            .await?;
+            let injected = crate::ObscuraBridge::cdp_send_session(
+                &mut self.ws,
+                &self.session_id,
+                "Runtime.evaluate",
+                serde_json::json!({"expression": format!("(function() {{ {source} }})()")}),
+            )
+            .await?;
+            if injected.get("exceptionDetails").is_some() {
+                return Err("axe-core injection threw an exception".to_owned());
+            }
+            let result = crate::ObscuraBridge::cdp_send_session(
+                &mut self.ws,
+                &self.session_id,
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": "axe.run()",
+                    "awaitPromise": true,
+                    "returnByValue": true,
+                }),
+            )
+            .await?;
+            crate::ObscuraBridge::validate_axe_result(&result)
+        })
+        .await
+        .map_err(|_| "axe-core timed out".to_owned())?
+    }
+
+    async fn visible_label_candidates(&mut self) -> Result<Vec<serde_json::Value>, ObscuraError> {
+        let result = self
+            .send(
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": VISIBLE_LABEL_CANDIDATES_JS,
+                    "returnByValue": true,
+                }),
+            )
+            .await?;
+        result
+            .get("result")
+            .and_then(|result| result.get("value"))
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .ok_or_else(|| {
+                ObscuraError::Evidence("CDP returned no visible-label candidate array".into())
+            })
     }
 
     async fn observe_state(&mut self) -> Result<serde_json::Value, ObscuraError> {
@@ -486,7 +577,7 @@ impl ObscuraGuidedExecutor {
     }
 }
 
-impl GuidedExecutor for ObscuraGuidedExecutor {
+impl GuidedExecutor for ObscuraGuidedExecutor<'_> {
     async fn execute(&mut self, action: &GuidedAction) -> Result<GuidedObservation, ObscuraError> {
         if !matches!(action, GuidedAction::Navigate { .. }) && self.current_url.is_none() {
             return Err(ObscuraError::Navigation(
@@ -535,9 +626,62 @@ impl GuidedExecutor for ObscuraGuidedExecutor {
                 let tree_refs = refs.collect::<Vec<_>>();
                 let evidence = serde_json::to_vec(&value)
                     .map_err(|error| ObscuraError::Json(error.to_string()))?;
+                let axe_result = self.run_axe_evidence().await;
+                let mut notes = Vec::new();
+                let axe_evidence = match axe_result {
+                    Ok(result) => {
+                        let violation_count = serde_json::from_str::<serde_json::Value>(&result)
+                            .ok()
+                            .and_then(|value| value.get("violations")?.as_array().map(Vec::len));
+                        notes.push(violation_count.map_or_else(
+                            || "Résultat axe-core joint; interprétation EAA à revue.".to_owned(),
+                            |count| {
+                                format!(
+                                    "Axe-core a signalé {count} violation(s); leur portée EAA reste à interpréter."
+                                )
+                            },
+                        ));
+                        vec![EvidenceArtifact::new("axe", result.into_bytes())]
+                    }
+                    Err(error) => {
+                        notes.push(format!("Échec de la sonde axe-core : {error}"));
+                        Vec::new()
+                    }
+                };
+                let label_evidence = match self.visible_label_candidates().await {
+                    Ok(candidates) if !candidates.is_empty() => {
+                        let count = candidates.len();
+                        match serde_json::to_vec(&candidates) {
+                            Ok(bytes) => {
+                                notes.push(format!(
+                                        "{count} divergence(s) candidate(s) entre libellés visibles et aria-label; revue humaine requise."
+                                    ));
+                                vec![EvidenceArtifact::new("label-review", bytes)]
+                            }
+                            Err(error) => {
+                                notes.push(format!(
+                                    "Sérialisation des candidats de libellé impossible : {error}"
+                                ));
+                                Vec::new()
+                            }
+                        }
+                    }
+                    Ok(_) => Vec::new(),
+                    Err(error) => {
+                        notes.push(format!(
+                            "Collecte des candidats de libellé incomplète : {error}"
+                        ));
+                        Vec::new()
+                    }
+                };
+                let mut evidence = vec![EvidenceArtifact::new("tree", evidence)];
+                evidence.extend(axe_evidence);
+                evidence.extend(label_evidence);
                 Ok(GuidedObservation {
                     tree_refs,
-                    evidence: vec![EvidenceArtifact::new("tree", evidence)],
+                    evidence,
+                    notes,
+                    manual_review_required: true,
                     ..Default::default()
                 })
             }

@@ -5,6 +5,7 @@ pub mod checkpoints;
 pub mod citations;
 pub mod completion;
 pub mod criteria;
+pub mod eaa;
 pub mod engine_plan;
 pub mod error;
 pub mod evidence;
@@ -30,6 +31,10 @@ pub use completion::{
     DEFAULT_TEMPERATURE,
 };
 pub use criteria::{Criterion, RgaaCriteria};
+pub use eaa::{
+    EaaApplicabilityStatus, EaaCoverageStatus, EaaProfile, EaaRequirement,
+    EaaRequirementClassification, EaaSource, EaaTechnicalOutcome,
+};
 pub use engine_plan::{EnginePlan, EnginePlanEntry, PlanEngine};
 pub use error::{Result, RgaaError};
 pub use evidence::*;
