@@ -120,7 +120,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Dotenv and secret loading mutate process environment, so finish before Tokio creates workers.
     if !is_mcp_server && !is_explore {
-        let _ = dotenvy::dotenv();
+        // Decide from the launch environment before reading any dotenv file.
+        if std::env::var("RGAA_TRUST_PROJECT_ENV").as_deref() == Ok("1") {
+            let _ = dotenvy::dotenv();
+        }
         // Then load the user-wide file for runs started outside a project.
         // Neither loader overrides variables already set in the environment.
         if let Some(dir) = rgaa_license::LicenseCache::default_dir() {

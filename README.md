@@ -113,7 +113,6 @@ installation. Details are in
 export PATH="$HOME/.local/bin:$PATH"
 rgaa                                # interactive TUI
 rgaa audit https://example.com      # headless audit
-cp .env.example .env                # then set RGAA_LLM_* for AI-assisted evaluation
 ```
 
 TUI shortcuts: `a` audit, `h` history, `s` settings, `q` quit.
@@ -345,13 +344,13 @@ Counts come from the 13 topics in `criteres.json` joined to `automatable_critere
 
 ### Environment Variables
 
-Every binary loads a `.env` file from the working directory (or any parent) at
-startup; variables already set in the real environment take precedence. Start
-from [`.env.example`](.env.example):
-
-```bash
-cp .env.example .env
-```
+Set configuration in the launch environment or, for `rgaa`, `rgaa-cli`, and
+MCP, in the user configuration directory (see [installation](installation.md#52-configuration-des-secrets)).
+These clients and `rgaa-api` skip the project `.env` by default. To load a
+reviewed project file from the working directory or its parents, set
+`RGAA_TRUST_PROJECT_ENV=1` in the launch environment for that invocation.
+Trust the file and any executables it references; a project file can configure
+`RGAA_OBSCURA_BIN`, `RGAA_WKHTMLTOPDF`, or `PATH`.
 
 | Variable | Description | Required |
 |----------|-------------|----------|
