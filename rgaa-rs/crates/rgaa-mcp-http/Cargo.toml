@@ -18,6 +18,7 @@ plugin-motion = ["rgaa-mcp/plugin-motion"]
 plugin-lang = ["rgaa-mcp/plugin-lang"]
 plugin-layout = ["rgaa-mcp/plugin-layout"]
 plugin-text = ["rgaa-mcp/plugin-text"]
+plugin-research = ["rgaa-mcp/plugin-research"]
 plugins-all = [
     "plugin-echo",
     "plugin-contrast",
@@ -28,6 +29,7 @@ plugins-all = [
     "plugin-lang",
     "plugin-layout",
     "plugin-text",
+    "plugin-research",
 ]
 
 [dependencies]

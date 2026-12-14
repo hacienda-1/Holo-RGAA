@@ -35,6 +35,15 @@
 </details>
 <p><a href="#review" class="skip-link">Aller à la revue de critères</a></p>
 <p><label>Ou fichier de findings (<code>input.json</code>) <input id="file" type="file" accept="application/json,.json"></label></p>
+<section aria-label="Audits sauvegardés localement">
+  <button id="save-audit">Sauvegarder cet audit sur cet appareil</button>
+  <label for="saved-audits">Audits sauvegardés</label>
+  <select id="saved-audits"><option value="">Choisir un audit sauvegardé</option></select>
+  <button id="restore-audit" disabled>Recharger</button>
+  <button id="delete-audit" disabled>Supprimer</button>
+  <small>Les sauvegardes restent dans ce navigateur. Jeton et captures exclus.</small>
+</section>
+<p><button id="export" type="button" hidden disabled>Exporter l’audit (JSON)</button></p>
 <p role="status" id="status"></p>
 <div class="tier-filter" role="radiogroup" aria-label="Filtre par niveau d'automatisation">
   <input type="radio" name="tier-filter" value="all" id="filter-all" checked>

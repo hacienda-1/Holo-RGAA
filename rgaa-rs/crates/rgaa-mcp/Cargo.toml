@@ -20,6 +20,7 @@ plugin-motion = ["rgaa-analysis/plugin-motion", "rgaa-plugins/plugin-motion"]
 plugin-lang = ["rgaa-analysis/plugin-lang", "rgaa-plugins/plugin-lang"]
 plugin-layout = ["rgaa-analysis/plugin-layout", "rgaa-plugins/plugin-layout"]
 plugin-text = ["rgaa-analysis/plugin-text", "rgaa-plugins/plugin-text"]
+plugin-research = ["rgaa-analysis/plugin-research", "rgaa-plugins/plugin-research"]
 plugins-all = [
     "plugin-echo",
     "plugin-contrast",
@@ -30,6 +31,7 @@ plugins-all = [
     "plugin-lang",
     "plugin-layout",
     "plugin-text",
+    "plugin-research",
 ]
 
 [dependencies]

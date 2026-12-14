@@ -79,7 +79,11 @@ pub fn header_measurements(snapshot: &Snapshot) -> Vec<Measurement> {
 ///
 /// Returns a layout error if the DOM and visual orders contain different nodes.
 pub fn linearisation_measurements(snapshot: &Snapshot, rtl: bool) -> Result<Vec<Measurement>> {
+    if !snapshot.tables.iter().any(|table| table.presentation) {
+        return Ok(Vec::new());
+    }
     let visual = order::visual_order(&snapshot.nodes, rtl);
+    let ranks = order::visual_ranks(snapshot.nodes.len(), &visual);
     let mut measurements = Vec::new();
     for table in &snapshot.tables {
         if !table.presentation {
@@ -92,19 +96,14 @@ pub fn linearisation_measurements(snapshot: &Snapshot, rtl: bool) -> Result<Vec<
             .iter()
             .flatten()
             .map(|cell| cell.node)
-            .filter(|index| {
-                snapshot
-                    .nodes
-                    .get(*index)
-                    .is_some_and(|node| node.bbox.is_some() && node.has_text() && node.is_visible())
+            .filter(|&index| {
+                // Each visible DOM node has one visual rank. Ignore stale
+                // references and count duplicate references only once.
+                ranks.get(index).is_some_and(Option::is_some) && included.insert(index)
             })
-            .filter(|index| included.insert(*index))
             .collect::<Vec<_>>();
-        let visuel = visual
-            .iter()
-            .copied()
-            .filter(|index| included.contains(index))
-            .collect::<Vec<_>>();
+        let mut visuel = dom.clone();
+        visuel.sort_unstable_by_key(|&index| ranks[index]);
         let (tau, inversions) = order::kendall_tau(&dom, &visuel)?;
         let selecteur_of = |index: &usize| {
             snapshot

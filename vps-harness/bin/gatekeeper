@@ -32,8 +32,10 @@ ts=0
 [ -n "${GATEKEEPER_RUST:-}" ] && rust="$GATEKEEPER_RUST"
 [ -n "${GATEKEEPER_TS:-}" ] && ts="$GATEKEEPER_TS"
 
-patch="git-diff.patch"
-trap 'rm -f "$patch"' EXIT
+# Keep the patch out of the selected worktree, even if TMPDIR points into it.
+scratch=$(mktemp -d /tmp/gatekeeper.XXXXXXXXXX) || exit 2
+trap 'rm -rf -- "$scratch"' EXIT
+patch="$scratch/git-diff.patch"
 git diff --binary HEAD > "$patch" 2>/dev/null || :
 ts_mutate=$(git diff --name-only HEAD 2>/dev/null | grep -E '\.tsx?$' | paste -sd, - || true)
 
@@ -48,7 +50,8 @@ if [ "$rust" = 1 ]; then
   )
   if [ -s "$patch" ]; then
     names+=("mutation-rust")
-    steps+=("cargo mutants --in-diff $patch --minimum-test-suite-success-rate 85")
+    printf -v patch_arg '%q' "$patch"
+    steps+=("cargo mutants --in-diff $patch_arg --minimum-test-suite-success-rate 85")
   fi
 fi
 if [ "$ts" = 1 ]; then

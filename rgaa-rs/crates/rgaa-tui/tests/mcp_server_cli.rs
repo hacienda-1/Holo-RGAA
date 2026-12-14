@@ -59,12 +59,18 @@ async fn mcp_server_serves_health_and_tools_then_exits_zero_on_sigterm() {
     #[cfg(unix)]
     std::fs::set_permissions(isolated_home.path(), std::fs::Permissions::from_mode(0o700))
         .expect("restrict isolated test home");
-    let env_file = isolated_home.path().join(".env");
+    let user_config = isolated_home.path().join(".config/rgaa");
+    std::fs::create_dir_all(&user_config).expect("create user configuration directory");
+    let env_file = user_config.join(".env");
     std::fs::write(&env_file, "RGAA_MCP_TOKEN=synthetic-mcp-test-token\n")
         .expect("write synthetic MCP configuration");
-    #[cfg(unix)]
     std::fs::set_permissions(&env_file, std::fs::Permissions::from_mode(0o600))
         .expect("restrict synthetic MCP configuration");
+    let project_env = isolated_home.path().join(".env");
+    std::fs::write(&project_env, "RGAA_MCP_TOKEN=synthetic-project-token\n")
+        .expect("write project configuration");
+    std::fs::set_permissions(&project_env, std::fs::Permissions::from_mode(0o600))
+        .expect("restrict project configuration");
     let mut child = Command::new(env!("CARGO_BIN_EXE_rgaa"))
         .args(["mcp-server", "--port", &port.to_string()])
         .current_dir(isolated_home.path())

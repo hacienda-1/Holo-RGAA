@@ -24,6 +24,14 @@ const MOTS_MINIMUM: usize = 5;
 /// table de tests §4 prévaut, d'où 4 ici (les exclusions gardent leur seuil 5).
 const MOTS_DIVERGENCE: usize = 4;
 
+// The block cap covers the browser's 5,000 UTF-16 code unit text sample
+// even after UTF-8 encoding. Attributes and direct callers have no capture cap.
+const MAX_OCTETS_BLOC: usize = 16 * 1024;
+const MAX_CARACTERES_SANS_ESPACE: usize = 256;
+const BUDGET_PAGE: usize = 64 * 1024;
+// Account for per-block overhead even for tiny or rejected blocks.
+const COUT_MINIMUM_BLOC: usize = 64;
+
 /// Only the languages listed in `06-langue.md` §1 are linked (see Cargo.toml).
 static LANGUES: &[Language] = &[
     Language::Arabic,
@@ -188,13 +196,32 @@ pub fn est_ignorable(texte: &str, exclusions: &[String]) -> bool {
     majuscules * 2 > lettres || chiffres * 3 > total
 }
 
+fn texte_admissible(texte: &str) -> bool {
+    // Lingua 1.8 rescans each token from its start for every n-gram. Its
+    // tokens never span whitespace, even after lowercasing, so bounding each
+    // whitespace-delimited span also bounds the work for any Lingua token.
+    texte.len() <= MAX_OCTETS_BLOC
+        && texte
+            .split_whitespace()
+            .all(|span| span.chars().nth(MAX_CARACTERES_SANS_ESPACE).is_none())
+}
+
 /// Best language and its confidence for one text.
+/// Returns `None` for text over 16 KiB or with a run of more than 256
+/// consecutive non-whitespace characters.
 ///
 /// The confidence is the *margin* `top / (top + runner-up)`, not lingua's raw
 /// probability: the latter is diluted as the number of linked languages grows.
 /// See [`CONFIANCE_BLOC`] for the measured values behind the 0.9 threshold.
 #[must_use]
 pub fn detecte(texte: &str) -> Option<(String, f64)> {
+    if !texte_admissible(texte) {
+        return None;
+    }
+    detecte_admissible(texte)
+}
+
+fn detecte_admissible(texte: &str) -> Option<(String, f64)> {
     let valeurs = detecteur().compute_language_confidence_values(texte);
     let (langue, meilleure) = valeurs.first()?;
     let deuxieme = valeurs.get(1).map_or(0.0, |(_, confiance)| *confiance);
@@ -225,7 +252,8 @@ pub struct DetectionPage {
     pub divergences: Vec<Divergence>,
 }
 
-/// Detects the page language and every divergent block.
+/// Detects the page language and divergent blocks from the text within the
+/// per-block limits and cumulative page budget, in capture order.
 #[must_use]
 pub fn detecte_page(
     blocs: &[Bloc],
@@ -236,11 +264,22 @@ pub fn detecte_page(
     let mut voix: IndexMap<String, (usize, f64)> = IndexMap::new();
     let mut divergences = Vec::new();
 
+    let mut budget = BUDGET_PAGE;
     for bloc in blocs {
-        if est_ignorable(&bloc.texte, exclusions) {
+        let texte = &bloc.texte;
+        let cout = if texte.len() > MAX_OCTETS_BLOC {
+            COUT_MINIMUM_BLOC // The byte limit rejects this block without scanning it.
+        } else {
+            texte.len().max(COUT_MINIMUM_BLOC)
+        };
+        let Some(reste) = budget.checked_sub(cout) else {
+            break;
+        };
+        budget = reste;
+        if !texte_admissible(texte) || est_ignorable(texte, exclusions) {
             continue;
         }
-        let Some((langue, confiance)) = detecte(&bloc.texte) else {
+        let Some((langue, confiance)) = detecte_admissible(texte) else {
             continue;
         };
 
@@ -325,6 +364,41 @@ mod tests {
     #[test]
     fn an_all_caps_block_is_excluded() {
         assert!(est_ignorable("RGAA 4.1.2", &exclusions_par_defaut()));
+    }
+
+    #[test]
+    fn direct_detection_rejects_a_long_multibyte_span() {
+        let texte = "é".repeat(MAX_CARACTERES_SANS_ESPACE + 1);
+        assert!(detecte(&texte).is_none());
+    }
+
+    #[test]
+    fn direct_detection_rejects_an_oversized_block_of_short_words() {
+        let texte = "a ".repeat(MAX_OCTETS_BLOC / 2 + 1);
+        assert!(detecte(&texte).is_none());
+    }
+
+    #[test]
+    fn page_budget_counts_small_blocks_even_when_they_are_ignored() {
+        let mut blocs = vec![
+            Bloc {
+                tag: "p".into(),
+                selecteur: "#p".into(),
+                xpath: "/p".into(),
+                parent: None,
+                lang: None,
+                lang_explicite: false,
+                texte: "TOO FEW WORDS".into(),
+            };
+            BUDGET_PAGE / COUT_MINIMUM_BLOC
+        ];
+        let mut dernier = blocs[0].clone();
+        dernier.texte = "Stay hungry, stay foolish".into();
+        blocs.push(dernier);
+
+        let analyse = detecte_page(&blocs, Some("fr"), &[]);
+        assert!(analyse.detectee.is_none());
+        assert!(analyse.divergences.is_empty());
     }
 
     /// The margin, not the raw probability, is what clears the 0.9 threshold.

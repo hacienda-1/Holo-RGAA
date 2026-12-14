@@ -96,11 +96,6 @@ enum ConfigSetTarget {
 }
 
 fn main() {
-    // Loads `.env` from the working directory (or any parent) so a local
-    // checkout is configured by that one file. Variables already present in
-    // the real environment always win, so a container or systemd unit keeps
-    // precedence over a stray `.env`. Deliberately in the binary only: a
-    // library must never reach for the filesystem behind its caller.
     // MCP loads its permission-checked configuration before Clap reads env-backed flags.
     let is_mcp_server = std::env::args_os().any(|argument| argument == "mcp-server");
     let is_help = std::env::args_os().any(|argument| {
@@ -117,12 +112,11 @@ fn main() {
         }
     }
     if !is_mcp_server {
-        let _ = dotenvy::dotenv();
-    }
-    // Then the user-wide file `install.sh` creates, for runs started outside a
-    // project (Claude Desktop spawns rgaa-mcp with no useful cwd). Never
-    // overrides a variable already set.
-    if !is_mcp_server {
+        // Decide from the launch environment before reading any dotenv file.
+        if std::env::var("RGAA_TRUST_PROJECT_ENV").as_deref() == Ok("1") {
+            let _ = dotenvy::dotenv();
+        }
+        // Fall back to user configuration without overriding existing variables.
         if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
             let _ = dotenvy::from_path(dir.join(".env"));
         }
