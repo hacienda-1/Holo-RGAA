@@ -7,7 +7,7 @@
 //!
 //! L'inventaire est un **minimum** (hc-01) : l'absence d'un composant ne prouve rien.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use lol_html::{element, rewrite_str, RewriteStrSettings};
 use serde::{Deserialize, Serialize};
@@ -31,7 +31,8 @@ pub struct Composant {
     /// Telle qu'écrite dans `preuve` ; peut être partielle (`Drupal 10`).
     pub version: Option<String>,
     pub source: SourceStack,
-    /// En-tête (`server: nginx/1.24.0`), marqueur HTML ou URL, copié de l'observation.
+    /// En-tête, marqueur HTML ou URL, copié de l'observation. Pour `server` et
+    /// `x-powered-by`, seul le jeton reconnu est conservé (`server: nginx/1.24.0`).
     pub preuve: String,
 }
 
@@ -202,11 +203,18 @@ fn generateur(contenu: &str) -> Option<(&'static str, Option<&str>)> {
 }
 
 fn lire_en_tetes(en_tetes: &BTreeMap<String, Vec<String>>, trouves: &mut Vec<Composant>) {
+    // Emprunter l'identité avant de copier la preuve ; chaque jeton retenu ne
+    // peut contribuer qu'une fois à la taille totale des preuves.
+    let mut produits_vus = HashSet::new();
     for (en_tete, valeurs) in en_tetes {
         for valeur in valeurs {
-            let preuve = format!("{en_tete}: {valeur}");
-            let mut noter = |nom, version| {
-                noter(trouves, nom, version, SourceStack::EnTete, &preuve);
+            let mut noter = |nom: &str, version: Option<&str>, extrait: &str| {
+                trouves.push(Composant {
+                    nom: nom.to_owned(),
+                    version: version.map(str::to_owned),
+                    source: SourceStack::EnTete,
+                    preuve: format!("{en_tete}: {extrait}"),
+                });
             };
             match en_tete.as_str() {
                 "server" | "x-powered-by" => {
@@ -219,26 +227,28 @@ fn lire_en_tetes(en_tetes: &BTreeMap<String, Vec<String>>, trouves: &mut Vec<Com
                             .iter()
                             .find(|(p, _)| p.eq_ignore_ascii_case(produit))
                         {
-                            noter(nom, version);
+                            if produits_vus.insert((*nom, version)) {
+                                noter(nom, version, jeton);
+                            }
                         }
                     }
                 }
                 // https://github.com/drupal/drupal/blob/11.x/core/lib/Drupal/Core/EventSubscriber/ResponseGeneratorSubscriber.php
                 "x-generator" => {
                     if let Some((nom, version)) = generateur(valeur) {
-                        noter(nom, version);
+                        noter(nom, version, valeur);
                     }
                 }
                 // https://learn.microsoft.com/en-us/dotnet/api/system.web.configuration.httpruntimesection.enableversionheader
-                "x-aspnet-version" => noter("asp.net", version_lue(valeur)),
+                "x-aspnet-version" => noter("asp.net", version_lue(valeur), valeur),
                 // https://github.com/urbanadventurer/WhatWeb/blob/d279d93042d034f3fd29d5a893d44ccc0595d3f8/plugins/spip.rb
                 "composed-by" => {
                     if let Some(reste) = valeur.strip_prefix("SPIP ") {
-                        noter("spip", version_lue(reste));
+                        noter("spip", version_lue(reste), valeur);
                     }
                 }
                 // https://github.com/WordPress/wordpress-develop/blob/trunk/src/wp-includes/rest-api.php
-                "link" if valeur.contains("https://api.w.org/") => noter("wordpress", None),
+                "link" if valeur.contains("https://api.w.org/") => noter("wordpress", None, valeur),
                 _ => {}
             }
         }

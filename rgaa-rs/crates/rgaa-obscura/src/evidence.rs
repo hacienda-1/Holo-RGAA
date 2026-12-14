@@ -2,8 +2,13 @@ use crate::ObscuraError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
+#[cfg(unix)]
+use std::io;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
+
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 
 const MAX_EVIDENCE_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -32,17 +37,54 @@ pub struct EvidenceRef {
 #[derive(Debug, Clone)]
 pub struct EvidenceStore {
     root: PathBuf,
+    #[cfg(unix)]
+    private_levels: usize,
 }
 
 impl EvidenceStore {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            #[cfg(unix)]
+            private_levels: 1,
+        }
     }
 
+    pub(crate) fn for_guided_test(id: &str) -> Result<Self, ObscuraError> {
+        let mut components = Path::new(id).components();
+        if !matches!(components.next(), Some(Component::Normal(name)) if name == id)
+            || components.next().is_some()
+        {
+            return Err(ObscuraError::Evidence(
+                "guided test ID must be a single path component".into(),
+            ));
+        }
+
+        // Separate accounts sharing a temporary directory must not share an evidence store.
+        #[cfg(unix)]
+        let namespace = format!("rgaa-guided-evidence-{}", effective_uid());
+        #[cfg(not(unix))]
+        let namespace = "rgaa-guided-evidence";
+        Ok(Self {
+            root: std::env::temp_dir().join(namespace).join(id),
+            #[cfg(unix)]
+            private_levels: 2,
+        })
+    }
+
+    /// Persist evidence and return its content hash and location.
+    ///
+    /// # Errors
+    ///
+    /// Returns an evidence error for invalid screenshots or failed filesystem
+    /// operations. On Unix, the evidence root and reused files must be owned by
+    /// the effective user and grant no group or other access.
     pub fn write(&self, evidence: EvidenceArtifact) -> Result<EvidenceRef, ObscuraError> {
-        fs::create_dir_all(&self.root).map_err(|error| {
-            ObscuraError::Evidence(format!("failed to create evidence directory: {error}"))
-        })?;
+        if evidence.bytes.len() as u64 > MAX_EVIDENCE_BYTES {
+            return Err(ObscuraError::Evidence(
+                "evidence artifact exceeds the 32 MiB storage limit".into(),
+            ));
+        }
         let digest = Sha256::digest(&evidence.bytes);
         let hash = format!("sha256:{digest:x}");
         if evidence.kind == "screenshot"
@@ -56,21 +98,33 @@ impl EvidenceStore {
         }
         let extension = match evidence.kind.as_str() {
             "screenshot" => "png",
-            "tree" | "state" => "json",
+            "tree" | "state" | "page-url" => "json",
             _ => "bin",
         };
-        let destination = self.root.join(format!("{digest:x}.{extension}"));
-        if !destination.exists() {
-            let temporary = self
-                .root
-                .join(format!(".{digest:x}.{}.tmp", uuid::Uuid::new_v4()));
-            let mut file = OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&temporary)
-                .map_err(|error| {
-                    ObscuraError::Evidence(format!("failed to create evidence file: {error}"))
-                })?;
+        let root = self.prepare_root().map_err(|error| {
+            ObscuraError::Evidence(format!(
+                "could not establish evidence directory {}: {error}",
+                self.root.display()
+            ))
+        })?;
+        let destination = root.join(format!("{digest:x}.{extension}"));
+        #[cfg(unix)]
+        let exists = reusable_file(&destination).map_err(|error| {
+            ObscuraError::Evidence(format!("could not reuse evidence file: {error}"))
+        })?;
+        #[cfg(not(unix))]
+        let exists = destination.exists();
+        let reusable = exists
+            && read_evidence_bytes(destination.clone()).is_ok_and(|bytes| bytes == evidence.bytes);
+        if !reusable {
+            let temporary = root.join(format!(".{digest:x}.{}.tmp", uuid::Uuid::new_v4()));
+            let mut options = OpenOptions::new();
+            options.create_new(true).write(true);
+            #[cfg(unix)]
+            options.mode(0o600);
+            let mut file = options.open(&temporary).map_err(|error| {
+                ObscuraError::Evidence(format!("failed to create evidence file: {error}"))
+            })?;
             if let Err(error) = write_and_sync(&mut file, &evidence.bytes) {
                 let _ = fs::remove_file(&temporary);
                 return Err(ObscuraError::Evidence(format!(
@@ -83,7 +137,7 @@ impl EvidenceStore {
                     "failed to commit evidence: {error}"
                 )));
             }
-            if let Err(error) = File::open(&self.root).and_then(|directory| directory.sync_all()) {
+            if let Err(error) = File::open(&root).and_then(|directory| directory.sync_all()) {
                 return Err(ObscuraError::Evidence(format!(
                     "failed to sync evidence directory: {error}"
                 )));
@@ -97,14 +151,6 @@ impl EvidenceStore {
     }
 
     /// Reads an artifact from this store and verifies its content digest.
-    ///
-    /// The reference path must resolve inside the store, and its filename must
-    /// match the digest and artifact kind used by [`Self::write`].
-    ///
-    /// # Errors
-    /// Returns [`ObscuraError::Evidence`] if the reference is malformed, points
-    /// outside the store, exceeds 32 MiB, cannot be read, or the stored bytes no
-    /// longer match the recorded SHA-256 digest.
     pub fn read_verified(&self, reference: &EvidenceRef) -> Result<Vec<u8>, ObscuraError> {
         let digest = reference
             .sha256
@@ -113,7 +159,7 @@ impl EvidenceStore {
             .ok_or_else(|| ObscuraError::Evidence("invalid SHA-256 evidence reference".into()))?;
         let extension = match reference.kind.as_str() {
             "screenshot" => "png",
-            "tree" | "state" => "json",
+            "tree" | "state" | "page-url" => "json",
             _ => "bin",
         };
 
@@ -135,8 +181,7 @@ impl EvidenceStore {
         }
 
         let bytes = read_evidence_bytes(path)?;
-        let actual = format!("{:x}", Sha256::digest(&bytes));
-        if actual != digest {
+        if format!("{:x}", Sha256::digest(&bytes)) != digest {
             return Err(ObscuraError::Evidence(
                 "evidence content does not match its SHA-256 reference".into(),
             ));
@@ -145,11 +190,6 @@ impl EvidenceStore {
     }
 
     /// Resolves and verifies a compact `sha256:<digest>:<artifact_id>` reference.
-    ///
-    /// # Errors
-    /// Returns [`ObscuraError::Evidence`] if the reference is malformed, its
-    /// artifact ID is not a filename in this store, the artifact exceeds 32 MiB,
-    /// or the digest does not match the stored bytes.
     pub fn read_hashed_reference(&self, reference: &str) -> Result<Vec<u8>, ObscuraError> {
         let mut parts = reference.splitn(3, ':');
         let (Some("sha256"), Some(digest), Some(artifact_id)) =
@@ -199,6 +239,96 @@ impl EvidenceStore {
         }
         Ok(bytes)
     }
+
+    #[cfg(unix)]
+    fn prepare_root(&self) -> io::Result<PathBuf> {
+        let path = std::path::absolute(&self.root)?;
+        if path.components().any(|part| part == Component::ParentDir) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "evidence directory cannot contain parent components",
+            ));
+        }
+        prepare_directory(&path, self.private_levels, effective_uid())
+    }
+
+    #[cfg(not(unix))]
+    fn prepare_root(&self) -> io::Result<PathBuf> {
+        fs::create_dir_all(&self.root)?;
+        Ok(self.root.clone())
+    }
+}
+
+#[cfg(unix)]
+fn effective_uid() -> u32 {
+    // SAFETY: geteuid has no arguments or memory safety preconditions.
+    unsafe { libc::geteuid() }
+}
+
+#[cfg(unix)]
+fn prepare_directory(path: &Path, private_levels: usize, uid: u32) -> io::Result<PathBuf> {
+    let path = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => {
+            prepare_directory(parent, private_levels.saturating_sub(1), uid)?.join(name)
+        }
+        _ => path.to_path_buf(),
+    };
+    let metadata = match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            match fs::DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => {}
+                // Another writer may have created it; enforce the same checks below.
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+            fs::symlink_metadata(&path)?
+        }
+        result => result?,
+    };
+    let trusted_owner = metadata.uid() == 0 || metadata.uid() == uid;
+    if private_levels == 0 && trusted_owner && metadata.is_symlink() {
+        // Resolve system aliases such as macOS /var; check and use the resolved path.
+        return prepare_directory(&fs::canonicalize(&path)?, 0, uid);
+    }
+    // An untrusted account must not be able to replace a checked directory.
+    // A sticky shared ancestor (e.g. /tmp) protects entries owned by root or us.
+    let mode = metadata.mode();
+    let allowed = if private_levels > 0 {
+        metadata.uid() == uid && mode & 0o077 == 0
+    } else {
+        trusted_owner && (mode & 0o022 == 0 || mode & 0o1000 != 0)
+    };
+    if !metadata.is_dir() || !allowed {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("unsafe evidence directory {}", path.display()),
+        ));
+    }
+    Ok(path)
+}
+
+#[cfg(unix)]
+fn reusable_file(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata)
+            if metadata.is_file()
+                && metadata.uid() == effective_uid()
+                && metadata.mode() & 0o077 == 0 =>
+        {
+            Ok(true)
+        }
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "existing evidence is not an owner-only regular file",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn write_and_sync(file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 fn read_evidence_bytes(path: PathBuf) -> Result<Vec<u8>, ObscuraError> {
@@ -213,9 +343,6 @@ fn read_evidence_bytes(path: PathBuf) -> Result<Vec<u8>, ObscuraError> {
             "evidence artifact exceeds the 32 MiB read limit".into(),
         ));
     }
-
-    // Bound the read itself as well as the initial metadata check so concurrent
-    // growth cannot allocate beyond the configured limit.
     let mut bytes = Vec::with_capacity(size as usize);
     file.take(MAX_EVIDENCE_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -226,11 +353,6 @@ fn read_evidence_bytes(path: PathBuf) -> Result<Vec<u8>, ObscuraError> {
         ));
     }
     Ok(bytes)
-}
-
-fn write_and_sync(file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-    file.write_all(bytes)?;
-    file.sync_all()
 }
 
 #[cfg(test)]
@@ -248,25 +370,18 @@ mod tests {
         let expected = b"local accessibility evidence".to_vec();
         let reference = store
             .write(EvidenceArtifact::new("tree", expected.clone()))
-            .expect("artifact is written");
-
-        assert_eq!(
-            store.read_verified(&reference).expect("digest matches"),
-            expected.clone()
-        );
+            .unwrap();
+        assert_eq!(store.read_verified(&reference).unwrap(), expected);
         let artifact_id = PathBuf::from(&reference.path)
             .file_name()
-            .expect("artifact has a filename")
-            .to_string_lossy()
-            .into_owned();
+            .unwrap()
+            .to_string_lossy();
         let compact_reference = format!("{}:{artifact_id}", reference.sha256);
         assert_eq!(
-            store
-                .read_hashed_reference(&compact_reference)
-                .expect("compact reference resolves"),
-            expected
+            store.read_hashed_reference(&compact_reference).unwrap(),
+            b"local accessibility evidence"
         );
-        fs::remove_dir_all(root).expect("temporary store is removed");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -275,20 +390,36 @@ mod tests {
         let store = EvidenceStore::new(&root);
         let reference = store
             .write(EvidenceArtifact::new("state", b"original".to_vec()))
-            .expect("artifact is written");
-        fs::write(&reference.path, b"modified").expect("artifact is modified for the test");
+            .unwrap();
+        fs::write(&reference.path, b"modified").unwrap();
         assert!(store.read_verified(&reference).is_err());
-
         let outside = temp_store("outside");
-        fs::write(&outside, b"original").expect("outside file is created");
+        fs::write(&outside, b"original").unwrap();
         assert!(store
             .read_hashed_reference(&format!("{}:../outside", reference.sha256))
             .is_err());
         let mut outside_reference = reference;
         outside_reference.path = outside.to_string_lossy().into_owned();
         assert!(store.read_verified(&outside_reference).is_err());
+        fs::remove_file(outside).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
 
-        fs::remove_file(outside).expect("outside file is removed");
-        fs::remove_dir_all(root).expect("temporary store is removed");
+    #[test]
+    fn write_repairs_a_corrupt_existing_artifact() {
+        let root = temp_store("repair");
+        let store = EvidenceStore::new(&root);
+        let bytes = b"valid artifact".to_vec();
+        let reference = store
+            .write(EvidenceArtifact::new("tree", bytes.clone()))
+            .unwrap();
+        fs::write(&reference.path, b"corrupt").unwrap();
+
+        let repaired = store
+            .write(EvidenceArtifact::new("tree", bytes.clone()))
+            .unwrap();
+
+        assert_eq!(store.read_verified(&repaired).unwrap(), bytes);
+        fs::remove_dir_all(root).unwrap();
     }
 }

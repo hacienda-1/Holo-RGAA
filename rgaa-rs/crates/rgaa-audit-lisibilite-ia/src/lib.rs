@@ -15,6 +15,8 @@ use rgaa_spider::RobotsTxt;
 use serde::{Deserialize, Serialize};
 use url::{Position, Url};
 
+// Seul cet extrait est multiplié par le nombre de pages et de contrôles.
+const MAX_OCTETS_MOTIF: usize = 256;
 const DONNEES: &str = include_str!("../controles.toml");
 
 #[derive(Debug, thiserror::Error)]
@@ -147,8 +149,11 @@ impl Regles {
         match self {
             Self::Toutes(acces, motif) => (*acces, motif.clone()),
             Self::Lues(robots) => {
-                let decision =
-                    robots.decider(robot, &page[Position::BeforePath..Position::AfterQuery]);
+                let decision = robots.decider_avec_extrait(
+                    robot,
+                    &page[Position::BeforePath..Position::AfterQuery],
+                    MAX_OCTETS_MOTIF,
+                );
                 let acces = if decision.autorise {
                     Acces::Autorise
                 } else {

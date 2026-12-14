@@ -325,10 +325,10 @@ fn write_html_findings(html: &mut String, bundle: &AuditBundle) {
                     <td>{}</td>
                 </tr>"#,
             criterion_id.as_deref().unwrap_or("N/A"),
-            finding.rule,
+            escape_html(&finding.rule),
             escape_html(&finding.target),
             severity_class,
-            severity_text,
+            escape_html(severity_text),
             escape_html(description)
         );
     }
@@ -951,6 +951,20 @@ mod tests {
         let bundle = sample_bundle();
         let html = generate_html_report(&bundle);
         assert!(html.contains("Problèmes Détectés (2)"));
+    }
+
+    #[test]
+    fn html_report_renders_finding_rule_and_severity_as_text() {
+        let mut bundle = sample_bundle();
+        bundle.findings[0].rule = "<b>rule & detail</b>".into();
+        bundle.findings[0].severity = Some("<em>custom & severity</em>".into());
+
+        let html = generate_html_report(&bundle);
+        assert!(html.contains("<td>&lt;b&gt;rule &amp; detail&lt;/b&gt;</td>"));
+        assert!(html.contains(
+            r#"<span class="severity minor">&lt;em&gt;custom &amp; severity&lt;/em&gt;</span>"#
+        ));
+        assert!(html.contains(r#"<span class="severity serious">serious</span>"#));
     }
 
     #[test]

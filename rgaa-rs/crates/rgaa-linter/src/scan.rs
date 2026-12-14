@@ -202,6 +202,19 @@ const RAW_TEXT_ELEMENTS: &[&str] = &["script", "style"];
 
 /// Scans a source document.
 pub fn scan(source: &str, language: Language) -> Document<'_> {
+    match scan_with_budget(source, language, |_| Ok::<(), std::convert::Infallible>(())) {
+        Ok(document) => document,
+        Err(never) => match never {},
+    }
+}
+
+/// Charges for closing-tag stack probes, which can revisit the same openings
+/// when closing tags are unmatched. The caller accounts for the source bytes.
+pub(crate) fn scan_with_budget<E>(
+    source: &str,
+    language: Language,
+    mut charge: impl FnMut(usize) -> Result<(), E>,
+) -> Result<Document<'_>, E> {
     let mut elements: Vec<Element> = Vec::new();
     let mut stack: Vec<usize> = Vec::new();
     let bytes = source.as_bytes();
@@ -234,13 +247,13 @@ pub fn scan(source: &str, language: Language) -> Document<'_> {
             // Close the nearest open element of that name and discard whatever was
             // left unclosed inside it. Markup in the wild is not well-formed and a
             // strict match would abandon the rest of the file.
-            if let Some(depth) = stack
-                .iter()
-                .rposition(|&index| elements[index].name == name)
-            {
-                let index = stack[depth];
-                elements[index].children = Some((elements[index].open_end, offset));
-                stack.truncate(depth);
+            for (depth, &index) in stack.iter().enumerate().rev() {
+                charge(1 + elements[index].name.len().min(name.len()))?;
+                if elements[index].name == name {
+                    elements[index].children = Some((elements[index].open_end, offset));
+                    stack.truncate(depth);
+                    break;
+                }
             }
             cursor = close_end + 1;
             continue;
@@ -279,12 +292,12 @@ pub fn scan(source: &str, language: Language) -> Document<'_> {
         }
     }
 
-    Document {
+    Ok(Document {
         source,
         language,
         elements,
         line_starts: line_starts(source),
-    }
+    })
 }
 
 /// Byte offsets at which each line begins, including a leading 0.

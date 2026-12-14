@@ -6,7 +6,7 @@ use axum::middleware::Next;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use futures::stream::Stream;
 use rmcp::handler::server::wrapper::{Json as McpJson, Parameters};
 use rmcp::model::{CallToolRequestParams, ErrorCode, Tool};
@@ -134,7 +134,8 @@ pub fn app_with_license(
 /// # Security
 ///
 /// This function does not bind a listener or know its address. A non-loopback
-/// listener must be configured with a non-blank token.
+/// listener must be configured with a non-blank token. Audit history reads
+/// require a valid token on every listener, including loopback.
 pub fn app_with_auth(state: AppState, cors_origins: Option<&str>, token: Option<&str>) -> Router {
     let policy = Arc::new(AuthPolicy::new(cors_origins, token));
 
@@ -241,10 +242,19 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// Proof that the guard verified a configured bearer token for this request.
+#[derive(Clone, Copy)]
+struct Authenticated;
+
 /// Middleware that applies [`AuthPolicy`] before anything reaches a handler.
-async fn guard(policy: Arc<AuthPolicy>, req: Request, next: Next) -> Response {
+async fn guard(policy: Arc<AuthPolicy>, mut req: Request, next: Next) -> Response {
     match policy.check(req.headers()) {
-        Ok(()) => next.run(req).await,
+        Ok(()) => {
+            if policy.token.is_some() {
+                req.extensions_mut().insert(Authenticated);
+            }
+            next.run(req).await
+        }
         Err(denied) => {
             let (status, message) = match denied {
                 Denied::Origin => (
@@ -381,8 +391,11 @@ fn error_data_to_rpc(id: Option<Value>, error: ErrorData) -> Value {
     response
 }
 
-async fn jsonrpc(State(state): State<AppState>, headers: HeaderMap, body: String) -> Response {
-    let _ = &headers; // CORS layer already applied; headers kept for future diagnostics
+async fn jsonrpc(
+    State(state): State<AppState>,
+    authenticated: Option<Extension<Authenticated>>,
+    body: String,
+) -> Response {
     let request: JsonRpcRequest = match serde_json::from_str(&body) {
         Ok(r) => r,
         Err(e) => {
@@ -423,6 +436,18 @@ async fn jsonrpc(State(state): State<AppState>, headers: HeaderMap, body: String
                         .into_response();
                 }
             };
+            let name = rgaa_mcp::groups::dispatch_name(params.name.as_ref());
+            if matches!(name, "get_audit_result" | "list_audits") && authenticated.is_none() {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(rpc_err(
+                        id,
+                        ErrorCode::INVALID_REQUEST.0,
+                        "audit history requires a bearer token; configure RGAA_MCP_TOKEN",
+                    )),
+                )
+                    .into_response();
+            }
             let tool_name = params.name.to_string();
             let _ = state.events.send(ProgressEvent {
                 event: "tool_started",
@@ -432,7 +457,8 @@ async fn jsonrpc(State(state): State<AppState>, headers: HeaderMap, body: String
             // for stdio and HTTP); capturing it here gives the HTTP response
             // the refusal's status and headers without checking twice.
             let (outcome, licence) =
-                rgaa_mcp::capture_license_outcome(call_tool(&state.server, params)).await;
+                rgaa_mcp::capture_license_outcome(call_tool(&state.server, name, params.arguments))
+                    .await;
             let _ = state.events.send(ProgressEvent {
                 event: "tool_completed",
                 tool: tool_name.clone(),
@@ -488,9 +514,12 @@ fn parse_args<T: serde::de::DeserializeOwned>(name: &str, args: Value) -> Result
         .map_err(|e| ErrorData::invalid_params(format!("invalid arguments for {name}: {e}"), None))
 }
 
-async fn call_tool(server: &ToolServer, params: CallToolRequestParams) -> Result<Value, ErrorData> {
-    let arguments = Value::Object(params.arguments.clone().unwrap_or_default());
-    let name = rgaa_mcp::groups::dispatch_name(params.name.as_ref());
+async fn call_tool(
+    server: &ToolServer,
+    name: &str,
+    arguments: Option<serde_json::Map<String, Value>>,
+) -> Result<Value, ErrorData> {
+    let arguments = Value::Object(arguments.unwrap_or_default());
     let value: Value = match name {
         "get_profile" => {
             let McpJson(resp) = server.eaa_get_profile()?;
@@ -533,14 +562,14 @@ async fn call_tool(server: &ToolServer, params: CallToolRequestParams) -> Result
                 ErrorData::internal_error(format!("serialize audit_url response: {e}"), None)
             })?
         }
-        "get_audit_result" | "a11y.get_audit_result" => {
+        "get_audit_result" => {
             let req: rgaa_mcp::GetAuditInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.get_audit_result(Parameters(req)).await?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize get_audit_result response: {e}"), None)
             })?
         }
-        "list_audits" | "a11y.list_audits" => {
+        "list_audits" => {
             let req: rgaa_mcp::ListAuditsInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.list_audits(Parameters(req)).await?;
             serde_json::to_value(resp).map_err(|e| {
@@ -788,10 +817,9 @@ pub struct McpServerArgs {
     /// Shared secret every MCP request must present as
     /// `Authorization: Bearer <token>`.
     ///
-    /// Unset means no token is checked, which is only safe while the server
-    /// is bound to loopback and no untrusted process shares the machine: the
-    /// Origin check stops browser pages, nothing else stops a local process.
-    /// Set it whenever `--host` is anything but a loopback address.
+    /// Required for audit history over HTTP, even on loopback, and for any
+    /// non-loopback listener. A tokenless loopback listener still allows
+    /// other tools and should only be used on a trusted machine.
     ///
     /// Prefer the `RGAA_MCP_TOKEN` environment variable over this flag: a
     /// command line is world-readable through `ps` and

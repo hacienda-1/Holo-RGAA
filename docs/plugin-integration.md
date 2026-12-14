@@ -88,7 +88,9 @@ before dispatch:
 2. **Bearer token.** When `--auth-token` / `RGAA_MCP_TOKEN` is set, every
    request must send `Authorization: Bearer <token>` or get `401`. A blank
    value counts as unset, so exporting the variable empty does not make
-   `Bearer ` a valid credential.
+   `Bearer ` a valid credential. With no token configured, HTTP calls to
+   `a11y.list_audits` and `a11y.get_audit_result` (including their legacy
+   names) return `401` even on loopback.
 
 Refusals come back as a JSON-RPC error envelope, so an RPC client can read
 them with the parser it already has. `GET /health` stays open so a
@@ -97,15 +99,16 @@ supervisor can probe liveness without a credential.
 A request with **no** `Origin` header (the CLI, curl, another service) is
 not constrained by check 1 — CORS never constrained it either. The token is
 what constrains it, so **set a token whenever `--host` is anything but a
-loopback address**; the server logs a warning if you do not.
+loopback address**; the server refuses to start if you do not.
 
 **Pass the token through `RGAA_MCP_TOKEN`, not `--auth-token`.** A command
 line is world-readable on most systems — any local user can read it out of
 `ps` or `/proc/<pid>/cmdline` — and it lands in shell history and in
 process listings captured by monitoring agents. The flag exists for
-symmetry with the other options and for throwaway local runs; anything
-long-lived should set the environment variable instead (systemd
-`EnvironmentFile=`, a Docker secret, your orchestrator's secret store).
+symmetry with the other options and for throwaway local runs. For private
+history, use a strong, unique token supplied through an owner-only secret
+source (such as a restricted systemd `EnvironmentFile=`), and give it only
+to trusted clients.
 
 ---
 
@@ -113,8 +116,9 @@ long-lived should set the environment variable instead (systemd
 
 `rgaa-mcp-http` (and `rgaa mcp-server`) accepts a shared bearer token via
 `--auth-token` / `RGAA_MCP_TOKEN`, plus the Origin check described above —
-see [HTTP transport](#http-transport). The token is optional on loopback;
-starting on any other address without a non-blank token exits with an error.
+see [HTTP transport](#http-transport). On loopback the token is required for
+audit history reads. Starting on any other address without a non-blank token
+exits with an error.
 
 `rgaa-mcp` (stdio) has no authentication and needs none: it talks to the
 process that spawned it.

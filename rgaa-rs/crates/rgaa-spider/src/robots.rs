@@ -63,6 +63,11 @@ impl RobotsTxt {
 
     /// `robot` est un jeton produit (`GPTBot`) ; `chemin` le chemin et la requête de l'URL.
     pub fn decider(&self, robot: &str, chemin: &str) -> Decision {
+        self.decider_avec_extrait(robot, chemin, usize::MAX)
+    }
+
+    /// Limite le motif affiché (en octets), sans limiter la règle utilisée pour décider.
+    pub fn decider_avec_extrait(&self, robot: &str, chemin: &str, max_octets: usize) -> Decision {
         let robot = robot.to_ascii_lowercase();
         // Le groupe qui nomme le robot l'emporte sur `*` ; tous ses groupes sont réunis.
         let groupe = [robot.as_str(), "*"].into_iter().find(|nom| {
@@ -86,7 +91,20 @@ impl RobotsTxt {
             groupe: groupe.map(str::to_owned),
             regle: regle.map(|(_, allow, brut)| {
                 let verbe = if allow { "Allow" } else { "Disallow" };
-                format!("{verbe}: {brut}")
+                if brut.len() <= max_octets {
+                    format!("{verbe}: {brut}")
+                } else {
+                    let suffixe = if max_octets < '…'.len_utf8() {
+                        &"..."[..max_octets]
+                    } else {
+                        "…"
+                    };
+                    let mut fin = max_octets - suffixe.len();
+                    while !brut.is_char_boundary(fin) {
+                        fin -= 1;
+                    }
+                    format!("{verbe}: {}{suffixe}", &brut[..fin])
+                }
             }),
         }
     }

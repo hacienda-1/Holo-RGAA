@@ -13,15 +13,15 @@ Generated from the engine plan, so it cannot drift from the engines.
 ## The one number that matters
 
 Of 106 criteria, a clean result lets you conclude **conforming**
-for **32**.
+for **28**.
 
-- **32** fully decided here — silence means conforming.
-- **34** partially covered — these tools can find violations,
+- **28** fully decided here — silence means conforming.
+- **38** partially covered — these tools can find violations,
   but silence proves **nothing**: a residual judgement remains.
 - **40** never evaluated by this loop — `Holo` needs the LLM
   (only `audit_url` calls it), `Human` needs a person.
 
-So 74 of 106 criteria cannot be
+So 78 of 106 criteria cannot be
 called conforming on the strength of a clean loop. Report them as residue.
 
 ## Legend
@@ -45,14 +45,14 @@ called conforming on the strength of a clean loop. Report them as residue.
 | 1.7 | `Holo` | — | **nothing** — not evaluated here |
 | 1.8 | `Holo` | — | **nothing** — not evaluated here |
 | 1.9 | `Deterministic` | — | **nothing conclusive** — residual judgement |
-| 2.1 | `AxeCore` | `frame-title`, `frame-title-unique` | conforming |
+| 2.1 | `Deterministic` | `frame-title`, `frame-title-unique` | **nothing conclusive** — residual judgement |
 | 2.2 | `Holo` | — | **nothing** — not evaluated here |
 | 3.1 | `Holo` | `link-in-text-block` | **nothing** — not evaluated here |
 | 3.2 | `Deterministic` | `color-contrast` | **nothing conclusive** — residual judgement |
 | 3.3 | `Deterministic` | — | **nothing conclusive** — residual judgement |
 | 4.1 | `Deterministic` | — | **nothing conclusive** — residual judgement |
 | 4.2 | `Human` | — | **nothing** — not evaluated here |
-| 4.3 | `AxeCore` | `video-caption`, `audio-caption` | **nothing conclusive** — residual judgement |
+| 4.3 | `Deterministic` | `video-caption`, `audio-caption` | **nothing conclusive** — residual judgement |
 | 4.4 | `Human` | — | **nothing** — not evaluated here |
 | 4.5 | `Deterministic` | — | **nothing conclusive** — residual judgement |
 | 4.6 | `Human` | — | **nothing** — not evaluated here |
@@ -105,11 +105,11 @@ called conforming on the strength of a clean loop. Report them as residue.
 | 10.11 | `Deterministic` | `meta-viewport`, `meta-viewport-large` | **nothing conclusive** — residual judgement |
 | 10.12 | `Deterministic` | `avoid-inline-spacing` | conforming |
 | 10.13 | `Deterministic` | — | **nothing conclusive** — residual judgement |
-| 10.14 | `Deterministic` | — | conforming |
-| 11.1 | `AxeCore` | `label`, `select-name`, `form-field-multiple-labels`, `aria-input-field-name` | conforming |
+| 10.14 | `Deterministic` | — | **nothing conclusive** — residual judgement |
+| 11.1 | `Deterministic` | `label`, `select-name`, `form-field-multiple-labels`, `aria-input-field-name` | **nothing conclusive** — residual judgement |
 | 11.2 | `Holo` | `label-content-name-mismatch`, `label-title-only` | **nothing** — not evaluated here |
 | 11.3 | `Deterministic` | — | **nothing conclusive** — residual judgement |
-| 11.4 | `Deterministic` | — | conforming |
+| 11.4 | `Deterministic` | — | **nothing conclusive** — residual judgement |
 | 11.5 | `Deterministic` | — | **nothing conclusive** — residual judgement |
 | 11.6 | `Deterministic` | — | conforming |
 | 11.7 | `Holo` | — | **nothing** — not evaluated here |

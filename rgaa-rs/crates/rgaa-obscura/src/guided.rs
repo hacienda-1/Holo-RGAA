@@ -2,7 +2,8 @@ use crate::evidence::{EvidenceArtifact, EvidenceRef, EvidenceStore};
 use crate::ObscuraError;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
@@ -321,6 +322,7 @@ fn is_observation_or_assertion(step: &GuidedStep) -> bool {
 }
 
 fn mark_unanalyzed(result: &mut GuidedRunResult, steps: &[GuidedStep]) {
+    let mut seen: HashSet<_> = result.unanalyzed_elements.iter().cloned().collect();
     for step in steps {
         let target = match step {
             GuidedStep::Navigate { url } => format!("navigate:{url}"),
@@ -332,7 +334,7 @@ fn mark_unanalyzed(result: &mut GuidedRunResult, steps: &[GuidedStep]) {
             GuidedStep::Screenshot => "screenshot".into(),
             GuidedStep::AssertState { .. } => "assert-state".into(),
         };
-        if !result.unanalyzed_elements.contains(&target) {
+        if seen.insert(target.clone()) {
             result.unanalyzed_elements.push(target);
         }
     }
@@ -623,9 +625,9 @@ impl GuidedExecutor for ObscuraGuidedExecutor<'_> {
                 .await
                 .map_err(crate::ObscuraBridge::classify_error)?;
                 let final_url = self
-                    .observe_state()
+                    .send("Page.getFrameTree", serde_json::json!({}))
                     .await?
-                    .get("url")
+                    .pointer("/frameTree/frame/url")
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_owned);
                 self.current_url = final_url.clone();
@@ -637,23 +639,38 @@ impl GuidedExecutor for ObscuraGuidedExecutor<'_> {
                 let final_url_in_scope = authorized_url
                     .as_ref()
                     .ok()
-                    .zip(
-                        final_url
-                            .as_deref()
-                            .and_then(|url| url::Url::parse(url).ok())
-                            .as_ref(),
-                    )
+                    .zip(final_url.as_deref())
                     .is_some_and(|(authorized, observed)| {
-                        authorized.origin() == observed.origin()
-                            && authorized.path().trim_end_matches('/')
-                                == observed.path().trim_end_matches('/')
+                        same_navigation_url(authorized.as_str(), observed)
                     });
                 if self.eaa_probes && !final_url_in_scope {
                     return Err(ObscuraError::Navigation(
-                        "EAA journey redirect left the authorized URL origin".into(),
+                        "EAA journey redirect left the exact authorized URL".into(),
                     ));
                 }
-                Ok(GuidedObservation::default())
+                if self.eaa_probes {
+                    let observed = final_url.as_deref().ok_or_else(|| {
+                        ObscuraError::Navigation("browser did not report its final URL".into())
+                    })?;
+                    let observed_url = url::Url::parse(observed)
+                        .map_err(|error| ObscuraError::Navigation(error.to_string()))?;
+                    let digest = |value: &str| format!("{:x}", Sha256::digest(value.as_bytes()));
+                    let provenance = serde_json::json!({
+                        "origin": observed_url.origin().ascii_serialization(),
+                        "url_sha256": digest(observed),
+                        "path_sha256": digest(observed_url.path()),
+                        "query_sha256": observed_url.query().map(digest),
+                        "fragment_sha256": observed_url.fragment().map(digest),
+                    });
+                    let bytes = serde_json::to_vec(&provenance)
+                        .map_err(|error| ObscuraError::Json(error.to_string()))?;
+                    Ok(GuidedObservation {
+                        evidence: vec![EvidenceArtifact::new("page-url", bytes)],
+                        ..Default::default()
+                    })
+                } else {
+                    Ok(GuidedObservation::default())
+                }
             }
             GuidedAction::AccessibilityTree => {
                 self.send("Accessibility.enable", serde_json::json!({}))
@@ -805,5 +822,55 @@ impl GuidedExecutor for ObscuraGuidedExecutor<'_> {
                 ..Default::default()
             }),
         }
+    }
+}
+
+fn same_navigation_url(expected: &str, observed: &str) -> bool {
+    url::Url::parse(expected)
+        .ok()
+        .zip(url::Url::parse(observed).ok())
+        .is_some_and(|(expected, observed)| {
+            if expected.scheme() == "file" || observed.scheme() == "file" {
+                expected.scheme() == "file"
+                    && observed.scheme() == "file"
+                    && expected.path() == observed.path()
+                    && expected.query() == observed.query()
+                    && expected.fragment() == observed.fragment()
+            } else {
+                matches!(expected.scheme(), "http" | "https") && expected == observed
+            }
+        })
+}
+
+#[cfg(test)]
+mod navigation_scope_tests {
+    use super::same_navigation_url;
+
+    #[test]
+    fn navigation_scope_includes_query_and_fragment() {
+        assert!(same_navigation_url(
+            "https://example.test/product?id=42#details",
+            "https://example.test/product?id=42#details"
+        ));
+        assert!(!same_navigation_url(
+            "https://example.test/product?id=42#details",
+            "https://example.test/product?id=99#details"
+        ));
+        assert!(!same_navigation_url(
+            "https://example.test/product?id=42#details",
+            "https://example.test/product?id=42#reviews"
+        ));
+        assert!(same_navigation_url(
+            "file:///tmp/eaa-fixture.html",
+            "file:///tmp/eaa-fixture.html"
+        ));
+        assert!(!same_navigation_url(
+            "file:///tmp/eaa-fixture.html",
+            "file:///tmp/other-fixture.html"
+        ));
+        assert!(!same_navigation_url(
+            "ftp://example.test/product",
+            "ftp://example.test/product"
+        ));
     }
 }
