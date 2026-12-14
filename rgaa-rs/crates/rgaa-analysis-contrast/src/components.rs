@@ -2,7 +2,7 @@
 //! 3:1 threshold, on an estimated proof since the sample can be misleading.
 
 use crate::mesures::{estimate_indice, Etape, Etat, Measurement, Mesures, COMPONENT_THRESHOLD};
-use crate::pixels;
+use crate::pixels::{self, PixelBounds, PixelBudget, PIXEL_LIMIT_REASON};
 use crate::snapshot::{ComponentKind, ComponentNode};
 use rgaa_analysis::color::{contrast_ratio, parse_color, Color};
 use rgaa_analysis::{PageCapture, Portee, Rect, RgbaImage};
@@ -34,11 +34,7 @@ fn scale(rect: Rect, dpr: f32) -> Rect {
     }
 }
 
-/// Returns the colours of the 3 px CSS ring around a bounding box, clamped to
-/// the capture. Coordinates are deterministic: row-major from the top-left.
-#[must_use]
-pub fn adjacent_pixels(image: &RgbaImage, bbox: Rect, dpr: f32) -> Vec<Color> {
-    let inner = scale(bbox, dpr);
+fn ring_outer(image: &RgbaImage, inner: Rect, dpr: f32) -> PixelBounds {
     let x0 = (inner.x - RING_CSS_PX * f64::from(dpr)).floor().max(0.0) as u32;
     let y0 = (inner.y - RING_CSS_PX * f64::from(dpr)).floor().max(0.0) as u32;
     let x1 = ((inner.x + inner.width) + RING_CSS_PX * f64::from(dpr))
@@ -47,13 +43,28 @@ pub fn adjacent_pixels(image: &RgbaImage, bbox: Rect, dpr: f32) -> Vec<Color> {
     let y1 = ((inner.y + inner.height) + RING_CSS_PX * f64::from(dpr))
         .ceil()
         .min(f64::from(image.height)) as u32;
+    PixelBounds { x0, y0, x1, y1 }
+}
+
+/// Returns the colours of the 3 px CSS ring around a bounding box, clamped to
+/// the capture. Coordinates are deterministic: row-major from the top-left.
+#[must_use]
+pub fn adjacent_pixels(image: &RgbaImage, bbox: Rect, dpr: f32) -> Vec<Color> {
+    let inner = scale(bbox, dpr);
+    sample_ring(image, inner, ring_outer(image, inner, dpr))
+}
+
+fn sample_ring(image: &RgbaImage, inner: Rect, outer: PixelBounds) -> Vec<Color> {
+    if outer.area() == 0 {
+        return Vec::new();
+    }
     let ix0 = inner.x.floor().max(0.0) as u32;
     let iy0 = inner.y.floor().max(0.0) as u32;
     let ix1 = (inner.x + inner.width).ceil().min(f64::from(image.width)) as u32;
     let iy1 = (inner.y + inner.height).ceil().min(f64::from(image.height)) as u32;
     let mut colors = Vec::new();
-    for y in y0..y1 {
-        for x in x0..x1 {
+    for y in outer.y0..outer.y1 {
+        for x in outer.x0..outer.x1 {
             let inside = x >= ix0 && x < ix1 && y >= iy0 && y < iy1;
             if !inside {
                 colors.push(pixel_at(image, x, y));
@@ -99,6 +110,15 @@ fn empty_measurement(
 /// Measures one non-textual component against its adjacent pixels.
 #[must_use]
 pub fn measure_component(node: &ComponentNode, etat: Etat, page: &PageCapture<'_>) -> Measurement {
+    measure_component_bounded(node, etat, page, &mut PixelBudget::default())
+}
+
+pub(crate) fn measure_component_bounded(
+    node: &ComponentNode,
+    etat: Etat,
+    page: &PageCapture<'_>,
+    budget: &mut PixelBudget,
+) -> Measurement {
     let css_color = node.color.as_deref().and_then(parse_color);
     if node.kind == ComponentKind::FocusRing && !node.present {
         return empty_measurement(node, etat, "contour de focus absent", 1.0, css_color);
@@ -110,6 +130,21 @@ pub fn measure_component(node: &ComponentNode, etat: Etat, page: &PageCapture<'_
     let (Some(screenshot), Some(bbox)) = (page.screenshot, node.bbox) else {
         return empty_measurement(node, etat, "capture ou bbox indisponible", 0.0, css_color);
     };
+    let inner = scale(bbox, page.dpr);
+    let outer = ring_outer(screenshot, inner, page.dpr);
+    // The current ring sampler visits the entire outer rectangle. Charge
+    // the crop separately when a CSS color is absent.
+    let crop_area = if css_color.is_none() {
+        pixels::crop_bounds(screenshot, bbox, page.dpr).area()
+    } else {
+        0
+    };
+    if !budget.charge(outer.area().saturating_add(crop_area)) {
+        let mut measurement = empty_measurement(node, etat, PIXEL_LIMIT_REASON, 0.0, css_color);
+        measurement.mesures.ratio = None;
+        measurement.mesures.couleur_fond = None;
+        return measurement;
+    }
     let element_color = match css_color {
         Some(color) => color,
         None => {
@@ -139,7 +174,7 @@ pub fn measure_component(node: &ComponentNode, etat: Etat, page: &PageCapture<'_
             }
         }
     };
-    let adjacent = adjacent_pixels(screenshot, bbox, page.dpr);
+    let adjacent = sample_ring(screenshot, inner, outer);
     let Some((worst_ratio, worst_color)) = adjacent
         .into_iter()
         .map(|color| (contrast_ratio(element_color, color), color))
