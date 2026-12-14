@@ -41,6 +41,15 @@ try {
   assert.equal(await page.locator('#encoded').getAttribute('href'), null, 'schéma javascript encodé conservé');
   await page.evaluate(clearPreview);
   assert.equal(await page.content(), before);
+  for (const href of ['\u0000javascript:', '\u001fJaVaScRiPt:', '\u0001data:text/plain,preview']) {
+    assert.equal((await run('p.pale', { attributes: { href } })).ok, false, 'schéma interdit après un contrôle C0');
+    assert.equal(await page.content(), before, 'un refus ne doit rien laisser');
+  }
+  assert.equal((await run('p.pale', { html: '<a id="c0" href="&#31;javascript:">lien</a><a id="relative" href="./page.html#content">lien relatif</a>' })).ok, true);
+  assert.equal(await page.locator('#c0').getAttribute('href'), null, 'schéma interdit après un contrôle C0 encodé');
+  assert.equal(await page.locator('#relative').getAttribute('href'), './page.html#content');
+  await page.evaluate(clearPreview);
+  assert.equal(await page.content(), before);
   const partial = await run('img.hero', { css: 'img { outline-color: red }', attributes: { alt: 'temporaire', 'bad name': 'x' } });
   assert.equal(partial.ok, false, 'nom d’attribut invalide accepté');
   assert.equal(await page.content(), before, 'échec partiel non annulé');
