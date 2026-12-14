@@ -167,6 +167,41 @@ async fn transport_body(stub: &Stub, extra: &[(&str, &str)]) -> serde_json::Valu
 }
 
 #[tokio::test]
+async fn off_mode_blocks_automatic_estimates_before_any_connection() {
+    // A URL override by itself does not select a provider. It gives the
+    // implicit-Off cases a reachable endpoint without enabling model calls.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+
+    for mode in [None, Some("  "), Some("off")] {
+        let settings = LlmSettings::from_env_with(|name| match name {
+            "RGAA_LLM_MODE" => mode.map(str::to_owned),
+            "RGAA_LLM_BASE_URL" => Some(base_url.clone()),
+            "RGAA_LLM_TIMEOUT_SECS" => Some("1".into()),
+            _ => None,
+        })
+        .unwrap();
+        let agent = RgaaAgent::new(&AgentConfig::from_llm_settings(settings))
+            .await
+            .unwrap();
+        assert!(!agent.allows_model_calls(), "configured mode: {mode:?}");
+
+        // Bypass the audit's early skip to verify the HTTP backstop.
+        agent
+            .run_automatic_estimates(&[criterion()], &page_context(), &[])
+            .await;
+        assert!(
+            matches!(
+                listener.accept(),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+            ),
+            "a request connected in mode {mode:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn both_paths_send_the_same_explicit_sampling_parameters() {
     let extra = [
         ("RGAA_LLM_TEMPERATURE", "0.05"),
