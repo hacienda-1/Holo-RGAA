@@ -399,7 +399,10 @@ fn read_project_env() -> Result<HashMap<String, String>> {
                         key.clone()
                     };
                     if !API_KEY_ENVS.contains(&normalized.as_str())
-                        && !matches!(normalized.as_str(), "RGAA_TACTICAL_RPM" | "RGAA_REASONING_RPM")
+                        && !matches!(
+                            normalized.as_str(),
+                            "RGAA_TACTICAL_RPM" | "RGAA_REASONING_RPM"
+                        )
                     {
                         return;
                     }
