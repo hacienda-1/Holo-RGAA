@@ -177,6 +177,78 @@ fn hsts_max_age_entre_guillemets_est_en_place() {
     ));
 }
 
+#[tokio::test]
+async fn verification_hsts_compare_la_politique_proposee() {
+    const ENTETE: &str = "strict-transport-security";
+    let mut correctif = proposition(
+        Controle::Hsts,
+        &["max-age=300; includeSubDomains; preload"],
+        &rien(),
+    );
+    let preuves = [
+        ("max-age=63072000; preload", None, false),
+        ("max-age=63072000; includeSubDomains", None, false),
+        (
+            "max-age=63072000; preload",
+            Some("max-age=63072000; includeSubDomains; preload"),
+            false,
+        ),
+        (
+            "max-age=63072000; extension=\"x; includeSubDomains; y\"; preload",
+            None,
+            false,
+        ),
+        (
+            "max-age=63072000; max-age=0; includeSubDomains; preload",
+            None,
+            false,
+        ),
+        (
+            "PRELOAD; includesubdomains; MAX-AGE = \"70000000\"; extension",
+            None,
+            true,
+        ),
+    ];
+    for (premier, second, en_place) in preuves {
+        let mut publie = preuve("", "", "https://exemple.fr/", &[(ENTETE, premier)]);
+        let mut valeurs = vec![premier.to_owned()];
+        if let Some(second) = second {
+            valeurs.push(second.to_owned());
+            if let Lecture::Lue(page) = &mut publie.http {
+                page.en_tetes.insert(ENTETE.into(), valeurs.clone());
+            }
+        }
+        let attendu = if en_place {
+            Verdict::EnPlace
+        } else {
+            Verdict::PasEnPlace(valeurs)
+        };
+        assert_eq!(
+            Correctifs::verifier(&correctif, &publie).unwrap(),
+            attendu,
+            "{premier}"
+        );
+        let verification =
+            Correctifs::reverifier(&correctif, &Simule(Mutex::new(vec![publie.clone()])))
+                .await
+                .unwrap();
+        assert_eq!(verification.verdict, attendu);
+        assert_eq!(verification.sha256, publie.sha256().unwrap());
+    }
+
+    // Une durée attendue supérieure au minimum du gabarit doit aussi être respectée.
+    correctif.attendu = "max-age=70000000".into();
+    let publie = "max-age=63072000; includeSubDomains";
+    assert_eq!(
+        Correctifs::verifier(
+            &correctif,
+            &preuve("", "", "https://exemple.fr/", &[(ENTETE, publie)])
+        )
+        .unwrap(),
+        Verdict::PasEnPlace(vec![publie.into()])
+    );
+}
+
 #[test]
 fn spf_existant_preserve() {
     for (publie, attendu) in [

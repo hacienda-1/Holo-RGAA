@@ -423,6 +423,11 @@ else
   FAILURES=$((FAILURES + 1))
 fi
 
+if ! bash "$PLUGIN_ROOT/tests/runtime-state.sh"; then
+  echo "❌ Runtime state hook checks failed"
+  FAILURES=$((FAILURES + 1))
+fi
+
 if command -v python3 >/dev/null 2>&1; then
   if python3 -I "$PLUGIN_ROOT/scripts/gen-criteria-skill.py" --check; then
     echo "✅ RGAA: skills/criteria/SKILL.md matches the official RGAA 4.1.2 data"

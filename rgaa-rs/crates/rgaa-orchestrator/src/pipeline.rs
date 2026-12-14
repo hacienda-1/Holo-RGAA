@@ -2819,14 +2819,6 @@ async fn audit_one(
         observations.push(llms_txt_observation(&url).await);
         return Ok(seo_only_audit(&url, observations, audit_type));
     }
-    // Vérifier le mode LLM avant d'appeler run_automatic_estimates :
-    // si RGAA_LLM_MODE=off, aucune appel modèle ne doit être émis.
-    use rgaa_core::provider::LlmMode;
-    let mode_str = std::env::var("RGAA_LLM_MODE").unwrap_or_else(|_| "managed".to_string());
-    let mode = LlmMode::parse(&mode_str.to_lowercase()).unwrap_or(LlmMode::Managed);
-    if mode == LlmMode::Off {
-        info!(url, "RGAA_LLM_MODE=off: skip model estimates");
-    }
     let start = std::time::Instant::now();
     info!(url, audit_type = audit_type.as_str(), "Starting audit");
 
@@ -3051,11 +3043,12 @@ async fn audit_one(
         mechanism_is_routed_for_audit(audit_type, "13.8", "probe-13-8-script-motion");
     let motion_results = if motion_is_routed {
         match bridge
-            .observe_with_hook(
+            .observe_with_hook_snapshot_limit(
                 &url,
                 rgaa_rules::script_hooks::MOTION_HOOK,
                 rgaa_rules::script_hooks::MOTION_READ,
                 std::time::Duration::from_millis(rgaa_rules::script_hooks::REDIRECT_OBSERVATION_MS),
+                Some(rgaa_rules::script_hooks::MAX_MOTION_SNAPSHOT_BYTES),
             )
             .await
         {
@@ -3113,16 +3106,17 @@ async fn audit_one(
         .chain(motion_results.values())
         .cloned()
         .collect();
-    let coverage = LlmCoverage::from_env();
-    let holo_criteria = select_holo_candidates(audit_type, &prior_results, coverage);
-    info!(
-        criteria = holo_criteria.len(),
-        coverage = coverage.as_str(),
-        "Queueing Holo automatic estimates"
-    );
-    let estimate_results = if mode == LlmMode::Off {
+    let estimate_results = if !agent.allows_model_calls() {
+        info!(url, "LLM mode is off: skip model estimates");
         HashMap::new()
     } else {
+        let coverage = LlmCoverage::from_env();
+        let holo_criteria = select_holo_candidates(audit_type, &prior_results, coverage);
+        info!(
+            criteria = holo_criteria.len(),
+            coverage = coverage.as_str(),
+            "Queueing Holo automatic estimates"
+        );
         agent
             .run_automatic_estimates(&holo_criteria, &page_context, &prior_results)
             .await
@@ -3723,33 +3717,30 @@ mod routing_tests {
             validate_automatic_verdict_coverage(&results, rgaa_core::AuditType::Complet).is_ok()
         );
 
-        // 4.3 et non 5.7 : 5.7 est sorti de la couverture complète (#371 : aucune règle
-        // ne vérifie la cohérence scope/role, en plus du défaut d'infrastructure). 4.3
-        // l'est toujours, avec deux tests, ce qui garde au test son objet.
+        // 6.2 est l'une des trois routes encore complètes (6.2, 8.3, 8.5).
         let result = results
             .iter_mut()
-            .find(|result| result.criterion_id == "4.3")
-            .expect("criterion 4.3 exists");
+            .find(|result| result.criterion_id == "6.2")
+            .expect("criterion 6.2 exists");
         result.tests[0].source = "agent-estimate".into();
 
         let error = validate_automatic_verdict_coverage(&results, rgaa_core::AuditType::Complet)
             .expect_err("model estimates alone cannot close a complete route");
-        assert_eq!(error.missing_criterion_ids, vec!["4.3"]);
+        assert_eq!(error.missing_criterion_ids, vec!["6.2"]);
     }
 
     #[test]
     fn aggregate_failure_without_a_test_key_keeps_the_audit_incomplete() {
         let mut results = complete_prediction_set();
-        // 4.3 et non 5.7 : 5.7 est sorti de la couverture complète (#371).
         let result = results
             .iter_mut()
-            .find(|result| result.criterion_id == "4.3")
-            .expect("criterion 4.3 exists");
+            .find(|result| result.criterion_id == "6.2")
+            .expect("criterion 6.2 exists");
         result.status = CriterionStatus::Fail;
 
         let error = validate_automatic_verdict_coverage(&results, rgaa_core::AuditType::Complet)
             .expect_err("aggregate failure does not identify a test key");
-        assert!(error.missing_criterion_ids.iter().any(|id| id == "4.3"));
+        assert!(error.missing_criterion_ids.iter().any(|id| id == "6.2"));
     }
 
     #[test]
@@ -3767,20 +3758,19 @@ mod routing_tests {
     }
 
     #[test]
-    // 4.3 et non 1.1 ni 5.7 : 1.1 est sorti de la couverture complète (#366), 5.7 aussi
-    // (#371). 4.3 l'est toujours, avec deux tests, ce qui garde au test son objet : un
-    // `Pass` de mécanisme complet matérialise une route par test.
+    // 6.2 reste une route complète : un `Pass` de mécanisme complet matérialise une
+    // route par test.
     fn complete_mechanism_pass_materializes_routes_but_failure_does_not_guess_test_keys() {
         let mut results: HashMap<String, CriterionResult> = HashMap::new();
-        let pass = deterministic_result("4.3", CriterionStatus::Pass, "axe-core");
-        results.insert("4.3".into(), pass);
+        let pass = deterministic_result("6.2", CriterionStatus::Pass, "axe-core");
+        results.insert("6.2".into(), pass);
         let fail = deterministic_result("1.2", CriterionStatus::Fail, "gap-fix");
         results.insert("1.2".into(), fail);
 
         attach_complete_mechanism_passes(results.values_mut());
 
-        assert_eq!(results["4.3"].tests.len(), 2);
-        assert!(results["4.3"]
+        assert_eq!(results["6.2"].tests.len(), 1);
+        assert!(results["6.2"]
             .tests
             .iter()
             .all(|test| { test.status == CriterionStatus::Pass && test.source == "axe-core" }));

@@ -14,33 +14,28 @@ Ce qui tourne, où, et ce que chaque couche prouve — ou ne prouve pas.
 Les quatre premières sont inconditionnelles : aucune variable de dépôt, aucun
 secret à provisionner.
 
-## Runner auto-hébergé (VPS)
+<!-- coderabbit-ai-generated:v1 -->
 
-Sur le VPS, lancer le conteneur du runner avec un token d'inscription éphémère
-créé dans les paramètres Actions du dépôt :
+<!-- coderabbit-ai-generated-section:v1:de6b36633bc0d26cce5496c164393697426463cb9e10c6a6a6af54f8c284aca6 -->
 
-```bash
-docker run -d --name holo-runner-1 --restart unless-stopped --network host \
-  -e REPO_URL=https://github.com/jamon8888/Holo-RGAA \
-  -e RUNNER_TOKEN="$RUNNER_TOKEN" \
-  -e RUNNER_NAME=holo-runner-1 \
-  -e LABELS=holo \
-  -e RUNNER_WORKDIR=/tmp/holo-runner-1 \
-  -v /tmp/holo-runner-1:/tmp/holo-runner-1 \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  myoung34/github-runner
-```
+## Runners CI et retrait du runner VPS
 
-`--network host` rend les ports publiés par les services, dont Postgres,
-accessibles depuis le runner. Le même chemin hôte/conteneur pour
-`RUNNER_WORKDIR` permet aux actions Docker de monter le workspace. Chaque
-runner doit avoir son propre nom et son propre workdir pour éviter les
-collisions. `sudo` est fourni par le conteneur pour les étapes `apt-get`;
-aucune configuration sudo n'est nécessaire sur le VPS. Pour activer ce runner,
-un administrateur du dépôt définit la variable `CI_RUNNER` à `holo` (Settings →
-Secrets and variables → Actions → Variables). Les PR venant de forks restent
-sur `ubuntu-latest`. Pour désactiver le runner, supprimer `CI_RUNNER` : les jobs
-reviennent alors sur `ubuntu-latest`.
+La CI s'exécute sur les runners hébergés par GitHub pour les pushes et les PR,
+y compris celles issues de forks. Le service PostgreSQL de `Build & Test`
+tourne sur la machine virtuelle du job.
+
+Si le runner VPS historique a été installé, un administrateur doit arrêter son
+conteneur sur le VPS puis [supprimer son inscription dans GitHub Actions](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/remove-runners).
+Dans **Settings → Actions → Runners**, vérifier qu'aucun runner disposant du
+socket Docker du VPS n'est accessible à ce dépôt, y compris via un groupe de
+l'organisation. Supprimer aussi la variable `CI_RUNNER` si elle existe.
+
+Cette vérification est nécessaire même si les jobs récents utilisent déjà les
+runners GitHub : un workflow modifié dans une PR peut demander un runner qui
+reste accessible au dépôt. Le retrait de l'inscription ou de l'accès du dépôt
+ferme cette possibilité côté GitHub.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 L'E2E pipeline complet reste conditionné à `vars.MYIA_E2E_ENABLED == 'true'` et au secret
 `MYIA_API_KEY`, ni l'un ni l'autre défini à ce jour. Ses deux tests
