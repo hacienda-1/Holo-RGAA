@@ -401,6 +401,7 @@ mod tests {
             impact_relecteur: None,
             proposition_impact_machine: None,
             prix: Some(prix),
+            blockers: Vec::new(),
         }
     }
     fn assemble_test(
