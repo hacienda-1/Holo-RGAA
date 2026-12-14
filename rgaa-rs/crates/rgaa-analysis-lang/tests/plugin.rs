@@ -62,6 +62,31 @@ fn proofs_for<'a>(proofs: &'a [Preuve], test: &str) -> Vec<&'a Preuve> {
 }
 
 #[tokio::test]
+async fn over_limit_attributes_are_skipped_and_normal_text_is_still_detected() {
+    let dom = DomSnapshot::new(snapshot(vec![
+        json!({
+            "id": "img",
+            "tag": "img",
+            "alt": format!("{EN_QUOTE} {}", "a".repeat(257)),
+            "title": format!("{EN_QUOTE}{}", " and".repeat(4096)),
+            "selector": "#img",
+        }),
+        n("quote", "p", None, EN_QUOTE, None, Some("#quote")),
+    ]));
+    let resources = NoopResourceFetcher;
+    let capture = page(&dom, Some("fr"), &resources);
+
+    let proofs = LangPlugin::new()
+        .analyze(&capture, &PluginOptions::default())
+        .await
+        .expect("proofs");
+    let candidates = proofs_for(&proofs, "8.7.1");
+    assert_eq!(candidates.len(), 1, "{proofs:?}");
+    assert_eq!(candidates[0].mesures["selecteur"], "#quote");
+    assert_eq!(candidates[0].mesures["extrait"], EN_QUOTE);
+}
+
+#[tokio::test]
 async fn a_french_page_declared_english_is_suspect_for_84() {
     let dom = DomSnapshot::new(snapshot(vec![
         n("html", "html", None, "", Some("en"), None),
