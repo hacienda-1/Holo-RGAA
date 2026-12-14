@@ -142,6 +142,28 @@ fn iframe_sans_titre_est_signalee_et_avec_titre_ne_l_est_pas() {
 }
 
 #[test]
+fn seuls_les_iframes_de_widget_sans_titre_sont_signales() {
+    let v = auditer(
+        "https://s.example/",
+        r#"<div id="chatbot"></div>
+           <iframe src="/carte"></iframe>
+           <iframe class="chat-widget"></iframe>
+           <iframe src="https://www.chatbase.co/embed/x"></iframe>
+           <iframe class="chat-widget" aria-label="Assistant"></iframe>
+           <iframe src="/agenda"></iframe>"#,
+        &[],
+    );
+
+    assert_eq!(
+        verdict(&v, "ia.accessibilite-widget").observe,
+        [
+            "iframe sans titre : sans src",
+            "iframe sans titre : https://www.chatbase.co/embed/x",
+        ]
+    );
+}
+
+#[test]
 fn empreinte_de_la_page_change_avec_la_page() {
     let a = auditer("https://s.example/", "<div id=\"chatbot\"></div>", &[]);
     let b = auditer(

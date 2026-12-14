@@ -152,15 +152,21 @@ fn candidats_seo(
             lignes_a_revoir += 1;
             continue;
         };
+        let Some(url_normalisee) = normaliser_url_page(url) else {
+            lignes_a_revoir += 1;
+            continue;
+        };
         let statut = observations.iter().find(|observation| {
             observation.domain == AuditDomain::Seo
-                && observation.subject_url == url
+                && normaliser_url_page(&observation.subject_url).as_deref()
+                    == Some(url_normalisee.as_str())
                 && matches!(
                     observation.source.as_str(),
                     "spider HTTP response" | "sitemap link HEAD" | "audit page HEAD"
                 )
+                && observation_status_usable(observation)
         });
-        let Some(statut) = statut.filter(|observation| observation.complete) else {
+        let Some(statut) = statut else {
             lignes_a_revoir += 1;
             continue;
         };
@@ -177,7 +183,7 @@ fn candidats_seo(
             .evidence_sha256
             .as_deref()
             .filter(|hash| est_sha256(hash))
-            .filter(|hash| *hash == empreinte_detail(&statut.detail))
+            .filter(|_| empreinte_detail_valide(statut))
         else {
             lignes_a_revoir += 1;
             continue;
@@ -191,11 +197,16 @@ fn candidats_seo(
             lignes_a_revoir += 1;
             continue;
         };
+        if statut_http >= 500 || matches!(statut_http, 408 | 425 | 429) {
+            lignes_a_revoir += 1;
+            continue;
+        }
         let robots: Vec<_> = observations
             .iter()
             .filter(|observation| {
                 observation.domain == AuditDomain::Seo
-                    && observation.subject_url == url
+                    && normaliser_url_page(&observation.subject_url).as_deref()
+                        == Some(url_normalisee.as_str())
                     && observation.source.starts_with("robots.txt / ")
             })
             .collect();
@@ -241,7 +252,7 @@ fn candidats_seo(
                 .evidence_sha256
                 .as_deref()
                 .filter(|hash| est_sha256(hash))
-                .filter(|hash| *hash == empreinte_detail(&robot.detail))
+                .filter(|_| empreinte_detail_valide(robot))
             else {
                 continue;
             };
@@ -275,12 +286,110 @@ fn candidats_seo(
     (candidats, lignes_a_revoir)
 }
 
+fn observation_status_usable(observation: &DomainObservation) -> bool {
+    observation.complete
+        && observation.state != rgaa_core::DomainObservationState::NeedsReview
+        && observation
+            .detail
+            .get("start_url")
+            .and_then(serde_json::Value::as_str)
+            == Some(observation.subject_url.as_str())
+        && observation
+            .evidence_sha256
+            .as_deref()
+            .filter(|hash| est_sha256(hash))
+            .is_some_and(|_| empreinte_detail_valide(observation))
+        && observation
+            .detail
+            .get("http_status")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|status| u16::try_from(status).ok())
+            .is_some_and(|status| status < 500 && !matches!(status, 408 | 425 | 429))
+}
+
+fn normaliser_url_page(value: &str) -> Option<String> {
+    let mut url = url::Url::parse(value).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return None;
+    }
+    url.set_fragment(None);
+    Some(url.to_string())
+}
+
 fn est_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn empreinte_detail(detail: &serde_json::Value) -> String {
-    format!("{:x}", Sha256::digest(detail.to_string().as_bytes()))
+    rgaa_core::domain_observation_detail_sha256(detail)
+}
+
+fn empreinte_detail_valide(observation: &DomainObservation) -> bool {
+    let Some(stored) = observation.evidence_sha256.as_deref() else {
+        return false;
+    };
+    if stored == empreinte_detail(&observation.detail) {
+        return true;
+    }
+
+    empreintes_legacy_detail(&observation.source, &observation.detail)
+        .iter()
+        .any(|fingerprint| fingerprint == stored)
+}
+
+fn empreintes_legacy_detail(source: &str, detail: &serde_json::Value) -> Vec<String> {
+    let orders: &[&[&str]] = match source {
+        "spider HTTP response" => &[&[
+            "start_url",
+            "final_url",
+            "http_status",
+            "redirect_chain",
+            "html_truncated",
+        ]],
+        "sitemap link HEAD" | "audit page HEAD" => &[&[
+            "start_url",
+            "final_url",
+            "http_status",
+            "redirect_chain",
+            "sitemap_url",
+        ]],
+        _ if source.starts_with("robots.txt / ") => &[&[
+            "page_url",
+            "robot",
+            "control",
+            "access",
+            "rule",
+            "robots_url",
+            "http_status",
+            "truncated",
+            "collection_sha256",
+        ]],
+        _ => return Vec::new(),
+    };
+    orders
+        .iter()
+        .filter_map(|order| legacy_detail_sha256(detail, order))
+        .collect()
+}
+
+fn legacy_detail_sha256(detail: &serde_json::Value, field_order: &[&str]) -> Option<String> {
+    let object = detail.as_object()?;
+    if object.len() != field_order.len()
+        || field_order.iter().any(|field| !object.contains_key(*field))
+    {
+        return None;
+    }
+    let mut serialized = String::from("{");
+    for (index, field) in field_order.iter().enumerate() {
+        if index > 0 {
+            serialized.push(',');
+        }
+        serialized.push_str(&serde_json::to_string(field).ok()?);
+        serialized.push(':');
+        serialized.push_str(&serde_json::to_string(&object[*field]).ok()?);
+    }
+    serialized.push('}');
+    Some(format!("{:x}", Sha256::digest(serialized.as_bytes())))
 }
 
 fn import_gsc_response(export: rgaa_research::ExportGsc) -> ImportGscResponse {
@@ -564,10 +673,13 @@ pub fn research_router() -> Router<AppState> {
             "/v1/research/search-console/import",
             post(import_gsc).layer(DefaultBodyLimit::max(MAX_GSC_IMPORT_BYTES)),
         )
-        .route(
-            "/v1/research/search-console/audits/:audit_id/cross-check",
-            post(cross_check_gsc).layer(DefaultBodyLimit::max(MAX_GSC_IMPORT_BYTES)),
-        )
+}
+
+pub fn research_cross_check_router() -> Router<AppState> {
+    Router::new().route(
+        "/v1/research/search-console/audits/:audit_id/cross-check",
+        post(cross_check_gsc).layer(DefaultBodyLimit::max(MAX_GSC_IMPORT_BYTES)),
+    )
 }
 
 #[cfg(test)]
@@ -740,6 +852,70 @@ mod tests {
     }
 
     #[test]
+    fn empreinte_detail_ignore_l_ordre_des_cles_jsonb_y_compris_nestee() {
+        let capture =
+            serde_json::json!({"outer": {"z": 1, "a": [2, {"y": true, "b": null}]}, "first": "x"});
+        let relue =
+            serde_json::json!({"first": "x", "outer": {"a": [2, {"b": null, "y": true}], "z": 1}});
+
+        assert_eq!(empreinte_detail(&capture), empreinte_detail(&relue));
+    }
+
+    #[test]
+    fn anciennes_empreintes_status_et_robots_survivent_a_la_relecture_jsonb() {
+        let url = "https://example.test/page";
+        let captured_status = serde_json::from_str::<serde_json::Value>(&format!(
+            r#"{{"start_url":"{url}","final_url":null,"http_status":410,"redirect_chain":[],"sitemap_url":null}}"#
+        ))
+        .unwrap();
+        let legacy_status_hash = format!(
+            "{:x}",
+            Sha256::digest(captured_status.to_string().as_bytes())
+        );
+        let reloaded_status = serde_json::from_str::<serde_json::Value>(&format!(
+            r#"{{"final_url":null,"http_status":410,"redirect_chain":[],"sitemap_url":null,"start_url":"{url}"}}"#
+        ))
+        .unwrap();
+        let status = DomainObservation {
+            domain: AuditDomain::Seo,
+            subject_url: url.into(),
+            source: "audit page HEAD".into(),
+            state: DomainObservationState::Issue,
+            detail: reloaded_status,
+            observed_at: "2026-12-13T00:00:00Z".into(),
+            complete: true,
+            evidence_sha256: Some(legacy_status_hash),
+        };
+        assert!(empreinte_detail_valide(&status));
+
+        let captured_robot = serde_json::from_str::<serde_json::Value>(&format!(
+            r#"{{"page_url":"{url}","robot":"GPTBot","control":"gptbot","access":"autorise","rule":"Allow: /","robots_url":"https://example.test/robots.txt","http_status":200,"truncated":false,"collection_sha256":"{}"}}"#,
+            "a".repeat(64)
+        ))
+        .unwrap();
+        let legacy_robot_hash = format!(
+            "{:x}",
+            Sha256::digest(captured_robot.to_string().as_bytes())
+        );
+        let reloaded_robot = serde_json::from_str::<serde_json::Value>(&format!(
+            r#"{{"access":"autorise","collection_sha256":"{}","control":"gptbot","http_status":200,"page_url":"{url}","robot":"GPTBot","robots_url":"https://example.test/robots.txt","rule":"Allow: /","truncated":false}}"#,
+            "a".repeat(64)
+        ))
+        .unwrap();
+        let robot = DomainObservation {
+            domain: AuditDomain::Seo,
+            subject_url: url.into(),
+            source: "robots.txt / GPTBot".into(),
+            state: DomainObservationState::Observed,
+            detail: reloaded_robot,
+            observed_at: "2026-12-13T00:00:00Z".into(),
+            complete: true,
+            evidence_sha256: Some(legacy_robot_hash),
+        };
+        assert!(empreinte_detail_valide(&robot));
+    }
+
+    #[test]
     fn import_gsc_tronque_ne_publie_aucun_constat() {
         let export = rgaa_research::importer_json(&export_gsc_json(true)).expect("export valide");
         let response = serde_json::to_value(import_gsc_response(export)).expect("réponse JSON");
@@ -808,6 +984,49 @@ mod tests {
             gaps[0].url_finale.as_deref(),
             Some("https://example.test/destination")
         );
+
+        let mut normalized_urls = observations.clone();
+        let explicit_default_port = "https://example.test:443/page";
+        let status_detail = serde_json::json!({
+            "start_url": explicit_default_port,
+            "http_status": 404,
+            "final_url": null,
+        });
+        normalized_urls[0].subject_url = explicit_default_port.into();
+        normalized_urls[0].detail = status_detail.clone();
+        normalized_urls[0].evidence_sha256 = Some(empreinte_detail(&status_detail));
+        let robot_detail = serde_json::json!({
+            "page_url": explicit_default_port,
+            "robot": "GPTBot",
+            "access": "autorise",
+            "collection_sha256": "a".repeat(64),
+        });
+        normalized_urls[1].subject_url = explicit_default_port.into();
+        normalized_urls[1].detail = robot_detail.clone();
+        normalized_urls[1].evidence_sha256 = Some(empreinte_detail(&robot_detail));
+        let (candidats, review) = candidats_seo(&export, &normalized_urls);
+        assert_eq!(review, 0);
+        assert_eq!(candidats.len(), 1);
+
+        let mut unresolved_status = observations.clone();
+        let unavailable_detail = serde_json::json!({
+            "start_url": url,
+            "http_status": 503,
+            "final_url": null,
+        });
+        unresolved_status[0].state = DomainObservationState::NeedsReview;
+        unresolved_status[0].detail = unavailable_detail.clone();
+        unresolved_status[0].evidence_sha256 = Some(empreinte_detail(&unavailable_detail));
+        let (candidats, review) = candidats_seo(&export, &unresolved_status);
+        assert!(candidats.is_empty());
+        assert_eq!(review, 1);
+
+        let mut usable_after_unresolved = unresolved_status.clone();
+        usable_after_unresolved.push(observations[0].clone());
+        let (candidats, review) = candidats_seo(&export, &usable_after_unresolved);
+        assert_eq!(review, 0);
+        assert_eq!(candidats.len(), 1);
+        assert_eq!(candidats[0].source_preuve, "audit page HEAD");
 
         let mut changed_robot_detail = observations.clone();
         changed_robot_detail[1].detail["rule"] = serde_json::json!("Disallow: /");
