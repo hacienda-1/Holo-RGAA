@@ -11,9 +11,11 @@ use crate::{sha256_hex, AnalysisPlugin};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::OnceLock;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Child;
 use tokio::time::Duration;
@@ -435,19 +437,46 @@ impl AnalysisPlugin for SidecarPlugin {
     }
 }
 
-/// Discovers sidecars in `$RGAA_PLUGINS_DIR` then `~/.config/rgaa/plugins`.
-pub fn discover_default() -> Vec<SidecarPlugin> {
+static STARTUP_PLUGIN_ROOTS: OnceLock<Vec<PathBuf>> = OnceLock::new();
+
+/// Captures executable plugin roots from the process environment.
+/// Call at startup before loading any project environment files.
+pub fn capture_startup_plugin_roots() {
+    STARTUP_PLUGIN_ROOTS.get_or_init(plugin_roots_from_environment);
+}
+
+fn plugin_roots_from_environment() -> Vec<PathBuf> {
+    plugin_roots(
+        std::env::var_os("RGAA_PLUGINS_DIR"),
+        std::env::var_os("HOME"),
+    )
+}
+
+fn plugin_roots(explicit: Option<OsString>, home: Option<OsString>) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    if let Some(dir) = std::env::var_os("RGAA_PLUGINS_DIR") {
+    if let Some(dir) = explicit.filter(|dir| !dir.is_empty()) {
         roots.push(PathBuf::from(dir));
     }
-    roots.push(
-        PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_owned()))
-            .join(".config/rgaa/plugins"),
-    );
+    // Never resolve an implicit executable plugin directory against the project.
+    if let Some(home) = home.map(PathBuf::from).filter(|home| home.is_absolute()) {
+        roots.push(home.join(".config/rgaa/plugins"));
+    }
+    roots
+}
+
+/// Discovers sidecars in `$RGAA_PLUGINS_DIR` then `~/.config/rgaa/plugins`.
+/// The implicit directory is used only when `HOME` is absolute.
+pub fn discover_default() -> Vec<SidecarPlugin> {
+    let current_roots;
+    let roots = if let Some(roots) = STARTUP_PLUGIN_ROOTS.get() {
+        roots
+    } else {
+        current_roots = plugin_roots_from_environment();
+        &current_roots
+    };
     let mut plugins: Vec<SidecarPlugin> = Vec::new();
     for root in roots {
-        for plugin in SidecarPlugin::discover_in(&root) {
+        for plugin in SidecarPlugin::discover_in(root) {
             if plugins.iter().any(|known| known.id() == plugin.id()) {
                 continue;
             }
@@ -466,6 +495,37 @@ pub fn discover(dir: &Path) -> Vec<SidecarPlugin> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn implicit_plugin_root_requires_an_absolute_home() {
+        for home in [None, Some("".into()), Some("relative-home".into())] {
+            assert!(plugin_roots(None, home).is_empty());
+        }
+    }
+
+    #[test]
+    fn explicit_plugin_root_precedes_the_absolute_home_root() {
+        let home = tempfile::tempdir().expect("absolute home");
+        let home_path = home.path();
+        let implicit = home_path.join(".config/rgaa/plugins");
+        let explicit = PathBuf::from("configured-plugins");
+
+        assert_eq!(
+            plugin_roots(
+                Some(explicit.clone().into_os_string()),
+                Some(home_path.as_os_str().to_owned())
+            ),
+            [explicit.clone(), implicit.clone()]
+        );
+        assert_eq!(
+            plugin_roots(Some("".into()), Some(home_path.as_os_str().to_owned())),
+            [implicit]
+        );
+        assert_eq!(
+            plugin_roots(Some(explicit.clone().into_os_string()), None),
+            [explicit]
+        );
+    }
 
     #[test]
     fn nested_status_is_rejected_too() {

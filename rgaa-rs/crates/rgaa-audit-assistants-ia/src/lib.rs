@@ -245,7 +245,7 @@ impl AuditeurAssistantsIa {
         let site = base.host_str().map(str::to_lowercase);
         let mut urls: Vec<String> = page.requetes.to_vec();
         let mut marque: Vec<String> = Vec::new();
-        let mut iframes = Vec::new();
+        let mut iframes_sans_titre = Vec::new();
         for (balise, attrs) in elements {
             let src = attrs
                 .iter()
@@ -272,7 +272,18 @@ impl AuditeurAssistantsIa {
                 let titre = attrs.iter().any(|(n, v)| {
                     matches!(n.as_str(), "title" | "aria-label") && !v.trim().is_empty()
                 });
-                iframes.push((src.map(str::to_owned), titre, marque.last().cloned()));
+                if !titre
+                    && (marqueur.is_some()
+                        || src.and_then(|s| hote_de(s, base)).is_some_and(|h| {
+                            referentiel
+                                .prestataires
+                                .iter()
+                                .any(|p| hote_couvert(&h, &p.hotes))
+                        }))
+                {
+                    iframes_sans_titre
+                        .push(format!("iframe sans titre : {}", src.unwrap_or("sans src")));
+                }
             }
         }
         let hotes: Vec<String> = urls.iter().filter_map(|u| hote_de(u, base)).collect();
@@ -283,29 +294,6 @@ impl AuditeurAssistantsIa {
                 .find(|h| hote_couvert(h, &p.hotes))
                 .map(|h| (p, h.clone()))
         });
-        let est_widget = |src: &Option<String>, marque: &Option<String>| {
-            marque.is_some()
-                || src
-                    .as_deref()
-                    .and_then(|s| hote_de(s, base))
-                    .is_some_and(|h| {
-                        referentiel
-                            .prestataires
-                            .iter()
-                            .any(|p| hote_couvert(&h, &p.hotes))
-                    })
-        };
-        let iframes_sans_titre: Vec<String> = iframes
-            .iter()
-            .filter(|(src, titre, marque)| !titre && est_widget(src, marque))
-            .map(|(src, _, _)| {
-                format!(
-                    "iframe sans titre : {}",
-                    src.as_deref().unwrap_or("sans src")
-                )
-            })
-            .collect();
-
         if let Some((p, hote)) = connu {
             return Some(Detection {
                 prestataire: Some(p.nom.clone()),

@@ -204,6 +204,19 @@ const RAW_TEXT_ELEMENTS: &[&str] = &["script", "style"];
 
 /// Scans a source document.
 pub fn scan(source: &str, language: Language) -> Document<'_> {
+    match scan_with_budget(source, language, |_| Ok::<(), std::convert::Infallible>(())) {
+        Ok(document) => document,
+        Err(never) => match never {},
+    }
+}
+
+/// Charges for closing-tag lookups and stack removals. The caller accounts for
+/// the source bytes.
+pub(crate) fn scan_with_budget<E>(
+    source: &str,
+    language: Language,
+    mut charge: impl FnMut(usize) -> Result<(), E>,
+) -> Result<Document<'_>, E> {
     let mut elements: Vec<Element> = Vec::new();
     // Each entry records the element and the previous depth for the same
     // name, so removing a stack suffix also restores the name index.
@@ -239,12 +252,14 @@ pub fn scan(source: &str, language: Language) -> Document<'_> {
             // Close the nearest open element of that name and discard whatever was
             // left unclosed inside it. Markup in the wild is not well-formed and a
             // strict match would abandon the rest of the file.
+            charge(1 + name.len())?;
             if let Some(&depth) = open_by_name.get(&name) {
                 let (index, _) = stack[depth];
                 elements[index].children = Some((elements[index].open_end, offset));
                 // An unmatched closer only does a lookup. Each entry removed
                 // by a matching closer is visited once, from the top down.
                 for (index, previous_depth) in stack.drain(depth..).rev() {
+                    charge(1 + elements[index].name.len())?;
                     let name = &elements[index].name;
                     if let Some(previous_depth) = previous_depth {
                         *open_by_name.get_mut(name).expect("open name is indexed") = previous_depth;
@@ -291,12 +306,12 @@ pub fn scan(source: &str, language: Language) -> Document<'_> {
         }
     }
 
-    Document {
+    Ok(Document {
         source,
         language,
         elements,
         line_starts: line_starts(source),
-    }
+    })
 }
 
 /// Byte offsets at which each line begins, including a leading 0.

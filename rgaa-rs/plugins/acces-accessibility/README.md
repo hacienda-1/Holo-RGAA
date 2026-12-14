@@ -49,16 +49,16 @@ Counted from `engine_plan.json`, the 106 RGAA criteria divide by primary engine:
 
 | Engine | Criteria | Reachable by this plugin's loop |
 |---|---|---|
-| `AxeCore` | 13 | yes |
-| `Deterministic` | 53 | yes |
+| `AxeCore` | 3 | yes |
+| `Deterministic` | 63 | yes |
 | `Holo` (LLM) | 32 | **no** — only `audit_url` evaluates these |
 | `Human` | 8 | **no** — requires a person |
 
 **A clean loop is not RGAA conformity**, and the real figure is sharper than
 the table above. The loop *reaches* 66 criteria, but it can only conclude
-**conforming** for **32** of the 106: another 34 are partially covered, where
+**conforming** for **28** of the 106: another 38 are partially covered, where
 these tools find violations but silence proves nothing, because a residual
-judgement remains. So **74 of 106 cannot be called conforming** on the strength
+judgement remains. So **78 of 106 cannot be called conforming** on the strength
 of a clean run.
 
 Every report this plugin produces names that residue rather than implying a

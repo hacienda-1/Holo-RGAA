@@ -228,6 +228,7 @@ const BATCH_SIZE: usize = 5;
 /// [`LanceDbVectorStore`] but are not yet integrated into the evaluation path.
 #[derive(Clone)]
 pub struct RgaaAgent {
+    mode: rgaa_core::LlmMode,
     /// Agent for [`ModelTier::Tactical`].
     tactical: Agent,
     /// Agent for [`ModelTier::Reasoning`]; the same model as `tactical`
@@ -446,6 +447,7 @@ impl RgaaAgent {
         }
 
         Ok(Self {
+            mode: config.mode,
             tactical: build_agent(config.model_tactical()),
             reasoning: build_agent(config.model_reasoning()),
             automatic_tactical: build_automatic_agent(config.model_tactical()),
@@ -461,6 +463,12 @@ impl RgaaAgent {
             consecutive_failures: Arc::new(AtomicU32::new(0)),
             tripped_at: Arc::new(Mutex::new(None)),
         })
+    }
+
+    /// Whether the resolved audit configuration permits model requests.
+    #[must_use]
+    pub fn allows_model_calls(&self) -> bool {
+        self.mode.allows_model_calls()
     }
 
     /// What a call on `tier` runs with: effective model, temperature, token
