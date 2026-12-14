@@ -329,20 +329,25 @@ impl EaaReadinessGate {
             }
         }
         for (index, information) in dossier.annex_v_information.iter().enumerate() {
-            if information.source.contains("; page=") {
-                let references: Vec<_> = information
-                    .source
-                    .split("; ")
-                    .filter_map(|part| {
-                        part.strip_prefix("page=")
-                            .or_else(|| part.strip_prefix("probe="))
-                    })
-                    .collect();
-                if references.len() != 2
-                    || !references.iter().all(|reference| {
-                        has_hashed_evidence(std::slice::from_ref(&reference.to_string()))
-                    })
-                {
+            let contains_evidence_reference =
+                information.source.contains("; page=") || information.source.contains("; probe=");
+            if contains_evidence_reference {
+                let mut pages = Vec::new();
+                let mut probes = Vec::new();
+                for part in information.source.split("; ") {
+                    if let Some(reference) = part.strip_prefix("page=") {
+                        pages.push(reference);
+                    } else if let Some(reference) = part.strip_prefix("probe=") {
+                        probes.push(reference);
+                    }
+                }
+                let valid_references = match (pages.as_slice(), probes.as_slice()) {
+                    ([page], [probe]) => {
+                        has_hashed_evidence(&[(*page).to_owned(), (*probe).to_owned()])
+                    }
+                    _ => false,
+                };
+                if !valid_references {
                     issues.push(EaaReadinessIssue(format!(
                         "service-information observation {index} has incomplete evidence"
                     )));
@@ -1224,8 +1229,14 @@ mod tests {
                 requirement.classification = EaaRequirementClassification::ManualReview;
             }
         }
-        profile.conditional_mechanism.technical_mapping_status = "complete".into();
-        profile.conditional_mechanism.technical_mapping_references = vec!["eu-eaa-2019-882".into()];
+        profile
+            .profile
+            .conditional_mechanism
+            .technical_mapping_status = "complete".into();
+        profile
+            .profile
+            .conditional_mechanism
+            .technical_mapping_references = vec!["eu-eaa-2019-882".into()];
         profile
     }
 
@@ -1443,6 +1454,19 @@ mod tests {
         assert!(issues
             .iter()
             .any(|issue| issue.0.contains("public document observation 0")));
+    }
+
+    #[test]
+    fn gate_rejects_partial_service_information_provenance() {
+        let profile = profile_with_complete_mapping_fields();
+        let mut dossier = dossier(&profile);
+        dossier.annex_v_information[0].source =
+            format!("source; probe=sha256:{}:probe.bin", "a".repeat(64));
+
+        let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(issues.iter().any(|issue| issue
+            .0
+            .contains("service-information observation 0 has incomplete evidence")));
     }
 
     #[test]
