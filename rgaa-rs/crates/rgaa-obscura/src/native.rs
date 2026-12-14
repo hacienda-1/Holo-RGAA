@@ -570,10 +570,7 @@ impl ObscuraNative {
         let mut executor = ObscuraBrowserExecutor {
             handle: self.handle.clone(),
         };
-        let root = std::env::temp_dir()
-            .join("rgaa-guided-evidence")
-            .join(&test.id);
-        let store = EvidenceStore::new(root);
+        let store = EvidenceStore::for_guided_test(&test.id)?;
         test.run(&mut executor, Some(&store)).await
     }
 }
