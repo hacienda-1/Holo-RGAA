@@ -129,5 +129,17 @@ try {
     assert.ok((await outlineIn(analyzedTabId)).includes('rgb(192, 0, 0)'), 'analyse n’ayant pas conservé son onglet');
     assert.equal(await outlineIn(switchedTabId), '', 'analyse déplacée vers le nouvel onglet');
   }
+
+  // 4. Sauvegarde explicite locale : aucun jeton/capture, restauration et suppression.
+  await panel.getByRole('button', { name: 'Sauvegarder cet audit sur cet appareil' }).click();
+  const local = await panel.evaluate(async () => chrome.storage.local.get('savedAudits'));
+  assert.equal(local.savedAudits.length, 1);
+  assert.equal(JSON.stringify(local).includes('secret'), false, 'jeton présent dans la sauvegarde locale');
+  const savedId = local.savedAudits[0].id;
+  await panel.locator('#saved-audits').selectOption(savedId);
+  await panel.getByRole('button', { name: 'Recharger' }).click();
+  await panel.locator('#findings article').first().waitFor();
+  await panel.getByRole('button', { name: 'Supprimer' }).click();
+  assert.deepEqual((await panel.evaluate(async () => chrome.storage.local.get('savedAudits'))).savedAudits, []);
   console.log('panel ok');
 } finally { real?.kill(); await ctx.close(); site.close(); api.close(); }
