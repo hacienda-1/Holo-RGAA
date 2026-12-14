@@ -40,7 +40,7 @@ writeFileSync(join(dir, 'manifest.json'), JSON.stringify(mf));
 writeFileSync(join(dir, 'input.json'), JSON.stringify({ ...spec, url: siteUrl }));
 
 const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'rgaa-prof-')), {
-  channel: 'chromium', args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`],
+  channel: 'chromium', acceptDownloads: true, args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`],
 });
 let real;
 try {
@@ -62,6 +62,25 @@ try {
   // 1. Import du contrat, navigation par critère (1.1, 3.2 dans l'ordre).
   await panel.setInputFiles('#file', join(dir, 'input.json'));
   await panel.getByRole('heading', { name: 'Critère 1.1' }).waitFor();
+  await panel.getByRole('button', { name: '⟳ marquer' }).first().click();
+  const exported = panel.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Exporter l’audit (JSON)' }).click();
+  const download = await exported;
+  const exportPath = join(dir, 'export.json');
+  await download.saveAs(exportPath);
+  const exportSpec = JSON.parse(readFileSync(exportPath, 'utf8'));
+  assert.deepEqual(exportSpec.user_marked_proposals, ['fng_img-0']);
+  assert.equal(exportSpec.findings.length, spec.findings.length);
+  await panel.getByRole('button', { name: 'Sauvegarder cet audit sur cet appareil' }).click();
+  await panel.getByText('Audit sauvegardé localement. Le jeton et les captures ne sont pas enregistrés.').waitFor();
+  const markedAudit = await panel.evaluate(async () => (await chrome.storage.local.get('savedAudits')).savedAudits[0]);
+  assert.deepEqual(markedAudit.user_marked_proposals, ['fng_img-0']);
+  await panel.setInputFiles('#file', join(dir, 'input.json')); // un chargement normal efface les marques de session
+  await panel.locator('#saved-audits').selectOption(markedAudit.id);
+  await panel.getByRole('button', { name: 'Recharger' }).click();
+  await panel.getByRole('button', { name: '✓ retenue' }).waitFor();
+  await panel.getByRole('button', { name: 'Supprimer' }).click();
+  assert.deepEqual((await panel.evaluate(async () => chrome.storage.local.get('savedAudits'))).savedAudits, []);
   await panel.locator('#next').evaluate((el) => {
     el.dispatchEvent(new Event('click'));
     el.dispatchEvent(new Event('click'));
@@ -129,5 +148,18 @@ try {
     assert.ok((await outlineIn(analyzedTabId)).includes('rgb(192, 0, 0)'), 'analyse n’ayant pas conservé son onglet');
     assert.equal(await outlineIn(switchedTabId), '', 'analyse déplacée vers le nouvel onglet');
   }
+
+  // 4. Sauvegarde explicite locale : aucun jeton/capture, restauration et suppression.
+  await panel.getByRole('button', { name: 'Sauvegarder cet audit sur cet appareil' }).click();
+  await panel.getByText('Audit sauvegardé localement. Le jeton et les captures ne sont pas enregistrés.').waitFor();
+  const local = await panel.evaluate(async () => chrome.storage.local.get('savedAudits'));
+  assert.equal(local.savedAudits.length, 1);
+  assert.equal(JSON.stringify(local).includes('secret'), false, 'jeton présent dans la sauvegarde locale');
+  const savedId = local.savedAudits[0].id;
+  await panel.locator('#saved-audits').selectOption(savedId);
+  await panel.getByRole('button', { name: 'Recharger' }).click();
+  await panel.locator('#findings article').first().waitFor();
+  await panel.getByRole('button', { name: 'Supprimer' }).click();
+  assert.deepEqual((await panel.evaluate(async () => chrome.storage.local.get('savedAudits'))).savedAudits, []);
   console.log('panel ok');
 } finally { real?.kill(); await ctx.close(); site.close(); api.close(); }

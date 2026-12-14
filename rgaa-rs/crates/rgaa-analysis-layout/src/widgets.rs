@@ -8,20 +8,13 @@ const AX_STATE_KEYS: &[&str] = &["expanded", "pressed", "checked"];
 /// A render change below 2 % of the widget box is ignored (spec §3, 7.1).
 const PIXEL_CHANGE_THRESHOLD: f64 = 0.02;
 
-fn ax_or_default(snapshot: &Snapshot, index: usize) -> AxInfo {
-    snapshot
-        .ax
-        .iter()
-        .find(|ax| ax.node == index)
-        .cloned()
-        .unwrap_or_default()
-}
-
 /// 7.1 measurement. Only the first `max_actions` actions are simulated, and
 /// actions on forbidden elements are never executed (spec §6.3).
 #[must_use]
 pub fn analyze(snapshot: &Snapshot, max_actions: usize) -> Measurement {
     let allowed = bounded(0..snapshot.actions.len(), max_actions);
+    let ax_by_node = snapshot.first_ax_by_node();
+    let default_ax = AxInfo::default();
     let mut observes = Vec::new();
     let mut ignored = 0usize;
     let mut raisons = Vec::new();
@@ -39,14 +32,9 @@ pub fn analyze(snapshot: &Snapshot, max_actions: usize) -> Measurement {
         if !target.is_custom_widget() {
             continue;
         }
-        let before = action
-            .ax_before
-            .clone()
-            .unwrap_or_else(|| ax_or_default(snapshot, action.target));
-        let after = action
-            .ax_after
-            .clone()
-            .unwrap_or_else(|| ax_or_default(snapshot, action.target));
+        let fallback = ax_by_node[action.target].unwrap_or(&default_ax);
+        let before = action.ax_before.as_ref().unwrap_or(fallback);
+        let after = action.ax_after.as_ref().unwrap_or(fallback);
         let state_changed = AX_STATE_KEYS
             .iter()
             .any(|key| before.has_state(key) != after.has_state(key));

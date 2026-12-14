@@ -16,7 +16,9 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use rgaa_api::batch::{system_clock, BatchRunner, BatchService, InMemoryBatchStore};
-use rgaa_api::routes::{ApiKeyValidator, AuthContext, COMPTE_SCOPE};
+use rgaa_api::routes::{
+    ApiKeyValidator, AuthContext, StorageApiKeys, ADMIN_SCOPE, AUDIT_SCOPE, COMPTE_SCOPE,
+};
 use rgaa_api::{build_app_with_api_keys, AppState};
 use rgaa_core::CrawlConfig;
 use rgaa_license::LicenseGate;
@@ -46,24 +48,24 @@ struct OrgKeys;
 #[async_trait::async_trait]
 impl ApiKeyValidator for OrgKeys {
     async fn authenticate(&self, key: &str, required_scope: &str) -> Option<AuthContext> {
-        if required_scope != COMPTE_SCOPE {
-            return None;
-        }
-        let org_id = match key {
-            "key-a" => ORG_A,
-            "key-b" => ORG_B,
+        let (org_id, scope) = match (key, required_scope) {
+            ("key-a", COMPTE_SCOPE) => (ORG_A, COMPTE_SCOPE),
+            ("key-a", AUDIT_SCOPE) => (ORG_A, COMPTE_SCOPE),
+            ("key-b", COMPTE_SCOPE) => (ORG_B, COMPTE_SCOPE),
+            ("admin-a", ADMIN_SCOPE) => (ORG_A, ADMIN_SCOPE),
+            ("admin-b", ADMIN_SCOPE) => (ORG_B, ADMIN_SCOPE),
             _ => return None,
         };
         Some(AuthContext {
             org_id,
             key_id: Uuid::new_v4(),
-            scopes: vec![COMPTE_SCOPE.to_string()],
+            scopes: vec![scope.to_string()],
         })
     }
 }
 
-fn app_with_storage(storage: Arc<dyn rgaa_storage::Storage>) -> Router {
-    let state = AppState {
+fn state_with_storage(storage: Arc<dyn rgaa_storage::Storage>) -> AppState {
+    AppState {
         orchestrator: Arc::new(Orchestrator::with_storage(storage.clone())),
         storage,
         batches: BatchService::new(
@@ -73,7 +75,11 @@ fn app_with_storage(storage: Arc<dyn rgaa_storage::Storage>) -> Router {
             Arc::new(LicenseGate::unrestricted()),
         ),
         eaa_retention_days: None,
-    };
+    }
+}
+
+fn app_with_storage(storage: Arc<dyn rgaa_storage::Storage>) -> Router {
+    let state = state_with_storage(storage);
     build_app_with_api_keys(
         state,
         Arc::new(LicenseGate::unrestricted()),
@@ -117,6 +123,15 @@ async fn research_plan_est_relisible_et_isole_par_tenant() {
     // Deux organisations et un compte client appartenant à la première.
     sqlx::query("INSERT INTO organizations (id, name, plan) VALUES ($1, 'research-a', 'professional'), ($2, 'research-b', 'professional') ON CONFLICT (id) DO NOTHING")
         .bind(ORG_A).bind(ORG_B).execute(storage.pool()).await.expect("organizations");
+    let (_, legacy_compte_key) = rgaa_storage::Repository::new(storage.pool())
+        .create_api_key_for_org(ORG_A, "legacy cross-check", &[COMPTE_SCOPE.into()], None)
+        .await
+        .expect("issue legacy account key");
+    let legacy_auth = StorageApiKeys::new(storage.clone())
+        .authenticate(&legacy_compte_key, AUDIT_SCOPE)
+        .await
+        .expect("existing compte key remains authorized for same-tenant cross-check");
+    assert_eq!(legacy_auth.org_id, ORG_A);
     let row = sqlx::query(
         "INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'client recherche') RETURNING id",
     )
@@ -126,7 +141,7 @@ async fn research_plan_est_relisible_et_isole_par_tenant() {
     .expect("compte client");
     let compte_id: Uuid = sqlx::Row::try_get(&row, "id").expect("compte id");
 
-    let app = app_with_storage(storage);
+    let app = app_with_storage(storage.clone());
     let corps = json!({
         "compte_id": compte_id,
         "description": "site vitrine",
@@ -195,6 +210,240 @@ async fn research_plan_est_relisible_et_isole_par_tenant() {
         StatusCode::NOT_FOUND,
         "compte d'un autre tenant"
     );
+
+    // AEO settings require the agency admin key and persist only under its org.
+    let refus_compte = send(
+        &app,
+        Method::GET,
+        "/v1/admin/research/seo-configuration",
+        "key-a",
+        None,
+    )
+    .await;
+    assert_eq!(refus_compte.status(), StatusCode::UNAUTHORIZED);
+    sqlx::query("DELETE FROM organization_aeo_config WHERE org_id = $1")
+        .bind(ORG_A)
+        .execute(storage.pool())
+        .await
+        .expect("reset persisted AEO configuration for repeatable integration run");
+    let activation_sans_offre = send(
+        &app,
+        Method::PATCH,
+        "/v1/admin/research/seo-configuration",
+        "admin-a",
+        Some(json!({ "enabled": true })),
+    )
+    .await;
+    assert_eq!(
+        activation_sans_offre.status(),
+        StatusCode::PRECONDITION_FAILED
+    );
+
+    let mut catalogue = rgaa_catalogue::gabarits().expect("catalogue template");
+    let offre = catalogue
+        .offres
+        .iter_mut()
+        .find(|offre| offre.id == "lisibilite-moteurs-ia")
+        .expect("AEO offer template");
+    offre.validation = Some(rgaa_catalogue::Validation {
+        relecteur: "responsable agence".into(),
+        date: chrono::Utc::now(),
+    });
+    let date = chrono::Utc::now().date_naive().to_string();
+    let catalogue_toml = toml::to_string(&catalogue).expect("catalogue serializes");
+    let leviers_toml = format!(
+        "schema_version = 1\n\n[[leviers]]\nid = \"seo-guidance\"\ntexte = \"Guide SEO\"\netat = \"orientation non réglementaire\"\ndate = \"{date}\"\nsource = \"https://example.invalid/seo\"\ndate_revue_humaine = \"{date}\"\n"
+    );
+    let sauvegarde = send(
+        &app,
+        Method::PUT,
+        "/v1/admin/research/seo-configuration",
+        "admin-a",
+        Some(json!({
+            "offre_id": "lisibilite-moteurs-ia",
+            "levier_id": "seo-guidance",
+            "catalogue_toml": catalogue_toml,
+            "leviers_toml": leviers_toml,
+        })),
+    )
+    .await;
+    assert_eq!(sauvegarde.status(), StatusCode::OK);
+    let configuration_a: Value = serde_json::from_slice(
+        &axum::body::to_bytes(sauvegarde.into_body(), usize::MAX)
+            .await
+            .expect("body"),
+    )
+    .expect("json");
+    assert_eq!(configuration_a["enabled"], true);
+    assert_eq!(configuration_a["schema_version"], 1);
+    assert_eq!(configuration_a["offre_id"], "lisibilite-moteurs-ia");
+    assert_eq!(configuration_a["levier_id"], "seo-guidance");
+
+    let desactivation = send(
+        &app,
+        Method::PATCH,
+        "/v1/admin/research/seo-configuration",
+        "admin-a",
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_eq!(desactivation.status(), StatusCode::OK);
+    let configuration_b = send(
+        &app,
+        Method::GET,
+        "/v1/admin/research/seo-configuration",
+        "admin-b",
+        None,
+    )
+    .await;
+    assert_eq!(configuration_b.status(), StatusCode::OK);
+    let configuration_b: Value = serde_json::from_slice(
+        &axum::body::to_bytes(configuration_b.into_body(), usize::MAX)
+            .await
+            .expect("body"),
+    )
+    .expect("json");
+    assert_eq!(configuration_b["enabled"], false);
+    assert_eq!(configuration_b["updated_at"], Value::Null);
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM organization_aeo_config WHERE org_id = $1")
+            .bind(ORG_A)
+            .fetch_one(storage.pool())
+            .await
+            .expect("AEO config row");
+    assert_eq!(count, 1);
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM organization_aeo_config WHERE org_id = $1")
+            .bind(ORG_B)
+            .fetch_one(storage.pool())
+            .await
+            .expect("other agency has no AEO config row");
+    assert_eq!(count, 0);
+
+    std::env::remove_var("RGAA_RESEARCH_COUT_PAR_PAGE");
+}
+
+/// Les routes d'approbation écrivent sur le schéma réel de `research_plans`
+/// (qui n'a pas de colonne `updated_at`) et ne revoient que le plan de l'URL.
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+async fn approbation_et_review_d_un_plan_sur_le_schema_reel() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    std::env::set_var("RGAA_RESEARCH_COUT_PAR_PAGE", "0.13");
+    let storage: Arc<dyn rgaa_storage::Storage> = Arc::new(
+        rgaa_storage::PostgresStorage::new(&url)
+            .await
+            .expect("connect and migrate disposable database"),
+    );
+    sqlx::query("INSERT INTO organizations (id, name, plan) VALUES ($1, 'research-a', 'professional') ON CONFLICT (id) DO NOTHING")
+        .bind(ORG_A).execute(storage.pool()).await.expect("organization");
+    let row = sqlx::query(
+        "INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'client approbation') RETURNING id",
+    )
+    .bind(ORG_A)
+    .fetch_one(storage.pool())
+    .await
+    .expect("compte client");
+    let compte_id: Uuid = sqlx::Row::try_get(&row, "id").expect("compte id");
+
+    let app = app_with_storage(storage.clone());
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let cree = send(
+            &app,
+            Method::POST,
+            "/v1/research/plans",
+            "key-a",
+            Some(json!({
+                "compte_id": compte_id, "description": "site vitrine", "marche": "FR",
+                "langue": "fr", "pages": 10, "requetes": 100,
+            })),
+        )
+        .await;
+        assert_eq!(cree.status(), StatusCode::CREATED, "{cree:?}");
+        let octets = axum::body::to_bytes(cree.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let plan: Value = serde_json::from_slice(&octets).expect("json");
+        ids.push(plan["id"].as_str().expect("id").to_string());
+    }
+
+    let routes_avec = |scopes: &[&str]| {
+        rgaa_api::research::research_router()
+            .with_state(state_with_storage(storage.clone()))
+            .layer(axum::Extension(AuthContext {
+                org_id: ORG_A,
+                key_id: Uuid::new_v4(),
+                scopes: scopes.iter().map(ToString::to_string).collect(),
+            }))
+    };
+
+    // Une clé d'agent (`compte:write` seul) ne décide pas.
+    let interdit = routes_avec(&[COMPTE_SCOPE])
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/v1/research/plans/{}/approve", ids[0]))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(interdit.status(), StatusCode::FORBIDDEN);
+
+    let routes = routes_avec(&[COMPTE_SCOPE, rgaa_api::routes::ADMIN_SCOPE]);
+    let post = |chemin: String, corps: Value| {
+        let routes = routes.clone();
+        async move {
+            let req = Request::builder()
+                .method(Method::POST)
+                .uri(chemin)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(corps.to_string()))
+                .expect("request");
+            routes.oneshot(req).await.expect("response")
+        }
+    };
+
+    let approuve = post(format!("/v1/research/plans/{}/approve", ids[0]), json!({})).await;
+    assert_eq!(approuve.status(), StatusCode::OK, "{approuve:?}");
+
+    let refuse = post(
+        format!("/v1/research/plans/{}/refuse", ids[1]),
+        json!({ "motif": "hors périmètre" }),
+    )
+    .await;
+    assert_eq!(refuse.status(), StatusCode::OK, "{refuse:?}");
+
+    // Une review dont la cible n'est pas ce plan est refusée, plan intact.
+    let autre_cible = post(
+        format!("/v1/research/plans/{}/review", ids[2]),
+        json!({
+            "target": { "kind": "control", "control_id": "c-1" },
+            "decision": "approve",
+        }),
+    )
+    .await;
+    assert_eq!(autre_cible.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let review = post(
+        format!("/v1/research/plans/{}/review", ids[2]),
+        json!({
+            "target": { "kind": "research_plan", "plan_id": ids[2] },
+            "decision": "approve",
+        }),
+    )
+    .await;
+    assert_eq!(review.status(), StatusCode::OK, "{review:?}");
+
+    // La purge du compte doit emporter les trois décisions journalisées.
+    let journal: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE compte_id = $1")
+        .bind(compte_id)
+        .fetch_one(storage.pool())
+        .await
+        .expect("audit logs");
+    assert_eq!(journal, 3);
 
     std::env::remove_var("RGAA_RESEARCH_COUT_PAR_PAGE");
 }

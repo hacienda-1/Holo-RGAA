@@ -1,6 +1,6 @@
 //! 7.5 — status messages appearing after an action, and their AX exposure.
 
-use crate::mesures::{Measurement, MessageStatut, Mesures};
+use crate::mesures::{bounded, Measurement, MessageStatut, Mesures};
 use crate::snapshot::Snapshot;
 use rgaa_analysis::Portee;
 use std::collections::HashSet;
@@ -15,13 +15,16 @@ const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 /// `role=status|alert`, or receive focus; otherwise it is not restored to AT.
 #[must_use]
 pub fn analyze(snapshot: &Snapshot, max_actions: usize) -> Measurement {
+    let allowed = bounded(0..snapshot.actions.len(), max_actions);
+    let ax_by_node = snapshot.first_ax_by_node();
     let mut messages = Vec::new();
     let mut ignored = 0usize;
     let mut non_restitues = false;
     let mut remaining_bytes = MAX_MESSAGE_BYTES;
     let mut limited = false;
 
-    'actions: for action in snapshot.actions.iter().take(max_actions) {
+    'actions: for index in allowed {
+        let action = &snapshot.actions[index];
         let Some(target) = snapshot.nodes.get(action.target) else {
             ignored += 1;
             continue;
@@ -39,11 +42,11 @@ pub fn analyze(snapshot: &Snapshot, max_actions: usize) -> Measurement {
             if !node.is_visible() || !seen.insert(message_index) || !node.has_text() {
                 continue;
             }
+            let ax = ax_by_node[message_index];
             if messages.len() == MAX_MESSAGES {
                 limited = true;
                 break 'actions;
             }
-            let ax = snapshot.ax.iter().find(|ax| ax.node == message_index);
             let region_live = node
                 .aria_live
                 .as_deref()

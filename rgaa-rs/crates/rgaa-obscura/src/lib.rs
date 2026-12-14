@@ -183,6 +183,9 @@ pub const MAX_TRANSVERSE_SELECTOR_LEN: usize = 256;
 /// Maximum serialized target map passed to one Obscura evaluation script.
 pub const MAX_TRANSVERSE_TARGETS_JSON_BYTES: usize = 1024 * 1024;
 
+// Bound the page-supplied JSON string before deserializing it into a viewport snapshot.
+const MAX_VIEWPORT_SNAPSHOT_BYTES: usize = 1024 * 1024;
+
 fn escape_js_string(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('\'', "\\'")
@@ -3218,13 +3221,21 @@ impl ObscuraBridge {
       return normalizeAeo(parts.join(' '));
     };
     const seoContent = __RGAA_SEO_CAPTURE__ ? (() => {
+      const normalizedTitle = normalizeAeo(title);
+      const allHeadings = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
+        .map(h => ({ level: Number(h.tagName[1]), text: aeoText(h) }));
       const mainText = aeoText(aeoMain);
       return {
-        title: truncateAeo(normalizeAeo(title), 2000),
-        headings: Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
-          .slice(0, 80).map(h => ({ level: Number(h.tagName[1]), text: truncateAeo(aeoText(h), 1000) })),
+        title: truncateAeo(normalizedTitle, 2000),
+        headings: allHeadings.slice(0, 80)
+          .map(h => ({ ...h, text: truncateAeo(h.text, 1000) })),
         main_text: truncateAeo(mainText, 16000),
         main_text_truncated: mainText.length > 16000,
+        truncated: {
+          title: normalizedTitle.length > 2000,
+          headings: allHeadings.length > 80 || allHeadings.some(h => h.text.length > 1000),
+          main_text: mainText.length > 16000,
+        },
         jsonld: Array.from(document.querySelectorAll('script[type]'))
           .filter(s => s.getAttribute('type').trim().toLowerCase() === 'application/ld+json')
           .slice(0, 10).map(s => {
@@ -4009,6 +4020,9 @@ impl ObscuraBridge {
     /// `(width, height)` apply `Emulation.setDeviceMetricsOverride` (mobile), let the layout
     /// settle and evaluate `read_js` (a JSON string). Returns one snapshot per viewport, in
     /// order. Spec §7.2 (13.9): `matchMedia` and layout follow the override on Obscura 0.2.4.
+    ///
+    /// # Errors
+    /// Fails on CDP errors, invalid snapshot JSON, or a snapshot larger than 1 MiB.
     pub async fn observe_viewports(
         &self,
         url: &str,
@@ -4090,8 +4104,15 @@ impl ObscuraBridge {
                 )
                 .await?;
                 tokio::time::sleep(Duration::from_millis(500)).await;
-                snapshots
-                    .push(Self::read_hook_snapshot(&mut ws, &session_id, read_js, None).await?);
+                snapshots.push(
+                    Self::read_hook_snapshot(
+                        &mut ws,
+                        &session_id,
+                        read_js,
+                        Some(MAX_VIEWPORT_SNAPSHOT_BYTES),
+                    )
+                    .await?,
+                );
             }
             Ok(snapshots)
         }
@@ -4540,6 +4561,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn viewport_snapshot_checks_byte_limit_before_decoding_json() {
+        let at_limit = format!("{{}}{}", " ".repeat(MAX_VIEWPORT_SNAPSHOT_BYTES - 2));
+        let over_limit = format!("{at_limit}x");
+        let limit = Some(MAX_VIEWPORT_SNAPSHOT_BYTES);
+        assert_eq!(
+            ObscuraBridge::decode_hook_snapshot(&at_limit, limit),
+            Ok(serde_json::json!({}))
+        );
+        assert_eq!(
+            ObscuraBridge::decode_hook_snapshot(&over_limit, limit),
+            Err(format!(
+                "hook probe snapshot exceeds {MAX_VIEWPORT_SNAPSHOT_BYTES} bytes"
+            ))
+        );
+    }
+
+    #[test]
     fn hook_snapshot_byte_limit_precedes_json_decoding() {
         let snapshot = r#""é""#;
         assert_eq!(
@@ -4957,11 +4995,13 @@ mod tests {
         );
         assert!(script.contains("slice(0, 80)"));
         assert!(script.contains("slice(0, 10)"));
-        assert!(script.contains("truncateAeo(normalizeAeo(title), 2000)"));
-        assert!(script.contains("truncateAeo(aeoText(h), 1000)"));
+        assert!(script.contains("truncateAeo(normalizedTitle, 2000)"));
+        assert!(script.contains("truncateAeo(h.text, 1000)"));
         assert!(script.contains("truncateAeo(mainText, 16000)"));
         assert!(script.contains("truncateAeo(text, 8000)"));
         assert!(script.contains("main_text_truncated: mainText.length > 16000"));
+        assert!(script.contains("allHeadings.some(h => h.text.length > 1000)"));
+        assert!(script.contains("main_text: mainText.length > 16000"));
         assert!(script.contains("truncated: text.length > 8000"));
         let a11y_script = script.replace("__RGAA_SEO_CAPTURE__", "false");
         assert!(a11y_script.contains("const seoContent = false ?"));

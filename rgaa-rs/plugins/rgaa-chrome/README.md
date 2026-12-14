@@ -52,6 +52,9 @@ le panneau, gardé en `storage.session`, jamais persisté). Les échecs devienne
 « piste ». Le serveur ne produit pas encore de propositions structurées : pour les prévisualiser,
 charger le `input.json` de `/remediate-visual`.
 
+Les audits se sauvegardent uniquement sur demande, dans le stockage local de l'extension. Le jeton
+et les captures sont exclus ; les sauvegardes peuvent être rechargées ou supprimées dans le panneau.
+
 ## Pas encore fait (décisions en attente sur la carte #490)
 
 - Propositions structurées (attributs/CSS/HTML) générées côté serveur : ticket « API serveur ».

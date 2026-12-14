@@ -280,10 +280,12 @@ fn write_html_findings(html: &mut String, bundle: &AuditBundle) {
     let findings = all_findings(bundle);
 
     if findings.is_empty() {
-        let _ = writeln!(
-            html,
-            r#"        <div class="no-findings">Aucun problème détecté</div>"#
-        );
+        let summary = if bundle.domain_observations.is_empty() {
+            "Aucun problème détecté"
+        } else {
+            "Aucun problème RGAA détecté"
+        };
+        let _ = writeln!(html, r#"        <div class="no-findings">{summary}</div>"#);
         return;
     }
 
@@ -911,7 +913,7 @@ mod tests {
                 domain: rgaa_core::AuditDomain::Seo,
                 subject_url: "https://example.test/<page>".into(),
                 source: "spider <HTTP> response".into(),
-                state: rgaa_core::DomainObservationState::NeedsReview,
+                state: rgaa_core::DomainObservationState::Issue,
                 detail: serde_json::json!({"http_status": 503}),
                 observed_at: "2026-12-13T00:00:00Z".into(),
                 complete: false,
@@ -920,10 +922,12 @@ mod tests {
 
         let html = generate_html_report(&bundle);
         assert!(html.contains("Observations SEO / AEO"));
-        assert!(html.contains("needs_review"));
+        assert!(html.contains("Seo — issue"));
         assert!(html.contains("https://example.test/&lt;page&gt;"));
         assert!(html.contains("spider &lt;HTTP&gt; response"));
         assert!(html.contains("Aucune métrique RGAA n’a été calculée"));
+        assert!(html.contains("Aucun problème RGAA détecté"));
+        assert!(!html.contains(">Aucun problème détecté</div>"));
         assert!(!html.contains("Conformité vérifiée</h2>"));
         assert!(!html.contains("Statut brut"));
     }
