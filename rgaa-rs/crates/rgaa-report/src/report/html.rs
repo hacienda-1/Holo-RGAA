@@ -31,7 +31,10 @@ pub fn generate_html_report_with_brand(
         brand,
     );
     write_html_summary(&mut html, bundle);
-    write_html_stats(&mut html, &bundle.summary);
+    if !bundle.pages.is_empty() || !bundle.site_criteria.is_empty() {
+        write_html_stats(&mut html, &bundle.summary);
+    }
+    write_html_domain_observations(&mut html, bundle);
     write_html_findings(&mut html, bundle);
     crate::non_conformity::write_html_non_conformities(&mut html, bundle);
     write_html_all_criteria(&mut html, bundle);
@@ -122,6 +125,15 @@ fn write_html_header(
 }
 
 fn write_html_summary(html: &mut String, bundle: &AuditBundle) {
+    if bundle.pages.is_empty()
+        && bundle.site_criteria.is_empty()
+        && !bundle.domain_observations.is_empty()
+    {
+        html.push_str(
+            "<section><h2>Résultat RGAA</h2><p>Aucune métrique RGAA n’a été calculée pour cet audit de domaine.</p></section>\n",
+        );
+        return;
+    }
     // An audit with technical errors, or a page that never got to every
     // catalog criterion (padded to NotTested by complete_criteria below),
     // is incomplete — neither should be able to show "Conforme" any more
@@ -197,6 +209,34 @@ fn write_html_summary(html: &mut String, bundle: &AuditBundle) {
         audit_completion_class,
         audit_completion_text
     );
+}
+
+fn write_html_domain_observations(html: &mut String, bundle: &AuditBundle) {
+    if bundle.domain_observations.is_empty() {
+        return;
+    }
+    html.push_str("<section><h2>Observations SEO / AEO</h2><ul>\n");
+    for observation in &bundle.domain_observations {
+        let detail = observation.detail.to_string();
+        let evidence = observation
+            .evidence_sha256
+            .as_deref()
+            .map(|hash| format!("<br>Empreinte SHA-256 : {}", escape_html(hash)))
+            .unwrap_or_default();
+        let _ = writeln!(
+            html,
+            "<li><strong>{:?} — {}</strong><br>URL : {}<br>Source : {}<br>Collectée : {}<br>Complète : {}<br>Preuve : {}{}</li>",
+            observation.domain,
+            observation.state,
+            escape_html(&observation.subject_url),
+            escape_html(&observation.source),
+            escape_html(&observation.observed_at),
+            observation.complete,
+            escape_html(&detail),
+            evidence,
+        );
+    }
+    html.push_str("</ul></section>\n");
 }
 
 fn write_html_stats(html: &mut String, summary: &AuditSummary) {
@@ -858,6 +898,34 @@ mod tests {
         let bundle = sample_bundle();
         let html = generate_html_report(&bundle);
         assert!(html.contains("audit-1"));
+    }
+
+    #[test]
+    fn html_report_renders_domain_observations_without_an_rgaa_score() {
+        let mut bundle =
+            AuditBundle::new("seo-audit", "https://example.test", AuditConfig::default());
+        bundle.audit_complete = Some(false);
+        bundle
+            .domain_observations
+            .push(rgaa_core::DomainObservation {
+                domain: rgaa_core::AuditDomain::Seo,
+                subject_url: "https://example.test/<page>".into(),
+                source: "spider <HTTP> response".into(),
+                state: rgaa_core::DomainObservationState::NeedsReview,
+                detail: serde_json::json!({"http_status": 503}),
+                observed_at: "2026-12-13T00:00:00Z".into(),
+                complete: false,
+                evidence_sha256: None,
+            });
+
+        let html = generate_html_report(&bundle);
+        assert!(html.contains("Observations SEO / AEO"));
+        assert!(html.contains("needs_review"));
+        assert!(html.contains("https://example.test/&lt;page&gt;"));
+        assert!(html.contains("spider &lt;HTTP&gt; response"));
+        assert!(html.contains("Aucune métrique RGAA n’a été calculée"));
+        assert!(!html.contains("Conformité vérifiée</h2>"));
+        assert!(!html.contains("Statut brut"));
     }
 
     #[test]
