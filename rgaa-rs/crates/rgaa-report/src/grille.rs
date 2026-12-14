@@ -83,13 +83,26 @@ pub fn render_grille_csv(audit: &AuditResult) -> String {
 }
 
 /// Column name for one page: its title when it has one, its URL otherwise.
+/// Prefix formula-like names with an apostrophe before CSV quoting.
 #[must_use]
 fn page_column_name(page: &PageResult) -> String {
-    page.title
+    let name = page
+        .title
         .as_deref()
         .filter(|title| !title.trim().is_empty())
-        .unwrap_or(&page.url)
-        .to_string()
+        .unwrap_or(&page.url);
+
+    // CSV quotes preserve field boundaries, but do not mark cells as text.
+    // Check past whitespace and controls that importers may discard.
+    if name.starts_with(['\t', '\r', '\n'])
+        || name
+            .trim_start_matches(|c: char| c.is_whitespace() || c.is_control() || c == '\u{feff}')
+            .starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠'])
+    {
+        format!("'{name}")
+    } else {
+        name.to_string()
+    }
 }
 
 /// Writes one RFC 4180 record: commas between fields, quotes doubled, LF ending.
@@ -277,6 +290,29 @@ mod tests {
             Some("Critères,Éléments transverses,\"Accueil, \"\"rapide\"\"\",https://example.test/contact")
         );
         assert_eq!(lines[1], "1.1,NT,NT,NT");
+    }
+
+    #[test]
+    fn formula_like_page_names_are_prefixed_before_csv_escaping() {
+        let csv = render_grille_csv(&audit(vec![
+            page("https://example.test/", Some("=Title"), vec![]),
+            page(
+                "https://example.test/quoted",
+                Some("+Title, \"quoted\""),
+                vec![],
+            ),
+            page("-fallback", Some("  "), vec![]),
+            page("@fallback", None, vec![]),
+            page("https://example.test/spaces", Some("  ＝Title"), vec![]),
+            page("https://example.test/tab", Some("\tTitle"), vec![]),
+            page("https://example.test/newline", Some("\r\nTitle"), vec![]),
+        ]));
+
+        assert!(csv.starts_with(concat!(
+            "Critères,Éléments transverses,'=Title,\"'+Title, \"\"quoted\"\"\",",
+            "'-fallback,'@fallback,'  ＝Title,'\tTitle,\"'\r\nTitle\"\n",
+            "1.1,NT,NT,NT,NT,NT,NT,NT,NT\n",
+        )));
     }
 
     /// The transverse column is always present and NT until #429 lands.

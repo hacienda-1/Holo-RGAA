@@ -5,7 +5,7 @@
 //! it is far too slow to sit in an editor loop. This crate covers the other
 //! half of the problem — the defects that are already visible in the source a
 //! developer is typing — and it is built to a different budget: no browser, no
-//! network, no JavaScript runtime, one pass over the text, well under a
+//! network, no JavaScript runtime, bounded work over the text, well under a
 //! millisecond for a file of ordinary size.
 //!
 //! # Scope, stated plainly
@@ -51,6 +51,27 @@ pub use scan::Language;
 /// than a run that mysteriously takes a second per "file".
 pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
+/// Maximum cumulative work units for one lint run. Source bytes and repeated
+/// passes are charged to the same budget. Use the 64 MiB scan allowance of the
+/// MCP source map tool as the ceiling for this budget.
+const MAX_LINT_WORK: usize = 64 * 1024 * 1024;
+
+pub(crate) struct WorkBudget(usize);
+
+impl WorkBudget {
+    fn new() -> Self {
+        Self(MAX_LINT_WORK)
+    }
+
+    pub(crate) fn charge(&mut self, units: usize) -> Result<(), LintError> {
+        self.0 = self
+            .0
+            .checked_sub(units)
+            .ok_or(LintError::WorkLimitExceeded)?;
+        Ok(())
+    }
+}
+
 /// Why a lint run could not be performed.
 ///
 /// Note what is *not* here: there is no error for "the file had defects".
@@ -82,6 +103,9 @@ pub enum LintError {
     /// The caller asked for a run with nothing in it.
     #[error("no sources to lint: provide sources or source_files")]
     NothingToLint,
+    /// The cumulative budget was exhausted; no partial report is returned.
+    #[error("lint work limit exceeded; lint fewer or less complex sources per run")]
+    WorkLimitExceeded,
 }
 
 /// One unit of input the caller already holds in memory.
@@ -191,6 +215,8 @@ impl LintReport {
 }
 
 /// Lints sources the caller already holds.
+///
+/// Returns an error without a partial report if the run exceeds its work budget.
 pub fn lint_sources(sources: &[Source], options: &LintOptions) -> Result<LintReport, LintError> {
     if sources.is_empty() {
         return Err(LintError::NothingToLint);
@@ -198,13 +224,19 @@ pub fn lint_sources(sources: &[Source], options: &LintOptions) -> Result<LintRep
     let started = Instant::now();
     let mut files = Vec::with_capacity(sources.len());
     let mut findings = Vec::new();
+    let mut budget = WorkBudget::new();
     for source in sources {
         let language =
             Language::from_path(&source.path).ok_or_else(|| LintError::UnsupportedLanguage {
                 path: PathBuf::from(&source.path),
             })?;
-        let (report, mut file_findings) =
-            lint_one(&source.path, &source.content, language, options);
+        let (report, mut file_findings) = lint_one(
+            &source.path,
+            &source.content,
+            language,
+            options,
+            &mut budget,
+        )?;
         files.push(report);
         findings.append(&mut file_findings);
     }
@@ -226,9 +258,8 @@ pub fn lint_sources(sources: &[Source], options: &LintOptions) -> Result<LintRep
 /// round-trip to ask where the code actually lives.
 ///
 /// Every failure is loud. A path that does not exist, cannot be read, is too
-/// large, or has no dialect aborts the run instead of quietly producing a
-/// report with fewer files than the caller listed — a short report reads as
-/// "clean", which is the one wrong answer an accessibility linter must not give.
+/// large, or has no dialect aborts the run. Exceeding the work budget also
+/// aborts it. A partial report would read as "clean" for any omitted file.
 pub fn lint_paths<P: AsRef<Path>>(
     paths: &[P],
     options: &LintOptions,
@@ -239,6 +270,7 @@ pub fn lint_paths<P: AsRef<Path>>(
     let started = Instant::now();
     let mut files = Vec::with_capacity(paths.len());
     let mut findings = Vec::new();
+    let mut budget = WorkBudget::new();
 
     for path in paths {
         let path = path.as_ref();
@@ -268,7 +300,8 @@ pub fn lint_paths<P: AsRef<Path>>(
                 path: path.to_path_buf(),
                 source,
             })?;
-        let (report, mut file_findings) = lint_one(&display, &content, language, options);
+        let (report, mut file_findings) =
+            lint_one(&display, &content, language, options, &mut budget)?;
         files.push(report);
         findings.append(&mut file_findings);
     }
@@ -288,12 +321,15 @@ fn lint_one(
     content: &str,
     language: Language,
     options: &LintOptions,
-) -> (FileReport, Vec<Finding>) {
+    budget: &mut WorkBudget,
+) -> Result<(FileReport, Vec<Finding>), LintError> {
     let started = Instant::now();
-    let document = scan::scan(content, language);
-    let findings = rules::lint_document(&document, path, &options.config, options.profile);
+    budget.charge(content.len().saturating_add(path.len()).saturating_add(1))?;
+    let document = scan::scan_with_budget(content, language, |units| budget.charge(units))?;
+    let findings =
+        rules::lint_with_budget(&document, path, &options.config, options.profile, budget)?;
     let duration_us = started.elapsed().as_micros();
-    (
+    Ok((
         FileReport {
             path: path.to_string(),
             language,
@@ -302,5 +338,66 @@ fn lint_one(
             finding_count: findings.len(),
         },
         findings,
-    )
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn named_content_is_checked_only_within_the_available_budget() {
+        let document = scan::scan("<button>Save draft</button>", Language::Html);
+        let config = LintConfig::default();
+        let mut budget = WorkBudget(2);
+
+        let result = rules::lint_with_budget(
+            &document,
+            "draft.html",
+            &config,
+            Profile::Rgaa41,
+            &mut budget,
+        );
+        assert!(matches!(result, Err(LintError::WorkLimitExceeded)));
+
+        let findings = rules::lint_document(&document, "draft.html", &config, Profile::Rgaa41)
+            .expect("ordinary lint fits within the default budget");
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn closing_tag_probes_also_use_the_work_budget() {
+        let mut budget = WorkBudget(2);
+        let result = scan::scan_with_budget("<main>Draft</main>", Language::Html, |units| {
+            budget.charge(units)
+        });
+        assert!(matches!(result, Err(LintError::WorkLimitExceeded)));
+    }
+
+    #[test]
+    fn files_share_the_remaining_work_budget() {
+        let options = LintOptions {
+            profile: Profile::Rgaa41,
+            config: LintConfig::default(),
+            config_source: "test".into(),
+        };
+        let mut budget = WorkBudget(24);
+        let first = lint_one(
+            "one.html",
+            "<p>One</p>",
+            Language::Html,
+            &options,
+            &mut budget,
+        );
+        assert!(first.is_ok());
+
+        let second = lint_one(
+            "two.html",
+            "<p>Two</p>",
+            Language::Html,
+            &options,
+            &mut budget,
+        );
+        assert!(matches!(second, Err(LintError::WorkLimitExceeded)));
+    }
 }
