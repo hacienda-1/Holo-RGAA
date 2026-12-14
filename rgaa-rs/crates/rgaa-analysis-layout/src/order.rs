@@ -6,6 +6,7 @@
 //! reported separately even when tau stays high.
 
 use crate::snapshot::Node;
+use rgaa_analysis::{analysis_error, Result};
 
 /// Vertical tolerance for considering two boxes on the same line (spec §3).
 pub const LINE_TOLERANCE_PX: f64 = 8.0;
@@ -75,11 +76,26 @@ pub fn visual_order(nodes: &[Node], rtl: bool) -> Vec<usize> {
 /// Kendall's tau between two sequences of the same indices, plus the number
 /// of discordant pairs (the "inversions" of the spec). Ties in the visual
 /// sequence are handled with the tau-b denominator.
-#[must_use]
-pub fn kendall_tau(dom: &[usize], visual: &[usize]) -> (f64, usize) {
-    let n = dom.len().min(visual.len());
+///
+/// # Errors
+///
+/// Returns a layout error unless both sequences contain the same indices with
+/// the same multiplicities.
+pub fn kendall_tau(dom: &[usize], visual: &[usize]) -> Result<(f64, usize)> {
+    let n = dom.len();
+    let incompatible = || analysis_error("layout", "ordres DOM et visuel incompatibles");
+    if n != visual.len() {
+        return Err(incompatible());
+    }
+    let mut dom_indices = dom.to_vec();
+    let mut visual_indices = visual.to_vec();
+    dom_indices.sort_unstable();
+    visual_indices.sort_unstable();
+    if dom_indices != visual_indices {
+        return Err(incompatible());
+    }
     if n < 2 {
-        return (1.0, 0);
+        return Ok((1.0, 0));
     }
     let mut ranks = visual[..n].to_vec();
     let mut scratch = vec![0; n];
@@ -92,13 +108,13 @@ pub fn kendall_tau(dom: &[usize], visual: &[usize]) -> (f64, usize) {
     }
     let pairs = n * (n - 1) / 2;
     let concordant = pairs - visual_ties - discordant;
-    let denominator = ((pairs - visual_ties) as f64).sqrt() * (pairs as f64).sqrt();
+    let denominator = (pairs - visual_ties) as f64;
     let tau = if denominator == 0.0 {
         1.0
     } else {
         (concordant as f64 - discordant as f64) / denominator
     };
-    (tau, discordant)
+    Ok((tau, discordant))
 }
 
 // While merging sorted halves, a right-hand rank smaller than the current
@@ -150,17 +166,20 @@ pub fn is_positioned(node: &Node) -> Option<&str> {
 
 /// 10.3 measurement: DOM order versus visual order (Kendall tau) and large
 /// jumps caused by positioning.
-#[must_use]
+///
+/// # Errors
+///
+/// Returns a layout error if the DOM and visual orders contain different nodes.
 pub fn reading_measurement(
     snapshot: &crate::snapshot::Snapshot,
     rtl: bool,
-) -> crate::mesures::Measurement {
+) -> Result<crate::mesures::Measurement> {
     use crate::mesures::{Measurement, Mesures, SautPositionne};
     use rgaa_analysis::Portee;
 
     let dom = ordered_indices(&snapshot.nodes);
     let visual = visual_order(&snapshot.nodes, rtl);
-    let (tau, inversions) = kendall_tau(&dom, &visual);
+    let (tau, inversions) = kendall_tau(&dom, &visual)?;
     let ranks = visual_ranks(snapshot.nodes.len(), &visual);
 
     let sauts_positionnes = dom
@@ -199,9 +218,9 @@ pub fn reading_measurement(
         &["10.3.1"],
     );
     if tau < 0.8 || !sauts_positionnes.is_empty() {
-        mesure.suspect("ordre de lecture visuel et DOM divergents")
+        Ok(mesure.suspect("ordre de lecture visuel et DOM divergents"))
     } else {
-        mesure
+        Ok(mesure)
     }
 }
 
@@ -241,16 +260,24 @@ mod tests {
 
     #[test]
     fn kendall_tau_accounts_for_ties_separately_from_inversions() {
-        let (tau, inversions) = kendall_tau(&[0, 1, 2, 3], &[2, 1, 1, 3]);
-        // Three concordant pairs, two discordant pairs and one visual tie.
-        assert!((tau - 1.0 / 30.0_f64.sqrt()).abs() < 1e-9, "{tau}");
-        assert_eq!(inversions, 2);
+        let (tau, inversions) = kendall_tau(&[0, 1, 1, 2], &[1, 0, 1, 2])
+            .expect("matching multisets");
+        // Four concordant pairs, one discordant pair and one tie in each order.
+        assert!((tau - 0.6).abs() < 1e-9, "{tau}");
+        assert_eq!(inversions, 1);
     }
 
     #[test]
     fn kendall_tau_is_minus_one_for_a_full_reversal() {
-        let (tau, inversions) = kendall_tau(&[0, 1, 2], &[2, 1, 0]);
+        let (tau, inversions) = kendall_tau(&[0, 1, 2], &[2, 1, 0]).expect("matching orders");
         assert!((tau + 1.0).abs() < 1e-9, "{tau}");
         assert_eq!(inversions, 3);
+    }
+
+    #[test]
+    fn kendall_tau_rejects_incompatible_orders() {
+        assert!(kendall_tau(&[0, 1], &[0]).is_err());
+        assert!(kendall_tau(&[0], &[1]).is_err());
+        assert!(kendall_tau(&[0, 0, 1], &[0, 1, 1]).is_err());
     }
 }

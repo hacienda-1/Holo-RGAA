@@ -1,11 +1,12 @@
 //! 5.6 visual table headers and 5.3 presentation-table linearisation.
 
+use std::collections::HashSet;
+
 use crate::mesures::{CelluleEnTete, Measurement, Mesures};
 use crate::order;
 use crate::snapshot::Snapshot;
 use rgaa_analysis::color::{delta_e_2000, parse_color};
-use rgaa_analysis::Portee;
-use std::collections::HashSet;
+use rgaa_analysis::{Portee, Result};
 
 /// 5.6 — a `td` of the first row or column styled like a header, without `th`
 /// or `scope`. The colour distance uses the canonical CIEDE2000 of P-00.
@@ -73,10 +74,13 @@ pub fn header_measurements(snapshot: &Snapshot) -> Vec<Measurement> {
 
 /// 5.3 — a `role=presentation` table must remain understandable when the DOM
 /// is linearised: compare cell order in the DOM with their visual order.
-#[must_use]
-pub fn linearisation_measurements(snapshot: &Snapshot, rtl: bool) -> Vec<Measurement> {
+///
+/// # Errors
+///
+/// Returns a layout error if the DOM and visual orders contain different nodes.
+pub fn linearisation_measurements(snapshot: &Snapshot, rtl: bool) -> Result<Vec<Measurement>> {
     if !snapshot.tables.iter().any(|table| table.presentation) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let visual = order::visual_order(&snapshot.nodes, rtl);
     let ranks = order::visual_ranks(snapshot.nodes.len(), &visual);
@@ -85,7 +89,8 @@ pub fn linearisation_measurements(snapshot: &Snapshot, rtl: bool) -> Vec<Measure
         if !table.presentation {
             continue;
         }
-        let mut seen = HashSet::new();
+        // Keep the first reference to each cell, across all rows of this table.
+        let mut included = HashSet::new();
         let dom = table
             .rows
             .iter()
@@ -94,12 +99,12 @@ pub fn linearisation_measurements(snapshot: &Snapshot, rtl: bool) -> Vec<Measure
             .filter(|&index| {
                 // Each visible DOM node has one visual rank. Ignore stale
                 // references and count duplicate references only once.
-                ranks.get(index).is_some_and(Option::is_some) && seen.insert(index)
+                ranks.get(index).is_some_and(Option::is_some) && included.insert(index)
             })
             .collect::<Vec<_>>();
         let mut visuel = dom.clone();
         visuel.sort_unstable_by_key(|&index| ranks[index]);
-        let (tau, inversions) = order::kendall_tau(&dom, &visuel);
+        let (tau, inversions) = order::kendall_tau(&dom, &visuel)?;
         let selecteur_of = |index: &usize| {
             snapshot
                 .nodes
@@ -123,5 +128,5 @@ pub fn linearisation_measurements(snapshot: &Snapshot, rtl: bool) -> Vec<Measure
             mesure
         });
     }
-    measurements
+    Ok(measurements)
 }
