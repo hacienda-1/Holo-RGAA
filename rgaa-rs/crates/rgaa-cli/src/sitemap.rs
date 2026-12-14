@@ -223,9 +223,14 @@ fn decode_xml_entities(s: &str) -> String {
         result.push_str(&rest[..amp_pos]);
         let after_amp = &rest[amp_pos + 1..];
 
-        match after_amp.find(';').and_then(|semi_pos| {
-            decode_entity(&after_amp[..semi_pos]).map(|decoded| (decoded, semi_pos))
-        }) {
+        // A new '&' starts a separate candidate. Stop there so a malformed
+        // reference cannot make us search the same suffix for every '&'.
+        let entity = after_amp
+            .find(['&', ';'])
+            .filter(|&pos| after_amp.as_bytes()[pos] == b';')
+            .and_then(|pos| decode_entity(&after_amp[..pos]).map(|decoded| (decoded, pos)));
+
+        match entity {
             Some((decoded, semi_pos)) => {
                 result.push(decoded);
                 rest = &after_amp[semi_pos + 1..];
@@ -403,6 +408,15 @@ mod tests {
     fn leaves_unrecognized_references_untouched() {
         assert_eq!(decode_xml_entities("a & b"), "a & b");
         assert_eq!(decode_xml_entities("a &bogus; b"), "a &bogus; b");
+    }
+
+    #[test]
+    fn decodes_references_after_malformed_text() {
+        assert_eq!(
+            decode_xml_entities("café &broken&amp;&lt;"),
+            "café &broken&<"
+        );
+        assert_eq!(decode_xml_entities("&#00000000000000000038;"), "&");
     }
 
     #[test]

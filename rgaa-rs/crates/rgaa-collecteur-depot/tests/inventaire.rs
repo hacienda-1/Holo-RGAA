@@ -316,6 +316,28 @@ async fn depot_vide_non_applicable_et_manifeste_illisible_a_revoir() {
 }
 
 #[test]
+fn manifeste_a_la_limite_et_manifeste_trop_volumineux() {
+    let depot = tempfile::tempdir().unwrap();
+    let limite = 20 * 1024 * 1024;
+    let manifeste = depot.path().join("package.json");
+    let mut texte = vec![b' '; limite];
+    texte[..2].copy_from_slice(b"{}");
+    fs::write(&manifeste, &texte).unwrap();
+
+    let inventaire = CollecteurDepot::inventorier(depot.path()).unwrap();
+    assert_eq!(inventaire.fichiers.len(), 1);
+    assert!(inventaire.lacunes.is_empty());
+
+    texte.push(b' ');
+    fs::write(&manifeste, &texte).unwrap();
+    let inventaire = CollecteurDepot::inventorier(depot.path()).unwrap();
+    assert!(inventaire.fichiers.is_empty());
+    assert_eq!(inventaire.lacunes.len(), 1);
+    assert_eq!(inventaire.lacunes[0].chemin, "package.json");
+    assert_eq!(inventaire.lacunes[0].motif, "fichier trop volumineux");
+}
+
+#[test]
 fn verrous_cargo_conservent_la_premiere_occurrence_par_identite() {
     let depot = tempfile::tempdir().unwrap();
     let public = "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";

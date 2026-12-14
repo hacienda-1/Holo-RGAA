@@ -10,7 +10,7 @@ pub struct CrawlSiteArgs {
     pub max_depth: Option<u32>,
     #[serde(default)]
     pub respect_robots_txt: Option<bool>,
-    /// Max in-flight requests. Unset uses the crawler's own default.
+    /// Max in-flight requests. Defaults to eight; values are clamped to 1–8.
     #[serde(default)]
     pub concurrency_limit: Option<usize>,
     /// Politeness delay between requests, in milliseconds. Unset means no delay.
@@ -38,6 +38,7 @@ pub struct PageSummary {
     pub html: String,
     pub links: Vec<String>,
     pub status_code: u16,
+    /// True if the response stream or the saved HTML ended early.
     pub truncated: bool,
 }
 
