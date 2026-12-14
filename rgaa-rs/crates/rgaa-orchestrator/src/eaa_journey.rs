@@ -671,6 +671,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn partial_journey_keeps_control_mapping_without_promoting_outcome() {
+        let (store, root) = evidence_store();
+        let plan = ecommerce_checkout_journey(&EaaCheckoutJourneyUrls {
+            product: "https://fixture.invalid/product".into(),
+            ..Default::default()
+        });
+        let mut executor = MockExecutor::new(None).with_axe_violation("image-alt");
+        let mandate = rgaa_obscura::eaa_journeys::WrittenMandate::new("fixture authorization");
+
+        let observations = execute_eaa_journey(&plan, Some(&mandate), &mut executor, Some(&store))
+            .await
+            .expect("product-only journey yields observations");
+        let product_interface = observations
+            .iter()
+            .find(|(id, _)| id.to_string() == "eaa:annex-i-iii-c")
+            .map(|(_, observation)| observation)
+            .expect("product interface requirement is mapped");
+
+        assert_eq!(
+            product_interface.outcome,
+            Some(EaaTechnicalOutcome::RequiresReview)
+        );
+        assert!(product_interface
+            .mapping_references
+            .iter()
+            .any(|reference| reference == "EAA-C-III-C-INTERFACE-COVERAGE"));
+        std::fs::remove_dir_all(root).expect("temporary evidence removed");
+    }
+
+    #[tokio::test]
     async fn multiple_journeys_assemble_one_dossier_without_claiming_applicability() {
         let profile = rgaa_core::EaaProfile::embedded().expect("profil embarqué valide");
         let support = public_support_journey("https://example.test/support");
