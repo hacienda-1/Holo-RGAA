@@ -1,4 +1,4 @@
-use rgaa_core::provider::LlmSettings;
+use rgaa_core::provider::{LlmMode, LlmSettings};
 use rgaa_core::{CompletionParams, LlmProvenance};
 use rig_core::http_client::ReqwestClient;
 use serde::{Deserialize, Serialize};
@@ -6,11 +6,14 @@ use std::time::Duration;
 
 /// Runtime configuration for the RGAA agentic evaluator.
 ///
-/// Construct via [`AgentConfig::default`] for local runs or
-/// [`AgentConfig::from_env`] to read the provider, models and credentials
+/// Construct via [`AgentConfig::default`] for a configuration with model calls
+/// disabled or [`AgentConfig::from_env`] to read the mode and provider settings
 /// from the environment — see [`LlmSettings`] for the variables involved.
 #[derive(Clone, Deserialize)]
 pub struct AgentConfig {
+    /// Resolved permission for model calls. Defaults to off for manual configs.
+    #[serde(default)]
+    pub mode: LlmMode,
     /// Provider name the settings were resolved from (`myia`, `openai`,
     /// `ollama`, …), recorded for provenance.
     #[serde(default = "default_provider")]
@@ -107,6 +110,7 @@ fn default_agent_concurrency() -> usize {
 impl std::fmt::Debug for AgentConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AgentConfig")
+            .field("mode", &self.mode)
             .field("provider", &self.provider)
             .field("base_url", &self.base_url)
             .field("api_key", &"<redacted>")
@@ -133,6 +137,7 @@ impl Serialize for AgentConfig {
     {
         #[derive(Serialize)]
         struct AgentConfigNoKey<'a> {
+            mode: LlmMode,
             provider: &'a str,
             base_url: &'a str,
             model: &'a str,
@@ -150,6 +155,7 @@ impl Serialize for AgentConfig {
         }
 
         let no_key = AgentConfigNoKey {
+            mode: self.mode,
             provider: &self.provider,
             base_url: &self.base_url,
             model: &self.model,
@@ -201,6 +207,7 @@ pub enum MemoryRetention {
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
+            mode: LlmMode::Off,
             provider: default_provider(),
             base_url: "https://api.medium.text-generation-webui.myia.io/v1".into(),
             api_key: String::new(),
@@ -286,6 +293,7 @@ impl AgentConfig {
             llm.default_rpm(default_reasoning_rpm()),
         );
         Self {
+            mode: llm.mode,
             provider: llm.provider.name.to_string(),
             base_url: llm.base_url,
             api_key: llm.api_key,
@@ -354,7 +362,7 @@ impl AgentConfig {
         ReqwestClient::builder()
             .timeout(self.timeout)
             .build()
-            .map(crate::http::LlmHttpClient::new)
+            .map(|inner| crate::http::LlmHttpClient::new(inner, self.mode))
             .map_err(|e| crate::error::AgentError::Config(format!("HTTP client init failed: {e}")))
     }
 

@@ -12,7 +12,7 @@ use axum::http::{Request, StatusCode};
 use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post};
 use axum::Router;
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, TimeZone, Utc};
 use rgaa_license::middleware::{enforce, Classification, LicenseLayerState};
 use rgaa_license::{
     Clock, Feature, FollowedAccounts, FollowedOutcome, GateConfig, LicenseClaims, LicenseError,
@@ -677,4 +677,41 @@ fn followed_accounts_survive_a_restart() {
         (seen.outcome, seen.followed, seen.resold),
         (FollowedOutcome::Resold, 2, 1)
     );
+}
+
+#[test]
+fn followed_accounts_import_legacy_once_and_share_canonical_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("followed.toml");
+    let now = t0();
+    let lower = "deadbeef-0000-0000-0000-000000000001";
+    let upper = lower.to_ascii_uppercase();
+    let legacy = rgaa_license::accounts::FollowedFile {
+        month: now.date_naive().with_day(1).unwrap(),
+        accounts: vec![upper.clone(), lower.into(), "legacy opaque id".repeat(4096)],
+    };
+    std::fs::write(&path, toml::to_string(&legacy).unwrap()).unwrap();
+
+    let first = FollowedAccounts::persistent(path.clone());
+    let second = FollowedAccounts::persistent(path.clone());
+    let seen = first.track(lower, 1, now).unwrap();
+    assert_eq!(
+        (seen.followed, seen.outcome),
+        (2, FollowedOutcome::Included)
+    );
+
+    // Subsequent writers must use the database, even if the legacy file changes.
+    std::fs::write(&path, "invalid legacy TOML").unwrap();
+    let seen = second.track("new", 1, now).unwrap();
+    assert_eq!((seen.followed, seen.outcome), (3, FollowedOutcome::Resold));
+    let seen = first.track(&upper, 1, now).unwrap();
+    assert_eq!(
+        (seen.followed, seen.outcome),
+        (3, FollowedOutcome::Included)
+    );
+
+    let next_month = now + chrono::Duration::days(32);
+    assert_eq!(second.track("new", 1, next_month).unwrap().followed, 1);
+    // A worker with an older clock must not restore the expired tally.
+    assert_eq!(first.track(lower, 1, now).unwrap().followed, 2);
 }

@@ -26,8 +26,8 @@ pub const MECANISME_DOUBLONS: &str = "contenu:doublons";
 ///
 /// # Errors
 ///
-/// Renvoie une erreur si `controles.toml` est illisible ou déclare un contrôle
-/// sans implémentation.
+/// Propage les erreurs de l'auditeur de contenu, y compris le dépassement
+/// du budget de comparaisons ou de preuves des doublons.
 pub fn constats_contenu(
     pages: &[Page],
     annee_reference: i32,
