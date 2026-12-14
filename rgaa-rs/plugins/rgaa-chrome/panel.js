@@ -1,4 +1,4 @@
-import { TIERS, analyzeUrl, byCriterion, parseContract, persistedAudit, preview, clearPreview } from './lib.js';
+import { TIERS, analyzeUrl, byCriterion, parseContract, persistedAudit, storeAudit, preview, clearPreview } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
 const say = (t) => { $('status').textContent = t; };
@@ -10,9 +10,7 @@ let userMarkedProposals = new Set(); // IDs des propositions marquées par l'uti
 let currentTierFilter = 'all'; // filtre : all/automatique/assist/irreductible
 let currentSpec = null;
 
-async function savedAudits() {
-  return (await chrome.storage.local.get('savedAudits')).savedAudits ?? [];
-}
+async function savedAudits() { return (await chrome.storage.local.get('savedAudits')).savedAudits ?? []; }
 
 async function refreshSavedAudits(selected = '') {
   const audits = await savedAudits();
@@ -122,13 +120,15 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 });
 
-async function load(spec, tabId) {
+async function load(spec, tabId, marked = []) {
     await run(clearPreview, []); // annule l'aperçu de l'audit précédent, dans son onglet
     auditTabId = tabId ?? (await targetTab())?.id ?? null;
     currentSpec = persistedAudit(spec);
     auditSpec = spec;
     criteria = byCriterion(spec.findings);
-    userMarkedProposals.clear(); // les marques d'un audit ne valent pas pour le suivant
+    userMarkedProposals.clear();
+    const validMarks = new Set(spec.findings.flatMap((f) => (f.proposals ?? []).map((_, n) => `${f.id}-${n}`)));
+    for (const mark of Array.isArray(marked) ? marked : []) if (validMarks.has(mark)) userMarkedProposals.add(mark);
     if (!criteria.length) {
       i = 0;
       $('export').hidden = true; $('export').disabled = true;
@@ -144,10 +144,17 @@ async function load(spec, tabId) {
 
 $('save-audit').onclick = async () => {
   if (!currentSpec?.findings.length) return say('Aucun audit à sauvegarder.');
-  const audits = await savedAudits();
-  const audit = { id: crypto.randomUUID(), savedAt: Date.now(), spec: currentSpec };
-  await chrome.storage.local.set({ savedAudits: [audit, ...audits].slice(0, 20) });
-  await refreshSavedAudits(audit.id);
+  const audit = { id: crypto.randomUUID(), savedAt: Date.now(), spec: currentSpec, user_marked_proposals: [...userMarkedProposals] };
+  try {
+    await storeAudit(chrome.storage.local, audit);
+  } catch (err) {
+    return say(`Sauvegarde impossible : ${err.message}`);
+  }
+  try {
+    await refreshSavedAudits(audit.id);
+  } catch (err) {
+    return say(`Audit sauvegardé, liste indisponible : ${err.message}`);
+  }
   say('Audit sauvegardé localement. Le jeton et les captures ne sont pas enregistrés.');
 };
 $('saved-audits').onchange = () => {
@@ -156,7 +163,7 @@ $('saved-audits').onchange = () => {
 $('restore-audit').onclick = async () => {
   const audit = (await savedAudits()).find((a) => a.id === $('saved-audits').value);
   if (!audit) return say('Sauvegarde introuvable.');
-  try { await load(parseContract(JSON.stringify(audit.spec))); }
+  try { await load(parseContract(JSON.stringify(audit.spec)), undefined, audit.user_marked_proposals ?? []); }
   catch (err) { say(`Sauvegarde invalide : ${err.message}`); }
 };
 $('delete-audit').onclick = async () => {

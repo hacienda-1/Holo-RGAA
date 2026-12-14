@@ -79,6 +79,13 @@ export function persistedAudit(spec) {
   };
 }
 
+export async function storeAudit(storage, audit) {
+  const audits = (await storage.get('savedAudits')).savedAudits ?? [];
+  const next = [audit, ...audits].slice(0, 20);
+  await storage.set({ savedAudits: next });
+  return next;
+}
+
 // Critères dans l'ordre numérique (1.1 < 1.10 < 2.1), chacun avec ses findings.
 export function byCriterion(findings) {
   const m = new Map();

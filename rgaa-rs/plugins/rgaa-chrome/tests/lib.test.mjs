@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { analyzeUrl, byCriterion, fromAnalyze, parseContract, persistedAudit } from '../lib.js';
+import { analyzeUrl, byCriterion, fromAnalyze, parseContract, persistedAudit, storeAudit } from '../lib.js';
 
 const fixture = readFileSync(new URL('../../rgaa-consultant/tests/fixtures/visual/input.json', import.meta.url), 'utf8');
 
@@ -65,4 +65,14 @@ test('la sauvegarde garde le contrat utile, sans secret URL ni champs hors contr
   assert.equal('screenshot' in saved, false);
   assert.equal('extra' in saved.findings[0], false);
   assert.doesNotMatch(JSON.stringify(saved), /password|token=secret|data:image/);
+});
+
+test('une erreur quota de stockage laisse les sauvegardes existantes intactes', async () => {
+  const existing = [{ id: 'existing' }];
+  const storage = {
+    get: async () => ({ savedAudits: existing }),
+    set: async () => { throw new Error('QUOTA_BYTES quota exceeded'); },
+  };
+  await assert.rejects(storeAudit(storage, { id: 'new' }), /QUOTA_BYTES/);
+  assert.deepEqual(existing, [{ id: 'existing' }]);
 });
