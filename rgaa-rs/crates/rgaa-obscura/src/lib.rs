@@ -1276,11 +1276,8 @@ impl ObscuraBridge {
         &self,
         test: &GuidedTest,
     ) -> Result<GuidedRunResult, ObscuraError> {
+        let store = EvidenceStore::for_guided_test(&test.id)?;
         let mut executor = guided::ObscuraGuidedExecutor::connect(self).await?;
-        let root = std::env::temp_dir()
-            .join("rgaa-guided-evidence")
-            .join(&test.id);
-        let store = EvidenceStore::new(root);
         let result = test.run(&mut executor, Some(&store)).await;
         let cleanup = executor.close().await;
         match (result, cleanup) {
