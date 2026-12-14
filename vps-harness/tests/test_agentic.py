@@ -185,7 +185,7 @@ class PlanTests(unittest.TestCase):
     def test_gatekeeper_steps_are_diff_targeted(self):
         steps = agentic.gatekeeper_steps(spec(typescript=True))
         commands = {step["name"]: step for step in steps}
-        self.assertIn("--in-diff git-diff.patch", commands["mutation-rust"]["command"])
+        self.assertIn('--in-diff "$patch"', commands["mutation-rust"]["command"])
         self.assertEqual(commands["mutation-rust"]["scope"], "diff")
         self.assertIn("--mutate", commands["mutation-ts"]["command"])
         self.assertEqual(commands["mutation-ts"]["scope"], "diff")
