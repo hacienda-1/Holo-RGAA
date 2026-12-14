@@ -361,15 +361,15 @@ pub fn build_app_with_api_keys(
             routes::auth_middleware,
         ));
 
-    // Cross-checking reads saved audits. New keys can use the narrower audit
-    // scope; the validator keeps existing compte:write integrations working.
+    // Cross-checking reads saved audits and accepts either the audit or
+    // existing compte scope; other audit routes retain exact-scope checks.
     let research_cross_check_routes = research::research_cross_check_router()
         .route_layer(middleware::from_fn_with_state(
             license_layer.clone(),
             enforce,
         ))
         .route_layer(middleware::from_fn_with_state(
-            audit_auth.clone(),
+            routes::cross_check_auth(api_keys.clone()),
             routes::auth_middleware,
         ));
 

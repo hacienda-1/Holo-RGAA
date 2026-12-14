@@ -62,6 +62,14 @@ pub fn audit_auth(validator: Arc<dyn ApiKeyValidator>) -> AuthState {
 }
 
 #[must_use]
+pub fn cross_check_auth(validator: Arc<dyn ApiKeyValidator>) -> AuthState {
+    AuthState {
+        validator: Arc::new(CrossCheckValidator(validator)),
+        required_scope: AUDIT_SCOPE,
+    }
+}
+
+#[must_use]
 pub fn compte_auth(validator: Arc<dyn ApiKeyValidator>) -> AuthState {
     AuthState {
         validator,
@@ -217,6 +225,34 @@ pub async fn health() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct CompteOnlyValidator;
+
+    #[async_trait::async_trait]
+    impl ApiKeyValidator for CompteOnlyValidator {
+        async fn authenticate(&self, _key: &str, required_scope: &str) -> Option<AuthContext> {
+            (required_scope == COMPTE_SCOPE).then(|| AuthContext {
+                org_id: Uuid::nil(),
+                key_id: Uuid::nil(),
+                scopes: vec![COMPTE_SCOPE.into()],
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn compte_scope_fallback_is_limited_to_cross_check_auth() {
+        let validator: Arc<dyn ApiKeyValidator> = Arc::new(CompteOnlyValidator);
+        assert!(audit_auth(validator.clone())
+            .validator
+            .authenticate("key", AUDIT_SCOPE)
+            .await
+            .is_none());
+        assert!(cross_check_auth(validator)
+            .validator
+            .authenticate("key", AUDIT_SCOPE)
+            .await
+            .is_some());
+    }
 
     #[test]
     fn audit_response_from_audit_result() {
@@ -398,6 +434,19 @@ pub trait ApiKeyValidator: Send + Sync {
     async fn authenticate(&self, key: &str, required_scope: &str) -> Option<AuthContext>;
 }
 
+struct CrossCheckValidator(Arc<dyn ApiKeyValidator>);
+
+#[async_trait::async_trait]
+impl ApiKeyValidator for CrossCheckValidator {
+    async fn authenticate(&self, key: &str, required_scope: &str) -> Option<AuthContext> {
+        match self.0.authenticate(key, required_scope).await {
+            Some(context) => Some(context),
+            None if required_scope == AUDIT_SCOPE => self.0.authenticate(key, COMPTE_SCOPE).await,
+            None => None,
+        }
+    }
+}
+
 /// The `api_keys` table plus the one-shot bootstrap secret, through
 /// [`Repository`].
 pub struct StorageApiKeys {
@@ -473,19 +522,7 @@ impl ApiKeyValidator for StorageApiKeys {
         }
 
         let validated = match repo.validate_api_key(key, required_scope).await {
-            Ok(Some(row)) => Some(row),
-            // Preserve access for existing account integrations while new
-            // clients can use the narrower audit scope.
-            Ok(None) if required_scope == AUDIT_SCOPE => {
-                match repo.validate_api_key(key, COMPTE_SCOPE).await {
-                    Ok(row) => row,
-                    Err(error) => {
-                        tracing::error!(error = %error, "API key validation failed");
-                        None
-                    }
-                }
-            }
-            Ok(None) => None,
+            Ok(row) => row,
             Err(e) => {
                 tracing::error!(error = %e, "API key validation failed");
                 None

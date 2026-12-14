@@ -29,4 +29,4 @@ Terminal. Appeler `grilling` et `domain-modeling`.
 
 ## Résolution
 
-Le PRD plateforme v2.6 est le document chapeau normatif; le PRD Europe v3.7 et le PRD Holo Compte v2.3 en sont les annexes détaillées. Le PRD v3.1 de recalage devient une source historique, sans registre Q1–Q14 inventé. Les dispositions différées et leurs déclencheurs sont inscrits dans la carte principale; le cadrage de la Wayfinder est clos, tandis que les gates d'exécution #572/#573, les mesures #06, les engagements financiers et les validations externes restent ouverts.
+Le PRD plateforme v2.6 est un brouillon historique, non normatif; le PRD Europe v3.7 et le PRD Holo Compte v2.3 en sont les annexes détaillées. Le PRD v3.1 de recalage devient une source historique, sans registre Q1–Q14 inventé. Les dispositions différées et leurs déclencheurs sont inscrits dans la carte principale; le cadrage de la Wayfinder est clos, tandis que les gates d'exécution #572/#573, les mesures #06, les engagements financiers et les validations externes restent ouverts.
