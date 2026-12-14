@@ -134,7 +134,7 @@ fn audit_loop(terminal: &mut ratatui::DefaultTerminal) -> std::io::Result<()> {
                             break;
                         }
                         KeyCode::Down => {
-                            let max = visible_criteria_count(&wizard.step);
+                            let max = visible_result_count(&wizard.step);
                             let new_idx = (wizard.table_state.selected().unwrap_or(0) + 1)
                                 .min(max.saturating_sub(1));
                             wizard.table_state.select(Some(new_idx));
@@ -225,10 +225,15 @@ fn audit_loop(terminal: &mut ratatui::DefaultTerminal) -> std::io::Result<()> {
 }
 
 /// Number of rows the results table renders, which bounds the selection.
-fn visible_criteria_count(step: &AuditStep) -> usize {
+fn visible_result_count(step: &AuditStep) -> usize {
     match step {
         AuditStep::ResultsSummary { audit } | AuditStep::DrillDown { audit, .. } => {
-            visible_criteria(audit).len()
+            let criteria = visible_criteria(audit).len();
+            if criteria == 0 {
+                audit.domain_observations.len()
+            } else {
+                criteria
+            }
         }
         _ => 0,
     }
@@ -538,7 +543,7 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
                         .borders(Borders::ALL)
                         .title("Domain observations"),
                 );
-                frame.render_widget(table, chunks[1]);
+                frame.render_stateful_widget(table, chunks[1], &mut wizard.table_state);
             }
         }
         AuditStep::DrillDown {
