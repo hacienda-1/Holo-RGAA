@@ -36,6 +36,27 @@ def page(index: int, *, predictions: int = 106, status="needs_review") -> dict:
 
 
 class ReportMetricTests(unittest.TestCase):
+    def test_discrepancy_notice_escapes_all_source_counters(self):
+        html = REPORT.render({
+            "pages": [],
+            "taux_global": 50,
+            "passed": "< passed",
+            "failed": "> failed",
+            "na": "& na",
+            "total_criteria": "< total",
+        })
+
+        self.assertIn(
+            "Écart avec le moteur.</strong> "
+            "Le moteur annonce 50.00 % de conformité globale ; recalculé à partir des "
+            "statuts vérifiés, le taux est de 0.0 %. "
+            "Les compteurs agrégés du JSON source "
+            "(conformes &lt; passed, non conformes &gt; failed, "
+            "non applicables &amp; na) ne totalisent pas "
+            "0 × &lt; total critères",
+            html,
+        )
+
     def test_four_pages_use_424_automatic_slots_and_missing_prediction(self):
         pages = [page(i) for i in range(4)]
         pages[3]["criteria"][105]["automated_verdict"] = None

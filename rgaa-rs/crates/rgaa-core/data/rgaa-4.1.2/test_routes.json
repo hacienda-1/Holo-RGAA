@@ -448,7 +448,7 @@
       "axe-2-1",
       "gapfix-2-1"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -623,7 +623,7 @@
     "mechanisms": [
       "axe-4-3"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -632,7 +632,7 @@
     "mechanisms": [
       "axe-4-3"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -1220,7 +1220,7 @@
     "mechanisms": [
       "gapfix-10-2"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -1402,7 +1402,7 @@
     "mechanisms": [
       "gapfix-10-14"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -1411,7 +1411,7 @@
     "mechanisms": [
       "gapfix-10-14"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -1421,7 +1421,7 @@
       "axe-11-1",
       "gapfix-11-1"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -1431,7 +1431,7 @@
       "axe-11-1",
       "gapfix-11-1"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -1441,7 +1441,7 @@
       "axe-11-1",
       "gapfix-11-1"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -1508,7 +1508,7 @@
     "mechanisms": [
       "gapfix-11-4"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -1517,7 +1517,7 @@
     "mechanisms": [
       "gapfix-11-4"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -1526,7 +1526,7 @@
     "mechanisms": [
       "gapfix-11-4"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {

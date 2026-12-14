@@ -104,18 +104,34 @@ fn epingler(dependance: &mut Dependance, version: Option<&str>) {
     }
 }
 
-/// Un lockfile liste aussi les dépendances directes : on ne les répète pas comme transitives.
-fn ajouter_transitives(directes: &mut Vec<Dependance>, verrouillees: Vec<Dependance>) {
-    let vues: BTreeSet<_> = directes
+type IdentiteVerrou = (Ecosysteme, String, Option<String>, Origine);
+
+fn identite_verrou(d: &Dependance) -> IdentiteVerrou {
+    (d.ecosysteme, d.nom.clone(), d.version.clone(), d.origine)
+}
+
+fn index_verrous(directes: &[Dependance], ecosysteme: Ecosysteme) -> BTreeSet<IdentiteVerrou> {
+    directes
         .iter()
-        .filter(|d| d.source_version == Some(SourceVersion::Verrou))
-        .map(|d| (d.ecosysteme, d.nom.clone(), d.version.clone(), d.origine))
-        .collect();
-    directes.extend(
-        verrouillees.into_iter().filter(|d| {
-            !vues.contains(&(d.ecosysteme, d.nom.clone(), d.version.clone(), d.origine))
-        }),
+        .filter(|d| d.ecosysteme == ecosysteme && d.source_version == Some(SourceVersion::Verrou))
+        .map(identite_verrou)
+        .collect()
+}
+
+/// Un lockfile liste aussi les dépendances directes : on ne les répète pas comme transitives.
+fn ajouter_transitives(
+    dependances: &mut Vec<Dependance>,
+    vues: &mut BTreeSet<IdentiteVerrou>,
+    verrouillees: Vec<Dependance>,
+) {
+    let debut = dependances.len();
+    dependances.extend(
+        verrouillees
+            .into_iter()
+            .filter(|d| !vues.contains(&identite_verrou(d))),
     );
+    // Le filtrage d'un verrou ne tient compte que des manifestes et des verrous précédents.
+    vues.extend(dependances[debut..].iter().map(identite_verrou));
 }
 
 pub(crate) fn analyser(textes: &Textes, lacunes: &mut Vec<Lacune>) -> Vec<Dependance> {
@@ -262,6 +278,7 @@ fn cargo(tomls: &BTreeMap<&str, Toml>, dependances: &mut Vec<Dependance>) {
         }
     }
 
+    let mut vues = index_verrous(dependances, Ecosysteme::Cargo);
     for (chemin, verrou) in tomls {
         if decouper(chemin).1 != "Cargo.lock" {
             continue;
@@ -275,7 +292,7 @@ fn cargo(tomls: &BTreeMap<&str, Toml>, dependances: &mut Vec<Dependance>) {
                     .then(|| verrouillee(Ecosysteme::Cargo, nom, version, chemin, origine_cargo(p)))
             })
             .collect();
-        ajouter_transitives(dependances, verrouillees);
+        ajouter_transitives(dependances, &mut vues, verrouillees);
     }
 }
 
@@ -370,6 +387,7 @@ fn npm(jsons: &BTreeMap<&str, Json>, dependances: &mut Vec<Dependance>) {
         }
     }
 
+    let mut vues = index_verrous(dependances, Ecosysteme::Npm);
     for (chemin, verrou) in jsons {
         let (dossier, nom) = decouper(chemin);
         let masque = nom == "package-lock.json"
@@ -395,7 +413,7 @@ fn npm(jsons: &BTreeMap<&str, Json>, dependances: &mut Vec<Dependance>) {
         } else {
             arbre_v1(verrou, chemin, &mut verrouillees);
         }
-        ajouter_transitives(dependances, verrouillees);
+        ajouter_transitives(dependances, &mut vues, verrouillees);
     }
 }
 
@@ -477,13 +495,14 @@ fn composer(jsons: &BTreeMap<&str, Json>, dependances: &mut Vec<Dependance>) {
             }
         }
     }
+    let mut vues = index_verrous(dependances, Ecosysteme::Composer);
     for (chemin, verrou) in jsons {
         if decouper(chemin).1 == "composer.lock" {
             let verrouillees = paquets(verrou)
                 .iter()
                 .map(|(n, v, o)| verrouillee(Ecosysteme::Composer, n, v, chemin, *o))
                 .collect();
-            ajouter_transitives(dependances, verrouillees);
+            ajouter_transitives(dependances, &mut vues, verrouillees);
         }
     }
 }
