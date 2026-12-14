@@ -2,7 +2,7 @@
 
 ## Statut
 
-La PR #839 (`8c9d5802`) porte #835–#837 et le chemin initial #827 (import GSC + croisement des preuves) mais reste non fusionnée. Le croisement utilise les observations SEO de l'audit persisté du même tenant, exige un statut complet et un robot explicitement autorisé; les lignes query-only et les preuves manquantes/incomplètes restent à revoir. L'adaptateur OAuth converge avec l'import JSON dans la crate de recherche. #827 reste incomplet: ses règles TOML SEO ne sont pas appliquées au croisement, l'offre et le levier du catalogue ne sont pas validés, et aucun choix/désactivation de règle par tenant n'est raccordé. Le 2026-12-13, CI est verte sauf le job Windows catalogue encore actif; tests locaux: 315 passés, 8 ignorés, Clippy passe. Rien n'est déclaré livré sur `master`.
+La PR #839 a été fusionnée dans `master` (`6522d465`) et apporte #835–#837 ainsi que le chemin initial #827 (import GSC + croisement des preuves). Le croisement utilise les observations SEO de l'audit persisté du même tenant, exige un statut complet et un robot explicitement autorisé; les lignes query-only et les preuves manquantes/incomplètes restent à revoir. L'adaptateur OAuth converge avec l'import JSON dans la crate de recherche. #827 reste incomplète: ses règles TOML SEO et sa configuration catalogue par tenant sont dans le worktree `jamon8888/AEO` et n'ont pas encore de PR ni de CI distante. PR #867 (`d7f38130`) porte les corrections CodeRabbit, reste ouverte; ses checks principaux sont verts, tandis que le statut CodeRabbit est `skipping`. Vérification locale du worktree AEO: 294 tests passés, 8 ignorés; la suite ciblée PostgreSQL n'a pas été exécutée faute de `DATABASE_URL`. Les issues #827 et #835–#837 restent ouvertes dans GitHub.
 
 ## Overview
 
@@ -118,5 +118,5 @@ Lire uniquement `<origine>/llms.txt` via le collecteur HTTP public, avec redirec
 
 ## Alignement distant vérifié
 
-Le corps de #626 a été réaligné le 2026-12-12 sur la comparaison exacte, champ par champ, sans seuil agrégé. Les issues #836 et #837 portent les règles HTML/JSON-LD et le cap `llms.txt`. PR #839 à `b2e7e7a1` contient #835–#837; les contrôles CI sont verts et aucun fil de revue GitHub n'est ouvert, mais la PR n'est pas fusionnée. #827 et l'import JSON hors ligne sont encore en cours.
+Le corps de #626 a été réaligné le 2026-12-12 sur la comparaison exacte, champ par champ, sans seuil agrégé. La PR #839 est fusionnée (`6522d465`); le code des tranches #835–#837 est dans `master`, mais ces issues restent ouvertes. PR #867 (`d7f38130`) corrige des constats de revue et reste ouverte avec les checks principaux verts; CodeRabbit est `skipping`. La configuration par organisation et les règles TOML de #827 restent dans le worktree AEO non poussé; ses 294 tests ciblés passent (8 ignorés), sans exécution locale du test PostgreSQL.
 - L'évaluation de conformité réglementaire d'une page par un modèle de langage.
