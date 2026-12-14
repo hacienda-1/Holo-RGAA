@@ -1,5 +1,7 @@
 //! Assemblage déterministe d'un brief de compte à partir de passages et d'opportunités prouvées.
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::NaiveDate;
 use rgaa_core::AuditBundle;
 use rgaa_opportunites::Opportunite;
@@ -86,7 +88,7 @@ pub fn assemble(
             .collect::<Vec<_>>()
     });
     let ecarts = precedent.map(|avant| comparer(&avant, &etat_prouve));
-    let questions = questions_fixes(compte, passage_courant);
+    let questions = questions_fixes(compte, &etat_prouve);
     Brief {
         compte: compte.nom.clone(),
         date: now,
@@ -290,12 +292,22 @@ fn empreinte_valide(empreinte: &str) -> bool {
 }
 
 fn comparer(avant: &[EtatProuve], apres: &[EtatProuve]) -> Vec<Ecart> {
+    fn cle(etat: &EtatProuve) -> (&str, &str) {
+        (&etat.actif, &etat.sujet)
+    }
+
+    // Index borrowed keys once and keep the first previous observation for each key.
+    // Iterate the original slices to preserve order and multiplicity in the output.
+    let mut premiers_avant = HashMap::with_capacity(avant.len());
+    for ancien in avant {
+        premiers_avant.entry(cle(ancien)).or_insert(ancien);
+    }
+    let mut cles_apres = HashSet::with_capacity(apres.len());
     let mut ecarts = Vec::new();
     for courant in apres {
-        match avant
-            .iter()
-            .find(|ancien| ancien.actif == courant.actif && ancien.sujet == courant.sujet)
-        {
+        let cle = cle(courant);
+        cles_apres.insert(cle);
+        match premiers_avant.get(&cle).copied() {
             None => ecarts.push(Ecart::Ajout(courant.clone())),
             Some(ancien)
                 if ancien.description != courant.description
@@ -310,27 +322,25 @@ fn comparer(avant: &[EtatProuve], apres: &[EtatProuve]) -> Vec<Ecart> {
         }
     }
     for ancien in avant {
-        if !apres
-            .iter()
-            .any(|courant| courant.actif == ancien.actif && courant.sujet == ancien.sujet)
-        {
+        if !cles_apres.contains(&cle(ancien)) {
             ecarts.push(Ecart::Retrait(ancien.clone()));
         }
     }
     ecarts
 }
 
-fn questions_fixes(compte: &Compte, passage: &Passage) -> Vec<Question> {
+fn questions_fixes(compte: &Compte, etat_prouve: &[EtatProuve]) -> Vec<Question> {
     let mut questions = Vec::new();
     if compte.prospect && !compte.mandat {
         questions.push(Question::Mandat);
     }
+    if compte.actifs.is_empty() {
+        return questions;
+    }
+    let actifs_prouves: HashSet<&str> =
+        etat_prouve.iter().map(|etat| etat.actif.as_str()).collect();
     for actif in &compte.actifs {
-        if !passage
-            .constats
-            .iter()
-            .any(|constat| constat.actif == *actif && convertir_etat(constat).is_some())
-        {
+        if !actifs_prouves.contains(actif.as_str()) {
             questions.push(Question::PassageActif(actif.clone()));
         }
     }
@@ -483,6 +493,50 @@ mod tests {
             Some(Question::Mandat)
         ));
         assert!(!cases[3].1.to_markdown().contains("Opportunités\n\n-"));
+    }
+
+    #[test]
+    fn ecarts_conservent_le_premier_ancien_et_l_ordre_des_doublons() {
+        let observation = |actif: &str, sujet: &str, description: &str| EtatProuve {
+            actif: actif.into(),
+            sujet: sujet.into(),
+            description: description.into(),
+            empreinte_preuve: "sha256:fixture".into(),
+        };
+        let premier = observation("site", "contraste", "initial");
+        let modifie = observation("site", "contraste", "modifié");
+        let autre_sujet = observation("site", "clavier", "ajouté");
+        let autre_actif = observation("app", "contraste", "retiré");
+        let autre_actif_doublon = observation("app", "contraste", "retiré aussi");
+        let avant = [
+            autre_actif.clone(),
+            premier.clone(),
+            modifie.clone(),
+            autre_actif_doublon.clone(),
+        ];
+        let apres = [
+            autre_sujet.clone(),
+            modifie.clone(),
+            premier.clone(),
+            modifie.clone(),
+        ];
+
+        assert_eq!(
+            comparer(&avant, &apres),
+            [
+                Ecart::Ajout(autre_sujet),
+                Ecart::Modification {
+                    avant: premier.clone(),
+                    apres: modifie.clone(),
+                },
+                Ecart::Modification {
+                    avant: premier,
+                    apres: modifie,
+                },
+                Ecart::Retrait(autre_actif),
+                Ecart::Retrait(autre_actif_doublon),
+            ]
+        );
     }
 
     #[test]

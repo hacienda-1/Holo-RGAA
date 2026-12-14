@@ -1653,8 +1653,11 @@ macro_rules! tool_router_impl {
                 pub async fn auditer_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<AuditerCompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("compte.auditer_compte_client")?;
                     let input = request.0;
-                    if let Err(error) = self.license.track_followed_account(&input.compte_id) {
-                        tracing::warn!(error = %error, compte_id = %input.compte_id, "monthly followed-account count was not saved");
+                    validate_account_id(&input.compte_id).map_err(McpFailure::into_error_data)?;
+                    if let Err(error) = Arc::clone(&self.license)
+                        .track_followed_account_async(input.compte_id.clone()).await
+                    {
+                        tracing::warn!(%error, "monthly followed-account count was not saved");
                     }
                     auditer_compte_client(input).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }

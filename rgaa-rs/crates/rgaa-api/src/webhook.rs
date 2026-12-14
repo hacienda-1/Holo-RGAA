@@ -125,12 +125,17 @@ pub fn verify(
 }
 
 fn decode_hex(value: &str) -> Option<Vec<u8>> {
-    if !value.len().is_multiple_of(2) {
+    let (pairs, remainder) = value.as_bytes().as_chunks::<2>();
+    if !remainder.is_empty() {
         return None;
     }
-    (0..value.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&value[i..i + 2], 16).ok())
+    pairs
+        .iter()
+        .map(|&[high, low]| {
+            let high = char::from(high).to_digit(16)? as u8;
+            let low = char::from(low).to_digit(16)? as u8;
+            Some((high << 4) | low)
+        })
         .collect()
 }
 
@@ -254,6 +259,17 @@ mod tests {
             verify(SECRET, Some("t=1700000000,v1=zz"), BODY, NOW),
             Err(SignatureError::Malformed)
         );
+    }
+
+    #[test]
+    fn the_signature_digest_requires_ascii_hex_digits() {
+        for digest in ["é", "日本", "+a"] {
+            let header = format!("t={NOW},v1={digest}");
+            assert_eq!(
+                verify(SECRET, Some(&header), BODY, NOW),
+                Err(SignatureError::Malformed)
+            );
+        }
     }
 
     /// An odd-length or truncated digest must be refused, not silently

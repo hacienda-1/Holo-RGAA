@@ -220,7 +220,7 @@ async fn invalid_action_ordering_is_incomplete() {
 }
 
 #[tokio::test]
-async fn failed_step_marks_all_remaining_steps_unanalyzed() {
+async fn failed_step_reports_unique_remaining_targets_in_plan_order() {
     let mut executor =
         FakeExecutor::new([Err(ObscuraError::Navigation("navigation failed".into()))]);
     let test = test_case(vec![
@@ -234,6 +234,11 @@ async fn failed_step_marks_all_remaining_steps_unanalyzed() {
             reference: "ax:42".into(),
         },
         GuidedStep::AccessibilityTree,
+        GuidedStep::FillRef {
+            reference: "ax:42".into(),
+            value: "example".into(),
+        },
+        GuidedStep::Screenshot,
     ]);
 
     let result = test
@@ -242,7 +247,18 @@ async fn failed_step_marks_all_remaining_steps_unanalyzed() {
         .expect("run returns envelope");
 
     assert_eq!(result.terminated_reason, TerminationReason::NavigationError);
-    assert_eq!(result.unanalyzed_elements.len(), 6);
+    assert_eq!(
+        result.unanalyzed_elements,
+        [
+            "navigate:https://example.test",
+            "accessibility-tree",
+            "key:Tab",
+            "ax:42",
+            "screenshot",
+            "evidence:tree",
+            "evidence:screenshot",
+        ]
+    );
 }
 
 #[test]
@@ -313,6 +329,63 @@ fn evidence_store_writes_content_hashes_and_replays_deterministically() {
         .expect("read screenshot")
         .starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
     std::fs::remove_dir_all(root).expect("remove test evidence");
+}
+
+#[cfg(unix)]
+#[test]
+fn evidence_store_requires_private_storage_before_writing_or_reusing() {
+    use std::fs;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let root = std::env::temp_dir().join(format!("rgaa-private-{}", uuid::Uuid::new_v4()));
+    let evidence_dir = root.join("test");
+    let store = EvidenceStore::new(&evidence_dir);
+    let artifact = EvidenceArtifact::new("tree", b"synthetic tree".to_vec());
+    let evidence = store
+        .write(artifact.clone())
+        .expect("write private evidence");
+
+    for path in [&root, &evidence_dir] {
+        let mode = fs::metadata(path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "directory must be owner-only");
+    }
+    let file = PathBuf::from(evidence.path);
+    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o077, 0);
+    assert_eq!(fs::read(&file).unwrap(), artifact.bytes);
+
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(matches!(
+        store.write(artifact.clone()),
+        Err(ObscuraError::Evidence(_))
+    ));
+    fs::remove_file(&file).unwrap();
+
+    fs::set_permissions(&evidence_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(
+        store.write(artifact.clone()),
+        Err(ObscuraError::Evidence(_))
+    ));
+    assert_eq!(fs::read_dir(&evidence_dir).unwrap().count(), 0);
+
+    fs::remove_dir(&evidence_dir).unwrap();
+    let target = root.join("target");
+    fs::create_dir(&target).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o700)).unwrap();
+    symlink(&target, &evidence_dir).unwrap();
+    assert!(matches!(
+        store.write(artifact.clone()),
+        Err(ObscuraError::Evidence(_))
+    ));
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+
+    fs::remove_file(&evidence_dir).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(matches!(
+        store.write(artifact),
+        Err(ObscuraError::Evidence(_))
+    ));
+    assert!(!evidence_dir.exists());
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

@@ -85,14 +85,14 @@
  },
  {
   "criterion_id": "2.1",
-  "primary": "AxeCore",
+  "primary": "Deterministic",
   "axe_rules": [
    "frame-title",
    "frame-title-unique"
   ],
   "deterministic": "title non vide sur iframe/frame",
   "holo": "",
-  "human_residual": ""
+  "human_residual": "cadre d'un shadow DOM nommé par aria-label seul : le silence ne prouve pas le critère"
  },
  {
   "criterion_id": "2.2",
@@ -148,7 +148,7 @@
  },
  {
   "criterion_id": "4.3",
-  "primary": "AxeCore",
+  "primary": "Deterministic",
   "axe_rules": [
    "video-caption",
    "audio-caption"
@@ -649,11 +649,11 @@
   "axe_rules": [],
   "deterministic": "CSS :hover/:focus générant du contenu (content, display) + test clavier",
   "holo": "",
-  "human_residual": ""
+  "human_residual": "règle :hover dans @media non vue : le silence ne prouve pas le critère"
  },
  {
   "criterion_id": "11.1",
-  "primary": "AxeCore",
+  "primary": "Deterministic",
   "axe_rules": [
    "label",
    "select-name",
@@ -662,7 +662,7 @@
   ],
   "deterministic": "label/for, aria-label, aria-labelledby, title (pas seul)",
   "holo": "",
-  "human_residual": ""
+  "human_residual": "champ nommé par aria-label seul, sans étiquette visible : le silence ne prouve pas le critère"
  },
  {
   "criterion_id": "11.2",
@@ -689,7 +689,7 @@
   "axe_rules": [],
   "deterministic": "Playwright : bounding boxes label ↔ champ (adjacents, ordre) ",
   "holo": "",
-  "human_residual": ""
+  "human_residual": "seule la distance verticale est mesurée : le silence ne prouve pas le critère"
  },
  {
   "criterion_id": "11.5",

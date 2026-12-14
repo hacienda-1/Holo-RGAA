@@ -1021,9 +1021,15 @@ mod tests {
     /// criterion's 4 tests finding nothing does not make the criterion conform, so it
     /// must not emit a criterion-level `Pass`. The criterion is left to the pipeline's
     /// fallback instead.
+    ///
+    /// Décision 4 (audit axe 4.9.1 + sondes sur du HTML minimal) : 2.1, 10.2, 10.14, 11.1
+    /// et 11.4 (puis 6.1, #546) rejoignent cette liste — leurs mécanismes ont été requalifiés
+    /// `complete` -> `partial` parce qu'un test peut échouer alors que le mécanisme se tait.
     #[test]
     fn a_partial_mechanism_never_passes_its_criterion() {
-        for criterion_id in ["10.1", "11.5", "1.9", "6.1"] {
+        for criterion_id in [
+            "10.1", "11.5", "1.9", "2.1", "4.3", "6.1", "10.2", "10.14", "11.1", "11.4",
+        ] {
             assert!(
                 !GapFixRules::covers_whole_criterion(criterion_id),
                 "{criterion_id} covers only part of its criterion"
@@ -1041,18 +1047,19 @@ mod tests {
     }
 
     /// The counterpart: a mechanism that does decide its whole criterion keeps
-    /// asserting `Pass`, so this change moves no existing verdict.
+    /// asserting `Pass`. Décision 4 (audit) a retiré 2.1 de ce régime ; 8.5 reste l'une
+    /// des trois routes encore `complete` (6.2, 8.3, 8.5), et son `Pass` est inchangé.
     #[test]
     fn a_complete_mechanism_still_passes_its_criterion() {
         let result = parse_one(
-            "2.1",
-            json!({"pass": true, "details": "0 iframes without title", "nodes": 0}),
+            "8.5",
+            json!({"pass": true, "details": "0 documents without a title", "nodes": 0}),
         )
         .expect("a complete-coverage criterion must still produce a Pass");
 
         assert_eq!(result.status, CriterionStatus::Pass);
         assert!(result.violations.is_empty());
-        assert!(GapFixRules::covers_whole_criterion("2.1"));
+        assert!(GapFixRules::covers_whole_criterion("8.5"));
     }
 
     /// A criterion nobody declared is partial, so forgetting to declare coverage
@@ -1168,11 +1175,12 @@ mod tests {
     }
 
     /// An explicit `pass` outcome from a partial mechanism is ignored, like
-    /// `pass: true`; from a complete one it passes.
+    /// `pass: true`; from a complete one it passes. Décision 4 (audit) : 2.1 n'est plus
+    /// complete, c'est 8.5 qui sert de témoin du régime complete restant.
     #[test]
     fn an_explicit_pass_outcome_obeys_coverage() {
         assert!(parse_one("11.5", json!({"outcome": "pass"})).is_none());
-        let result = parse_one("2.1", json!({"outcome": "pass"})).expect("complete passes");
+        let result = parse_one("8.5", json!({"outcome": "pass"})).expect("complete passes");
         assert_eq!(result.status, CriterionStatus::Pass);
     }
 
@@ -1204,26 +1212,22 @@ mod tests {
         assert_eq!(fail.justification.as_deref(), Some("gap-fix mechanism: d"));
     }
 
-    /// The coverage the registry declares is exactly what the pre-registry
-    /// `COMPLETE_COVERAGE` constant said (#261: no verdict moves) — à des exceptions
-    /// près, assumées : 1.1 et 1.2 en sont sorties (#366). Pour 1.1, la sonde ne regardait
-    /// que `img:not([alt])`, et le silence d'une sonde qui ignore `<canvas>` et `<embed>`
-    /// ne prouve rien. Pour 1.2, le caractère décoratif d'une image ne se lit pas dans le
-    /// balisage : la sonde ne rend plus de `pass` du tout, sur aucun des six porteurs.
-    /// 12.7 en est sortie aussi : le repérage de texte ne regarde jamais qu'une seule
-    /// page, et 12.7.2 porte sur la cohérence à travers tout un ensemble de pages. 3.2 en
-    /// est sortie aussi : le snippet renvoie `pass: true` sans condition, et 3.2.5 comme
-    /// `color-contrast` (#371) échappent de toute façon à ce qu'une sonde JS peut trancher.
-    /// 6.1 en est sortie aussi (#546) : la sonde ignore les intitulés présents mais non
-    /// explicites, son silence ne prouve rien.
+    /// La couverture déclarée par le registre est épinglée ici, critère par critère.
+    /// À la migration (#261), elle reflétait l'ancienne constante `COMPLETE_COVERAGE` ;
+    /// elle en a depuis été délibérément rétrécie : 1.1 et 1.2 (#366), 12.7, 3.2, puis
+    /// **décision 4 (audit axe 4.9.1 + sondes sur du HTML minimal)** qui a retiré 2.1,
+    /// 10.2, 10.14, 11.1 et 11.4 (6.1 en était déjà sortie, #546). Il ne reste que 8.3 et 8.5 côté sondes, soit trois
+    /// routes `complete` au total avec axe (6.2, 8.3, 8.5). La baisse des `Pass` est voulue.
+    /// La boucle porte toujours sur toutes les sondes : aucune ne peut changer de régime
+    /// sans que ce test échoue.
     #[test]
-    fn migrated_probe_coverage_matches_the_former_constant() {
-        const FORMER: &[&str] = &["2.1", "8.3", "8.5", "10.2", "10.14", "11.1", "11.4"];
+    fn probe_coverage_matches_the_declared_complete_set_after_decision_4() {
+        const STILL_COMPLETE: &[&str] = &["8.3", "8.5"];
         for id in GapFixRules::snippets().keys() {
             assert_eq!(
                 GapFixRules::covers_whole_criterion(id),
-                FORMER.contains(&id.as_str()),
-                "coverage of probe {id} changed in the migration"
+                STILL_COMPLETE.contains(&id.as_str()),
+                "coverage of probe {id} changed — a complete probe needs test-by-test proof"
             );
         }
     }
