@@ -24,5 +24,6 @@ Resolution comment + context pointer in the map's Decisions-so-far.
 - Assiette : le "70 %" n'a pas de base ; personnel R&D + forfait 40 % (43 % avant 15/02/2025) - subventions ; brevets/veille/amortissements sortis.
 - Expert RGAA : éligible seulement salarié affecté R&D ou externe agréé (ministère) ; plafond 3x R&D interne.
 - Encaissement : N+1 au plus tôt (solde IS, remboursement immédiat PME/JEI), sinon créance sur 3 ans ; pas "même année".
-- JEI : seuil R&D 20 % (15 % avant 01/03/2025) ; exonération IS seulement si créée <= 31/12/2025 ; CFE/TF prorogées à 2028.
-- Incertain : exonération sociale JEI après 2025, version 2026 du forfait, éligibilité du double étiquetage, délai de remboursement.
+- JEI : seuil R&D 20 % (15 % avant 01/03/2025). Vérification officielle 2026 : l'exonération sociale reste ouverte sous statut JEI et conditions de l'article 131 (durée max jusqu'au dernier jour de la 7e année; limites de rémunération/établissement); pas de date butoir générale de création au 31/12/2025. L'exonération d'IS est réservée aux créations jusqu'au 31/12/2023; CFE/TF ont une échéance distincte (créations jusqu'au 31/12/2025) et dépendent des délibérations locales.
+- Encore à confirmer avant projection : qualification des activités/double étiquetage, application du forfait 2026 et délai réel de remboursement. La revue des textes n'est pas une validation de l'éligibilité de l'entreprise ou des dépenses.
+- Le modèle v3.1 ne code pas d'exonération sociale JEI; aucun gain JEI de charges n'est inclus dans le scénario. Ne l'ajouter qu'après validation de l'éligibilité de l'entreprise et des salariés concernés.

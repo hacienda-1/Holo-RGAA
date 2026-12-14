@@ -8,6 +8,11 @@ pub(crate) fn validate_inline_document(
     path: &str,
     content: &str,
 ) -> Result<(), crate::server::McpFailure> {
+    if path.len() > rgaa_linter::MAX_INLINE_LABEL_BYTES {
+        return Err(crate::server::McpFailure::invalid(
+            rgaa_linter::LintError::InlineLabelTooLong.to_string(),
+        ));
+    }
     let supported = Path::new(path)
         .extension()
         .and_then(|extension| extension.to_str())
@@ -324,6 +329,9 @@ mod tests {
 
     #[test]
     fn refuses_traversal_and_oversized_documents() {
+        let _cwd_lock = crate::secrets::TEST_CWD_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let root = std::env::temp_dir().join(format!("rgaa-path-guard-{}", std::process::id()));
         let outside = root.with_extension("outside");
         let _ = std::fs::remove_dir_all(&root);
