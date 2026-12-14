@@ -376,6 +376,21 @@ jobs:
       - uses: taiki-e/install-action@6e06ae492485e6fb46d19b2658b80975e90a0b9e # nextest
       - name: Install system dependencies
         run: |
+          # The optional Microsoft feed can return 403 and fail apt-get update.
+          disabled_sources=()
+          restore_sources() {
+            for source in "${disabled_sources[@]}"; do
+              sudo mv "$source.disabled" "$source"
+            done
+          }
+          trap restore_sources EXIT
+          for source in /etc/apt/sources.list.d/*; do
+            [ -f "$source" ] || continue
+            if grep -qi 'packages\.microsoft\.com' "$source"; then
+              sudo mv "$source" "$source.disabled"
+              disabled_sources+=("$source")
+            fi
+          done
           sudo apt-get update
           # The report accessibility test extracts PDF text with pdftotext.
           sudo apt-get install -y protobuf-compiler libprotobuf-dev cmake clang libssl-dev binutils poppler-utils
