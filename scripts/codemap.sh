@@ -52,15 +52,24 @@ normalize_root() {
 # the generated doc itself. Stable across runs with no code change.
 fingerprint() {
   local root="$1" head
-  head=$(git -C "$root" rev-parse HEAD)
+  head=$(git -C "$root" rev-parse HEAD) || return 1
   {
     printf '%s\n' "$head"
     (
-      cd "$root"
+      cd -- "$root" || exit 1
       git ls-files --cached --others --exclude-standard -z -- ':(exclude)docs/CODEMAP.md' \
         | xargs -0 -r sha256sum --
     )
   } | sha256sum | cut -d' ' -f1
+}
+
+# Enter the physical directory so relative output operations stay anchored here.
+enter_docs() {
+  local dir="$1/docs"
+  [ ! -L "$dir" ] || die "refusing symlinked output directory: $dir"
+  cd -P -- "$dir" && [ "$PWD" = "$dir" ] \
+    || die "cannot enter output directory: $dir"
+  [ ! -L CODEMAP.md ] || die "refusing symlinked output file: $dir/CODEMAP.md"
 }
 
 stored_fingerprint() {
@@ -78,23 +87,26 @@ ensure_index() {
   fi
 }
 
-cmd_generate() {
-  local root="$1" out fp tmp ov recent dirty
+cmd_generate() (
+  local root="$1" out=CODEMAP.md fp tmp ov recent dirty
   need git
   need jq
   need basemind
-  root=$(normalize_root "$root")
-  out="$root/docs/CODEMAP.md"
+  root=$(normalize_root "$root") || return 2
+  [ ! -L "$root/docs" ] || die "refusing symlinked output directory: $root/docs"
 
   ensure_index "$root"
-  fp=$(fingerprint "$root")
+  fp=$(fingerprint "$root") || die "fingerprint failed for $root"
   ov=$(basemind --root "$root" overview --json 2>/dev/null) \
     || die "basemind overview failed for $root"
   recent=$(basemind --root "$root" git recent --json 2>/dev/null) \
     || recent='{"commits":[]}'
   dirty=$(git -C "$root" status --porcelain --untracked-files=normal -- ':(exclude)docs/CODEMAP.md' | wc -l | tr -d ' ')
 
-  tmp=$(mktemp "${TMPDIR:-/tmp}/codemap.XXXXXX")
+  mkdir -p -- "$root/docs" || die "cannot create output directory: $root/docs"
+  enter_docs "$root"
+  tmp=$(mktemp "${TMPDIR:-/tmp}/codemap.XXXXXX") || die "cannot create temporary codemap"
+  trap 'rm -f -- "$tmp"' EXIT
   {
     printf '<!-- codemap:fingerprint:%s -->\n' "$fp"
     printf '# Code map — %s\n\n' "$(basename "$root")"
@@ -144,28 +156,28 @@ INTRO
   } > "$tmp"
 
   if [ -f "$out" ] && cmp -s "$tmp" "$out"; then
-    rm -f "$tmp"
     printf 'FRESH %s\n' "$root"
     return 0
   fi
 
-  mkdir -p "$(dirname "$out")"
-  mv "$tmp" "$out"
+  mv -fT -- "$tmp" "$out" || die "cannot replace $root/docs/$out"
   # The daemon normally sees the write; this also registers non-hot workspaces.
   basemind --root "$root" rescan docs/CODEMAP.md -q >/dev/null 2>&1 || true
   printf 'REFRESHED %s\n' "$root"
-}
+)
 
-cmd_stale() {
-  local root="$1" out stored current
-  root=$(normalize_root "$root")
-  out="$root/docs/CODEMAP.md"
+cmd_stale() (
+  local root="$1" out=CODEMAP.md stored current
+  root=$(normalize_root "$root") || return 2
+  [ ! -L "$root/docs" ] || die "refusing symlinked output directory: $root/docs"
+  [ -e "$root/docs" ] || return 0
+  enter_docs "$root"
   [ -f "$out" ] || return 0
   stored=$(stored_fingerprint "$out" || true)
   [ -n "$stored" ] || return 0
-  current=$(fingerprint "$root")
+  current=$(fingerprint "$root") || die "fingerprint failed for $root"
   [ "$stored" != "$current" ]
-}
+)
 
 cmd_targets() {
   need jq
@@ -185,7 +197,9 @@ cmd_targets() {
 cmd_fleet() {
   local refreshed=0 fresh=0 skipped=0 path out
   while IFS= read -r path; do
-    if ! cmd_stale "$path"; then
+    if cmd_stale "$path" 2>/dev/null; then
+      :
+    elif [ "$?" -eq 1 ]; then
       printf 'FRESH %s\n' "$path"
       fresh=$((fresh + 1))
       continue
