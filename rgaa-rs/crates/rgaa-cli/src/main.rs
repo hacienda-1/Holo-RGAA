@@ -101,7 +101,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var_os("RGAA_APPROVAL_KEY_FILE"),
         rgaa_license::LicenseCache::default_dir().map(|dir| dir.join("approval.key")),
     );
-    let is_mcp_server = std::env::args_os().any(|argument| argument == "mcp-server");
+    // Explore has no preceding global options. Keep dotenv values out of
+    // this command: both executable lookup and child processes use the environment.
+    let is_explore = cfg!(feature = "dev-explore")
+        && std::env::args_os()
+            .nth(1)
+            .is_some_and(|arg| arg == "explore");
+    let is_mcp_server = !is_explore && std::env::args_os().any(|argument| argument == "mcp-server");
     let is_help = std::env::args_os().any(|argument| {
         matches!(
             argument.to_str(),
@@ -113,12 +119,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         unsafe { rgaa_mcp_http::load_mcp_secrets()? };
     }
     // Dotenv and secret loading mutate process environment, so finish before Tokio creates workers.
-    if !is_mcp_server {
+    if !is_mcp_server && !is_explore {
         // Decide from the launch environment before reading any dotenv file.
         if std::env::var("RGAA_TRUST_PROJECT_ENV").as_deref() == Ok("1") {
             let _ = dotenvy::dotenv();
         }
-        // Fall back to user configuration without overriding existing variables.
+        // Then load the user-wide file for runs started outside a project.
+        // Neither loader overrides variables already set in the environment.
         if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
             let _ = dotenvy::from_path(dir.join(".env"));
         }
