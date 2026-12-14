@@ -8,9 +8,9 @@ use ebur128::{EbuR128, Mode};
 use rgaa_analysis::{analysis_error, Result};
 use rubato::audioadapter_buffers::owned::InterleavedOwned;
 use rubato::{Fft, FixedSync, Resampler};
-use std::io::Cursor;
+use std::fs::OpenOptions;
+use std::io::{Cursor, Write};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
@@ -104,8 +104,6 @@ pub fn decode_symphonia(bytes: &[u8], hint_ext: Option<&str>) -> Result<DecodedA
     })
 }
 
-static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
 /// Decodes through the `ffmpeg` binary (sidecar, never linked). Requests 16 kHz
 /// mono `f32le` directly, as specified by the sidecar fallback in §2.
 ///
@@ -113,10 +111,15 @@ static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 /// Missing binary, a non-zero exit status or unreadable stdout are all
 /// returned as an `Analysis` error naming ffmpeg.
 pub fn decode_ffmpeg(bytes: &[u8], hint_ext: Option<&str>) -> Result<DecodedAudio> {
-    let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let directory =
-        std::env::temp_dir().join(format!("rgaa-media-{}-{}", std::process::id(), sequence));
-    std::fs::create_dir_all(&directory).map_err(|error| {
+    let mut staging = tempfile::Builder::new();
+    staging.prefix("rgaa-media-").rand_bytes(16);
+    // Apply owner-only permissions at creation, before writing downloaded media.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        staging.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let directory = staging.tempdir().map_err(|error| {
         analysis_error(
             "media",
             format!("répertoire temporaire indisponible : {error}"),
@@ -125,17 +128,18 @@ pub fn decode_ffmpeg(bytes: &[u8], hint_ext: Option<&str>) -> Result<DecodedAudi
     let extension = hint_ext
         .filter(|ext| ext.chars().all(|c| c.is_ascii_alphanumeric()))
         .unwrap_or("media");
-    let input = directory.join(format!("input.{extension}"));
-    let write_result = std::fs::write(&input, bytes).map_err(|error| {
-        analysis_error(
-            "media",
-            format!("écriture du média temporaire impossible : {error}"),
-        )
-    });
-    if let Err(error) = write_result {
-        let _ = std::fs::remove_dir_all(&directory);
-        return Err(error);
-    }
+    let input = directory.path().join(format!("input.{extension}"));
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&input)
+        .and_then(|mut file| file.write_all(bytes))
+        .map_err(|error| {
+            analysis_error(
+                "media",
+                format!("écriture du média temporaire impossible : {error}"),
+            )
+        })?;
     let output = Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-i"])
         .arg(&input)
@@ -152,13 +156,11 @@ pub fn decode_ffmpeg(bytes: &[u8], hint_ext: Option<&str>) -> Result<DecodedAudi
         ])
         .output()
         .map_err(|error| {
-            let _ = std::fs::remove_dir_all(&directory);
             analysis_error(
                 "media",
                 format!("preuve manquante (ffmpeg absent) : {error}"),
             )
         })?;
-    let _ = std::fs::remove_dir_all(&directory);
     if !output.status.success() {
         return Err(analysis_error(
             "media",
