@@ -67,6 +67,10 @@ pub async fn run_tier2(
     catalog_path: &std::path::Path,
     threshold: f32,
 ) -> Result<Tier2Result, anyhow::Error> {
+    if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
+        anyhow::bail!("overlap threshold must be finite and within [0, 1]");
+    }
+
     let catalog = PluginCatalog::load(catalog_path)?;
     let all_skills = catalog.list_skills()?;
 
@@ -197,5 +201,21 @@ fn calculate_overlap(skill_a: &SkillSpec, skill_b: &SkillSpec) -> OverlapResult 
         overlap_type,
         severity,
         description,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn rejects_invalid_overlap_thresholds_before_loading_catalog() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        for threshold in [f32::NAN, f32::INFINITY, -0.01, 1.01] {
+            let error = run_tier2(directory.path(), directory.path(), threshold)
+                .await
+                .expect_err("invalid threshold must be rejected");
+            assert!(error.to_string().contains("threshold"));
+        }
     }
 }
