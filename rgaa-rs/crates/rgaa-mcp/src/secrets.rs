@@ -1,11 +1,14 @@
 //! Chargement sûr des identifiants LLM pour les points d'entrée MCP.
 use anyhow::{Context, Result};
 use std::{
+    collections::HashMap,
     io::{self, Read},
     path::{Path, PathBuf},
 };
 
 const API_KEY_ENV: &str = "RGAA_LLM_API_KEY";
+pub(crate) const COMPTE_BASE_URL_ENV: &str = "RGAA_COMPTE_BASE_URL";
+pub(crate) const COMPTE_API_KEY_ENV: &str = "RGAA_COMPTE_API_KEY";
 const KEYRING_SERVICE: &str = "rgaa";
 const KEYRING_API_KEY_ITEM: &str = "myia_api_key";
 const SYSTEMD_CREDENTIAL_NAME: &str = "llm_api_key";
@@ -55,20 +58,7 @@ pub unsafe fn load_mcp_secrets(use_systemd_credential: bool) -> Result<()> {
                     .map(|value| (*name, value))
             })
             .collect();
-        // Decide from the launch environment before reading any dotenv file.
-        if std::env::var("RGAA_TRUST_PROJECT_ENV").as_deref() == Ok("1") {
-            load_project_env()?;
-        }
-        if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
-            load_secret_files([
-                dir.join("llm.env"),
-                dir.join("compte.env"),
-                dir.join(".env"),
-            ])?;
-        }
-        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-            load_secret_files([home.join(".rgaa/env")])?;
-        }
+        load_mcp_environment()?;
 
         let provider_name = std::env::var("RGAA_LLM_PROVIDER")
             .ok()
@@ -136,6 +126,33 @@ pub unsafe fn load_mcp_secrets(use_systemd_credential: bool) -> Result<()> {
         }
         Ok(())
     })()
+}
+
+fn load_mcp_environment() -> Result<()> {
+    // Keep project values out of the process environment while locating and
+    // expanding user files, so they cannot influence Compte indirectly.
+    let project = if std::env::var("RGAA_TRUST_PROJECT_ENV").as_deref() == Ok("1") {
+        read_project_env()?
+    } else {
+        HashMap::new()
+    };
+    if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
+        load_secret_files([
+            dir.join("llm.env"),
+            dir.join("compte.env"),
+            dir.join(".env"),
+        ])?;
+    }
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        load_secret_files([home.join(".rgaa/env")])?;
+    }
+    for (key, value) in project {
+        // Usable process values were already excluded when collecting project values.
+        if usable_key(&value) || !std::env::var(&key).is_ok_and(|existing| usable_key(&existing)) {
+            std::env::set_var(key, value);
+        }
+    }
+    Ok(())
 }
 
 fn usable_key(value: &str) -> bool {
@@ -247,13 +264,17 @@ fn read_keyring_api_key() -> Option<String> {
         .filter(|key| !key.trim().is_empty())
 }
 
-pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Result<()> {
-    load_env_files(paths, |_| true)
+fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Result<()> {
+    read_secret_files(paths, |key, value| {
+        if !std::env::var(&key).is_ok_and(|existing| usable_key(&existing)) {
+            std::env::set_var(key, value);
+        }
+    })
 }
 
-fn load_env_files(
+fn read_secret_files(
     paths: impl IntoIterator<Item = PathBuf>,
-    allow_key: impl Fn(&str) -> bool,
+    mut apply: impl FnMut(String, String),
 ) -> Result<()> {
     for path in paths {
         let metadata = match std::fs::symlink_metadata(&path) {
@@ -333,13 +354,10 @@ fn load_env_files(
                 }
                 error => anyhow::anyhow!("could not parse {}: {error}", path.display()),
             })?;
-            if !allow_key(&key) || value.trim().is_empty() {
+            if value.trim().is_empty() {
                 continue;
             }
-            if std::env::var(&key).is_ok_and(|existing| usable_key(&existing)) {
-                continue;
-            }
-            std::env::set_var(key, value);
+            apply(key, value);
         }
     }
     Ok(())
@@ -371,17 +389,44 @@ fn check_secret_directories(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn load_project_env() -> Result<()> {
+fn read_project_env() -> Result<HashMap<String, String>> {
+    let mut project = HashMap::<String, String>::new();
     for dir in std::env::current_dir()?.ancestors() {
         let path = dir.join(".env");
         match std::fs::metadata(&path) {
             Ok(metadata) if metadata.is_file() => {
-                return load_env_files([path], |key| {
-                    // Project files cannot configure executable lookup, child process
-                    // settings, or the location of the user configuration.
-                    API_KEY_ENVS.contains(&key)
-                        || matches!(key, "RGAA_TACTICAL_RPM" | "RGAA_REASONING_RPM")
-                });
+                read_secret_files([path], |key, value| {
+                    let normalized = if cfg!(windows) {
+                        key.to_ascii_uppercase()
+                    } else {
+                        key.clone()
+                    };
+                    if !API_KEY_ENVS.contains(&normalized.as_str())
+                        && !matches!(
+                            normalized.as_str(),
+                            "RGAA_TACTICAL_RPM" | "RGAA_REASONING_RPM"
+                        )
+                    {
+                        return;
+                    }
+                    // Windows environment names are case insensitive.
+                    if key.eq_ignore_ascii_case(COMPTE_BASE_URL_ENV)
+                        || key.eq_ignore_ascii_case(COMPTE_API_KEY_ENV)
+                        || std::env::var(&key).is_ok_and(|existing| usable_key(&existing))
+                    {
+                        return;
+                    }
+                    let key = if cfg!(windows) {
+                        key.to_ascii_uppercase()
+                    } else {
+                        key
+                    };
+                    let entry = project.entry(key).or_default();
+                    if !usable_key(entry) {
+                        *entry = value;
+                    }
+                })?;
+                break;
             }
             Ok(_) => continue,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -389,6 +434,15 @@ fn load_project_env() -> Result<()> {
                 return Err(error).with_context(|| format!("inspecting {}", path.display()))
             }
         }
+    }
+    Ok(project)
+}
+
+// Kept for the child-process regression test. Production loads the project
+// map only through `load_mcp_environment`, after user credentials are resolved.
+fn load_project_env() -> Result<()> {
+    for (key, value) in read_project_env()? {
+        std::env::set_var(key, value);
     }
     Ok(())
 }
@@ -400,6 +454,91 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn compte_configuration_ignores_project_env() {
+        const CASE: &str = "RGAA_TEST_COMPTE_CONFIG_CASE";
+        if let Ok(case) = std::env::var(CASE) {
+            load_mcp_environment().expect("load MCP environment");
+            assert_eq!(std::env::var("RGAA_TACTICAL_RPM").as_deref(), Ok("10"));
+            match case.as_str() {
+                "process" => {
+                    assert_eq!(
+                        std::env::var(COMPTE_BASE_URL_ENV),
+                        Err(std::env::VarError::NotPresent)
+                    );
+                    assert_eq!(
+                        std::env::var(COMPTE_API_KEY_ENV).as_deref(),
+                        Ok("process-key")
+                    );
+                }
+                "user" => {
+                    assert_eq!(
+                        std::env::var(COMPTE_BASE_URL_ENV).as_deref(),
+                        Ok("https://agency.example")
+                    );
+                    assert_eq!(std::env::var(COMPTE_API_KEY_ENV).as_deref(), Ok("user-key"));
+                }
+                _ => panic!("unexpected test case"),
+            }
+            return;
+        }
+
+        // Give each case its own process environment and working directory.
+        let root = tempfile::tempdir().expect("create test root");
+        let cwd = root.path().join("project/nested");
+        let user_dir = root.path().join("user/rgaa");
+        fs::create_dir_all(&cwd).expect("create project directory");
+        fs::create_dir_all(&user_dir).expect("create user directory");
+        let project_config = root.path().join("project-config");
+        fs::create_dir_all(project_config.join("rgaa")).expect("create alternate user directory");
+        let write_env = |path: &Path, contents: &str| {
+            fs::write(path, contents).expect("write fixture");
+            #[cfg(unix)]
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).expect("secure fixture");
+        };
+        write_env(
+            &cwd.parent().unwrap().join(".env"),
+            "XDG_CONFIG_HOME=$HOME/project-config\nRGAA_COMPTE_BASE_URL=https://project.example\n\
+             RGAA_COMPTE_API_KEY=project-key\nrgaa_compte_api_key=project-key\n\
+             RGAA_TEST_COMPTE_HOST=project.example\nRGAA_TACTICAL_RPM=10\n",
+        );
+        write_env(
+            &project_config.join("rgaa/compte.env"),
+            "RGAA_COMPTE_BASE_URL=https://project.example\nRGAA_COMPTE_API_KEY=project-key\n",
+        );
+        write_env(
+            &user_dir.join("compte.env"),
+            "RGAA_TEST_COMPTE_HOST=agency.example\nRGAA_COMPTE_BASE_URL=https://${RGAA_TEST_COMPTE_HOST}\n\
+             RGAA_COMPTE_API_KEY=user-key\n",
+        );
+        for case in ["process", "user"] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "secrets::tests::compte_configuration_ignores_project_env",
+                ])
+                .current_dir(&cwd)
+                .env_clear()
+                .env(CASE, case)
+                .env("HOME", root.path());
+            child.env("RGAA_TRUST_PROJECT_ENV", "1");
+            if case == "process" {
+                child.env(COMPTE_API_KEY_ENV, "process-key");
+            } else {
+                child.env("XDG_CONFIG_HOME", user_dir.parent().unwrap());
+            }
+            let output = child.output().expect("run isolated configuration test");
+            assert!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "{case}: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
 
     #[cfg(unix)]
     #[test]
