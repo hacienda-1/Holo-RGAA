@@ -156,6 +156,7 @@ pub struct LicenseGate {
     config: GateConfig,
     reporter: Option<UsageReporter>,
     followed: FollowedAccounts,
+    followed_worker: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl LicenseGate {
@@ -174,6 +175,7 @@ impl LicenseGate {
             config,
             reporter: None,
             followed: FollowedAccounts::in_memory(),
+            followed_worker: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -433,6 +435,23 @@ impl LicenseGate {
     pub fn track_followed_account(&self, account: &str) -> Result<FollowedAccount, LicenseError> {
         self.followed
             .track(account, self.config.followed_accounts_cap, self.clock.now())
+    }
+
+    /// Async counterpart to [Self::track_followed_account]. Wait for the
+    /// counter before occupying a blocking worker.
+    pub async fn track_followed_account_async(
+        self: Arc<Self>,
+        account: String,
+    ) -> Result<FollowedAccount, LicenseError> {
+        let guard = Arc::clone(&self.followed_worker).lock_owned().await;
+        tokio::task::spawn_blocking(move || {
+            // Keep the slot until the operation finishes, even if the
+            // request that spawned it is cancelled.
+            let _guard = guard;
+            self.track_followed_account(&account)
+        })
+        .await
+        .map_err(|error| LicenseError::UsageStorage(error.to_string()))?
     }
 
     /// The decision. `cost == 0` checks access without metering (status
