@@ -1,10 +1,12 @@
 //! 5.6 visual table headers and 5.3 presentation-table linearisation.
 
+use std::collections::HashSet;
+
 use crate::mesures::{CelluleEnTete, Measurement, Mesures};
 use crate::order;
 use crate::snapshot::Snapshot;
 use rgaa_analysis::color::{delta_e_2000, parse_color};
-use rgaa_analysis::Portee;
+use rgaa_analysis::{Portee, Result};
 
 /// 5.6 — a `td` of the first row or column styled like a header, without `th`
 /// or `scope`. The colour distance uses the canonical CIEDE2000 of P-00.
@@ -72,14 +74,19 @@ pub fn header_measurements(snapshot: &Snapshot) -> Vec<Measurement> {
 
 /// 5.3 — a `role=presentation` table must remain understandable when the DOM
 /// is linearised: compare cell order in the DOM with their visual order.
-#[must_use]
-pub fn linearisation_measurements(snapshot: &Snapshot, rtl: bool) -> Vec<Measurement> {
+///
+/// # Errors
+///
+/// Returns a layout error if the DOM and visual orders contain different nodes.
+pub fn linearisation_measurements(snapshot: &Snapshot, rtl: bool) -> Result<Vec<Measurement>> {
     let visual = order::visual_order(&snapshot.nodes, rtl);
     let mut measurements = Vec::new();
     for table in &snapshot.tables {
         if !table.presentation {
             continue;
         }
+        // Keep the first reference to each cell, across all rows of this table.
+        let mut included = HashSet::new();
         let dom = table
             .rows
             .iter()
@@ -91,13 +98,14 @@ pub fn linearisation_measurements(snapshot: &Snapshot, rtl: bool) -> Vec<Measure
                     .get(*index)
                     .is_some_and(|node| node.bbox.is_some() && node.has_text() && node.is_visible())
             })
+            .filter(|index| included.insert(*index))
             .collect::<Vec<_>>();
         let visuel = visual
             .iter()
             .copied()
-            .filter(|index| dom.contains(index))
+            .filter(|index| included.contains(index))
             .collect::<Vec<_>>();
-        let (tau, inversions) = order::kendall_tau(&dom, &visuel);
+        let (tau, inversions) = order::kendall_tau(&dom, &visuel)?;
         let selecteur_of = |index: &usize| {
             snapshot
                 .nodes
@@ -121,5 +129,5 @@ pub fn linearisation_measurements(snapshot: &Snapshot, rtl: bool) -> Vec<Measure
             mesure
         });
     }
-    measurements
+    Ok(measurements)
 }
