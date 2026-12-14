@@ -48,13 +48,16 @@ claude plugin install rgaa-accessibility@holo-rgaa
 
 # Or let the installer do it
 ./install.sh
+
+# To use both plugin packages from a checkout you trust
+./install.sh --local-plugins .
 ```
 
 `install.sh` sets up both Claude apps it finds:
 
 | App | What the installer does | Where |
 |---|---|---|
-| Claude Code (`claude` on `PATH`) | `claude plugin marketplace add` (this checkout, or `jamon8888/Holo-RGAA` under `curl \| bash`), then `claude plugin install rgaa-accessibility@holo-rgaa --scope user`. The plugin's `.mcp.json` starts `rgaa-mcp`; if the plugin cannot install, `rgaa-mcp` alone is registered with `claude mcp add --scope user`. | `~/.claude/` |
+| Claude Code (`claude` on `PATH`) | Registers the selected marketplace, then runs `claude plugin install rgaa-accessibility@holo-rgaa --scope user`. The plugin's `.mcp.json` starts `rgaa-mcp`; if registration or installation fails, `rgaa-mcp` alone is registered with `claude mcp add --scope user`. | `~/.claude/` |
 | Claude Desktop (config folder present) | Merges an `rgaa-mcp` entry, with the absolute binary path, into `claude_desktop_config.json`; other servers and settings are kept. Restart Desktop afterwards. | macOS `~/Library/Application Support/Claude/`, Linux `~/.config/Claude/`, Windows `%APPDATA%\Claude\` |
 
 It also creates `~/.config/rgaa/.env` (directory mode 0700, file mode 0600)
@@ -85,8 +88,11 @@ codex plugin marketplace list
 
 The one-command installer also stages the plugin in a dedicated local
 marketplace, registers it in `CODEX_HOME/config.toml` (or `~/.codex/config.toml`)
-and enables it. Restart Codex desktop after installation. To install manually,
-open Codex desktop's Plugin Directory, choose the `Holo RGAA Codex`
+and enables it. By default both plugins come from `jamon8888/Holo-RGAA` at
+`master`, or the tag set by `RGAA_VERSION`. This applies to both a downloaded
+script and one run from a checkout. Use `--local-plugins <checkout>` to select
+an explicit local source for both plugins. Restart Codex desktop after
+installation. To install manually, open Codex desktop's Plugin Directory, choose the `Holo RGAA Codex`
 marketplace, and install `rgaa-accessibility-codex`. The plugin README lists
 its MCP tools, skills and setup details:
 [`rgaa-rs/plugins/rgaa-codex/README.md`](../rgaa-rs/plugins/rgaa-codex/README.md).
@@ -97,7 +103,7 @@ untouched.
 
 ### 4. Configure environment
 
-Set the LLM route in `~/.config/rgaa/.env` (or a project `.env`); every
+Set the LLM route in the launch environment or `~/.config/rgaa/.env`; every
 variable is documented in `.env.example`. Measured settings for Mistral Large 4
 are in [llm-providers-measured.md](llm-providers-measured.md).
 
@@ -207,7 +213,8 @@ tools as JSON-RPC over `POST /mcp`, with progress events on `GET /mcp/events`
 (SSE). Both endpoints are authorized before a tool runs: a browser origin is
 refused unless `RGAA_CORS_ORIGINS` (or `--cors-origin`) names it, and when
 `RGAA_MCP_TOKEN` (or `--auth-token`) is set every request must present
-`Authorization: Bearer <token>`. `GET /health` stays open. See
+`Authorization: Bearer <token>`. Audit history reads require a valid bearer
+token even on loopback. `GET /health` stays open. See
 [plugin-integration.md](plugin-integration.md#http-transport).
 
 ### API Server (Remote)

@@ -24,7 +24,8 @@ fn parse_viewport(value: &str) -> Result<(u32, u32), String> {
 pub struct ExploreArgs {
     /// Public http(s) URL to study.
     pub url: String,
-    /// Path to the pinned Obscura binary (defaults to `RGAA_OBSCURA_BIN`).
+    /// Path to the pinned Obscura binary (defaults to exported `RGAA_OBSCURA_BIN`).
+    /// The explore command does not load dotenv files.
     #[arg(long)]
     pub executable_path: Option<PathBuf>,
     /// Observations to capture: snapshot,screenshot,console,errors.

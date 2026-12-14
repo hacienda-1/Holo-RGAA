@@ -4,6 +4,7 @@ use crate::types::{CrawlSiteArgs, CrawlSiteOutput, CrawlStats, PageSummary};
 use futures::StreamExt;
 use rig_core::tool::PortableTool;
 use serde::{Deserialize, Serialize};
+use spider::client::redirect::Policy;
 use spider::configuration::RedirectPolicy;
 use spider::reqwest_middleware::reqwest::{
     Body, Request, Response, ResponseBuilderExt, StatusCode,
@@ -234,10 +235,20 @@ impl PortableTool for SpiderTool {
         // The cache_mem feature exposes the middleware client type. Disable
         // Spider's cache so all fetched bodies go through this client.
         website.configuration.cache = false;
+        let strict_redirects = website.setup_redirect_policy();
         let mut builder = website
             .configure_base_client()
             .no_proxy()
-            .dns_resolver(PublicResolver);
+            .dns_resolver(PublicResolver)
+            .redirect(Policy::custom(move |attempt| {
+                // IP literals bypass DNS, so apply the seed URL guard before
+                // delegating host scoping and hop limits to spider.
+                if public_http_url(attempt.url().as_str()) {
+                    strict_redirects.redirect(attempt)
+                } else {
+                    attempt.error("redirect destination is not a public HTTP(S) URL")
+                }
+            }));
         if let Some(timeout) = website.configuration.request_timeout {
             builder = builder.timeout(timeout);
         }

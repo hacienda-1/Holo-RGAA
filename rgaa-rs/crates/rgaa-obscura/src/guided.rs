@@ -2,7 +2,7 @@ use crate::evidence::{EvidenceArtifact, EvidenceRef, EvidenceStore};
 use crate::ObscuraError;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
@@ -285,6 +285,7 @@ fn is_observation_or_assertion(step: &GuidedStep) -> bool {
 }
 
 fn mark_unanalyzed(result: &mut GuidedRunResult, steps: &[GuidedStep]) {
+    let mut seen: HashSet<_> = result.unanalyzed_elements.iter().cloned().collect();
     for step in steps {
         let target = match step {
             GuidedStep::Navigate { url } => format!("navigate:{url}"),
@@ -296,7 +297,7 @@ fn mark_unanalyzed(result: &mut GuidedRunResult, steps: &[GuidedStep]) {
             GuidedStep::Screenshot => "screenshot".into(),
             GuidedStep::AssertState { .. } => "assert-state".into(),
         };
-        if !result.unanalyzed_elements.contains(&target) {
+        if seen.insert(target.clone()) {
             result.unanalyzed_elements.push(target);
         }
     }
