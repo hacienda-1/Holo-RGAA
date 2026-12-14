@@ -520,6 +520,19 @@ async fn eaa_dossiers_are_account_scoped_expire_and_cascade_on_account_delete() 
         .expect("read from other account")
         .is_none());
 
+    assert!(matches!(
+        storage
+            .save_eaa_dossier(
+                org.id,
+                uuid::Uuid::new_v4(),
+                &serde_json::json!({}),
+                b"orphan",
+                expires_at,
+            )
+            .await,
+        Err(rgaa_storage::StorageError::NotFound(_))
+    ));
+
     let expired_id = storage
         .save_eaa_dossier(
             org.id,

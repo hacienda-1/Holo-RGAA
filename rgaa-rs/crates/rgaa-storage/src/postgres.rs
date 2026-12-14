@@ -672,3 +672,14 @@ impl Storage for PostgresStorage {
         Ok(result.rows_affected())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// `compte_fk_error` only recognizes constraints named `*_compte`; an unnamed FK
+    /// would be auto-named by PostgreSQL and turn an unknown account into a 500.
+    #[test]
+    fn eaa_dossiers_fk_is_named_so_unknown_accounts_map_to_not_found() {
+        let migration = include_str!("../migrations/019_eaa_dossiers.sql");
+        assert!(migration.contains("CONSTRAINT fk_eaa_dossiers_compte FOREIGN KEY"));
+    }
+}
