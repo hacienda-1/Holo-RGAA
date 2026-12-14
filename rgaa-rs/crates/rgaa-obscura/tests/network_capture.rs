@@ -3,7 +3,6 @@ use rgaa_obscura::ObscuraBridge;
 use std::{
     io::{Read, Write},
     net::TcpListener,
-    path::PathBuf,
     sync::atomic::{AtomicUsize, Ordering},
 };
 use tokio::{
@@ -98,39 +97,68 @@ async fn navigate_and_count_cache_events(
     (cache_events, cached_responses)
 }
 
-fn serve() -> (u16, std::thread::JoinHandle<()>) {
-    let listener = TcpListener::bind("0.0.0.0:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let task = std::thread::spawn(move || {
+fn fixture_body(file: &str) -> Option<&'static [u8]> {
+    macro_rules! fixture {
+        ($name:literal) => {
+            include_bytes!(concat!("../../rgaa-test-corpus/fixtures/", $name))
+        };
+    }
+
+    Some(match file {
+        "network-capture.html" => fixture!("network-capture.html"),
+        "network-capture.css" => fixture!("network-capture.css"),
+        "network-capture.js" => fixture!("network-capture.js"),
+        "network-capture.svg" => fixture!("network-capture.svg"),
+        "network-capture.json" => fixture!("network-capture.json"),
+        "network-capture-redirected.html" => fixture!("network-capture-redirected.html"),
+        "network-capture-cache.html" => fixture!("network-capture-cache.html"),
+        "network-capture-cache.svg" => fixture!("network-capture-cache.svg"),
+        "network-capture-cookies.html" => fixture!("network-capture-cookies.html"),
+        _ => return None,
+    })
+}
+
+fn serve() -> (u16, [std::thread::JoinHandle<()>; 2]) {
+    let primary = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = primary.local_addr().unwrap().port();
+    // The cross-host redirect test needs a distinct host on the same port.
+    let redirect = TcpListener::bind(("127.0.0.2", port)).unwrap();
+    let tasks = [primary, redirect].map(|listener| serve_on(listener, port));
+    (port, tasks)
+}
+
+fn serve_on(listener: TcpListener, port: u16) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             let mut buf = [0; 2048];
             let n = stream.read(&mut buf).unwrap_or(0);
-            let request_path = String::from_utf8_lossy(&buf[..n])
+            let request = String::from_utf8_lossy(&buf[..n]);
+            let path = request
                 .split_whitespace()
                 .nth(1)
-                .unwrap_or("/")
-                .to_owned();
-            let path = request_path.trim_start_matches('/');
-            if path == "redirect-host" {
+                .and_then(|target| target.strip_prefix('/'));
+            if path == Some("redirect-host") {
                 let response = format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.2:{port}/network-capture-redirected.html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 let _ = stream.write_all(response.as_bytes());
                 continue;
             }
-            if path == "slow-page" {
+            if path == Some("slow-page") {
                 std::thread::sleep(std::time::Duration::from_secs(31));
             }
-            let file = if path.is_empty() || path == "slow-page" {
-                "network-capture.html"
-            } else {
-                path
+            let file = match path {
+                Some("" | "slow-page") => "network-capture.html",
+                Some(name) => name,
+                None => "",
+            };
+            let Some(body) = fixture_body(file) else {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                continue;
             };
             if file == "network-capture-cache.svg" {
                 CACHE_HITS.fetch_add(1, Ordering::Relaxed);
             }
-            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../rgaa-test-corpus/fixtures")
-                .join(file);
-            let body = std::fs::read(path).unwrap_or_default();
             let mime = match file.rsplit('.').next().unwrap_or("") {
                 "css" => "text/css",
                 "js" => "text/javascript",
@@ -152,10 +180,40 @@ fn serve() -> (u16, std::thread::JoinHandle<()>) {
             let head = format!("HTTP/1.1 200 OK\r\n{set_cookie}Content-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\nConnection: close\r\n\r\n", body.len());
             let _ = stream
                 .write_all(head.as_bytes())
-                .and_then(|_| stream.write_all(&body));
+                .and_then(|_| stream.write_all(body));
         }
-    });
-    (port, task)
+    })
+}
+
+#[test]
+fn fixture_server_serves_only_known_routes_on_both_loopback_hosts() {
+    fn get(host: &str, port: u16, route: &str) -> String {
+        let mut stream = std::net::TcpStream::connect((host, port)).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let request = format!("GET {route} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
+    let (port, _servers) = serve();
+    assert!(get("127.0.0.1", port, "/").starts_with("HTTP/1.1 200 OK\r\n"));
+    let redirect = get("127.0.0.1", port, "/redirect-host");
+    assert!(redirect.starts_with("HTTP/1.1 302 Found\r\n"));
+    assert!(redirect.contains(&format!(
+        "Location: http://127.0.0.2:{port}/network-capture-redirected.html\r\n"
+    )));
+    let redirected = get("127.0.0.2", port, "/network-capture-redirected.html");
+    assert!(redirected.starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(redirected.ends_with("</html>\n"));
+    for host in ["127.0.0.1", "127.0.0.2"] {
+        let unknown = get(host, port, "/not-a-fixture.html");
+        assert!(unknown.starts_with("HTTP/1.1 404 Not Found\r\n"));
+        assert!(unknown.ends_with("\r\n\r\n"));
+    }
 }
 
 #[tokio::test]
