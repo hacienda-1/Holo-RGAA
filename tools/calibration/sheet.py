@@ -19,6 +19,7 @@ facultatifs et propres à la carte. La clé de correction n'entre jamais dans la
     python3 sheet.py lot/items.json --out lot/etiquetage.html --title "Lot E — descriptions détaillées"
 """
 import argparse, base64, io, json, os, sys
+from pathlib import Path
 
 MIN_JUSTIFICATION = 8
 
@@ -97,12 +98,22 @@ def esc(t):
 
 
 def build(items, lot_dir, key, title, rubric):
+    lot_root = Path(lot_dir).resolve()
     cache, cards = {}, []
     for x in items:
         x = {**x, "qid": esc(str(x["qid"]))}
         img = x.get("image")
-        if img and img not in cache:
-            cache[img] = b64(os.path.join(lot_dir, img))
+        if img:
+            if not isinstance(img, str) or Path(img).anchor:
+                sys.exit(f"carte {x['qid']} : le chemin de l'image doit être relatif au lot")
+            if img not in cache:
+                try:
+                    path = (lot_root / img).resolve(strict=True)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    sys.exit(f"carte {x['qid']} : impossible de résoudre le chemin de l'image : {exc}")
+                if not path.is_relative_to(lot_root):
+                    sys.exit(f"carte {x['qid']} : le chemin de l'image sort du lot")
+                cache[img] = b64(path)
         pic = (f'<img src="data:image/jpeg;base64,{cache[img]}" '
                f'alt="Image à évaluer (voir l\'alternative proposée ci-dessous)">') if img else ""
         cards.append(f"""<article class="card" data-qid="{x['qid']}"><h2>{x['qid']} / {len(items)}</h2>
