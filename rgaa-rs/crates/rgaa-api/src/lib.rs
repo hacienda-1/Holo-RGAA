@@ -361,6 +361,18 @@ pub fn build_app_with_api_keys(
             routes::auth_middleware,
         ));
 
+    // Cross-checking Search Console data reads a saved audit, so it requires
+    // the audit scope rather than the broader account-management scope.
+    let research_cross_check_routes = research::research_cross_check_router()
+        .route_layer(middleware::from_fn_with_state(
+            license_layer.clone(),
+            enforce,
+        ))
+        .route_layer(middleware::from_fn_with_state(
+            audit_auth.clone(),
+            routes::auth_middleware,
+        ));
+
     // Timeout/concurrency-limit/load-shed apply to the legacy audit
     // endpoints only — `/health` must keep answering (liveness stays
     // meaningful even while audits are shed) and `/criteria` is a cheap
@@ -426,6 +438,7 @@ pub fn build_app_with_api_keys(
         .merge(protected_routes)
         .merge(compte_routes)
         .merge(research_routes)
+        .merge(research_cross_check_routes)
         .merge(legacy_routes)
         .merge(admin_routes)
         // `with_state` before merging the batch routes, not after: those

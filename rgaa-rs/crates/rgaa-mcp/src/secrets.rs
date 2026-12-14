@@ -44,6 +44,7 @@ const API_KEY_ENVS: &[&str] = &[
 /// environment: this function calls `std::env::set_var`, which is not safe
 /// against concurrent reads or writes of the environment.
 pub unsafe fn load_mcp_secrets(use_systemd_credential: bool) -> Result<()> {
+    rgaa_analysis::sidecar::capture_startup_plugin_roots();
     (|| -> Result<()> {
         let process_keys: Vec<_> = API_KEY_ENVS
             .iter()
@@ -127,7 +128,11 @@ pub unsafe fn load_mcp_secrets(use_systemd_credential: bool) -> Result<()> {
 fn load_mcp_environment() -> Result<()> {
     // Keep project values out of the process environment while locating and
     // expanding user files, so they cannot influence Compte indirectly.
-    let project = read_project_env()?;
+    let project = if std::env::var("RGAA_TRUST_PROJECT_ENV").as_deref() == Ok("1") {
+        read_project_env()?
+    } else {
+        HashMap::new()
+    };
     if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
         load_secret_files([
             dir.join("llm.env"),
@@ -388,6 +393,16 @@ fn read_project_env() -> Result<HashMap<String, String>> {
         match std::fs::metadata(&path) {
             Ok(metadata) if metadata.is_file() => {
                 read_secret_files([path], |key, value| {
+                    let normalized = if cfg!(windows) {
+                        key.to_ascii_uppercase()
+                    } else {
+                        key.clone()
+                    };
+                    if !API_KEY_ENVS.contains(&normalized.as_str())
+                        && !matches!(normalized.as_str(), "RGAA_TACTICAL_RPM" | "RGAA_REASONING_RPM")
+                    {
+                        return;
+                    }
                     // Windows environment names are case insensitive.
                     if key.eq_ignore_ascii_case(COMPTE_BASE_URL_ENV)
                         || key.eq_ignore_ascii_case(COMPTE_API_KEY_ENV)
@@ -430,10 +445,7 @@ mod tests {
         const CASE: &str = "RGAA_TEST_COMPTE_CONFIG_CASE";
         if let Ok(case) = std::env::var(CASE) {
             load_mcp_environment().expect("load MCP environment");
-            assert_eq!(
-                std::env::var("RGAA_TEST_SHARED_SETTING").as_deref(),
-                Ok("project")
-            );
+            assert_eq!(std::env::var("RGAA_TACTICAL_RPM").as_deref(), Ok("10"));
             match case.as_str() {
                 "process" => {
                     assert_eq!(
@@ -474,7 +486,7 @@ mod tests {
             &cwd.parent().unwrap().join(".env"),
             "XDG_CONFIG_HOME=$HOME/project-config\nRGAA_COMPTE_BASE_URL=https://project.example\n\
              RGAA_COMPTE_API_KEY=project-key\nrgaa_compte_api_key=project-key\n\
-             RGAA_TEST_COMPTE_HOST=project.example\nRGAA_TEST_SHARED_SETTING=project\n",
+             RGAA_TEST_COMPTE_HOST=project.example\nRGAA_TACTICAL_RPM=10\n",
         );
         write_env(
             &project_config.join("rgaa/compte.env"),
@@ -483,7 +495,7 @@ mod tests {
         write_env(
             &user_dir.join("compte.env"),
             "RGAA_TEST_COMPTE_HOST=agency.example\nRGAA_COMPTE_BASE_URL=https://${RGAA_TEST_COMPTE_HOST}\n\
-             RGAA_COMPTE_API_KEY=user-key\nRGAA_TEST_SHARED_SETTING=user\n",
+             RGAA_COMPTE_API_KEY=user-key\n",
         );
         for case in ["process", "user"] {
             let mut child = std::process::Command::new(std::env::current_exe().unwrap());
@@ -496,6 +508,7 @@ mod tests {
                 .env_clear()
                 .env(CASE, case)
                 .env("HOME", root.path());
+            child.env("RGAA_TRUST_PROJECT_ENV", "1");
             if case == "process" {
                 child.env(COMPTE_API_KEY_ENV, "process-key");
             } else {
@@ -559,6 +572,62 @@ mod tests {
         assert!(!usable_key("${user_config.llm_api_key}"));
         assert!(!usable_key("  "));
         assert!(usable_key("synthetic-fake-key"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_dotenv_cannot_select_executables() {
+        const CHILD: &str = "RGAA_TEST_PROJECT_DOTENV_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            load_project_env().expect("load project dotenv");
+            assert_eq!(std::env::var_os("RGAA_OBSCURA_BIN"), None);
+            assert_eq!(std::env::var_os("XDG_CONFIG_HOME"), None);
+            assert_eq!(std::env::var_os("PATH"), None);
+            assert_eq!(std::env::var(API_KEY_ENV).as_deref(), Ok("test-key"));
+            assert_eq!(std::env::var("RGAA_TACTICAL_RPM").as_deref(), Ok("10"));
+            load_secret_files([PathBuf::from("../user.env")]).expect("load user dotenv");
+            assert_eq!(
+                std::env::var("RGAA_OBSCURA_BIN").as_deref(),
+                Ok("/user/bin/obscura")
+            );
+            return;
+        }
+
+        let dir = tempfile::tempdir().expect("create fixture directory");
+        let nested = dir.path().join("nested");
+        fs::create_dir(&nested).expect("create nested working directory");
+        for (name, content) in [
+            (
+                ".env",
+                "RGAA_OBSCURA_BIN=/project/bin/obscura\nPATH=/project/bin\nXDG_CONFIG_HOME=/project/config\nRGAA_LLM_API_KEY=test-key\nRGAA_TACTICAL_RPM=10\n",
+            ),
+            ("user.env", "RGAA_OBSCURA_BIN=/user/bin/obscura\n"),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, content).expect("write dotenv fixture");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+                .expect("secure dotenv fixture");
+        }
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "secrets::tests::project_dotenv_cannot_select_executables",
+            ])
+            .current_dir(nested)
+            .env(CHILD, "1")
+            .env_remove("PATH")
+            .env_remove("RGAA_OBSCURA_BIN")
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove(API_KEY_ENV)
+            .env_remove("RGAA_TACTICAL_RPM")
+            .output()
+            .expect("run dotenv assertions in a separate process");
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]
@@ -760,6 +829,15 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("clock is after UNIX epoch")
             .as_nanos();
+        let directory = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .expect("home directory is set")
+            .join(format!("rgaa-mcp-relative-{unique}"));
+        fs::create_dir(&directory).expect("create private test directory");
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
+            .expect("secure test directory");
+        let original_directory = std::env::current_dir().expect("current directory");
+        std::env::set_current_dir(&directory).expect("enter private test directory");
         let name = format!("rgaa-mcp-relative-{unique}.env");
         let key = format!("RGAA_RELATIVE_TEST_{unique}");
         let path = PathBuf::from(&name);
@@ -777,6 +855,8 @@ mod tests {
         assert_eq!(std::env::var(&key).as_deref(), Ok("synthetic"));
         std::env::remove_var(key);
         fs::remove_file(path).expect("remove fixture");
+        std::env::set_current_dir(original_directory).expect("restore current directory");
+        fs::remove_dir(directory).expect("remove test directory");
     }
 
     #[cfg(unix)]

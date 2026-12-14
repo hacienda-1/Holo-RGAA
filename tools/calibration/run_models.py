@@ -15,6 +15,7 @@ La politique d'envoi est celle du §2.7 de `human-criteria-automation.md` : API 
 par défaut, activable par audit, jamais de page authentifiée vers un service externe.
 """
 import argparse, base64, json, os, sys, time, urllib.error, urllib.request
+from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "out"); ITEMS_FILE, KEY_FILE = "items.json", "key.json"
 
@@ -139,8 +140,6 @@ def prompt(item):
 
 PROMPTS.update({"v1": prompt, "v2": prompt_v2, "v3": prompt_v3, "v4": prompt_v4, "v5": prompt_v5})
 
-def b64(path): return base64.b64encode(open(path, "rb").read()).decode()
-
 def image_b64(item):
     """Image de la carte, ou None pour une famille sans image (titre de page, légende...).
 
@@ -151,15 +150,29 @@ def image_b64(item):
     rel = item.get("image")
     if not rel:
         return None
-    path = os.path.join(OUT, rel)
-    if not os.path.exists(path):
-        path = os.path.join(OUT, "img", rel + ".jpg")
-    return b64(path)
+    relative = Path(rel)
+    if relative.anchor:
+        raise ValueError("le chemin de l'image doit être relatif au lot")
+    root = Path(OUT).resolve()
+
+    def inside_lot(candidate):
+        path = (root / candidate).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("le chemin de l'image sort du lot")
+        return path
+
+    path = inside_lot(relative)
+    if not path.exists():
+        path = inside_lot(Path("img") / (rel + ".jpg"))
+    if not path.is_file():
+        raise ValueError("l'image du lot doit être un fichier ordinaire existant")
+    return base64.b64encode(path.read_bytes()).decode()
 
 def call_ollama(model, item, ver='v1', host="http://127.0.0.1:11434", timeout=900):
+    img = image_b64(item)
     body = {"model": model, "stream": False, "think": False, "format": (SCHEMA if ver == "v1" else SCHEMA_V2),
             "options": {"temperature": 0, "num_predict": 500},
-            "messages": [dict({"role": "user", "content": PROMPTS[ver](item)}, **({"images": [image_b64(item)]} if image_b64(item) else {}))]}
+            "messages": [dict({"role": "user", "content": PROMPTS[ver](item)}, **({"images": [img]} if img else {}))]}
     req = urllib.request.Request(host + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
     r = json.load(urllib.request.urlopen(req, timeout=timeout))
     return r["message"]["content"]
