@@ -361,8 +361,8 @@ pub fn build_app_with_api_keys(
             routes::auth_middleware,
         ));
 
-    // Cross-checking Search Console data reads a saved audit, so it requires
-    // the audit scope rather than the broader account-management scope.
+    // Cross-checking reads saved audits. New keys can use the narrower audit
+    // scope; the validator keeps existing compte:write integrations working.
     let research_cross_check_routes = research::research_cross_check_router()
         .route_layer(middleware::from_fn_with_state(
             license_layer.clone(),

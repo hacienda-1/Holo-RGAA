@@ -16,7 +16,9 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use rgaa_api::batch::{system_clock, BatchRunner, BatchService, InMemoryBatchStore};
-use rgaa_api::routes::{ApiKeyValidator, AuthContext, ADMIN_SCOPE, COMPTE_SCOPE};
+use rgaa_api::routes::{
+    ApiKeyValidator, AuthContext, StorageApiKeys, ADMIN_SCOPE, AUDIT_SCOPE, COMPTE_SCOPE,
+};
 use rgaa_api::{build_app_with_api_keys, AppState};
 use rgaa_core::CrawlConfig;
 use rgaa_license::LicenseGate;
@@ -48,6 +50,7 @@ impl ApiKeyValidator for OrgKeys {
     async fn authenticate(&self, key: &str, required_scope: &str) -> Option<AuthContext> {
         let (org_id, scope) = match (key, required_scope) {
             ("key-a", COMPTE_SCOPE) => (ORG_A, COMPTE_SCOPE),
+            ("key-a", AUDIT_SCOPE) => (ORG_A, COMPTE_SCOPE),
             ("key-b", COMPTE_SCOPE) => (ORG_B, COMPTE_SCOPE),
             ("admin-a", ADMIN_SCOPE) => (ORG_A, ADMIN_SCOPE),
             ("admin-b", ADMIN_SCOPE) => (ORG_B, ADMIN_SCOPE),
@@ -115,6 +118,15 @@ async fn research_plan_est_relisible_et_isole_par_tenant() {
     // Deux organisations et un compte client appartenant à la première.
     sqlx::query("INSERT INTO organizations (id, name, plan) VALUES ($1, 'research-a', 'professional'), ($2, 'research-b', 'professional') ON CONFLICT (id) DO NOTHING")
         .bind(ORG_A).bind(ORG_B).execute(storage.pool()).await.expect("organizations");
+    let (_, legacy_compte_key) = rgaa_storage::Repository::new(storage.pool())
+        .create_api_key_for_org(ORG_A, "legacy cross-check", &[COMPTE_SCOPE.into()], None)
+        .await
+        .expect("issue legacy account key");
+    let legacy_auth = StorageApiKeys::new(storage.clone())
+        .authenticate(&legacy_compte_key, AUDIT_SCOPE)
+        .await
+        .expect("existing compte key remains authorized for same-tenant cross-check");
+    assert_eq!(legacy_auth.org_id, ORG_A);
     let row = sqlx::query(
         "INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'client recherche') RETURNING id",
     )
@@ -204,6 +216,11 @@ async fn research_plan_est_relisible_et_isole_par_tenant() {
     )
     .await;
     assert_eq!(refus_compte.status(), StatusCode::UNAUTHORIZED);
+    sqlx::query("DELETE FROM organization_aeo_config WHERE org_id = $1")
+        .bind(ORG_A)
+        .execute(storage.pool())
+        .await
+        .expect("reset persisted AEO configuration for repeatable integration run");
     let activation_sans_offre = send(
         &app,
         Method::PATCH,

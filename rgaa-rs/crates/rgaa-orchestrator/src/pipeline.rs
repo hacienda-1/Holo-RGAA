@@ -16,7 +16,6 @@ use rgaa_rules::{AxeMapper, GapFixRules};
 use rgaa_spider::{CrawlSiteArgs, SpiderTool};
 use rgaa_storage::Storage;
 use rig_core::tool::PortableTool;
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -1791,6 +1790,7 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
         .as_ref()
         .map(|collection| collection.collectee_le.to_rfc3339())
         .unwrap_or(now);
+    let mut head_requests_used = 0usize;
     let mut observations: Vec<DomainObservation> =
         if let (Some(collection), Some(report)) = (collection.as_ref(), report.as_ref()) {
             report
@@ -1893,14 +1893,26 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                 }
                 _ => None,
             });
-            if robots_policy_known
-                && !robots.is_some_and(|text| sitemap_links::robots_disallows(text, sitemap.path()))
-                && rgaa_spider::public_http_url(&sitemap_url)
-                && crate::egress::validate_audit_url(&sitemap_url)
-                    .await
-                    .is_ok()
-            {
-                if let Ok(client) = sitemap_links::link_client() {
+            let sitemap_disallowed =
+                robots.is_some_and(|text| sitemap_links::robots_disallows(text, sitemap.path()));
+            let client = sitemap_links::audit_link_client();
+            let sitemap_allowed = if rgaa_spider::public_http_url(&sitemap_url) {
+                match client.as_ref() {
+                    Ok(client) => client.validate_audit_probe_url(&sitemap_url).await.is_ok(),
+                    Err(_) => false,
+                }
+            } else {
+                false
+            };
+            if let Some(observation) = sitemap_policy_refusal_observation(
+                &sitemap_url,
+                robots_policy_known,
+                sitemap_disallowed,
+                &observed_at,
+            ) {
+                observations.push(observation);
+            } else if sitemap_allowed {
+                if let Ok(client) = client {
                     if let Ok(response) = client.get(&sitemap_url).send().await {
                         let status = response.status().as_u16();
                         let redirect = response
@@ -1941,12 +1953,15 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                         // share the same request cap.
                         let same_host_links =
                             sitemap_links::prioritized_links(&sitemap_url, urls, &links);
-                        let link_cap = sitemap_links::link_cap_from_env();
+                        let link_cap = remaining_head_budget(
+                            sitemap_links::link_cap_from_env(),
+                            head_requests_used,
+                        );
                         let mut public_links = Vec::with_capacity(link_cap);
                         for link in same_host_links.iter().take(link_cap) {
                             if robots_policy_known
                                 && rgaa_spider::public_http_url(link)
-                                && crate::egress::validate_audit_url(link).await.is_ok()
+                                && client.validate_audit_probe_url(link).await.is_ok()
                             {
                                 public_links.push(link.clone());
                             }
@@ -1972,8 +1987,14 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                             robots,
                         )
                         .await;
+                        head_requests_used = head_requests_used.saturating_add(check.checked);
                         for (link, http_status, location) in check.statuses {
-                            let page_auditee = urls.iter().any(|url| url == &link);
+                            let page_auditee = urls.iter().any(|url| {
+                                url::Url::parse(url).ok().is_some_and(|mut page| {
+                                    page.set_fragment(None);
+                                    page.as_str() == link
+                                })
+                            });
                             let redirect_target =
                                 cible_redirection_http(&link, http_status, location.as_deref());
                             let final_url = if est_redirection_http(http_status) {
@@ -2041,55 +2062,98 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
     }
     // Audited page status evidence is independent of sitemap availability.
     // Reuse the same no-proxy, public-DNS client, robots gate, and shared cap.
-    let already_checked = observations
-        .iter()
-        .filter(|observation| observation.source == "audit page HEAD")
-        .count();
-    let cap = sitemap_links::link_cap_from_env().saturating_sub(already_checked);
+    let cap = remaining_head_budget(sitemap_links::link_cap_from_env(), head_requests_used);
     if cap > 0 {
-        if let (Some(root), Ok(client)) = (urls.first(), sitemap_links::link_client()) {
+        if let (Some(root), Ok(client)) = (urls.first(), sitemap_links::audit_link_client()) {
             if let Ok(root_url) = url::Url::parse(root) {
-                let robots_file = collection.as_ref().and_then(|collection| {
-                    collection.preuve.fichiers.iter().find(|file| {
-                        url::Url::parse(&file.url)
-                            .ok()
-                            .is_some_and(|robots_url| robots_url.origin() == root_url.origin())
+                let already_observed: std::collections::HashSet<&str> = observations
+                    .iter()
+                    .filter(|observation| {
+                        matches!(
+                            observation.source.as_str(),
+                            "audit page HEAD" | "sitemap link HEAD"
+                        )
                     })
-                });
-                let robots_policy_known = robots_file.is_some_and(|file| match &file.reponse {
-                    rgaa_collecteur_domaine::Lecture::Lue(response) => {
-                        ((200..300).contains(&response.statut) && !response.tronque)
-                            || matches!(response.statut, 404 | 410)
+                    .map(|observation| observation.subject_url.as_str())
+                    .collect();
+                let mut by_origin: std::collections::BTreeMap<String, Vec<String>> =
+                    std::collections::BTreeMap::new();
+                let mut candidate_count = 0;
+                for page in urls
+                    .iter()
+                    .filter(|page| !already_observed.contains(page.as_str()))
+                {
+                    if candidate_count >= cap {
+                        break;
                     }
-                    _ => false,
-                });
-                let robots = robots_file.and_then(|file| match &file.reponse {
-                    rgaa_collecteur_domaine::Lecture::Lue(response)
-                        if (200..300).contains(&response.statut) && !response.tronque =>
+                    let Ok(page_url) = url::Url::parse(page) else {
+                        continue;
+                    };
+                    if page_url.host_str() != root_url.host_str()
+                        || !rgaa_spider::public_http_url(page)
+                        || client.validate_audit_probe_url(page).await.is_err()
                     {
-                        Some(response.contenu.as_str())
+                        continue;
                     }
-                    _ => None,
-                });
-                if robots_policy_known {
-                    let known: std::collections::HashSet<&str> = observations
-                        .iter()
-                        .filter(|observation| observation.source == "audit page HEAD")
-                        .map(|observation| observation.subject_url.as_str())
-                        .collect();
-                    let mut candidates = Vec::new();
-                    for page in urls.iter().filter(|page| !known.contains(page.as_str())) {
-                        if rgaa_spider::public_http_url(page)
-                            && crate::egress::validate_audit_url(page).await.is_ok()
-                        {
-                            candidates.push(page.clone());
-                            if candidates.len() == cap {
-                                break;
-                            }
+                    by_origin
+                        .entry(page_url.origin().ascii_serialization())
+                        .or_default()
+                        .push(page.clone());
+                    candidate_count += 1;
+                }
+
+                let mut remaining_cap = cap;
+                for (origin, candidates) in by_origin {
+                    if remaining_cap == 0 {
+                        break;
+                    }
+                    let robots_file = collection.as_ref().and_then(|collection| {
+                        collection.preuve.fichiers.iter().find(|file| {
+                            url::Url::parse(&file.url).ok().is_some_and(|robots_url| {
+                                robots_url.origin().ascii_serialization() == origin
+                            })
+                        })
+                    });
+                    let robots_policy_known = robots_file.is_some_and(|file| match &file.reponse {
+                        rgaa_collecteur_domaine::Lecture::Lue(response) => {
+                            ((200..300).contains(&response.statut) && !response.tronque)
+                                || matches!(response.statut, 404 | 410)
                         }
+                        _ => false,
+                    });
+                    if !robots_policy_known {
+                        observations.push(DomainObservation {
+                            domain: AuditDomain::Seo,
+                            subject_url: origin,
+                            source: "audit page HEAD policy".into(),
+                            state: "needs_review".into(),
+                            detail: serde_json::json!({
+                                "reason": "robots.txt de cette origine absent ou incomplet",
+                                "candidate_count": candidates.len(),
+                            }),
+                            observed_at: observed_at.clone(),
+                            complete: false,
+                            evidence_sha256: None,
+                        });
+                        continue;
                     }
-                    let check =
-                        sitemap_links::check_links(&client, root, &candidates, cap, robots).await;
+                    let robots = robots_file.and_then(|file| match &file.reponse {
+                        rgaa_collecteur_domaine::Lecture::Lue(response)
+                            if (200..300).contains(&response.statut) && !response.tronque =>
+                        {
+                            Some(response.contenu.as_str())
+                        }
+                        _ => None,
+                    });
+                    let check = sitemap_links::check_audited_pages(
+                        &client,
+                        &origin,
+                        &candidates,
+                        remaining_cap,
+                        robots,
+                    )
+                    .await;
+                    remaining_cap = remaining_cap.saturating_sub(check.checked);
                     for (link, status, location) in check.statuses {
                         push_http_status_observation(
                             &mut observations,
@@ -2108,7 +2172,36 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
     observations
 }
 
+fn sitemap_policy_refusal_observation(
+    sitemap_url: &str,
+    robots_policy_known: bool,
+    sitemap_disallowed: bool,
+    observed_at: &str,
+) -> Option<DomainObservation> {
+    let reason = if !robots_policy_known {
+        "robots.txt policy is unknown"
+    } else if sitemap_disallowed {
+        "robots.txt disallows sitemap retrieval"
+    } else {
+        return None;
+    };
+    Some(DomainObservation {
+        domain: AuditDomain::Seo,
+        subject_url: sitemap_url.to_owned(),
+        source: "sitemap.xml".into(),
+        state: "needs_review".into(),
+        detail: serde_json::json!({ "start_url": sitemap_url, "reason": reason }),
+        observed_at: observed_at.to_owned(),
+        complete: false,
+        evidence_sha256: None,
+    })
+}
+
 /// `<loc>` values of a sitemap, XML-unescaped (`&amp;` in a query string is `&`).
+fn remaining_head_budget(configured_cap: usize, requests_used: usize) -> usize {
+    configured_cap.saturating_sub(requests_used)
+}
+
 fn parse_sitemap_locs(bytes: &[u8]) -> (Vec<String>, bool) {
     let mut links = Vec::new();
     let mut reader = quick_xml::Reader::from_reader(bytes);
@@ -2258,21 +2351,35 @@ fn push_http_status_observation(
 }
 
 fn empreinte_detail(detail: &serde_json::Value) -> String {
-    format!("{:x}", Sha256::digest(detail.to_string().as_bytes()))
+    rgaa_core::domain_observation_detail_sha256(detail)
 }
 
 fn seo_content_observation(url: &str, rendered: Option<&serde_json::Value>) -> DomainObservation {
     let rendered_content = rendered.and_then(crate::seo_content::rendered_page_content);
-    let jsonld_bodies: Vec<String> = rendered
+    let jsonld_bodies: Vec<(String, bool)> = rendered
         .and_then(|value| value.get("jsonld"))
         .and_then(serde_json::Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(serde_json::Value::as_str)
-        .map(str::to_owned)
+        .filter_map(|block| {
+            if let Some(text) = block.as_str() {
+                Some((text.to_owned(), false))
+            } else {
+                Some((
+                    block.get("text")?.as_str()?.to_owned(),
+                    block
+                        .get("truncated")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false),
+                ))
+            }
+        })
         .collect();
     let jsonld = crate::seo_content::extract_json_ld_bodies(&jsonld_bodies);
     let captured = rendered_content.is_some();
+    let rendered_truncated = rendered
+        .map(crate::seo_content::rendered_truncation)
+        .unwrap_or_default();
     DomainObservation {
         domain: AuditDomain::Seo,
         subject_url: url.to_owned(),
@@ -2280,6 +2387,7 @@ fn seo_content_observation(url: &str, rendered: Option<&serde_json::Value>) -> D
         state: if captured { "needs_review" } else { "unknown" }.into(),
         detail: serde_json::json!({
             "rendered_content": rendered_content,
+            "rendered_truncated": rendered_truncated,
             "json_ld": jsonld,
             "capture_available": captured,
         }),
@@ -2298,9 +2406,19 @@ fn compare_raw_and_rendered(
         .get("rendered_content")
         .cloned()
         .and_then(|value| serde_json::from_value(value).ok());
+    let rendered_truncated = observation
+        .detail
+        .get("rendered_truncated")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
     let raw_content = page.map(|page| crate::seo_content::extract_page_content(&page.html));
     let raw_truncated = page.is_some_and(|page| page.truncated);
-    let comparison = crate::seo_content::compare_page_content(raw_content, raw_truncated, rendered);
+    let comparison = crate::seo_content::compare_page_content(
+        raw_content,
+        raw_truncated,
+        rendered,
+        rendered_truncated,
+    );
     let capture_available = observation
         .detail
         .get("capture_available")
@@ -2317,6 +2435,7 @@ fn compare_raw_and_rendered(
         "html_comparison": comparison,
         "json_ld": observation.detail.get("json_ld"),
         "raw_truncated": raw_truncated,
+        "rendered_truncated": rendered_truncated,
         "raw_capture_available": page.is_some(),
         "rendered_capture_available": capture_available,
     });
@@ -2440,7 +2559,9 @@ async fn discover_rgaa_sample_pages(
     base_url: &str,
     config: &CrawlConfig,
 ) -> Result<Vec<String>, String> {
-    let client = sitemap_links::link_client_with_timeout(Duration::from_secs(5))
+    // Preserve configured proxies; direct and NO_PROXY connections use the
+    // public-address resolver, while proxy destinations are checked preflight.
+    let client = sitemap_links::audit_link_client_with_timeout(Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
 
     let base = base_url.trim_end_matches('/');
@@ -2470,10 +2591,12 @@ async fn discover_rgaa_sample_pages(
     for (_name, paths) in patterns {
         for path in paths {
             let test_url = format!("{}{}", base, path);
-            if let Ok(resp) = client.head(&test_url).send().await {
-                if resp.status().is_success() || resp.status().is_redirection() {
-                    pages.push(test_url);
-                    break;
+            if client.validate_audit_probe_url(&test_url).await.is_ok() {
+                if let Ok(resp) = client.head(&test_url).send().await {
+                    if resp.status().is_success() || resp.status().is_redirection() {
+                        pages.push(test_url);
+                        break;
+                    }
                 }
             }
         }
@@ -2488,10 +2611,12 @@ async fn discover_rgaa_sample_pages(
     ];
     for path in auth_paths {
         let test_url = format!("{}{}", base, path);
-        if let Ok(resp) = client.head(&test_url).send().await {
-            if resp.status().is_success() || resp.status().is_redirection() {
-                pages.push(test_url);
-                break;
+        if client.validate_audit_probe_url(&test_url).await.is_ok() {
+            if let Ok(resp) = client.head(&test_url).send().await {
+                if resp.status().is_success() || resp.status().is_redirection() {
+                    pages.push(test_url);
+                    break;
+                }
             }
         }
     }
@@ -3122,6 +3247,42 @@ mod routing_tests {
     }
 
     #[test]
+    fn sitemap_head_requests_reduce_the_audited_page_budget() {
+        assert_eq!(remaining_head_budget(5, 2), 3);
+        assert_eq!(remaining_head_budget(5, 6), 0);
+    }
+
+    #[test]
+    fn skipped_sitemap_policy_is_preserved_as_incomplete_evidence() {
+        for (policy_known, disallowed, reason) in [
+            (false, false, "robots.txt policy is unknown"),
+            (true, true, "robots.txt disallows sitemap retrieval"),
+        ] {
+            let observation = sitemap_policy_refusal_observation(
+                "https://example.test/sitemap.xml",
+                policy_known,
+                disallowed,
+                "2026-12-13T00:00:00Z",
+            )
+            .expect("a refusal should be retained");
+
+            assert_eq!(
+                observation.state,
+                rgaa_core::DomainObservationState::NeedsReview
+            );
+            assert!(!observation.complete);
+            assert_eq!(observation.detail["reason"], reason);
+        }
+        assert!(sitemap_policy_refusal_observation(
+            "https://example.test/sitemap.xml",
+            true,
+            false,
+            "2026-12-13T00:00:00Z",
+        )
+        .is_none());
+    }
+
+    #[test]
     fn http_redirect_evidence_needs_a_valid_target_and_excludes_304() {
         let target = cible_redirection_http("https://example.test/old", 301, Some("/new"));
         assert_eq!(target.as_deref(), Some("https://example.test/new"));
@@ -3150,6 +3311,11 @@ mod routing_tests {
         );
         assert!(observations[0].complete);
         assert_eq!(observations[0].detail["http_status"], 410);
+        let expected_hash = rgaa_core::domain_observation_detail_sha256(&observations[0].detail);
+        assert_eq!(
+            observations[0].evidence_sha256.as_deref(),
+            Some(expected_hash.as_str())
+        );
     }
 
     #[test]

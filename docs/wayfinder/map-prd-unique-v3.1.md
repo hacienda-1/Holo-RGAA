@@ -5,7 +5,7 @@
 
 ## Destination
 
-Un **PRD unique, réconcilié et sans décision produit ouverte** : le PRD plateforme **v2.5** est normatif, les PRD Europe **v3.7** et Holo Compte **v2.3** en sont les annexes détaillées, et la revue v3.1 reste une archive historique non normative. La carte décide les questions effectivement présentes dans ces documents, inscrit les ADR retenues et garde les validations empiriques comme gates. La source historique évoque Q1–Q14 sans registre complet disponible : ne pas en inventer.
+Un **PRD unique, réconcilié et sans décision produit ouverte** : le PRD plateforme **v2.6** est la version normative approuvée; le **v2.9** est le brouillon courant, à jour au 2026-12-14. Les PRD Europe **v3.7** et Holo Compte **v2.3** en sont les annexes détaillées, et la revue v3.1 reste une archive historique non normative. La carte décide les questions effectivement présentes dans ces documents, inscrit les ADR retenues et garde les validations empiriques comme gates. La source historique évoque Q1–Q14 sans registre complet disponible : ne pas en inventer.
 
 ## Notes
 
