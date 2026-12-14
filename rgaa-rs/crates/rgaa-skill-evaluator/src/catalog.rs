@@ -77,8 +77,8 @@ impl PluginCatalog {
             // <root>/<plugin>/skills/<skill>/SKILL.md
             .max_depth(4)
             .into_iter()
-            .filter_map(Result::ok)
         {
+            let entry = entry.context("Failed to traverse skills directory")?;
             let path = entry.path();
             if path.file_name() == Some(std::ffi::OsStr::new("SKILL.md")) {
                 let mut skill = Self::parse_skill(path)?;
@@ -241,5 +241,23 @@ kind: sidecar
         assert_eq!(skill.models[0].nom, "local-model");
         assert_eq!(skill.commande.as_deref(), Some("rgaa-mcp"));
         assert_eq!(skill.kind, PluginKind::Sidecar);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inaccessible_subtree_is_not_silently_skipped() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempdir().unwrap();
+        let blocked = dir.path().join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0)).unwrap();
+        let is_inaccessible = std::fs::read_dir(&blocked).is_err();
+        let result = PluginCatalog::load(dir.path());
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        if is_inaccessible {
+            assert!(result.is_err());
+        }
     }
 }
