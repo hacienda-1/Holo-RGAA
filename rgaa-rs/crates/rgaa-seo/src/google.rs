@@ -94,9 +94,13 @@ fn evolution(courant: f64, base: f64) -> Option<f64> {
 /// deux fois les mêmes clics ; la vue sans requête est aussi la seule complète, puisque
 /// Google retire les requêtes anonymisées des lignes requête×page.
 fn vue_pages(v: &[LigneGsc]) -> Vec<&LigneGsc> {
-    let sans_requete = v.iter().any(|l| l.requete.is_none());
+    let pages_sans_requete: BTreeSet<Option<&str>> = v
+        .iter()
+        .filter(|l| l.requete.is_none())
+        .map(|l| l.page.as_deref())
+        .collect();
     v.iter()
-        .filter(|l| l.requete.is_none() == sans_requete)
+        .filter(|l| l.requete.is_none() || !pages_sans_requete.contains(&l.page.as_deref()))
         .collect()
 }
 
@@ -793,24 +797,37 @@ mod tests {
 
     #[test]
     fn les_totaux_par_page_ne_comptent_pas_deux_fois_les_memes_clics() {
-        let ligne = |requete: Option<&str>, appareil: Option<&str>, clics: f64| LigneGsc {
-            requete: requete.map(str::to_owned),
-            page: Some("https://ex.fr/".into()),
-            appareil: appareil.map(str::to_owned),
-            clics,
-            impressions: clics * 10.0,
-            position: 3.0,
-        };
-        let requetes = vec![ligne(Some("a"), None, 20.0), ligne(Some("b"), None, 15.0)];
+        let ligne =
+            |page: &str, requete: Option<&str>, appareil: Option<&str>, clics: f64| LigneGsc {
+                requete: requete.map(str::to_owned),
+                page: Some(page.into()),
+                appareil: appareil.map(str::to_owned),
+                clics,
+                impressions: clics * 10.0,
+                position: 3.0,
+            };
+        let requetes = vec![
+            ligne("https://ex.fr/", Some("a"), None, 20.0),
+            ligne("https://ex.fr/", Some("b"), None, 15.0),
+        ];
         let total = |v: &[LigneGsc]| vue_pages(v).iter().map(|l| l.clics).sum::<f64>();
         assert_eq!(total(&requetes), 35.0);
         // La vue page×appareil (60 clics, requêtes anonymisées comprises) remplace la vue
         // requête×page au lieu de s'y ajouter : 60, pas 95.
         let mut les_deux = requetes.clone();
         les_deux.extend([
-            ligne(None, Some("MOBILE"), 40.0),
-            ligne(None, Some("DESKTOP"), 20.0),
+            ligne("https://ex.fr/", None, Some("MOBILE"), 40.0),
+            ligne("https://ex.fr/", None, Some("DESKTOP"), 20.0),
         ]);
         assert_eq!(total(&les_deux), 60.0);
+
+        // Les vues peuvent différer entre pages dans un export : garder les deux pages.
+        let vues_mixtes = vec![
+            ligne("https://ex.fr/a", Some("a"), None, 20.0),
+            ligne("https://ex.fr/a", Some("b"), None, 15.0),
+            ligne("https://ex.fr/b", None, Some("MOBILE"), 40.0),
+            ligne("https://ex.fr/b", None, Some("DESKTOP"), 20.0),
+        ];
+        assert_eq!(total(&vues_mixtes), 95.0);
     }
 }
