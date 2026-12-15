@@ -275,9 +275,7 @@ pub async fn run(args: SeoArgs) -> Result<i32, CliError> {
                             "CrUX (origine)",
                             match crux {
                                 Ok(Some(_)) => "données terrain disponibles".into(),
-                                Ok(None) => {
-                                    "pas assez de trafic : non évalué, pas un échec".into()
-                                }
+                                Ok(None) => "pas assez de trafic : non évalué, pas un échec".into(),
                                 Err(e) => e.to_string(),
                             },
                         );
