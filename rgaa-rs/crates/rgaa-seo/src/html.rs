@@ -34,6 +34,8 @@ pub(crate) enum Bloc {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Analyse {
+    /// Base des URL relatives : le premier `<base href>`, sinon l'URL de la page.
+    pub base: Option<Url>,
     pub langue: Option<String>,
     pub titles: Vec<String>,
     pub descriptions: Vec<String>,
@@ -71,6 +73,40 @@ macro_rules! s {
     }};
 }
 
+/// Éléments en ligne : leur texte se colle à celui des voisins (`inter<b>national</b>`).
+/// Tout autre élément sépare les mots.
+fn en_ligne(nom: &str) -> bool {
+    matches!(
+        nom,
+        "a" | "abbr"
+            | "b"
+            | "bdi"
+            | "bdo"
+            | "cite"
+            | "code"
+            | "data"
+            | "del"
+            | "dfn"
+            | "em"
+            | "font"
+            | "i"
+            | "ins"
+            | "kbd"
+            | "mark"
+            | "q"
+            | "s"
+            | "samp"
+            | "small"
+            | "span"
+            | "strong"
+            | "sub"
+            | "sup"
+            | "time"
+            | "u"
+            | "var"
+    )
+}
+
 fn exclu(noeud: &Node) -> bool {
     noeud
         .as_element()
@@ -89,12 +125,11 @@ fn texte_de(el: ElementRef<'_>) -> String {
         match bord {
             Edge::Open(n) if exclu(n.value()) => exclusions += 1,
             Edge::Close(n) if exclu(n.value()) => exclusions = exclusions.saturating_sub(1),
-            Edge::Open(n) if exclusions == 0 => {
-                if let Node::Text(t) = n.value() {
-                    sortie.push_str(t);
-                    sortie.push(' ');
-                }
-            }
+            Edge::Open(n) | Edge::Close(n) if exclusions == 0 => match n.value() {
+                Node::Text(t) if matches!(bord, Edge::Open(_)) => sortie.push_str(t),
+                Node::Element(e) if !en_ligne(e.name()) => sortie.push(' '),
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -107,7 +142,18 @@ fn attr(el: ElementRef<'_>, nom: &str) -> Option<String> {
 
 pub(crate) fn analyser(html: &str, base: Option<&Url>) -> Analyse {
     let doc = Html::parse_document(html);
+    // Le premier `<base href>` du document fixe la base ; résolu lui-même contre la page.
+    let base_doc = doc
+        .select(s!("base[href]"))
+        .next()
+        .and_then(|b| attr(b, "href"))
+        .and_then(|h| match base {
+            Some(b) => b.join(h.trim()).ok(),
+            None => Url::parse(h.trim()).ok(),
+        });
+    let base = base_doc.as_ref().or(base);
     let mut a = Analyse {
+        base: base.cloned(),
         langue: doc
             .select(s!("html"))
             .next()
@@ -161,7 +207,8 @@ pub(crate) fn analyser(html: &str, base: Option<&Url>) -> Analyse {
             dimensions: attr(img, "width").is_some() && attr(img, "height").is_some(),
         });
     }
-    for lien in doc.select(s!("a")) {
+    // Une ancre sans `href` (`<a name>`, `<a id>`) n'est pas un lien.
+    for lien in doc.select(s!("a[href]")) {
         let brut = attr(lien, "href").unwrap_or_default();
         let t = brut.trim();
         let url = if t.is_empty() || t.to_lowercase().starts_with("javascript:") {
@@ -297,5 +344,28 @@ mod tests {
         assert_eq!(a.texte_principal.as_deref(), Some("fond dans le tableau"));
         // Le paragraphe du tableau appartient au tableau : deux blocs, pas trois.
         assert_eq!(a.blocs.len(), 2);
+    }
+
+    #[test]
+    fn base_mots_et_ancres() {
+        let html = r#"<html><head><base href="/assets/"><link rel="canonical" href="doc"></head>
+            <body><main><p>inter<b>national</b><br>suite</p></main>
+            <a name="haut">ancre</a><a href="doc">lien</a><a href="">vide</a></body></html>"#;
+        let page = Url::parse("https://ex.fr/dir/page").ok();
+        let a = analyser(html, page.as_ref());
+        // `<base>` gouverne la résolution des liens relatifs.
+        assert_eq!(
+            a.base.as_ref().map(Url::as_str),
+            Some("https://ex.fr/assets/")
+        );
+        let urls: Vec<_> = a
+            .liens
+            .iter()
+            .map(|l| l.url.as_ref().map(Url::as_str))
+            .collect();
+        // L'ancre sans `href` n'est pas un lien ; le `href` vide reste illisible.
+        assert_eq!(urls, [Some("https://ex.fr/assets/doc"), None]);
+        // Un élément en ligne ne coupe pas le mot ; `<br>` sépare.
+        assert_eq!(a.texte_principal.as_deref(), Some("international suite"));
     }
 }

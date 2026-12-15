@@ -90,6 +90,6 @@ Les fichiers JSON de compte de service ne sont pas pris en charge : l'accès pas
 
 ## Limites connues
 
-- Dans le cycle d'audit, seules les règles qui lisent le HTML capturé s'appliquent. Les en-têtes, redirections, journal réseau, robots.txt et sitemaps ne sont pas encore transmis à `rgaa-seo` ; les règles concernées se taisent faute de donnée.
+- Dans le cycle d'audit, seules les règles qui lisent le HTML capturé s'appliquent. Les en-têtes, redirections, journal réseau, robots.txt et sitemaps ne sont pas encore transmis à `rgaa-seo` ; les règles concernées se taisent faute de donnée. Les pages y sont marquées `reponse_inconnue` : une règle qui suppose l'absence de `X-Robots-Tag: noindex` ou de redirection (T09, O13) rend `needs_review` au lieu de `conforme`.
 - L'import GSC/GA4 par OAuth est fait par `rgaa-connecteurs`, mais l'assemblage automatique d'un instantané à partir d'un compte client n'existe pas encore : il faut convertir les réponses avec `depuis_google`.
 - La lisibilité (Flesch, Kandel-Moles) et la voix passive utilisent un découpage syllabique approché, documenté dans `texte.rs` ; ce sont des heuristiques.

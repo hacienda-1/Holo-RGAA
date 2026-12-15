@@ -15,6 +15,9 @@ pub(crate) fn normaliser(texte: &str) -> String {
 
 /// Mots en minuscules, sans ponctuation de bord.
 pub(crate) fn mots(texte: &str) -> Vec<String> {
+    // NFC d'abord : un accent combinant (`Cafe` + U+0301) n'est pas alphanumérique et
+    // couperait le mot ; la requête importée de GSC doit égaler le titre normalisé.
+    let texte: String = texte.nfc().collect();
     texte
         .split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '’' || c == '-'))
         .map(|m| {
@@ -184,6 +187,7 @@ mod tests {
     #[test]
     fn mesures_de_base() {
         assert_eq!(normaliser("  a \n\t b  "), "a b");
+        assert_eq!(mots("Cafe\u{301} noir"), mots("Café noir"));
         assert_eq!(phrases("Un. Deux ! Trois").len(), 3);
         assert_eq!(syllabes("table"), 2);
         assert_eq!(syllabes("chat"), 1);

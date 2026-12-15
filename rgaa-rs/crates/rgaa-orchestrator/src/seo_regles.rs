@@ -27,6 +27,8 @@ pub(crate) fn observations(
                 statut: p.status_code,
                 html: p.html.clone(),
                 html_tronque: p.truncated,
+                // `PageSummary` ne garde ni en-têtes ni redirections.
+                reponse_inconnue: true,
                 ..Page::default()
             })
             .collect(),
@@ -153,6 +155,30 @@ mod tests {
         };
         assert_eq!(cle(&a), cle(&b));
         assert!(observations("https://ex.fr/", &HashMap::new()).is_empty());
+    }
+
+    #[test]
+    fn sans_en_tetes_une_cible_canonique_n_est_pas_dite_indexable() {
+        let pages: HashMap<_, _> = [
+            (
+                "a".to_owned(),
+                page(
+                    "https://ex.fr/a",
+                    r#"<html><head><link rel="canonical" href="https://ex.fr/b"></head></html>"#,
+                    false,
+                ),
+            ),
+            (
+                "b".to_owned(),
+                page("https://ex.fr/b", "<html></html>", false),
+            ),
+        ]
+        .into();
+        let obs = observations("https://ex.fr/", &pages);
+        let o13: Vec<_> = obs.iter().filter(|o| o.detail["regle"] == "O13").collect();
+        assert_eq!(o13.len(), 1);
+        // Un `X-Robots-Tag: noindex` a pu être perdu avec les en-têtes.
+        assert_eq!(o13[0].state, DomainObservationState::NeedsReview);
     }
 
     #[test]

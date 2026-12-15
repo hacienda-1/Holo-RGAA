@@ -103,6 +103,10 @@ pub struct Page {
     /// Profondeur de clic depuis l'accueil dans le crawl.
     #[serde(default)]
     pub profondeur: Option<u32>,
+    /// La capture n'a gardé ni en-têtes ni redirections (crawl de l'orchestrateur) : un
+    /// `X-Robots-Tag: noindex` ou une redirection ne peuvent pas y être exclus.
+    #[serde(default)]
+    pub reponse_inconnue: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -327,3 +327,60 @@ fn une_mesure_vide_ou_en_erreur_ne_vaut_pas_couverture() {
         Some(Verdict::NeedsReview)
     );
 }
+
+#[test]
+fn q11_et_q13_ne_concluent_pas_sans_preuve() {
+    let i = lire(
+        br#"{ "date": "2026-12-10", "site": "https://ex.fr/",
+          "gsc": {
+            "courant": [
+              { "page": "https://ex.fr/", "appareil": "MOBILE", "clics": 20.0, "impressions": 1000.0, "position": 2.0 },
+              { "page": "https://ex.fr/", "appareil": "DESKTOP", "clics": 0.0, "impressions": 1000.0, "position": 2.0 }
+            ],
+            "inspections": [ { "url": "https://ex.fr/exclue", "coverage_state": "Excluded by noindex tag" } ]
+          } }"#,
+    )
+    .unwrap();
+    let r = evaluer(&i);
+    let verdict = |regle: &str| {
+        r.constats
+            .iter()
+            .find(|c| c.regle == regle)
+            .map(|c| c.verdict)
+    };
+    // Aucun clic desktop face à 20 clics mobiles : pas un écart nul.
+    assert_eq!(verdict("Q11"), Some(Verdict::NeedsReview));
+    // Sans sitemap, l'appartenance de la page n'est pas établie : pas de Q13.
+    assert_eq!(verdict("Q13"), None);
+}
+
+#[test]
+fn donnees_structurees_sans_faux_conforme() {
+    let html = r#"<html><head>
+      <script type="application/ld+json">{"@context":"https://example.org/schema.org","@type":null}</script>
+      <script type="application/ld+json">{"@context":["https://schema.org/"],"@type":"Article","headline":"H","image":"https://ex.fr/i.png",
+        "author":{"url":"https://ex.fr/bio"},"datePublished":"2026-12-01T16:00:00Z","dateModified":"2026-12-01T09:00:00Z"}</script>
+      <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
+        {"@type":"Question","name":"Qu'est-ce que NFC ?","acceptedAnswer":{"@type":"Answer","text":"Une norme."}}]}</script>
+      </head><body><main><details><summary>Qu'est-ce que NFC ?</summary><p>Une norme.</p></details></main></body></html>"#;
+    let snap = json!({ "date": "2026-12-10", "site": "https://ex.fr/",
+        "pages": [ { "url": "https://ex.fr/", "statut": 200, "html": html } ] });
+    let i = lire(snap.to_string().as_bytes()).unwrap();
+    let r = evaluer(&i);
+    let v = |regle: &str, fin: &str| {
+        r.constats
+            .iter()
+            .find(|c| c.regle == regle && c.sujet.ends_with(fin))
+            .map(|c| c.verdict)
+    };
+    // Un chemin qui contient « schema.org » n'est pas le contexte schema.org.
+    assert_eq!(v("S02", "#jsonld-0"), Some(Verdict::NonConforme));
+    assert_eq!(v("S02", "#jsonld-1"), Some(Verdict::Conforme));
+    // `@type: null` ne type rien.
+    assert_eq!(v("S03", "#jsonld-0"), Some(Verdict::NonConforme));
+    // Un auteur sans `name` ; une modification sept heures avant la publication.
+    assert_eq!(v("S08", "#Article"), Some(Verdict::NonConforme));
+    assert_eq!(v("S09", "#Article"), Some(Verdict::NonConforme));
+    // La question en accordéon est visible.
+    assert_eq!(v("A10", "#FAQPage"), Some(Verdict::Conforme));
+}

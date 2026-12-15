@@ -22,10 +22,9 @@ impl PageAnalysee<'_> {
         (200..300).contains(&self.page.statut) && !self.page.html.is_empty()
     }
 
-    /// Le canonical résolu, s'il y en a exactement un lisible.
+    /// Le canonical résolu, si toutes les déclarations désignent la même URL lisible.
     pub(crate) fn canonical(&self) -> Option<String> {
-        let (href, _) = self.brut.canonicals.first()?;
-        resoudre(self.url.as_ref(), href)
+        canonique(&self.brut)
     }
 
     pub(crate) fn x_robots(&self) -> String {
@@ -40,7 +39,10 @@ impl PageAnalysee<'_> {
 pub(crate) struct SitemapLu {
     pub url: String,
     pub bien_forme: bool,
+    /// Pages (`urlset/url/loc`).
     pub locs: Vec<String>,
+    /// Fichiers sitemap d'un index (`sitemapindex/sitemap/loc`) : pas des pages.
+    pub fils: Vec<String>,
     pub lastmods: Vec<String>,
     pub octets: u64,
 }
@@ -80,6 +82,18 @@ pub(crate) fn resoudre(base: Option<&Url>, href: &str) -> Option<String> {
     cle(u.as_str())
 }
 
+/// La cible commune des déclarations canonical ; `None` si aucune, illisible ou contradictoire.
+fn canonique(a: &Analyse) -> Option<String> {
+    let mut cibles = a
+        .canonicals
+        .iter()
+        .map(|(h, _)| resoudre(a.base.as_ref(), h));
+    let premiere = cibles.next()??;
+    cibles
+        .all(|c| c.as_ref() == Some(&premiere))
+        .then_some(premiere)
+}
+
 pub(crate) fn meme_hote(a: &Url, b: &Url) -> bool {
     a.host_str() == b.host_str()
 }
@@ -89,6 +103,7 @@ fn lire_sitemap(url: &str, contenu: &str, octets: Option<u64>) -> SitemapLu {
         url: url.to_owned(),
         bien_forme: false,
         locs: Vec::new(),
+        fils: Vec::new(),
         lastmods: Vec::new(),
         octets: octets.unwrap_or(contenu.len() as u64),
     };
@@ -96,9 +111,11 @@ fn lire_sitemap(url: &str, contenu: &str, octets: Option<u64>) -> SitemapLu {
         lu.bien_forme = true;
         for n in doc.descendants().filter(roxmltree::Node::is_element) {
             let texte = n.text().unwrap_or_default().trim().to_owned();
-            match n.tag_name().name() {
-                "loc" => lu.locs.push(texte),
-                "lastmod" => lu.lastmods.push(texte),
+            let parent = n.parent_element().map(|p| p.tag_name().name());
+            match (n.tag_name().name(), parent) {
+                ("loc", Some("url")) => lu.locs.push(texte),
+                ("loc", Some("sitemap")) => lu.fils.push(texte),
+                ("lastmod", _) => lu.lastmods.push(texte),
                 _ => {}
             }
         }
@@ -160,29 +177,55 @@ fn longueur(t: &str) -> usize {
     t.chars().count()
 }
 
+/// Étiquette BCP 47 (RFC 5646, `langtag`) : langue, extlang, script, région, variantes,
+/// extensions, partie privée ; ou `x-default`.
+// shortcut: ni les étiquettes « grandfathered » (`i-klingon`) ni la partie privée seule
+// (`x-acme`), inutiles en hreflang ; à ajouter si un site en déclare.
 fn hreflang_valide(code: &str) -> bool {
     if code.eq_ignore_ascii_case("x-default") {
         return true;
     }
-    let parties: Vec<&str> = code.split('-').collect();
-    let langue = parties[0];
-    if !(2..=3).contains(&langue.len()) || !langue.chars().all(|c| c.is_ascii_alphabetic()) {
+    let alpha = |t: &&str, n: std::ops::RangeInclusive<usize>| {
+        n.contains(&t.len()) && t.chars().all(|c| c.is_ascii_alphabetic())
+    };
+    let alnum = |t: &&str, n: std::ops::RangeInclusive<usize>| {
+        n.contains(&t.len()) && t.chars().all(|c| c.is_ascii_alphanumeric())
+    };
+    let mut t = code.split('-').peekable();
+    if !t.next().is_some_and(|l| alpha(&l, 2..=3)) {
         return false;
     }
-    let mut reste = &parties[1..];
-    if let Some(script) = reste.first() {
-        if script.len() == 4 && script.chars().all(|c| c.is_ascii_alphabetic()) {
-            reste = &reste[1..];
+    for _ in 0..3 {
+        if t.next_if(|s| alpha(s, 3..=3)).is_none() {
+            break;
         }
     }
-    match reste {
-        [] => true,
-        [region] => {
-            (region.len() == 2 && region.chars().all(|c| c.is_ascii_alphabetic()))
-                || (region.len() == 3 && region.chars().all(|c| c.is_ascii_digit()))
+    t.next_if(|s| alpha(s, 4..=4));
+    t.next_if(|s| alpha(s, 2..=2) || (s.len() == 3 && s.chars().all(|c| c.is_ascii_digit())));
+    while t
+        .next_if(|s| {
+            alnum(s, 5..=8) || (alnum(s, 4..=4) && s.starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .is_some()
+    {}
+    // Extension : un singleton (sauf `x`) suivi d'au moins un sous-tag de 2 à 8 caractères.
+    while t
+        .next_if(|s| alnum(s, 1..=1) && !s.eq_ignore_ascii_case("x"))
+        .is_some()
+    {
+        if t.next_if(|s| alnum(s, 2..=8)).is_none() {
+            return false;
         }
-        _ => false,
+        while t.next_if(|s| alnum(s, 2..=8)).is_some() {}
     }
+    // Partie privée : `x` suivi d'au moins un sous-tag de 1 à 8 caractères, jusqu'à la fin.
+    if t.next_if(|s| s.eq_ignore_ascii_case("x")).is_some() {
+        if t.next_if(|s| alnum(s, 1..=8)).is_none() {
+            return false;
+        }
+        while t.next_if(|s| alnum(s, 1..=8)).is_some() {}
+    }
+    t.next().is_none()
 }
 
 /// Numéro de page lu dans l'URL (`?page=3`, `/page/3/`), s'il dépasse 1.
@@ -478,16 +521,23 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             );
         }
         if let Some(r) = &p.rendu {
-            let rendu = r
-                .canonicals
-                .first()
-                .and_then(|(h, _)| resoudre(p.url.as_ref(), h));
-            s.si(
-                "O15",
-                rendu == p.canonical(),
-                sujet,
-                json!({ "brut": p.canonical(), "rendu": rendu }),
-            );
+            let rendu = canonique(r);
+            let ambigu = |a: &Analyse| !a.canonicals.is_empty() && canonique(a).is_none();
+            if ambigu(a) || ambigu(r) {
+                s.ajouter(
+                    "O15",
+                    Verdict::NeedsReview,
+                    sujet,
+                    json!({ "raison": "canonical contradictoire ou illisible", "brut": a.canonicals, "rendu": r.canonicals }),
+                );
+            } else {
+                s.si(
+                    "O15",
+                    rendu == p.canonical(),
+                    sujet,
+                    json!({ "brut": p.canonical(), "rendu": rendu }),
+                );
+            }
         }
         // O16 : viewport.
         let vp = a.viewport.clone().unwrap_or_default();
@@ -509,7 +559,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             json!({ "manquants": manquants }),
         );
         if let (Some(og), Some(canon)) = (a.og.get("og:url"), p.canonical()) {
-            let og = resoudre(p.url.as_ref(), og);
+            let og = resoudre(p.brut.base.as_ref(), og);
             s.si(
                 "O18",
                 og.as_deref() == Some(canon.as_str()),
@@ -736,8 +786,10 @@ fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
             definitions.push((titre.clone(), ok));
         }
         if bas.starts_with("comment") || bas.starts_with("how to") {
+            // La liste doit suivre le titre ou son paragraphe d'introduction, avant le titre suivant.
             let ok = a.blocs[i + 1..]
                 .iter()
+                .take_while(|b| !matches!(b, Bloc::Titre(..)))
                 .take(2)
                 .any(|b| *b == Bloc::ListeOrdonnee);
             comment.push((titre.clone(), ok));
@@ -830,12 +882,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn canonical_contradictoire_et_index_de_sitemaps() {
+        let page = Url::parse("https://ex.fr/a").ok();
+        let deux = analyser_html(
+            r#"<head><link rel="canonical" href="/a"><link rel="canonical" href="/b"></head>"#,
+            page.as_ref(),
+        );
+        assert_eq!(canonique(&deux), None);
+        let repete = analyser_html(
+            r#"<head><link rel="canonical" href="/a"><link rel="canonical" href="https://ex.fr/a"></head>"#,
+            page.as_ref(),
+        );
+        assert_eq!(canonique(&repete).as_deref(), Some("https://ex.fr/a"));
+
+        let index = lire_sitemap(
+            "https://ex.fr/sitemap.xml",
+            r#"<sitemapindex><sitemap><loc>https://ex.fr/s1.xml</loc></sitemap></sitemapindex>"#,
+            None,
+        );
+        assert!(index.locs.is_empty());
+        assert_eq!(index.fils, ["https://ex.fr/s1.xml"]);
+    }
+
+    #[test]
+    fn a08_ne_prend_pas_la_liste_d_une_autre_section() {
+        let i = crate::lire(br#"{ "date": "2026-12-10", "site": "https://ex.fr/" }"#)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let html = |corps: &str| analyser_html(&format!("<main>{corps}</main>"), None);
+        let verdict = |a: &Analyse| {
+            let mut s = Sortie(Vec::new());
+            aeo(a, "p", &i, &mut s);
+            s.0.iter().find(|c| c.regle == "A08").map(|c| c.verdict)
+        };
+        let ailleurs = html("<h2>How to install</h2><h2>Release notes</h2><ol><li>x</li></ol>");
+        assert_ne!(verdict(&ailleurs), Some(Verdict::Conforme));
+        let intro = html("<h2>How to install</h2><p>Avant tout :</p><ol><li>x</li></ol>");
+        assert_eq!(verdict(&intro), Some(Verdict::Conforme));
+    }
+
+    #[test]
     fn hreflang_et_pagination() {
         assert!(hreflang_valide("fr-FR"));
         assert!(hreflang_valide("zh-Hant-TW"));
         assert!(hreflang_valide("es-419"));
         assert!(!hreflang_valide("french"));
         assert!(!hreflang_valide("fr_FR"));
+        assert!(hreflang_valide("en-US-x-acme"));
+        assert!(!hreflang_valide("en-US-x"));
+        assert!(hreflang_valide("de-CH-1901"));
+        assert!(hreflang_valide("en-a-bbb-x-a-ccc"));
+        assert!(!hreflang_valide("en-a"));
+        assert!(!hreflang_valide("en--US"));
         let u = Url::parse("https://ex.fr/blog/page/3/").unwrap();
         assert_eq!(numero_page(&u), Some(3));
         assert_eq!(

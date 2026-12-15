@@ -1,10 +1,10 @@
 //! Règles qui comparent plusieurs pages ou lisent les fichiers du site.
 
-use crate::pages::{cle, cle_page, meme_hote, resoudre, Contexte};
+use crate::pages::{cle, cle_page, meme_hote, resoudre, Contexte, PageAnalysee};
 use crate::texte::{cinq_grammes, jaccard_grammes, mots, normaliser};
 use crate::{sha256, Instantane, Sortie, Verdict};
 use rgaa_robots::RobotsTxt;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use url::Url;
 
@@ -21,11 +21,31 @@ fn chemin(url: &str) -> String {
         .unwrap_or_else(|_| "/".into())
 }
 
+/// Un verdict qui suppose la page indexable et sans redirection : sans en-têtes ni
+/// redirections capturés, un succès ne vaut que `needs_review`.
+fn indexable(
+    s: &mut Sortie,
+    regle: &str,
+    ok: bool,
+    page: &PageAnalysee<'_>,
+    sujet: &str,
+    mut valeurs: Value,
+) {
+    if ok && page.page.reponse_inconnue {
+        valeurs["raison"] = json!("en-têtes et redirections non capturés");
+        s.ajouter(regle, Verdict::NeedsReview, sujet, valeurs);
+    } else {
+        s.si(regle, ok, sujet, valeurs);
+    }
+}
+
 /// Les directives `Sitemap:` d'un robots.txt.
 pub(crate) fn sitemaps_robots(texte: &str) -> BTreeSet<String> {
     texte
         .lines()
         .filter_map(|l| {
+            // Un commentaire commence à `#` (RFC 9309, §2.2) : `Sitemap: /s.xml # principal`.
+            let l = l.split('#').next().unwrap_or_default();
             let (k, v) = l.split_once(':')?;
             k.trim()
                 .eq_ignore_ascii_case("sitemap")
@@ -103,13 +123,14 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
 
     // T05, T10 : sitemaps.
     for sm in &ctx.sitemaps {
-        let ok =
-            sm.bien_forme && sm.locs.len() <= SITEMAP_URLS_MAX && sm.octets <= SITEMAP_OCTETS_MAX;
+        let ok = sm.bien_forme
+            && sm.locs.len() + sm.fils.len() <= SITEMAP_URLS_MAX
+            && sm.octets <= SITEMAP_OCTETS_MAX;
         s.si(
             "T05",
             ok,
             &sm.url,
-            json!({ "bien_forme": sm.bien_forme, "urls": sm.locs.len(), "octets": sm.octets }),
+            json!({ "bien_forme": sm.bien_forme, "urls": sm.locs.len(), "sitemaps": sm.fils.len(), "octets": sm.octets }),
         );
         if !sm.lastmods.is_empty() {
             let fautifs: Vec<&String> = sm
@@ -138,7 +159,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 json!({ "canonical": c }),
             );
         }
-        s.si("T09", p.indexable, sujet, json!({}));
+        indexable(s, "T09", p.indexable, p, sujet, json!({}));
         let canon = p.canonical();
         s.si(
             "O14",
@@ -220,7 +241,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
     for p in ctx.pages.iter().filter(|p| p.ok()) {
         let moi = cle_page(p);
         for (lang, href) in &p.brut.hreflang {
-            let Some(cible) = resoudre(p.url.as_ref(), href) else {
+            let Some(cible) = resoudre(p.brut.base.as_ref(), href) else {
                 continue;
             };
             if Some(&cible) == moi.as_ref() {
@@ -233,7 +254,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 .brut
                 .hreflang
                 .iter()
-                .any(|(_, h)| resoudre(autre.url.as_ref(), h) == moi);
+                .any(|(_, h)| resoudre(autre.brut.base.as_ref(), h) == moi);
             let sujet = format!("{} -> {cible}", p.page.url);
             s.si("T30", retour, &sujet, json!({ "hreflang": lang }));
             let canon_ok = autre
@@ -284,7 +305,14 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     .iter()
                     .all(|r| !(300..400).contains(&r.statut))
                 && cible.indexable;
-            s.si("O13", ok, &p.page.url, json!({ "canonical": c, "statut_cible": cible.page.statut, "indexable": cible.indexable }));
+            indexable(
+                s,
+                "O13",
+                ok,
+                cible,
+                &p.page.url,
+                json!({ "canonical": c, "statut_cible": cible.page.statut, "indexable": cible.indexable }),
+            );
         }
     }
 
@@ -468,6 +496,8 @@ mod tests {
     fn lectures_de_base() {
         let r = "User-agent: *\nSitemap: https://ex.fr/sitemap.xml\n";
         assert_eq!(sitemaps_robots(r).len(), 1);
+        let commente = "Sitemap: https://ex.fr/sitemap.xml # principal\n";
+        assert_eq!(sitemaps_robots(commente), sitemaps_robots(r));
         assert!(date_w3c("2026-01-02").is_some());
         assert!(date_w3c("2026-01-02T10:00:00+01:00").is_some());
         assert!(date_w3c("02/01/2026").is_none());

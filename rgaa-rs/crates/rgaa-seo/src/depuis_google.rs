@@ -96,12 +96,30 @@ pub fn inspection(url: &str, reponse: &Value) -> Inspection {
     let verdict = enrichis
         .and_then(|e| chaine(e, "verdict"))
         .unwrap_or_default();
-    let resultats_enrichis = enrichis
+    let detectes: Vec<&Value> = enrichis
         .and_then(|e| e.get("detectedItems"))
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|d| Some((chaine(d, "richResultType")?, verdict.clone())))
+        .collect();
+    // Statut par type, d'après ses propres problèmes : le verdict de la page ne dit pas quel
+    // type a échoué. Un avertissement n'est pas une erreur. Sans détail, le verdict de la page
+    // ne vaut que pour un type seul.
+    let statut = |d: &Value| match d.get("items").and_then(Value::as_array) {
+        Some(items) => {
+            let erreur = items
+                .iter()
+                .filter_map(|i| i.get("issues").and_then(Value::as_array))
+                .flatten()
+                .any(|p| chaine(p, "severity").as_deref() == Some("ERROR"));
+            if erreur { "FAIL" } else { "PASS" }.to_owned()
+        }
+        None if detectes.len() == 1 => verdict.clone(),
+        None => "INDETERMINE".to_owned(),
+    };
+    let resultats_enrichis = detectes
+        .iter()
+        .filter_map(|d| Some((chaine(d, "richResultType")?, statut(d))))
         .collect();
     Inspection {
         url: url.to_owned(),
@@ -260,6 +278,21 @@ mod tests {
         assert_eq!(
             i.resultats_enrichis,
             [("FAQ".to_owned(), "PASS".to_owned())]
+        );
+        let deux = inspection(
+            "u",
+            &json!({ "inspectionResult": { "richResultsResult": { "verdict": "FAIL", "detectedItems": [
+                { "richResultType": "Product", "items": [ { "issues": [ { "severity": "WARNING" } ] } ] },
+                { "richResultType": "Breadcrumbs", "items": [ { "issues": [ { "severity": "ERROR" } ] } ] },
+                { "richResultType": "FAQ" } ] } } }),
+        );
+        assert_eq!(
+            deux.resultats_enrichis,
+            [
+                ("Product".to_owned(), "PASS".to_owned()),
+                ("Breadcrumbs".to_owned(), "FAIL".to_owned()),
+                ("FAQ".to_owned(), "INDETERMINE".to_owned()),
+            ]
         );
 
         let s = sitemaps(

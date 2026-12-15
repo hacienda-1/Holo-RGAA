@@ -363,7 +363,14 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 continue;
             }
             let (cm, cd) = (mo.0 / mo.1, de.0 / de.1);
-            let ecart = if cd > 0.0 { (cm - cd).abs() / cd } else { 0.0 };
+            // Aucun clic desktop : écart nul si le mobile n'en a pas non plus, sinon non borné.
+            let ecart = if cd > 0.0 {
+                (cm - cd).abs() / cd
+            } else if cm > 0.0 {
+                f64::INFINITY
+            } else {
+                0.0
+            };
             s.heuristique("Q11", ecart <= seuils.ecart_ctr_appareil, p, json!({ "ctr_mobile": (cm * 10000.0).round() / 10000.0, "ctr_desktop": (cd * 10000.0).round() / 10000.0 }));
         }
 
@@ -375,9 +382,8 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 let indexee = bas.contains("indexed")
                     && !bas.contains("not indexed")
                     && !bas.contains("non indexée");
-                if cle(u).is_some_and(|k| ctx.urls_sitemap.contains(&k))
-                    || ctx.urls_sitemap.is_empty()
-                {
+                // Q13 ne porte que sur les URL dont l'appartenance au sitemap est établie.
+                if cle(u).is_some_and(|k| ctx.urls_sitemap.contains(&k)) {
                     s.si("Q13", indexee, u, json!({ "coverage_state": c }));
                 }
             }
@@ -433,12 +439,13 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 }
             }
             for (t, v) in &i.resultats_enrichis {
-                s.si(
-                    "S21",
-                    v != "FAIL",
-                    &format!("{u}#{t}"),
-                    json!({ "verdict": v }),
-                );
+                let verdict = match v.as_str() {
+                    "PASS" => Verdict::Conforme,
+                    "FAIL" => Verdict::NonConforme,
+                    // PARTIAL, NEUTRAL, INDETERMINE : rien d'établi pour ce type.
+                    _ => Verdict::NeedsReview,
+                };
+                s.ajouter("S21", verdict, &format!("{u}#{t}"), json!({ "verdict": v }));
             }
         }
 

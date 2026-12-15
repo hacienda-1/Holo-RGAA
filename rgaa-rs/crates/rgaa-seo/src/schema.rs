@@ -194,8 +194,10 @@ fn types(m: &Map<String, Value>) -> Vec<String> {
     .map(|t| {
         t.trim_start_matches("https://schema.org/")
             .trim_start_matches("http://schema.org/")
+            .trim()
             .to_owned()
     })
+    .filter(|t| !t.is_empty())
     .collect()
 }
 
@@ -223,6 +225,20 @@ fn texte(m: &Map<String, Value>, cle: &str) -> Option<String> {
         }),
         Value::Number(n) => Some(n.to_string()),
         _ => None,
+    }
+}
+
+/// `author.name` non vide sur chaque auteur : une URL ou un `@id` seuls ne nomment personne.
+fn auteur_nomme(m: &Map<String, Value>) -> bool {
+    let nomme = |a: &Value| {
+        a.get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|n| !n.trim().is_empty())
+    };
+    match m.get("author") {
+        Some(Value::Array(a)) => !a.is_empty() && a.iter().all(nomme),
+        Some(v) => nomme(v),
+        None => false,
     }
 }
 
@@ -326,15 +342,22 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let sujet_bloc = format!("{sujet}#jsonld-{i}");
             let Ok(v) = bloc else { continue };
             // S02 : @context.
+            // L'IRI exacte de schema.org, avec ou sans `/` final : pas une sous-chaîne.
+            let iri = |c: &str| {
+                let c = c.trim().trim_end_matches('/');
+                c.eq_ignore_ascii_case("https://schema.org")
+                    || c.eq_ignore_ascii_case("http://schema.org")
+            };
+            let vocab =
+                |o: &Map<String, Value>| o.get("@vocab").and_then(Value::as_str).is_some_and(iri);
             let contexte = |v: &Value| match v.get("@context") {
-                Some(Value::String(c)) => c.contains("schema.org"),
-                Some(Value::Object(o)) => o
-                    .get("@vocab")
-                    .and_then(Value::as_str)
-                    .is_some_and(|c| c.contains("schema.org")),
-                Some(Value::Array(a)) => a
-                    .iter()
-                    .any(|c| c.as_str().is_some_and(|c| c.contains("schema.org"))),
+                Some(Value::String(c)) => iri(c),
+                Some(Value::Object(o)) => vocab(o),
+                Some(Value::Array(a)) => a.iter().any(|c| match c {
+                    Value::String(c) => iri(c),
+                    Value::Object(o) => vocab(o),
+                    _ => false,
+                }),
                 _ => false,
             };
             let ok = match v {
@@ -351,12 +374,16 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 },
                 _ => vec![v],
             };
-            let sans_type = racines.iter().filter(|r| r.get("@type").is_none()).count();
+            // Un `@type` nul, vide ou non textuel ne type rien ; un `@graph` vide non plus.
+            let sans_type = racines
+                .iter()
+                .filter(|r| r.as_object().map_or(true, |m| types(m).is_empty()))
+                .count();
             s.si(
                 "S03",
-                sans_type == 0,
+                !racines.is_empty() && sans_type == 0,
                 &sujet_bloc,
-                json!({ "noeuds_sans_type": sans_type }),
+                json!({ "noeuds_sans_type": sans_type, "noeuds": racines.len() }),
             );
             // S17 : URL relatives.
             let mut relatives = Vec::new();
@@ -370,13 +397,20 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         }
 
         let tous = noeuds_page(p);
-        // S04 : types connus.
-        let inconnus: BTreeSet<String> = tous
+        // S04 : types connus ; sans aucun type à vérifier, rien à certifier.
+        let tous_types: BTreeSet<String> = tous.iter().flat_map(types).collect();
+        let inconnus: BTreeSet<&String> = tous_types
             .iter()
-            .flat_map(types)
             .filter(|t| !TYPES.contains(&t.as_str()))
             .collect();
-        if inconnus.is_empty() {
+        if tous_types.is_empty() {
+            s.ajouter(
+                "S04",
+                Verdict::NonApplicable,
+                sujet,
+                json!({ "raison": "aucun @type" }),
+            );
+        } else if inconnus.is_empty() {
             s.si("S04", true, sujet, json!({}));
         } else {
             s.ajouter(
@@ -458,7 +492,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 if !date_ok {
                     manque.push("datePublished");
                 }
-                if texte(n, "author").is_none() {
+                if !auteur_nomme(n) {
                     manque.push("author.name");
                 }
                 s.si(
@@ -468,7 +502,18 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     json!({ "manquants": manque }),
                 );
             }
-            if let (Some(pub_), Some(modif)) = (
+            // Deux horodatages complets : comparés à l'instant près, fuseau compris.
+            let instant = |k: &str| {
+                texte(n, k).and_then(|v| chrono::DateTime::parse_from_rfc3339(v.trim()).ok())
+            };
+            if let (Some(pub_), Some(modif)) = (instant("datePublished"), instant("dateModified")) {
+                s.si(
+                    "S09",
+                    modif >= pub_,
+                    &sujet_n,
+                    json!({ "datePublished": pub_.to_rfc3339(), "dateModified": modif.to_rfc3339() }),
+                );
+            } else if let (Some(pub_), Some(modif)) = (
                 texte(n, "datePublished").as_deref().and_then(date_w3c),
                 texte(n, "dateModified").as_deref().and_then(date_w3c),
             ) {
@@ -541,18 +586,34 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     .filter(|(_, t)| est_question(t))
                     .map(|(_, t)| normaliser(t).to_lowercase())
                     .collect();
+                // Une question en accordéon (`summary`, `button`) n'est pas un titre : elle est
+                // cherchée aussi dans le texte principal.
+                let principal = a.texte_principal.as_deref().map(str::to_lowercase);
                 let absentes: Vec<String> = questions
                     .iter()
                     .filter_map(|q| q.get("name").and_then(Value::as_str))
                     .map(|q| normaliser(q).to_lowercase())
-                    .filter(|q| !visibles.contains(q))
+                    .filter(|q| {
+                        !visibles.contains(q)
+                            && !principal.as_deref().is_some_and(|t| t.contains(q.as_str()))
+                    })
                     .collect();
-                s.si(
-                    "A10",
-                    absentes.is_empty(),
-                    &sujet_n,
-                    json!({ "absentes_de_la_page": absentes }),
-                );
+                if absentes.is_empty() || principal.is_some() {
+                    s.si(
+                        "A10",
+                        absentes.is_empty(),
+                        &sujet_n,
+                        json!({ "absentes_de_la_page": absentes }),
+                    );
+                } else {
+                    // Sans `main` ni `article`, l'absence ne s'établit pas.
+                    s.ajouter(
+                        "A10",
+                        Verdict::NeedsReview,
+                        &sujet_n,
+                        json!({ "absentes_des_titres": absentes, "raison": "aucun contenu principal" }),
+                    );
+                }
             }
             if est(n, &["HowTo"]) {
                 s.ajouter(
