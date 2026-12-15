@@ -39,7 +39,7 @@ pub async fn capture_and_probe_public_documents(
     let candidates = public_pdf_candidates(pages);
     let mut observations = Vec::with_capacity(candidates.len());
     let mut downloaded_bytes = 0usize;
-    let mut source_page_evidence = BTreeMap::new();
+    let mut source_page_evidence: BTreeMap<String, EvidenceRef> = BTreeMap::new();
 
     for (index, (source_url, page)) in candidates.into_iter().enumerate() {
         let page_ref = if let Some(reference) = source_page_evidence.get(&page.url) {
@@ -146,7 +146,7 @@ fn public_pdf_candidates(pages: &[PageSummary]) -> Vec<(String, &PageSummary)> {
             continue;
         };
         for link in &page.links {
-            let Ok(url) = base.join(link) else {
+            let Ok(mut url) = base.join(link) else {
                 continue;
             };
             if url.path().to_ascii_lowercase().ends_with(".pdf") && public_http_url(url.as_str()) {

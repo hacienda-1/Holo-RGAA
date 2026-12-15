@@ -440,6 +440,7 @@ fn read_project_env() -> Result<HashMap<String, String>> {
 
 // Kept for the child-process regression test. Production loads the project
 // map only through `load_mcp_environment`, after user credentials are resolved.
+#[cfg(test)]
 fn load_project_env() -> Result<()> {
     for (key, value) in read_project_env()? {
         std::env::set_var(key, value);
