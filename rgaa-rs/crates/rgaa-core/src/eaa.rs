@@ -977,6 +977,13 @@ mod tests {
     fn complete_profile() -> EaaProfile {
         let mut profile = EaaProfile::embedded().expect("embedded EAA profile is valid");
         profile.profile.dossier_output_allowed = true;
+        // Les références techniques doivent désigner une source déclarée : les sources
+        // synthétiques citées plus bas le sont, sur le modèle d'une source réelle.
+        for id in ["synthetic-vii-reference", "synthetic-technical-reference"] {
+            let mut source = profile.sources[0].clone();
+            source.id = id.into();
+            profile.sources.push(source);
+        }
         profile
             .profile
             .conditional_mechanism
