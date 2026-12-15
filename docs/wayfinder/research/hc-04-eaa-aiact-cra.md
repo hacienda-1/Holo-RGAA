@@ -2,7 +2,7 @@
 
 > **À faire confirmer par un juriste avant tout usage commercial.**
 
-Recherche du 2026-12-02. Ticket : `tickets/hc-04-research-seuils-eaa-france.md`. Couvre les questions Q8, Q12 et Q13 du PRD `docs/strategy/PRD-holo-compte-agences-esn.md` (§14, §2.2).
+Recherche du 2026-12-02. Ticket : `tickets/hc-04-research-seuils-eaa-france.md`. Couvre les questions Q8, Q12 et Q13 du PRD `PRD-holo-compte-agences-esn.md` (document interne) (§14, §2.2).
 
 ## Limite de méthode
 

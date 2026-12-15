@@ -1,7 +1,7 @@
 # 0006 — Les plugins agents sont évalués par NVIDIA SkillEvaluator, les sorties du moteur par nos comptes dorés
 
 - Statut : accepté (2026-12-02)
-- Contexte d'origine : [PRD Holo Compte](../strategy/PRD-holo-compte-agences-esn.md) §0.3 et F-EVAL ; [ADR 0005](0005-un-moteur-des-plugins-de-domaine.md) (suite de plugins de domaine)
+- Contexte d'origine : PRD Holo Compte (document interne) §0.3 et F-EVAL ; [ADR 0005](0005-un-moteur-des-plugins-de-domaine.md) (suite de plugins de domaine)
 
 ## Contexte
 
