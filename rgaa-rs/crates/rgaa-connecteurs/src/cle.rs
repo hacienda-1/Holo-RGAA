@@ -31,7 +31,8 @@ impl CleApi {
     }
 
     /// Où la clé a été trouvée, dans l'ordre de `rgaa-mcp/src/secrets.rs` :
-    /// credential systemd, variable d'environnement, trousseau du système.
+    /// credential systemd, variable d'environnement, trousseau du système, puis le fichier
+    /// `~/.rgaa/google_api_key` (0600).
     #[must_use]
     pub fn charger() -> Option<(Self, &'static str)> {
         if let Some(dossier) = std::env::var_os("CREDENTIALS_DIRECTORY") {
@@ -51,17 +52,85 @@ impl CleApi {
             .ok()
             .and_then(|v| Self::new(v).ok())
             .map(|cle| (cle, "trousseau du système"))
+            .or_else(|| {
+                let chemin = fichier_cle()?;
+                lire_fichier_prive(&chemin)
+                    .and_then(|v| Self::new(v).ok())
+                    .map(|cle| (cle, "fichier ~/.rgaa/google_api_key"))
+            })
     }
 
     /// Range la clé dans le trousseau du système.
     ///
     /// # Errors
     /// Trousseau indisponible.
-    pub fn enregistrer(&self) -> Result<(), Erreur> {
+    pub fn enregistrer(&self) -> Result<&'static str, Erreur> {
+        // Sous Linux, le trousseau `linux-native` (keyutils) s'efface au redémarrage : la clé va
+        // dans un fichier privé, que `charger` lit en dernier.
+        if cfg!(target_os = "linux") {
+            let chemin =
+                fichier_cle().ok_or(Erreur::Demande("HOME absent : fichier de clé introuvable"))?;
+            ecrire_fichier_prive(&chemin, &self.0)
+                .map_err(|_| Erreur::Demande("écriture de ~/.rgaa/google_api_key impossible"))?;
+            return Ok("fichier ~/.rgaa/google_api_key (0600)");
+        }
         keyring::Entry::new(TROUSSEAU_SERVICE, CLE_CREDENTIAL)
             .and_then(|e| e.set_password(&self.0))
-            .map_err(|_| Erreur::Demande("trousseau du système indisponible"))
+            .map_err(|_| Erreur::Demande("trousseau du système indisponible"))?;
+        Ok("trousseau du système (service rgaa, élément google_api_key)")
     }
+}
+
+fn fichier_cle() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(
+        std::path::Path::new(&home)
+            .join(".rgaa")
+            .join(CLE_CREDENTIAL),
+    )
+}
+
+/// Contenu d'un fichier de secret, s'il n'est lisible que par son propriétaire.
+fn lire_fichier_prive(chemin: &std::path::Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(chemin).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return None;
+        }
+    }
+    std::fs::read_to_string(chemin).ok()
+}
+
+/// Écrit le secret dans un fichier 0600 (dossier 0700), par renommage atomique.
+fn ecrire_fichier_prive(chemin: &std::path::Path, valeur: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let dossier = chemin
+        .parent()
+        .ok_or_else(|| std::io::Error::other("chemin sans dossier"))?;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dossier)?;
+    let temporaire = chemin.with_extension("tmp");
+    // `create_new` : un reste d'écriture interrompue ne doit pas imposer ses permissions.
+    match std::fs::remove_file(&temporaire) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut f = options.open(&temporaire)?;
+    f.write_all(valeur.as_bytes())?;
+    f.sync_all()?;
+    std::fs::rename(&temporaire, chemin)
 }
 
 impl std::fmt::Debug for CleApi {
@@ -180,5 +249,33 @@ impl ClientCle {
             }
             s => Err(Erreur::Http(s)),
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn le_fichier_de_cle_est_prive_et_refuse_s_il_ne_l_est_plus() {
+        let racine = tempfile::tempdir().unwrap();
+        let chemin = racine.path().join(".rgaa").join(CLE_CREDENTIAL);
+        // Un reste d'écriture lisible par tous ne transmet pas ses permissions.
+        std::fs::create_dir_all(chemin.parent().unwrap()).unwrap();
+        std::fs::write(chemin.with_extension("tmp"), "vieux").unwrap();
+        std::fs::set_permissions(
+            chemin.with_extension("tmp"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+
+        ecrire_fichier_prive(&chemin, "AIza-cle").unwrap();
+        let mode = std::fs::metadata(&chemin).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(lire_fichier_prive(&chemin).as_deref(), Some("AIza-cle"));
+
+        std::fs::set_permissions(&chemin, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(lire_fichier_prive(&chemin), None);
     }
 }

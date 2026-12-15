@@ -1,6 +1,7 @@
 //! Extraction, en une passe, de tout ce que les règles lisent dans une page.
 
 use crate::texte::normaliser;
+use ego_tree::iter::Edge;
 use scraper::{ElementRef, Html, Node, Selector};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -70,19 +71,31 @@ macro_rules! s {
     }};
 }
 
+fn exclu(noeud: &Node) -> bool {
+    noeud
+        .as_element()
+        .is_some_and(|e| matches!(e.name(), "script" | "style" | "noscript" | "template"))
+}
+
+/// Texte visible de `el`, en une descente : l'état « sous un élément exclu » se tient à jour
+/// en entrant et en sortant, sans remonter les ancêtres de chaque nœud de texte.
 fn texte_de(el: ElementRef<'_>) -> String {
+    if el.ancestors().any(|a| exclu(a.value())) {
+        return String::new();
+    }
     let mut sortie = String::new();
-    for noeud in el.descendants() {
-        if let Node::Text(t) = noeud.value() {
-            let exclu = noeud.ancestors().any(|a| {
-                a.value().as_element().is_some_and(|e| {
-                    matches!(e.name(), "script" | "style" | "noscript" | "template")
-                })
-            });
-            if !exclu {
-                sortie.push_str(t);
-                sortie.push(' ');
+    let mut exclusions = 0usize;
+    for bord in el.traverse() {
+        match bord {
+            Edge::Open(n) if exclu(n.value()) => exclusions += 1,
+            Edge::Close(n) if exclu(n.value()) => exclusions = exclusions.saturating_sub(1),
+            Edge::Open(n) if exclusions == 0 => {
+                if let Node::Text(t) = n.value() {
+                    sortie.push_str(t);
+                    sortie.push(' ');
+                }
             }
+            _ => {}
         }
     }
     normaliser(&sortie)
@@ -206,14 +219,30 @@ pub(crate) fn analyser(html: &str, base: Option<&Url>) -> Analyse {
         .or_else(|| doc.select(s!("article")).next());
     if let Some(p) = principal {
         a.texte_principal = Some(texte_de(p));
-        for el in p.select(s!("h1, h2, h3, h4, h5, h6, p, ol, ul, table")) {
+        // Blocs de premier niveau sous l'élément principal, en une descente : un bloc dans un
+        // paragraphe, une liste ou un tableau appartient à son conteneur.
+        let conteneur = |nom: &str| matches!(nom, "p" | "ol" | "ul" | "table");
+        let mut ouverts = 0usize;
+        for bord in p.traverse() {
+            let el = match bord {
+                Edge::Close(n) => {
+                    if n.value().as_element().is_some_and(|e| conteneur(e.name())) {
+                        ouverts = ouverts.saturating_sub(1);
+                    }
+                    continue;
+                }
+                Edge::Open(n) => match ElementRef::wrap(n) {
+                    Some(el) => el,
+                    None => continue,
+                },
+            };
             let nom = el.value().name();
-            let imbrique = el.ancestors().any(|n| {
-                n.value()
-                    .as_element()
-                    .is_some_and(|e| matches!(e.name(), "p" | "ol" | "ul" | "table"))
-            });
-            if imbrique {
+            let est_bloc = conteneur(nom) || matches!(nom, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
+            let premier_niveau = ouverts == 0;
+            if conteneur(nom) {
+                ouverts += 1;
+            }
+            if !est_bloc || !premier_niveau {
                 continue;
             }
             a.blocs.push(match nom {
@@ -253,5 +282,20 @@ mod tests {
         assert_eq!(a.texte_principal.as_deref(), Some("Un Texte lien a h"));
         assert_eq!(a.blocs.len(), 4);
         assert!(a.liens.iter().any(|l| l.url.is_none()));
+    }
+
+    #[test]
+    fn une_page_profonde_s_analyse_en_une_descente() {
+        // 5 000 niveaux : la remontée des ancêtres pour chaque nœud coûtait des millions de pas.
+        let profondeur = 5_000;
+        let html = format!(
+            "<html><body><main>{}<p>fond</p><script>x()</script>{}<table><tr><td><p>dans le tableau</p></td></tr></table></main></body></html>",
+            "<div>".repeat(profondeur),
+            "</div>".repeat(profondeur),
+        );
+        let a = analyser(&html, None);
+        assert_eq!(a.texte_principal.as_deref(), Some("fond dans le tableau"));
+        // Le paragraphe du tableau appartient au tableau : deux blocs, pas trois.
+        assert_eq!(a.blocs.len(), 2);
     }
 }

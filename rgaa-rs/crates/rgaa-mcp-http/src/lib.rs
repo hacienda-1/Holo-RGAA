@@ -527,7 +527,7 @@ async fn call_tool(
         }
         "evaluate" | "seo.evaluate" => {
             let req: rgaa_mcp::EvaluateSeoInput = parse_args(name, arguments)?;
-            let McpJson(resp) = server.seo_evaluate(Parameters(req))?;
+            let McpJson(resp) = server.seo_evaluate(Parameters(req)).await?;
             resp
         }
         "collect_performance" | "seo.collect_performance" => {

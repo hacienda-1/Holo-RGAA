@@ -30,6 +30,49 @@ fn seuil(
     );
 }
 
+/// Une réponse CrUX qui porte au moins une métrique : un enregistrement vide ne mesure rien.
+fn crux_mesure(c: &crate::Crux) -> bool {
+    [c.lcp_ms, c.inp_ms, c.cls, c.fcp_ms, c.ttfb_ms]
+        .iter()
+        .any(Option::is_some)
+}
+
+/// Un résultat PSI qui porte au moins un audit noté.
+fn psi_mesure(p: &crate::Psi) -> bool {
+    p.audits.values().any(|m| m.values().any(Option::is_some))
+}
+
+/// Verdict d'une catégorie Lighthouse : conforme seulement si au moins un audit est noté,
+/// aucun n'est sous `min` et aucun n'a échoué à s'exécuter (score absent).
+fn categorie(
+    s: &mut Sortie,
+    regle: &str,
+    sujet: &str,
+    audits: &BTreeMap<String, Option<f64>>,
+    min: f64,
+    raison: Option<&str>,
+) {
+    let echecs: Vec<&String> = audits
+        .iter()
+        .filter(|(_, sc)| sc.is_some_and(|v| v < min))
+        .map(|(id, _)| id)
+        .collect();
+    let sans_score: Vec<&String> = audits
+        .iter()
+        .filter(|(_, sc)| sc.is_none())
+        .map(|(id, _)| id)
+        .collect();
+    if echecs.is_empty() && sans_score.is_empty() && !audits.is_empty() {
+        s.si(regle, true, sujet, json!({}));
+    } else {
+        let mut v = json!({ "audits": echecs, "sans_score": sans_score });
+        if let Some(r) = raison {
+            v["raison"] = json!(r);
+        }
+        s.ajouter(regle, Verdict::NeedsReview, sujet, v);
+    }
+}
+
 fn origine(u: &str) -> Option<String> {
     Url::parse(u).ok().map(|u| u.origin().ascii_serialization())
 }
@@ -46,7 +89,7 @@ pub(crate) fn evaluer(instantane: &Instantane, s: &mut Sortie) {
     let origines: BTreeSet<String> = instantane
         .crux
         .iter()
-        .filter(|c| c.niveau == "origin")
+        .filter(|c| c.niveau == "origin" && crux_mesure(c))
         .filter_map(|c| origine(&c.cible))
         .collect();
     for absent in &instantane.crux_absents {
@@ -65,30 +108,16 @@ pub(crate) fn evaluer(instantane: &Instantane, s: &mut Sortie) {
 
     let mut strategies: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for p in &instantane.psi {
-        strategies
-            .entry(p.url.as_str())
-            .or_default()
-            .insert(p.strategie.as_str());
+        let couverture = strategies.entry(p.url.as_str()).or_default();
+        if psi_mesure(p) {
+            couverture.insert(p.strategie.as_str());
+        }
         let sujet = format!("{} ({})", p.url, p.strategie);
         let vide = BTreeMap::new();
         let audits = |cat: &str| p.audits.get(cat).unwrap_or(&vide);
         // P07 : audits de performance en échec (lab, information).
         if p.audits.contains_key("performance") {
-            let echecs: Vec<&String> = audits("performance")
-                .iter()
-                .filter(|(_, sc)| sc.is_some_and(|v| v < 0.9))
-                .map(|(id, _)| id)
-                .collect();
-            if echecs.is_empty() {
-                s.si("P07", true, &sujet, json!({}));
-            } else {
-                s.ajouter(
-                    "P07",
-                    Verdict::NeedsReview,
-                    &sujet,
-                    json!({ "audits": echecs }),
-                );
-            }
+            categorie(s, "P07", &sujet, audits("performance"), 0.9, None);
             // O20 : image LCP chargée en lazy.
             if let Some(Some(score)) = audits("performance").get("lcp-lazy-loaded") {
                 s.si("O20", *score >= 1.0, &sujet, json!({ "score": score }));
@@ -96,32 +125,27 @@ pub(crate) fn evaluer(instantane: &Instantane, s: &mut Sortie) {
         }
         // P08 : audits SEO binaires.
         for (id, score) in audits("seo") {
-            if let Some(v) = score {
-                s.si(
+            let sujet_audit = format!("{sujet}#{id}");
+            match score {
+                Some(v) => s.si("P08", *v >= 1.0, &sujet_audit, json!({ "score": v })),
+                None => s.ajouter(
                     "P08",
-                    *v >= 1.0,
-                    &format!("{sujet}#{id}"),
-                    json!({ "score": v }),
-                );
+                    Verdict::NeedsReview,
+                    &sujet_audit,
+                    json!({ "raison": "audit en erreur, aucun score" }),
+                ),
             }
         }
         // P09 : accessibilité, à rapprocher des critères RGAA.
         if p.audits.contains_key("accessibility") {
-            let echecs: Vec<&String> = audits("accessibility")
-                .iter()
-                .filter(|(_, sc)| sc.is_some_and(|v| v < 1.0))
-                .map(|(id, _)| id)
-                .collect();
-            if echecs.is_empty() {
-                s.si("P09", true, &sujet, json!({}));
-            } else {
-                s.ajouter(
-                    "P09",
-                    Verdict::NeedsReview,
-                    &sujet,
-                    json!({ "audits": echecs, "raison": "à rapprocher des critères RGAA" }),
-                );
-            }
+            categorie(
+                s,
+                "P09",
+                &sujet,
+                audits("accessibility"),
+                1.0,
+                Some("à rapprocher des critères RGAA"),
+            );
         }
     }
     // P10 : mobile et desktop.

@@ -9067,6 +9067,7 @@ dependencies = [
  "rgaa-remediation",
  "rgaa-research",
  "rgaa-seo",
+ "rgaa-spider",
  "rmcp",
  "schemars 1.2.3",
  "serde",
@@ -9289,6 +9290,7 @@ name = "rgaa-seo"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "ego-tree",
  "rgaa-robots",
  "roxmltree 0.21.2",
  "scraper",

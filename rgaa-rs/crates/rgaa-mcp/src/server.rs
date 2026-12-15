@@ -11,7 +11,7 @@ use rgaa_core::{AuditType, CrawlConfig};
 use rgaa_license::LicenseGate;
 use rgaa_orchestrator::Orchestrator;
 
-use crate::groups::{group_of_tool, GroupGate, LicenseGroups};
+use crate::groups::{gating_group, GroupGate, LicenseGroups};
 use crate::license::{denial_error_data_for_tool, tool_license, LicenseOutcome, ToolLicense};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1544,7 +1544,7 @@ impl ToolServer {
     pub fn available_tool_names(&self) -> Vec<&'static str> {
         Self::tool_names()
             .into_iter()
-            .filter(|name| group_of_tool(name).is_none_or(|group| self.group_gate.enabled(group)))
+            .filter(|name| gating_group(name).is_none_or(|group| self.group_gate.enabled(group)))
             .collect()
     }
 
@@ -1554,7 +1554,7 @@ impl ToolServer {
             .list_all()
             .into_iter()
             .filter(|tool| {
-                group_of_tool(tool.name.as_ref()).is_none_or(|group| self.group_gate.enabled(group))
+                gating_group(tool.name.as_ref()).is_none_or(|group| self.group_gate.enabled(group))
             })
             .collect()
     }
@@ -1661,9 +1661,16 @@ macro_rules! tool_router_impl {
                     crate::tools::seo::seo_list_rules().map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "seo.evaluate", description = "Evaluate every deterministic SEO/AEO/GEO/schema rule on a frozen snapshot (captured pages, robots.txt, sitemaps, Search Console, GA4, CrUX, PageSpeed and Trends exports). Pure and replayable: the same snapshot yields the same report and SHA-256. Verdicts are conforme, non_conforme, needs_review or non_applicable; no aggregated score. Search queries only appear as SHA-256 fingerprints.")]
-                pub fn seo_evaluate(&self, request: rmcp::handler::server::wrapper::Parameters<EvaluateSeoInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                pub async fn seo_evaluate(&self, request: rmcp::handler::server::wrapper::Parameters<EvaluateSeoInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("seo.evaluate")?;
-                    crate::tools::seo::seo_evaluate(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                    let input = request.0;
+                    // Évaluation CPU : hors des fils du runtime, qui servent les autres requêtes.
+                    tokio::task::spawn_blocking(move || crate::tools::seo::seo_evaluate(input))
+                        .await
+                        .map_err(|e| McpFailure::execution(format!("évaluation SEO interrompue : {e}")))
+                        .and_then(|r| r)
+                        .map(rmcp::handler::server::wrapper::Json)
+                        .map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "seo.collect_performance", description = "Collect PageSpeed Insights (mobile and desktop: performance, SEO, accessibility audits) and CrUX field data (URL, then origin) for one public URL with the agency Google API key, and return the `psi`, `crux` and `crux_absents` snapshot sections to merge before `seo.evaluate`. Reads no client data.")]
                 pub async fn seo_collect_performance(&self, request: rmcp::handler::server::wrapper::Parameters<CollectPerformanceInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
@@ -2232,7 +2239,7 @@ impl ServerHandler for ToolServer {
     }
 
     fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
-        match group_of_tool(name) {
+        match gating_group(name) {
             Some(group) if !self.group_gate.enabled(group) => None,
             _ => Self::tool_router().get(name).cloned(),
         }

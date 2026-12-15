@@ -89,6 +89,17 @@ fn evolution(courant: f64, base: f64) -> Option<f64> {
 }
 
 /// Clé de page Search Console ou GA4, résolue contre le site.
+/// Une seule vue par page et par période : les lignes sans requête (page, ou page×appareil)
+/// quand l'export en contient, sinon les lignes requête×page. Additionner les deux compterait
+/// deux fois les mêmes clics ; la vue sans requête est aussi la seule complète, puisque
+/// Google retire les requêtes anonymisées des lignes requête×page.
+fn vue_pages(v: &[LigneGsc]) -> Vec<&LigneGsc> {
+    let sans_requete = v.iter().any(|l| l.requete.is_none());
+    v.iter()
+        .filter(|l| l.requete.is_none() == sans_requete)
+        .collect()
+}
+
 fn page_cle(site: Option<&Url>, page: &str) -> Option<String> {
     match site {
         Some(s) => cle(s.join(page).ok()?.as_str()),
@@ -251,8 +262,8 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         // Q05 : pages en déclin.
         let par_page = |v: &[LigneGsc]| {
             somme_par(
-                v,
-                |l: &LigneGsc| l.page.as_deref().and_then(|p| page_cle(site, p)),
+                &vue_pages(v),
+                |l: &&LigneGsc| l.page.as_deref().and_then(|p| page_cle(site, p)),
                 |l| l.clics,
             )
         };
@@ -327,7 +338,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
 
         // Q11 : CTR mobile contre desktop.
         let mut appareils: BTreeMap<String, BTreeMap<String, (f64, f64)>> = BTreeMap::new();
-        for l in &g.courant {
+        for l in vue_pages(&g.courant) {
             let (Some(p), Some(a)) = (&l.page, &l.appareil) else {
                 continue;
             };
@@ -462,7 +473,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
 
         // Q22 : apparences enrichies.
         if !g.apparences.is_empty() {
-            let total: f64 = g.courant.iter().map(|l| l.impressions).sum();
+            let total: f64 = vue_pages(&g.courant).iter().map(|l| l.impressions).sum();
             let parts: BTreeMap<&str, Value> = g
                 .apparences
                 .iter()
@@ -613,8 +624,8 @@ fn ga4(instantane: &Instantane, ctx: &Contexte<'_>, g: &crate::Ga4, s: &mut Sort
     // Y06 : clics GSC contre sessions organiques.
     if let Some(gsc) = &instantane.gsc {
         let clics = somme_par(
-            &gsc.courant,
-            |l: &LigneGsc| l.page.as_deref().and_then(|p| page_cle(site, p)),
+            &vue_pages(&gsc.courant),
+            |l: &&LigneGsc| l.page.as_deref().and_then(|p| page_cle(site, p)),
             |l| l.clics,
         );
         for (p, c) in &clics {
@@ -687,7 +698,11 @@ fn trends(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sortie) {
     // Part de clics de chaque requête dans sa page (pour R03).
     let mut parts: BTreeMap<String, f64> = BTreeMap::new();
     if let Some(g) = &instantane.gsc {
-        let par_page = somme_par(&g.courant, |l: &LigneGsc| l.page.clone(), |l| l.clics);
+        let par_page = somme_par(
+            &vue_pages(&g.courant),
+            |l: &&LigneGsc| l.page.clone(),
+            |l| l.clics,
+        );
         for l in &g.courant {
             let (Some(q), Some(p)) = (&l.requete, &l.page) else {
                 continue;
@@ -774,5 +789,28 @@ mod tests {
         assert!(assistant("chatgpt.com").is_some());
         assert!(assistant("www.perplexity.ai").is_some());
         assert!(assistant("google").is_none());
+    }
+
+    #[test]
+    fn les_totaux_par_page_ne_comptent_pas_deux_fois_les_memes_clics() {
+        let ligne = |requete: Option<&str>, appareil: Option<&str>, clics: f64| LigneGsc {
+            requete: requete.map(str::to_owned),
+            page: Some("https://ex.fr/".into()),
+            appareil: appareil.map(str::to_owned),
+            clics,
+            impressions: clics * 10.0,
+            position: 3.0,
+        };
+        let requetes = vec![ligne(Some("a"), None, 20.0), ligne(Some("b"), None, 15.0)];
+        let total = |v: &[LigneGsc]| vue_pages(v).iter().map(|l| l.clics).sum::<f64>();
+        assert_eq!(total(&requetes), 35.0);
+        // La vue page×appareil (60 clics, requêtes anonymisées comprises) remplace la vue
+        // requête×page au lieu de s'y ajouter : 60, pas 95.
+        let mut les_deux = requetes.clone();
+        les_deux.extend([
+            ligne(None, Some("MOBILE"), 40.0),
+            ligne(None, Some("DESKTOP"), 20.0),
+        ]);
+        assert_eq!(total(&les_deux), 60.0);
     }
 }

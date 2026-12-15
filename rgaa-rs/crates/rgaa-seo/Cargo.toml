@@ -10,6 +10,8 @@ rust-version.workspace = true
 # Le parseur robots.txt partagé avec le spider (RFC 9309) : pas de second parseur.
 rgaa-robots = { path = "../rgaa-robots" }
 scraper = "0.27"
+# Arbre de scraper : parcours en une descente (`Edge`), sans remonter les ancêtres.
+ego-tree = "0.11"
 roxmltree = "0.21"
 unicode-normalization = "0.1"
 sha2 = "0.10"

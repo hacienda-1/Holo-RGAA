@@ -296,3 +296,34 @@ fn catalogue_coherent() {
     let ids: BTreeSet<&str> = c.regles.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(ids.len(), c.regles.len(), "IDs en double");
 }
+
+#[test]
+fn une_mesure_vide_ou_en_erreur_ne_vaut_pas_couverture() {
+    let i = rgaa_seo::lire(
+        br#"{ "date": "2026-12-10", "site": "https://ex.fr/",
+          "crux": [{ "cible": "https://ex.fr", "niveau": "origin" }],
+          "crux_absents": ["https://ex.fr/a"],
+          "psi": [
+            { "url": "https://ex.fr/", "strategie": "mobile", "audits": { "performance": { "lcp": 0.95 } } },
+            { "url": "https://ex.fr/", "strategie": "desktop", "audits": {} },
+            { "url": "https://ex.fr/b", "strategie": "mobile", "audits": { "performance": { "lcp": null } } }
+          ] }"#,
+    )
+    .unwrap();
+    let r = rgaa_seo::evaluer(&i);
+    let v = |regle: &str, sujet: &str| {
+        r.constats
+            .iter()
+            .find(|c| c.regle == regle && c.sujet == sujet)
+            .map(|c| c.verdict)
+    };
+    // Une origine CrUX sans métrique n'est pas un repli.
+    assert_eq!(v("P06", "https://ex.fr/a"), Some(Verdict::NeedsReview));
+    // Un résultat desktop sans audit noté ne couvre pas le desktop.
+    assert_eq!(v("P10", "https://ex.fr/"), Some(Verdict::NonConforme));
+    // Un audit sans score n'est pas un audit réussi.
+    assert_eq!(
+        v("P07", "https://ex.fr/b (mobile)"),
+        Some(Verdict::NeedsReview)
+    );
+}

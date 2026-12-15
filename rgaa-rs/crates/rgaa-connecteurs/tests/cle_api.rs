@@ -116,6 +116,12 @@ fn un_connecteur_a_cle_ne_porte_pas_de_scope_et_n_a_pas_de_consentement() {
         "id = \"pagespeed\"\nactif = true\ncle_api = true",
         "id = \"pagespeed\"\nactif = true\ncle_api = true\nscopes = [\"https://www.googleapis.com/auth/webmasters.readonly\"]",
     );
+    let accord_inconnu = CATALOGUE.replace("accord = \"search-console\"", "accord = \"inconnu\"");
+    assert_ne!(accord_inconnu, CATALOGUE);
+    assert!(matches!(
+        Catalogue::charger(&accord_inconnu),
+        Err(Erreur::Catalogue(_))
+    ));
     assert_ne!(avec_scope, CATALOGUE);
     assert!(matches!(
         Catalogue::charger(&avec_scope),
@@ -141,9 +147,24 @@ fn un_connecteur_a_cle_ne_porte_pas_de_scope_et_n_a_pas_de_consentement() {
         date: NaiveDate::from_ymd_opt(2026, 1, 15).unwrap(),
     };
     assert!(matches!(
-        connecteurs.demander_consentement(autorisation),
+        connecteurs.demander_consentement(autorisation.clone()),
         Err(Erreur::Demande(_))
     ));
+    // L'inspection est lue sous l'accord `search-console` : un consentement rangé sous son
+    // propre identifiant ne serait jamais relu.
+    let inspection = Autorisation {
+        connecteur: "search-console-inspection".into(),
+        ..autorisation.clone()
+    };
+    assert!(matches!(
+        connecteurs.demander_consentement(inspection),
+        Err(Erreur::Demande(_))
+    ));
+    let gsc = Autorisation {
+        connecteur: SearchConsole::ID.into(),
+        ..autorisation
+    };
+    assert!(connecteurs.demander_consentement(gsc).is_ok());
 }
 
 #[test]

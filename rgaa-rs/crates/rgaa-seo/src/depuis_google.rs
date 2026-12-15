@@ -65,10 +65,17 @@ pub fn psi(url: &str, strategie: &str, reponse: &Value) -> Psi {
                     .get("scoreDisplayMode")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                if matches!(mode, "manual" | "notApplicable" | "informative" | "error") {
+                if matches!(mode, "manual" | "notApplicable" | "informative") {
                     continue;
                 }
-                m.insert(id.to_owned(), a.get("score").and_then(nombre));
+                // Un audit en erreur reste présent, sans score : il n'a rien mesuré, et les
+                // règles ne doivent pas le confondre avec un audit réussi ou absent.
+                let score = if mode == "error" {
+                    None
+                } else {
+                    a.get("score").and_then(nombre)
+                };
+                m.insert(id.to_owned(), score);
             }
             audits.insert(cat.clone(), m);
         }

@@ -345,8 +345,8 @@ fn seo_tools_are_sold_with_research_and_the_catalogue_is_free() {
     assert!(!Tier::Free.allows(Feature::Research));
 }
 
-#[test]
-fn free_tier_cannot_evaluate_a_seo_snapshot() {
+#[tokio::test]
+async fn free_tier_cannot_evaluate_a_seo_snapshot() {
     let server = server(free_gate(false));
     let input = rgaa_mcp::EvaluateSeoInput {
         snapshot: serde_json::json!({ "date": "2026-12-01", "site": "https://ex.fr/" }),
@@ -355,6 +355,11 @@ fn free_tier_cannot_evaluate_a_seo_snapshot() {
     };
     assert!(server
         .seo_evaluate(rmcp::handler::server::wrapper::Parameters(input))
+        .await
         .is_err());
     assert!(server.seo_list_rules().is_ok());
+    // Le catalogue gratuit reste visible à la découverte ; l'évaluation, non.
+    let names = server.available_tool_names();
+    assert!(names.contains(&"seo.list_rules"));
+    assert!(!names.contains(&"seo.evaluate"));
 }

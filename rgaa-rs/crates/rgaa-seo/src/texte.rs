@@ -120,16 +120,25 @@ pub(crate) fn occurrences(texte: &str, terme: &str) -> usize {
         .count()
 }
 
-/// Jaccard des 5-grammes de mots.
-pub(crate) fn jaccard(a: &str, b: &str) -> f64 {
-    let g =
-        |t: &str| -> BTreeSet<Vec<String>> { mots(t).windows(5).map(<[String]>::to_vec).collect() };
-    let (ga, gb) = (g(a), g(b));
-    let union = ga.union(&gb).count();
+/// 5-grammes de mots d'un texte, à calculer une fois par page avant les comparaisons.
+pub(crate) fn cinq_grammes(t: &str) -> BTreeSet<Vec<String>> {
+    mots(t).windows(5).map(<[String]>::to_vec).collect()
+}
+
+/// Jaccard de deux ensembles de 5-grammes.
+pub(crate) fn jaccard_grammes(ga: &BTreeSet<Vec<String>>, gb: &BTreeSet<Vec<String>>) -> f64 {
+    let inter = ga.intersection(gb).count();
+    let union = ga.len() + gb.len() - inter;
     if union == 0 {
         return 0.0;
     }
-    ga.intersection(&gb).count() as f64 / union as f64
+    inter as f64 / union as f64
+}
+
+/// Jaccard des 5-grammes de mots.
+#[cfg(test)]
+pub(crate) fn jaccard(a: &str, b: &str) -> f64 {
+    jaccard_grammes(&cinq_grammes(a), &cinq_grammes(b))
 }
 
 /// Titre formulé comme une question (point d'interrogation ou mot interrogatif initial).

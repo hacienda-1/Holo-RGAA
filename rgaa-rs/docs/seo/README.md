@@ -28,7 +28,7 @@ Le test `crates/rgaa-seo/tests/couverture.rs` échoue si une règle du moteur `s
 | `rgaa seo regles` | Catalogue, filtrable par `--famille` | non |
 | `rgaa seo evaluer <fichier>` | Rapport texte ou `--json` ; code de sortie 1 s'il y a un `non_conforme` | non |
 | `rgaa seo collecter-perf <url>` | Comme `seo.collect_performance` | PSI + CrUX |
-| `rgaa seo cle definir` / `etat` | Range la clé d'API dans le trousseau / dit où elle est trouvée | non |
+| `rgaa seo cle definir` / `etat` | Range la clé d'API (trousseau ; sous Linux `~/.rgaa/google_api_key` en 0600) / dit où elle est trouvée | non |
 | `rgaa seo verifier [--url]` | Diagnostic d'onboarding | PSI + CrUX avec `--url` |
 
 ## Format de l'instantané
@@ -83,7 +83,7 @@ Google Trends n'a pas de connecteur : l'API officielle est en alpha et son accè
 1. **Projet Google Cloud de l'agence**, un seul pour tous les clients. API à activer : Search Console (`searchconsole.googleapis.com`), Google Analytics Data (`analyticsdata.googleapis.com`), Google Analytics Admin (`analyticsadmin.googleapis.com`), PageSpeed Insights (`pagespeedonline.googleapis.com`), Chrome UX Report (`chromeuxreport.googleapis.com`).
 2. **Client OAuth Web.** Scopes `webmasters.readonly` et `analytics.readonly`. Le catalogue des connecteurs refuse tout autre scope. Ces scopes sont sensibles : en mode « External », l'application reste en test (100 utilisateurs test au plus) tant que Google ne l'a pas validée. Variables : `RGAA_GOOGLE_OAUTH_CLIENT_ID`, `RGAA_GOOGLE_OAUTH_CLIENT_SECRET`.
 3. **Consentement de chaque client.** L'accord `search-console` couvre aussi URL Inspection et Sitemaps (`Connecteur::ACCORD`). Le jeton de rafraîchissement va dans `MagasinJetons`.
-4. **Clé d'API PSI/CrUX.** Une clé par agence, restreinte aux deux API et à l'IP du serveur. Elle est lue dans cet ordre : credential systemd `google_api_key`, variable `RGAA_GOOGLE_API_KEY`, trousseau (`rgaa seo cle definir`, service `rgaa`, élément `google_api_key`). Elle part dans l'en-tête `X-goog-api-key`, jamais dans l'URL. Rotation conseillée : tous les 90 jours.
+4. **Clé d'API PSI/CrUX.** Une clé par agence, restreinte aux deux API et à l'IP du serveur. Elle est lue dans cet ordre : credential systemd `google_api_key`, variable `RGAA_GOOGLE_API_KEY`, trousseau (service `rgaa`, élément `google_api_key`), puis fichier `~/.rgaa/google_api_key` (0600). `rgaa seo cle definir` écrit dans le trousseau sous macOS et Windows, et dans ce fichier sous Linux, où le trousseau noyau s'efface au redémarrage. Elle part dans l'en-tête `X-goog-api-key`, jamais dans l'URL. Rotation conseillée : tous les 90 jours.
 5. **Diagnostic.** `rgaa seo verifier --url https://site-du-client/` doit afficher OK partout. Un 404 CrUX signifie « pas assez de trafic » : `needs_review`, pas un échec.
 
 Les fichiers JSON de compte de service ne sont pas pris en charge : l'accès passe par l'OAuth de chaque client.

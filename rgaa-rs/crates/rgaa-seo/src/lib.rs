@@ -29,6 +29,10 @@ use std::collections::BTreeMap;
 /// Taille maximale d'un instantané accepté (pages HTML comprises).
 pub const INSTANTANE_OCTETS_MAX: usize = 64 * 1024 * 1024;
 
+/// Pages au plus dans un instantané lu par [`lire`] : borne le travail d'une évaluation, que
+/// les octets seuls ne bornent pas (règles de comparaison entre pages).
+pub const INSTANTANE_PAGES_MAX: usize = 10_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
@@ -399,6 +403,7 @@ pub(crate) fn sha256(octets: &[u8]) -> String {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Erreur {
     TropGros,
+    TropDePages(usize),
     Invalide(String),
 }
 
@@ -406,6 +411,10 @@ impl std::fmt::Display for Erreur {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::TropGros => write!(f, "instantané au-delà de {INSTANTANE_OCTETS_MAX} octets"),
+            Self::TropDePages(n) => write!(
+                f,
+                "instantané de {n} pages, au-delà de {INSTANTANE_PAGES_MAX}"
+            ),
             Self::Invalide(raison) => write!(f, "instantané invalide : {raison}"),
         }
     }
@@ -416,12 +425,18 @@ impl std::error::Error for Erreur {}
 /// Lit un instantané JSON borné.
 ///
 /// # Errors
-/// Taille au-delà de [`INSTANTANE_OCTETS_MAX`] ou JSON qui ne décrit pas un instantané.
+/// Taille au-delà de [`INSTANTANE_OCTETS_MAX`], plus de [`INSTANTANE_PAGES_MAX`] pages, ou
+/// JSON qui ne décrit pas un instantané.
 pub fn lire(octets: &[u8]) -> Result<Instantane, Erreur> {
     if octets.len() > INSTANTANE_OCTETS_MAX {
         return Err(Erreur::TropGros);
     }
-    serde_json::from_slice(octets).map_err(|e| Erreur::Invalide(e.to_string()))
+    let instantane: Instantane =
+        serde_json::from_slice(octets).map_err(|e| Erreur::Invalide(e.to_string()))?;
+    if instantane.pages.len() > INSTANTANE_PAGES_MAX {
+        return Err(Erreur::TropDePages(instantane.pages.len()));
+    }
+    Ok(instantane)
 }
 
 /// Évalue toutes les règles du moteur `seo` sur l'instantané.

@@ -1,7 +1,7 @@
 //! Règles qui comparent plusieurs pages ou lisent les fichiers du site.
 
 use crate::pages::{cle, cle_page, meme_hote, resoudre, Contexte};
-use crate::texte::{jaccard, mots, normaliser};
+use crate::texte::{cinq_grammes, jaccard_grammes, mots, normaliser};
 use crate::{sha256, Instantane, Sortie, Verdict};
 use rgaa_robots::RobotsTxt;
 use serde_json::json;
@@ -265,12 +265,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
     for (id, groupes) in [("O04", &titles), ("O07", &descs)] {
         for urls in groupes.values() {
             for u in urls {
-                s.si(
-                    id,
-                    urls.len() == 1,
-                    u,
-                    json!({ "partage_avec": urls.iter().filter(|x| *x != u).collect::<Vec<_>>() }),
-                );
+                s.si(id, urls.len() == 1, u, json!(partage(urls, u)));
             }
         }
     }
@@ -312,15 +307,33 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
     }
     for (empreinte, urls) in &empreintes {
         for u in urls {
-            s.si("C07", urls.len() == 1, u, json!({ "empreinte": empreinte, "partage_avec": urls.iter().filter(|x| *x != u).collect::<Vec<_>>() }));
+            let mut v = partage(urls, u);
+            v["empreinte"] = json!(empreinte);
+            s.si("C07", urls.len() == 1, u, v);
         }
     }
-    for (i, (a, ta)) in textes.iter().enumerate() {
-        for (b, tb) in &textes[i + 1..] {
+    // Comparaison deux à deux : au-delà de C08_PAGES_MAX pages, elle n'est pas faite et la
+    // règle le dit, plutôt que de comparer un échantillon choisi au hasard.
+    if textes.len() > C08_PAGES_MAX {
+        s.ajouter(
+            "C08",
+            Verdict::NeedsReview,
+            site,
+            json!({ "pages_eligibles": textes.len(), "limite": C08_PAGES_MAX }),
+        );
+    }
+    let comparables = if textes.len() > C08_PAGES_MAX {
+        &[][..]
+    } else {
+        &textes[..]
+    };
+    let grammes: Vec<_> = comparables.iter().map(|(_, t)| cinq_grammes(t)).collect();
+    for (i, (a, ta)) in comparables.iter().enumerate() {
+        for (k, (b, tb)) in comparables.iter().enumerate().skip(i + 1) {
             if ta == tb {
                 continue;
             }
-            let j = jaccard(ta, tb);
+            let j = jaccard_grammes(&grammes[i], &grammes[k]);
             if j >= instantane.seuils.jaccard_doublon {
                 let j = (j * 1000.0).round() / 1000.0;
                 s.ajouter(
@@ -431,6 +444,20 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             json!({ "indexnow": "absent" }),
         ),
     }
+}
+
+/// Pages au plus comparées deux à deux par C08.
+const C08_PAGES_MAX: usize = 1_000;
+/// URL au plus citées dans un constat de doublon : la liste complète ferait grandir le
+/// rapport comme le carré du nombre de pages qui partagent la même valeur.
+const PARTAGE_MAX: usize = 10;
+
+fn partage(urls: &[&str], u: &str) -> serde_json::Value {
+    let autres: Vec<&&str> = urls.iter().filter(|x| **x != u).collect();
+    json!({
+        "partage_avec": autres.iter().take(PARTAGE_MAX).collect::<Vec<_>>(),
+        "partage_total": autres.len(),
+    })
 }
 
 #[cfg(test)]

@@ -1476,6 +1476,7 @@ async fn audit_discovered_urls(
         }
         observations.extend(raw_html.values().map(spider_status_observation));
         observations.push(llms_txt_observation(url).await);
+        observations.extend(crate::seo_regles::observations(url, &raw_html));
         return Ok(seo_only_audit(url, observations, config.audit_type));
     }
     let audit_type = config.audit_type;

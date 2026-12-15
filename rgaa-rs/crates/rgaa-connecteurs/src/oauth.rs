@@ -123,6 +123,11 @@ impl Connecteurs {
                 "connecteur à clé d'API : aucun consentement OAuth",
             ));
         }
+        if definition.accord.is_some() {
+            return Err(Erreur::Demande(
+                "connecteur couvert par l'accord d'un autre : demander ce consentement-là",
+            ));
+        }
         let etat = aleatoire()?;
         let verificateur = aleatoire()?;
         let defi = URL_SAFE_NO_PAD.encode(Sha256::digest(verificateur.as_bytes()));

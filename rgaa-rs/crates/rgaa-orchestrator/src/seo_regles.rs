@@ -3,9 +3,9 @@
 
 use rgaa_core::{AuditDomain, DomainObservation, DomainObservationState};
 use rgaa_seo::{Instantane, Page, Verdict};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-/// Un constat par règle et par sujet, avec l'empreinte de l'instantané évalué.
+/// Une observation par règle et par sujet, avec l'empreinte de l'instantané évalué.
 pub(crate) fn observations(
     site: &str,
     pages: &HashMap<String, rgaa_spider::PageSummary>,
@@ -44,31 +44,62 @@ pub(crate) fn observations(
         seuils: rgaa_seo::Seuils::default(),
     };
     let rapport = rgaa_seo::evaluer(&instantane);
-    let tronquee = |sujet: &str| pages.get(sujet).is_some_and(|p| p.truncated);
-    rapport
-        .constats
+    // shortcut: un constat ne dit pas quelles captures il a lues (une page, plusieurs, le
+    // site) ; une seule capture tronquée rend donc tous les constats incomplets. À affiner
+    // si `rgaa-seo` expose un jour les pages sources de chaque constat.
+    let complete = pages.values().all(|p| !p.truncated);
+    // Le cycle garde la première observation par (sujet, source) : tous les constats d'une
+    // règle sur un sujet sont regroupés ici, et le plus grave donne l'état.
+    let mut groupes: BTreeMap<(String, String), Vec<rgaa_seo::Constat>> = BTreeMap::new();
+    for c in rapport.constats {
+        groupes
+            .entry((c.regle.clone(), c.sujet.clone()))
+            .or_default()
+            .push(c);
+    }
+    groupes
         .into_iter()
-        .map(|c| DomainObservation {
-            domain: AuditDomain::Seo,
-            state: match c.verdict {
-                Verdict::Conforme => DomainObservationState::Observed,
-                Verdict::NonConforme => DomainObservationState::Issue,
-                Verdict::NeedsReview => DomainObservationState::NeedsReview,
-                Verdict::NonApplicable => DomainObservationState::Unknown,
-            },
-            complete: !tronquee(&c.sujet),
-            source: format!("regles-seo:{}", c.regle),
-            detail: serde_json::json!({
-                "regle": c.regle,
-                "verdict": c.verdict,
-                "valeurs": c.valeurs,
-                "version_catalogue": rapport.version_catalogue,
-            }),
-            subject_url: c.sujet,
-            observed_at: maintenant.to_rfc3339(),
-            evidence_sha256: Some(rapport.empreinte_instantane.clone()),
+        .map(|((regle, sujet), constats)| {
+            let verdict = constats
+                .iter()
+                .map(|c| c.verdict)
+                .max_by_key(|v| gravite(*v))
+                .unwrap_or(Verdict::NonApplicable);
+            let details: Vec<_> = constats
+                .iter()
+                .map(|c| serde_json::json!({ "verdict": c.verdict, "valeurs": c.valeurs }))
+                .collect();
+            DomainObservation {
+                domain: AuditDomain::Seo,
+                state: match verdict {
+                    Verdict::Conforme => DomainObservationState::Observed,
+                    Verdict::NonConforme => DomainObservationState::Issue,
+                    Verdict::NeedsReview => DomainObservationState::NeedsReview,
+                    Verdict::NonApplicable => DomainObservationState::Unknown,
+                },
+                complete,
+                source: format!("regles-seo:{regle}"),
+                detail: serde_json::json!({
+                    "regle": regle,
+                    "verdict": verdict,
+                    "constats": details,
+                    "version_catalogue": rapport.version_catalogue,
+                }),
+                subject_url: sujet,
+                observed_at: maintenant.to_rfc3339(),
+                evidence_sha256: Some(rapport.empreinte_instantane.clone()),
+            }
         })
         .collect()
+}
+
+const fn gravite(v: Verdict) -> u8 {
+    match v {
+        Verdict::NonApplicable => 0,
+        Verdict::Conforme => 1,
+        Verdict::NeedsReview => 2,
+        Verdict::NonConforme => 3,
+    }
 }
 
 #[cfg(test)]
@@ -110,11 +141,9 @@ mod tests {
             .all(|o| o.domain == AuditDomain::Seo && o.source.starts_with("regles-seo:")));
         let empreinte = a[0].evidence_sha256.clone();
         assert!(empreinte.is_some() && a.iter().all(|o| o.evidence_sha256 == empreinte));
-        // Une page tronquée ne donne jamais un constat présenté comme complet.
-        assert!(a
-            .iter()
-            .filter(|o| o.subject_url == "https://ex.fr/b")
-            .all(|o| !o.complete));
+        // Une capture tronquée rend tous les constats incomplets, y compris ceux dont le
+        // sujet n'est pas l'URL de la page (`…#Organization`, sujet du site).
+        assert!(a.iter().all(|o| !o.complete));
         // Même capture, mêmes constats : l'ordre de la HashMap ne compte pas.
         let b = observations("https://ex.fr/", &pages);
         let cle = |v: &[DomainObservation]| {
@@ -124,5 +153,35 @@ mod tests {
         };
         assert_eq!(cle(&a), cle(&b));
         assert!(observations("https://ex.fr/", &HashMap::new()).is_empty());
+    }
+
+    #[test]
+    fn un_constat_conforme_n_efface_pas_un_ecart_sur_le_meme_sujet() {
+        let jsonld =
+            |corps: &str| format!(r#"<script type="application/ld+json">{corps}</script>"#);
+        let html = format!(
+            "<html lang=fr><head><title>A</title>{}{}</head><body></body></html>",
+            jsonld(
+                r#"{"@context":"https://schema.org","@type":"Organization","name":"A","url":"https://ex.fr/","logo":"https://ex.fr/l.png"}"#
+            ),
+            jsonld(
+                r#"{"@context":"https://schema.org","@type":"Organization","name":"B","url":"https://ex.fr/"}"#
+            ),
+        );
+        let pages: HashMap<_, _> = [(
+            "https://ex.fr/".to_owned(),
+            page("https://ex.fr/", &html, false),
+        )]
+        .into_iter()
+        .collect();
+        let obs = observations("https://ex.fr/", &pages);
+        assert!(obs.iter().all(|o| o.complete));
+        let s05: Vec<_> = obs
+            .iter()
+            .filter(|o| o.source == "regles-seo:S05")
+            .collect();
+        assert_eq!(s05.len(), 1, "un seul S05 par sujet : {s05:?}");
+        assert_eq!(s05[0].state, DomainObservationState::Issue);
+        assert_eq!(s05[0].detail["constats"].as_array().map(Vec::len), Some(2));
     }
 }

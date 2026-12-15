@@ -173,9 +173,10 @@ pub async fn run(args: SeoArgs) -> Result<i32, CliError> {
                 .read_to_string(&mut valeur)
                 .map_err(|e| CliError::execution(e.to_string()))?;
             let cle = CleApi::new(valeur).map_err(|e| CliError::invalid_input(e.to_string()))?;
-            cle.enregistrer()
+            let ou = cle
+                .enregistrer()
                 .map_err(|e| CliError::execution(e.to_string()))?;
-            ecrire(&mut sortie, "Clé d'API Google rangée dans le trousseau (service rgaa, élément google_api_key).\n")?;
+            ecrire(&mut sortie, &format!("Clé d'API Google rangée : {ou}.\n"))?;
             Ok(0)
         }
         SeoCommand::Cle {
@@ -243,9 +244,9 @@ pub async fn run(args: SeoArgs) -> Result<i32, CliError> {
                 std::env::var("RGAA_GOOGLE_OAUTH_CLIENT_ID").is_ok_and(|v| !v.trim().is_empty());
             rapport += &ligne(
                 oauth,
-                "client OAuth Google (Search Console, GA4)",
+                "client OAuth Google configuré (Search Console, GA4)",
                 if oauth {
-                    "RGAA_GOOGLE_OAUTH_CLIENT_ID présent".into()
+                    "RGAA_GOOGLE_OAUTH_CLIENT_ID présent ; l'accès aux données d'un client n'est vérifié qu'à son consentement".into()
                 } else {
                     "RGAA_GOOGLE_OAUTH_CLIENT_ID absent : créer un client Web dans la console Google Cloud".into()
                 },

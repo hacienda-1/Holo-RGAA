@@ -64,8 +64,10 @@ pub(crate) async fn seo_collect_performance(
     input: CollectPerformanceInput,
 ) -> Result<Value, McpFailure> {
     let url = Url::parse(&input.url).map_err(|_| McpFailure::invalid("url illisible"))?;
-    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-        return Err(McpFailure::invalid("url : http ou https avec un hôte"));
+    if !rgaa_spider::public_http_url(url.as_str()) {
+        return Err(McpFailure::invalid(
+            "url : http(s) publique, sans identifiants ni adresse privée",
+        ));
     }
     let (cle, _) = CleApi::charger().ok_or_else(|| {
         McpFailure::policy(format!(
@@ -86,6 +88,15 @@ pub async fn collecter_performance(
     client: &ClientCle,
     url: &Url,
 ) -> Result<Value, rgaa_connecteurs::Erreur> {
+    // L'URL part chez Google : ni hôte privé ou réservé, ni identifiants, ni fragment.
+    if !rgaa_spider::public_http_url(url.as_str()) {
+        return Err(rgaa_connecteurs::Erreur::Demande(
+            "url : http(s) publique, sans identifiants ni adresse privée",
+        ));
+    }
+    let mut url = url.clone();
+    url.set_fragment(None);
+    let url = &url;
     let mut psi = Vec::new();
     for strategie in [Strategie::Mobile, Strategie::Desktop] {
         let brut = client.pagespeed(url, strategie).await?;
