@@ -1528,6 +1528,7 @@ mod tests {
             impact_relecteur: None,
             proposition_impact_machine: None,
             prix: None,
+            blockers: vec![],
         };
 
         assert_eq!(

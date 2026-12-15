@@ -103,7 +103,7 @@ fn validate_archive(bytes: &[u8]) -> Result<EaaDossier, ()> {
         if file.compression() != CompressionMethod::Stored || file.is_dir() {
             return Err(());
         }
-        let name = file.name().to_owned();
+        let name = file.name().map_err(|_| ())?.into_owned();
         let allowed = matches!(
             name.as_str(),
             "dossier.json" | "dossier.html" | "crosswalk.json"
@@ -156,8 +156,8 @@ fn validate_archive(bytes: &[u8]) -> Result<EaaDossier, ()> {
                     && !id.is_empty()
                     && !id.contains('/')
                     && !id.contains('\\')
-                    && id != "."
-                    && id != ".."
+                    && *id != "."
+                    && *id != ".."
                     && !id.chars().any(char::is_control)
             })
             .ok_or(())?;
@@ -227,6 +227,7 @@ fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
                 .iter()
                 .flat_map(|row| row.evidence.iter()),
         )
+        .map(String::as_str)
         .chain(dossier.annex_v_information.iter().flat_map(|row| {
             row.source.split("; ").filter_map(|part| {
                 part.strip_prefix("page=")
@@ -238,6 +239,7 @@ fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
             std::iter::once(&row.source_page_evidence)
                 .chain(row.document_evidence.iter())
                 .chain(row.probe_evidence.iter())
+                .map(String::as_str)
         }))
         .chain(dossier.requirements.iter().flat_map(|record| {
             record
@@ -256,8 +258,8 @@ fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
                         .iter()
                         .flat_map(|exception| exception.evidence.iter()),
                 )
+                .map(String::as_str)
         }))
-        .map(String::as_str)
 }
 
 fn map_storage_error(error: StorageError) -> StatusCode {
@@ -271,6 +273,7 @@ fn map_storage_error(error: StorageError) -> StatusCode {
 mod tests {
     use super::{
         validate_archive, validate_archive_entry_count_from_eocd, MAX_EAA_DOSSIER_ARCHIVE_ENTRIES,
+        ZIP_EOCD_FIXED_BYTES,
     };
     use std::io::{Cursor, Write};
     use zip::{write::SimpleFileOptions, ZipWriter};
