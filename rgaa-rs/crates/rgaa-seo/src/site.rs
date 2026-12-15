@@ -481,10 +481,17 @@ const C08_PAGES_MAX: usize = 1_000;
 const PARTAGE_MAX: usize = 10;
 
 fn partage(urls: &[&str], u: &str) -> serde_json::Value {
-    let autres: Vec<&&str> = urls.iter().filter(|x| **x != u).collect();
+    let mut autres = Vec::with_capacity(PARTAGE_MAX);
+    let mut total = 0;
+    for url in urls.iter().filter(|x| **x != u) {
+        total += 1;
+        if autres.len() < PARTAGE_MAX {
+            autres.push(url);
+        }
+    }
     json!({
-        "partage_avec": autres.iter().take(PARTAGE_MAX).collect::<Vec<_>>(),
-        "partage_total": autres.len(),
+        "partage_avec": autres,
+        "partage_total": total,
     })
 }
 
@@ -502,5 +509,22 @@ mod tests {
         assert!(date_w3c("2026-01-02T10:00:00+01:00").is_some());
         assert!(date_w3c("02/01/2026").is_none());
         assert_eq!(chemin("https://ex.fr/a?b=1"), "/a?b=1");
+    }
+
+    #[test]
+    fn partage_borne_les_urls_tout_en_gardant_le_total() {
+        let urls = (0..20)
+            .map(|i| format!("https://ex.fr/{i}"))
+            .collect::<Vec<_>>();
+        let urls = urls.iter().map(String::as_str).collect::<Vec<_>>();
+
+        let partage = partage(&urls, "https://ex.fr/0");
+
+        assert_eq!(
+            partage["partage_avec"].as_array().unwrap().len(),
+            PARTAGE_MAX
+        );
+        assert_eq!(partage["partage_avec"][0], "https://ex.fr/1");
+        assert_eq!(partage["partage_total"], 19);
     }
 }
