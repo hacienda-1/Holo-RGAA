@@ -187,6 +187,22 @@ _Avoid_ : ressource, asset, propriété
 Une vérification numérotée d'un référentiel autre que le RGAA (délivrabilité, obsolescence, sécurité passive…), appliquée à un actif. Comme un test RGAA, il a un niveau d'automatisation et rend un verdict ; un humain y pose une décision de revue.
 _Avoid_ : check, règle, test (réservé au test RGAA), critère
 
+**Exigence** :
+Un contrôle dont la source publiée impose le respect, ou dit que le contenu sera sinon ignoré, bloqué ou non éligible. C'est le seul qui peut rendre « non conforme ».
+_Avoid_ : norme, règle obligatoire
+
+**Recommandation** :
+Un contrôle dont la source publiée conseille le respect sans l'imposer. Il rend « conforme » ou « à revoir ».
+_Avoid_ : norme, bonne pratique
+
+**Repère** :
+Un contrôle sans source publiée, ou dont la source ne fonde pas le seuil. Il rend « à revoir » ou « rien à signaler », jamais « conforme » ni « non conforme ».
+_Avoid_ : heuristique, norme
+
+**Non évalué** :
+L'état d'un contrôle qui n'a rien pu mesurer. Il n'appelle aucune décision de revue et ne vaut jamais conformité.
+_Avoid_ : à revoir, non applicable
+
 **Catalogue** :
 L'ensemble des offres d'une agence, avec leurs unités et leurs fourchettes de prix, validées par elle. C'est la seule source des prix présentés à un compte client.
 _Avoid_ : grille tarifaire, offre (une offre n'est qu'une ligne du catalogue)
