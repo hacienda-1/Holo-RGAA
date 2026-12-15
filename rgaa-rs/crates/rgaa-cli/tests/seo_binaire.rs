@@ -81,4 +81,13 @@ fn evaluer_est_deterministe_et_collecter_refuse_une_url_privee() {
             "la clé apparaît dans l'erreur"
         );
     }
+
+    let refus = rgaa(
+        dossier.path(),
+        &issuer,
+        &["seo", "verifier", "--url", "http://127.0.0.1/"],
+    );
+    let stderr = String::from_utf8_lossy(&refus.stderr);
+    assert_ne!(refus.status.code(), Some(0));
+    assert!(stderr.contains("publique"), "{stderr}");
 }

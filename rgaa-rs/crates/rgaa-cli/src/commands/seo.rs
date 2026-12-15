@@ -263,6 +263,11 @@ pub async fn run(args: SeoArgs) -> Result<i32, CliError> {
             if let (Some(url), Some((cle, _)), Ok(catalogue)) = (url, cle, catalogue) {
                 let url =
                     url::Url::parse(&url).map_err(|_| CliError::invalid_input("url illisible"))?;
+                if !rgaa_spider::public_http_url(url.as_str()) {
+                    return Err(CliError::invalid_input(
+                        "url : http(s) publique, sans identifiants ni adresse privée",
+                    ));
+                }
                 match ClientCle::new(&catalogue, cle) {
                     Ok(client) => {
                         let psi = client.pagespeed(&url, Strategie::Mobile).await;
