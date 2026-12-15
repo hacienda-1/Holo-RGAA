@@ -1,4 +1,4 @@
-//! `rgaa seo` : catalogue des règles, évaluation d'un instantané, clé d'API
+//! `rgaa seo` : référentiel des contrôles, évaluation d'un instantané, clé d'API
 //! Google et diagnostic d'onboarding (`verifier`).
 //!
 //! L'évaluation est pure : le même instantané donne le même rapport. Seuls
@@ -20,8 +20,8 @@ pub struct SeoArgs {
 
 #[derive(Debug, clap::Subcommand)]
 pub enum SeoCommand {
-    /// List the deterministic rules (ID, family, source, nature, engine).
-    Regles {
+    /// List the deterministic controls (ID, family, source, nature, engine).
+    Controles {
         #[clap(long)]
         famille: Option<String>,
         #[clap(long)]
@@ -72,41 +72,34 @@ fn lire_instantane(chemin: &PathBuf) -> Result<rgaa_seo::Instantane, CliError> {
     rgaa_seo::lire(&octets).map_err(|e| CliError::invalid_input(e.to_string()))
 }
 
-fn verdict(v: Verdict) -> &'static str {
-    match v {
-        Verdict::Conforme => "conforme",
-        Verdict::NonConforme => "non_conforme",
-        Verdict::NeedsReview => "needs_review",
-        Verdict::NonApplicable => "non_applicable",
-    }
-}
-
 /// Rapport lisible : comptes par famille, puis les écarts.
 pub fn texte_rapport(rapport: &Rapport, ecarts: bool) -> String {
     let mut s = format!(
-        "Rapport SEO — catalogue v{}, instantané du {} (sha256 {})\n\n",
-        rapport.version_catalogue, rapport.date_instantane, rapport.empreinte_instantane
+        "Rapport SEO — référentiel v{}, instantané du {} (sha256 {})\n\n",
+        rapport.version_referentiel, rapport.date_instantane, rapport.empreinte_instantane
     );
-    s.push_str("famille      conforme  non_conforme  needs_review  non_applicable\n");
+    s.push_str("famille      conforme  non_conforme  a_revoir  rien_a_signaler  non_evalue  non_applicable\n");
     for (famille, c) in &rapport.comptes {
         let n = |v| c.get(&v).copied().unwrap_or(0);
         s.push_str(&format!(
-            "{famille:<12} {:>8}  {:>12}  {:>12}  {:>14}\n",
+            "{famille:<12} {:>8}  {:>12}  {:>8}  {:>15}  {:>10}  {:>14}\n",
             n(Verdict::Conforme),
             n(Verdict::NonConforme),
-            n(Verdict::NeedsReview),
+            n(Verdict::ARevoir),
+            n(Verdict::RienASignaler),
+            n(Verdict::NonEvalue),
             n(Verdict::NonApplicable)
         ));
     }
     s.push('\n');
-    for c in &rapport.constats {
-        if ecarts && matches!(c.verdict, Verdict::Conforme | Verdict::NonApplicable) {
+    for c in &rapport.resultats {
+        if ecarts && !c.verdict.demande_attention() {
             continue;
         }
         s.push_str(&format!(
             "{} {:<14} {}  {}\n",
-            c.regle,
-            verdict(c.verdict),
+            c.controle,
+            c.verdict.as_str(),
             c.sujet,
             c.valeurs
         ));
@@ -122,18 +115,18 @@ pub async fn run(args: SeoArgs) -> Result<i32, CliError> {
             .map_err(|e| CliError::execution(e.to_string()))
     };
     match args.command {
-        SeoCommand::Regles { famille, json } => {
-            let regles: Vec<_> = rgaa_seo::catalogue()
-                .regles
+        SeoCommand::Controles { famille, json } => {
+            let controles: Vec<_> = rgaa_seo::referentiel()
+                .controles
                 .iter()
                 .filter(|r| famille.as_ref().is_none_or(|f| &r.famille == f))
                 .collect();
             if json {
-                let texte = serde_json::to_string_pretty(&regles)
+                let texte = serde_json::to_string_pretty(&controles)
                     .map_err(|e| CliError::execution(e.to_string()))?;
                 ecrire(&mut sortie, &format!("{texte}\n"))?;
             } else {
-                for r in regles {
+                for r in controles {
                     ecrire(
                         &mut sortie,
                         &format!(
@@ -159,7 +152,7 @@ pub async fn run(args: SeoArgs) -> Result<i32, CliError> {
                 ecrire(&mut sortie, &texte_rapport(&rapport, ecarts))?;
             }
             let non_conforme = rapport
-                .constats
+                .resultats
                 .iter()
                 .any(|c| c.verdict == Verdict::NonConforme);
             Ok(i32::from(non_conforme))
@@ -233,11 +226,11 @@ pub async fn run(args: SeoArgs) -> Result<i32, CliError> {
             );
             rapport += &ligne(
                 true,
-                "catalogue des règles",
+                "référentiel des contrôles",
                 format!(
-                    "v{}, {} règles",
-                    rgaa_seo::catalogue().version,
-                    rgaa_seo::catalogue().regles.len()
+                    "v{}, {} contrôles",
+                    rgaa_seo::referentiel().version,
+                    rgaa_seo::referentiel().controles.len()
                 ),
             );
             let oauth =
@@ -283,7 +276,7 @@ pub async fn run(args: SeoArgs) -> Result<i32, CliError> {
                             match crux {
                                 Ok(Some(_)) => "données terrain disponibles".into(),
                                 Ok(None) => {
-                                    "pas assez de trafic : needs_review, pas un échec".into()
+                                    "pas assez de trafic : non évalué, pas un échec".into()
                                 }
                                 Err(e) => e.to_string(),
                             },

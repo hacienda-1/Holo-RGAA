@@ -1,8 +1,8 @@
-//! Règles qui comparent plusieurs pages ou lisent les fichiers du site.
+//! Contrôles qui comparent plusieurs pages ou lisent les fichiers du site.
 
 use crate::pages::{cle, cle_page, meme_hote, resoudre, Contexte, PageAnalysee};
 use crate::texte::{cinq_grammes, jaccard_grammes, mots, normaliser};
-use crate::{sha256, Instantane, Sortie, Verdict};
+use crate::{sha256, Instantane, Sortie};
 use rgaa_robots::RobotsTxt;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,10 +22,10 @@ fn chemin(url: &str) -> String {
 }
 
 /// Un verdict qui suppose la page indexable et sans redirection : sans en-têtes ni
-/// redirections capturés, un succès ne vaut que `needs_review`.
+/// redirections capturés, un succès reste `non_evalue`.
 fn indexable(
     s: &mut Sortie,
-    regle: &str,
+    controle: &str,
     ok: bool,
     page: &PageAnalysee<'_>,
     sujet: &str,
@@ -33,9 +33,9 @@ fn indexable(
 ) {
     if ok && page.page.reponse_inconnue {
         valeurs["raison"] = json!("en-têtes et redirections non capturés");
-        s.ajouter(regle, Verdict::NeedsReview, sujet, valeurs);
+        s.non_evalue(controle, sujet, valeurs);
     } else {
-        s.si(regle, ok, sujet, valeurs);
+        s.si(controle, ok, sujet, valeurs);
     }
 }
 
@@ -55,13 +55,19 @@ pub(crate) fn sitemaps_robots(texte: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// `AAAA-MM-JJ` ou date-heure RFC 3339, ramenée à sa date.
+/// `AAAA-MM-JJ` ou date-heure avec fuseau, secondes facultatives (note W3C Datetime),
+/// ramenée à sa date.
 pub(crate) fn date_w3c(v: &str) -> Option<chrono::NaiveDate> {
     let v = v.trim();
     if let Ok(d) = chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d") {
         return Some(d);
     }
-    chrono::DateTime::parse_from_rfc3339(v)
+    // `AAAA-MM-JJThh:mm` suivi du fuseau : RFC 3339 exige les secondes, pas la note W3C.
+    let complete = match (v.get(..16), v.get(16..)) {
+        (Some(debut), Some(fuseau)) if !fuseau.starts_with(':') => format!("{debut}:00{fuseau}"),
+        _ => v.to_owned(),
+    };
+    chrono::DateTime::parse_from_rfc3339(&complete)
         .ok()
         .map(|d| d.date_naive())
 }
@@ -105,9 +111,8 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         let extended = lu.decider("Google-Extended", "/").autorise;
         let googlebot = lu.decider("Googlebot", "/").autorise;
         if !extended && googlebot {
-            s.ajouter(
+            s.a_revoir(
                 "A02",
-                Verdict::NeedsReview,
                 &r.url,
                 json!({ "google_extended": "bloqué", "googlebot": "autorisé" }),
             );
@@ -340,12 +345,11 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             s.si("C07", urls.len() == 1, u, v);
         }
     }
-    // Comparaison deux à deux : au-delà de C08_PAGES_MAX pages, elle n'est pas faite et la
-    // règle le dit, plutôt que de comparer un échantillon choisi au hasard.
+    // Comparaison deux à deux : au-delà de C08_PAGES_MAX pages, elle n'est pas faite et le
+    // contrôle le dit, plutôt que de comparer un échantillon choisi au hasard.
     if textes.len() > C08_PAGES_MAX {
-        s.ajouter(
+        s.non_evalue(
             "C08",
-            Verdict::NeedsReview,
             site,
             json!({ "pages_eligibles": textes.len(), "limite": C08_PAGES_MAX }),
         );
@@ -364,16 +368,11 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let j = jaccard_grammes(&grammes[i], &grammes[k]);
             if j >= instantane.seuils.jaccard_doublon {
                 let j = (j * 1000.0).round() / 1000.0;
-                s.ajouter(
-                    "C08",
-                    Verdict::NeedsReview,
-                    &format!("{a} <> {b}"),
-                    json!({ "jaccard": j }),
-                );
+                s.a_revoir("C08", &format!("{a} <> {b}"), json!({ "jaccard": j }));
             }
         }
     }
-    if textes.len() >= 2 && !s.0.iter().any(|c| c.regle == "C08") {
+    if textes.len() >= 2 && !s.contient("C08") {
         s.si(
             "C08",
             true,
@@ -400,7 +399,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         .filter(|(_, ok)| !ok)
         .map(|(n, _)| n)
         .collect();
-        s.heuristique(
+        s.si(
             "C11",
             manquants.is_empty(),
             site,
@@ -452,7 +451,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             .and_then(|u| u.host_str())
             .unwrap_or_default();
         let externes = par_hote.keys().any(|h| h != hote_site);
-        s.heuristique(
+        s.si(
             "A05",
             !externes,
             &l.url,
@@ -465,18 +464,14 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         Some(f) if (200..300).contains(&f.statut) && !f.contenu.trim().is_empty() => {
             s.si("A14", true, &f.url, json!({}));
         }
-        _ => s.ajouter(
-            "A14",
-            Verdict::NonApplicable,
-            site,
-            json!({ "indexnow": "absent" }),
-        ),
+        Some(f) => s.non_applicable("A14", &f.url, json!({ "indexnow": "absent" })),
+        None => s.non_evalue("A14", site, json!({ "non_collecte": "clé IndexNow" })),
     }
 }
 
 /// Pages au plus comparées deux à deux par C08.
 const C08_PAGES_MAX: usize = 1_000;
-/// URL au plus citées dans un constat de doublon : la liste complète ferait grandir le
+/// URL au plus citées dans un résultat de doublon : la liste complète ferait grandir le
 /// rapport comme le carré du nombre de pages qui partagent la même valeur.
 const PARTAGE_MAX: usize = 10;
 
@@ -507,6 +502,10 @@ mod tests {
         assert_eq!(sitemaps_robots(commente), sitemaps_robots(r));
         assert!(date_w3c("2026-01-02").is_some());
         assert!(date_w3c("2026-01-02T10:00:00+01:00").is_some());
+        // L'exemple d'événement publié par Google, sans secondes.
+        assert!(date_w3c("2025-07-21T19:00-05:00").is_some());
+        assert!(date_w3c("2025-07-21T19:00Z").is_some());
+        assert!(date_w3c("2025-07-21T19:00").is_none());
         assert!(date_w3c("02/01/2026").is_none());
         assert_eq!(chemin("https://ex.fr/a?b=1"), "/a?b=1");
     }

@@ -1,25 +1,25 @@
-//! Règles déterministes SEO, AEO, GEO et données structurées.
+//! Contrôles déterministes SEO, AEO, GEO et données structurées.
 //!
 //! L'entrée est un [`Instantane`] figé : pages capturées, robots.txt, sitemaps,
 //! et exports Search Console, GA4, CrUX, PageSpeed Insights et Trends. Les
-//! règles sont des fonctions pures de cet instantané : la même entrée donne
+//! contrôles sont des fonctions pures de cet instantané : la même entrée donne
 //! le même [`Rapport`], octet pour octet. Aucune date n'est lue sur l'horloge ;
 //! toutes partent de [`Instantane::date`]. Aucun score agrégé n'est produit.
 //!
-//! Les requêtes Search Console en clair ne sortent jamais : un constat ne cite
+//! Les requêtes Search Console en clair ne sortent jamais : un résultat ne cite
 //! que leur empreinte SHA-256, comme `rgaa-research`.
 
-mod catalogue;
 pub mod depuis_google;
 mod google;
 mod html;
 mod pages;
 mod perf;
+mod referentiel;
 mod schema;
 mod site;
 mod texte;
 
-pub use catalogue::{catalogue, Moteur, Nature, Regle};
+pub use referentiel::{referentiel, Controle, Moteur, Nature, Referentiel};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 pub const INSTANTANE_OCTETS_MAX: usize = 64 * 1024 * 1024;
 
 /// Pages au plus dans un instantané lu par [`lire`] : borne le travail d'une évaluation, que
-/// les octets seuls ne bornent pas (règles de comparaison entre pages).
+/// les octets seuls ne bornent pas (contrôles de comparaison entre pages).
 pub const INSTANTANE_PAGES_MAX: usize = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -38,14 +38,38 @@ pub const INSTANTANE_PAGES_MAX: usize = 10_000;
 pub enum Verdict {
     Conforme,
     NonConforme,
-    NeedsReview,
+    ARevoir,
+    RienASignaler,
+    NonEvalue,
     NonApplicable,
 }
 
-/// Un résultat de règle pour un sujet (URL, requête hachée, site…).
+impl Verdict {
+    /// Le même nom qu'en JSON.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Conforme => "conforme",
+            Self::NonConforme => "non_conforme",
+            Self::ARevoir => "a_revoir",
+            Self::RienASignaler => "rien_a_signaler",
+            Self::NonEvalue => "non_evalue",
+            Self::NonApplicable => "non_applicable",
+        }
+    }
+
+    /// Tout sauf ce qui est respecté (`conforme`, `rien_a_signaler`) ou hors sujet
+    /// (`non_applicable`) : `non_conforme`, `a_revoir` et `non_evalue`.
+    #[must_use]
+    pub const fn demande_attention(self) -> bool {
+        matches!(self, Self::NonConforme | Self::ARevoir | Self::NonEvalue)
+    }
+}
+
+/// Un contrôle appliqué à un sujet (URL, requête hachée, site…).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Constat {
-    pub regle: String,
+pub struct Resultat {
+    pub controle: String,
     pub verdict: Verdict,
     pub sujet: String,
     /// Les valeurs observées qui justifient le verdict.
@@ -54,12 +78,12 @@ pub struct Constat {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Rapport {
-    pub version_catalogue: u32,
+    pub version_referentiel: u32,
     pub date_instantane: chrono::NaiveDate,
     /// SHA-256 de l'instantané sérialisé : deux rapports au même hash sont rejouables.
     pub empreinte_instantane: String,
-    pub constats: Vec<Constat>,
-    /// Nombre de constats par famille puis par verdict ; jamais un score.
+    pub resultats: Vec<Resultat>,
+    /// Nombre de résultats par famille puis par verdict ; jamais un score.
     pub comptes: BTreeMap<String, BTreeMap<Verdict, usize>>,
 }
 
@@ -255,7 +279,7 @@ pub struct SerieTrends {
     pub mois: Vec<(String, f64)>,
 }
 
-/// Seuils réglables par organisation. Les valeurs par défaut sont celles du catalogue v1.
+/// Seuils réglables par organisation. Les valeurs par défaut sont celles du référentiel v1.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Seuils {
@@ -328,7 +352,7 @@ impl Default for Seuils {
     }
 }
 
-/// Tout ce que les règles lisent. Rien d'autre.
+/// Tout ce que les contrôles lisent. Rien d'autre.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Instantane {
     /// Date de la collecte : origine de toutes les fenêtres de dates.
@@ -365,37 +389,152 @@ pub struct Instantane {
     pub seuils: Seuils,
 }
 
-/// Les sorties de toutes les familles, accumulées puis triées.
-pub(crate) struct Sortie(Vec<Constat>);
+/// Les résultats de toutes les familles, accumulés puis triés.
+///
+/// Les verdicts ne se posent qu'ici : [`Sortie::si`] les déduit de la nature du contrôle, et
+/// les autres méthodes ne peuvent rendre ni `conforme` ni `non_conforme`.
+pub(crate) struct Sortie {
+    resultats: Vec<Resultat>,
+    natures: BTreeMap<&'static str, Nature>,
+}
 
 impl Sortie {
-    pub(crate) fn ajouter(&mut self, regle: &str, verdict: Verdict, sujet: &str, valeurs: Value) {
-        self.0.push(Constat {
-            regle: regle.to_owned(),
+    pub(crate) fn new() -> Self {
+        Self {
+            resultats: Vec::new(),
+            natures: referentiel()
+                .controles
+                .iter()
+                .map(|c| (c.id.as_str(), c.nature))
+                .collect(),
+        }
+    }
+
+    fn ajouter(&mut self, controle: &str, verdict: Verdict, sujet: &str, valeurs: Value) {
+        self.resultats.push(Resultat {
+            controle: controle.to_owned(),
             verdict,
             sujet: sujet.to_owned(),
             valeurs,
         });
     }
 
-    /// Conforme si `ok`, sinon non conforme.
-    pub(crate) fn si(&mut self, regle: &str, ok: bool, sujet: &str, valeurs: Value) {
-        let verdict = if ok {
-            Verdict::Conforme
-        } else {
-            Verdict::NonConforme
+    /// Une mesure faite : respectée si `ok`.
+    pub(crate) fn si(&mut self, controle: &str, ok: bool, sujet: &str, valeurs: Value) {
+        let nature = self
+            .natures
+            .get(controle)
+            .copied()
+            .unwrap_or(Nature::Repere);
+        let verdict = match (nature, ok) {
+            (Nature::Exigence | Nature::Recommandation, true) => Verdict::Conforme,
+            (Nature::Exigence, false) => Verdict::NonConforme,
+            (Nature::Repere, true) => Verdict::RienASignaler,
+            (Nature::Recommandation | Nature::Repere, false) => Verdict::ARevoir,
         };
-        self.ajouter(regle, verdict, sujet, valeurs);
+        self.ajouter(controle, verdict, sujet, valeurs);
     }
 
-    /// Pour une heuristique : un écart ne vaut jamais mieux que `needs_review`.
-    pub(crate) fn heuristique(&mut self, regle: &str, ok: bool, sujet: &str, valeurs: Value) {
-        let verdict = if ok {
-            Verdict::Conforme
-        } else {
-            Verdict::NeedsReview
-        };
-        self.ajouter(regle, verdict, sujet, valeurs);
+    /// Une mesure faite, mais qui ne suffit pas à conclure.
+    pub(crate) fn a_revoir(&mut self, controle: &str, sujet: &str, valeurs: Value) {
+        self.ajouter(controle, Verdict::ARevoir, sujet, valeurs);
+    }
+
+    /// Rien n'a pu être mesuré.
+    pub(crate) fn non_evalue(&mut self, controle: &str, sujet: &str, valeurs: Value) {
+        self.ajouter(controle, Verdict::NonEvalue, sujet, valeurs);
+    }
+
+    pub(crate) fn non_applicable(&mut self, controle: &str, sujet: &str, valeurs: Value) {
+        self.ajouter(controle, Verdict::NonApplicable, sujet, valeurs);
+    }
+
+    pub(crate) fn contient(&self, controle: &str) -> bool {
+        self.resultats.iter().any(|r| r.controle == controle)
+    }
+}
+
+/// Les contrôles restés muets parce que la donnée qu'ils lisent manque à l'instantané.
+/// Un contrôle muet pour une autre raison (aucun `Event` dans la page…) le reste.
+fn non_collectes(i: &Instantane, s: &mut Sortie) {
+    let aucune = |lue: fn(&Page) -> bool| !i.pages.iter().any(lue);
+    let par_source = |source: &str| -> Vec<&'static str> {
+        referentiel()
+            .controles
+            .iter()
+            .filter(|c| c.moteur == Moteur::Seo && c.source == source)
+            .map(|c| c.id.as_str())
+            .collect()
+    };
+    let absences: Vec<(bool, &str, Vec<&str>)> = vec![
+        (
+            i.robots_txt.is_none(),
+            "robots.txt",
+            vec!["T02", "T03", "T04", "A02", "G03", "Q21"],
+        ),
+        (
+            i.sitemaps.is_empty(),
+            "sitemaps",
+            vec![
+                "T02", "T05", "T08", "T09", "T10", "T19", "O14", "Q08", "Q09", "Q13", "Y04",
+            ],
+        ),
+        (i.llms_txt.is_none(), "llms.txt", vec!["A04", "A05"]),
+        (
+            i.variantes.is_empty(),
+            "variantes d'origine",
+            vec!["T14", "T15"],
+        ),
+        (
+            aucune(|p| !p.redirections.is_empty()),
+            "redirections",
+            vec!["T12", "T13"],
+        ),
+        (
+            aucune(|p| !p.en_tetes.is_empty()),
+            "en-têtes de réponse",
+            vec!["T16", "T28"],
+        ),
+        (
+            aucune(|p| !p.ressources.is_empty()),
+            "journal réseau",
+            vec!["O21"],
+        ),
+        (
+            aucune(|p| p.profondeur.is_some()),
+            "profondeur de clic",
+            vec!["T18"],
+        ),
+        (
+            aucune(|p| p.rendu.is_some()),
+            "page rendue",
+            vec!["O15", "S18"],
+        ),
+        (i.gsc.is_none(), "Search Console", {
+            let mut ids = par_source("gsc");
+            ids.extend(["G09", "R03", "Y06"]);
+            ids
+        }),
+        (i.ga4.is_none(), "GA4", par_source("ga4")),
+        (
+            i.crux.is_empty() && i.crux_absents.is_empty(),
+            "CrUX",
+            par_source("crux"),
+        ),
+        (i.psi.is_empty(), "PageSpeed Insights", par_source("psi")),
+        (i.trends.is_empty(), "Trends", par_source("tr")),
+        (i.pages.is_empty(), "pages", {
+            let mut ids = par_source("html");
+            ids.extend(par_source("dom"));
+            ids
+        }),
+    ];
+    for (absente, donnee, ids) in absences {
+        for id in ids.into_iter().filter(|_| absente) {
+            if !s.contient(id) {
+                s.non_evalue(id, &i.site, serde_json::json!({ "non_collecte": donnee }));
+            }
+        }
     }
 }
 
@@ -443,10 +582,10 @@ pub fn lire(octets: &[u8]) -> Result<Instantane, Erreur> {
     Ok(instantane)
 }
 
-/// Évalue toutes les règles du moteur `seo` sur l'instantané.
+/// Évalue tous les contrôles du moteur `seo` sur l'instantané.
 #[must_use]
 pub fn evaluer(instantane: &Instantane) -> Rapport {
-    let mut sortie = Sortie(Vec::new());
+    let mut sortie = Sortie::new();
     let analyses = pages::analyser(instantane);
     site::evaluer(instantane, &analyses, &mut sortie);
     pages::evaluer(instantane, &analyses, &mut sortie);
@@ -454,34 +593,39 @@ pub fn evaluer(instantane: &Instantane) -> Rapport {
     google::evaluer(instantane, &analyses, &mut sortie);
     perf::evaluer(instantane, &mut sortie);
 
-    let mut constats = sortie.0;
-    constats.sort_by(|a, b| {
-        (&a.regle, &a.sujet, a.verdict)
-            .cmp(&(&b.regle, &b.sujet, b.verdict))
+    non_collectes(instantane, &mut sortie);
+
+    let mut resultats = sortie.resultats;
+    resultats.sort_by(|a, b| {
+        (&a.controle, &a.sujet, a.verdict)
+            .cmp(&(&b.controle, &b.sujet, b.verdict))
             .then_with(|| a.valeurs.to_string().cmp(&b.valeurs.to_string()))
     });
-    constats.dedup();
+    resultats.dedup();
 
-    let familles: BTreeMap<&str, &str> = catalogue()
-        .regles
+    let familles: BTreeMap<&str, &str> = referentiel()
+        .controles
         .iter()
-        .map(|r| (r.id.as_str(), r.famille.as_str()))
+        .map(|c| (c.id.as_str(), c.famille.as_str()))
         .collect();
     let mut comptes: BTreeMap<String, BTreeMap<Verdict, usize>> = BTreeMap::new();
-    for constat in &constats {
-        let famille = familles.get(constat.regle.as_str()).copied().unwrap_or("?");
+    for resultat in &resultats {
+        let famille = familles
+            .get(resultat.controle.as_str())
+            .copied()
+            .unwrap_or("?");
         *comptes
             .entry(famille.to_owned())
             .or_default()
-            .entry(constat.verdict)
+            .entry(resultat.verdict)
             .or_default() += 1;
     }
 
     Rapport {
-        version_catalogue: catalogue().version,
+        version_referentiel: referentiel().version,
         date_instantane: instantane.date,
         empreinte_instantane: sha256(&serde_json::to_vec(instantane).unwrap_or_default()),
-        constats,
+        resultats,
         comptes,
     }
 }

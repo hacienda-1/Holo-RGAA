@@ -1,7 +1,7 @@
-//! Un instantané complet : chaque règle du moteur `seo` doit produire au moins
-//! un constat, et deux évaluations du même instantané doivent être identiques.
+//! Un instantané complet : chaque contrôle du moteur `seo` doit produire au moins
+//! un résultat, et deux évaluations du même instantané doivent être identiques.
 
-use rgaa_seo::{catalogue, evaluer, lire, Moteur, Verdict};
+use rgaa_seo::{evaluer, lire, referentiel, Moteur, Nature, Verdict};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -52,7 +52,7 @@ const ACCUEIL: &str = r#"<!DOCTYPE html><html lang="fr"><head>
 fn page_simple(url: &str, lang: &str, corps: &str, extra_head: &str) -> String {
     format!(
         r#"<html lang="{lang}"><head><title>Page {url} du site exemple pour les tests</title>
-<meta name="description" content="Description de la page {url} utilisée pour vérifier les règles du catalogue SEO.">
+<meta name="description" content="Description de la page {url} utilisée pour vérifier les contrôles du référentiel SEO.">
 {extra_head}</head><body><main><h1>Titre principal de la page {url}</h1>{corps}</main>
 <a href="https://ex.fr/">Accueil</a></body></html>"#
     )
@@ -166,11 +166,11 @@ fn rapport() -> rgaa_seo::Rapport {
 }
 
 #[test]
-fn chaque_regle_du_moteur_seo_produit_un_constat() {
+fn chaque_controle_du_moteur_seo_produit_un_resultat() {
     let r = rapport();
-    let emises: BTreeSet<&str> = r.constats.iter().map(|c| c.regle.as_str()).collect();
-    let attendues: BTreeSet<&str> = catalogue()
-        .regles
+    let emises: BTreeSet<&str> = r.resultats.iter().map(|c| c.controle.as_str()).collect();
+    let attendues: BTreeSet<&str> = referentiel()
+        .controles
         .iter()
         .filter(|r| r.moteur == Moteur::Seo)
         .map(|r| r.id.as_str())
@@ -178,12 +178,12 @@ fn chaque_regle_du_moteur_seo_produit_un_constat() {
     let manquantes: Vec<_> = attendues.difference(&emises).collect();
     assert!(
         manquantes.is_empty(),
-        "règles jamais émises : {manquantes:?}"
+        "contrôles jamais émis : {manquantes:?}"
     );
     let inconnues: Vec<_> = emises.difference(&attendues).collect();
     assert!(
         inconnues.is_empty(),
-        "règles hors catalogue : {inconnues:?}"
+        "contrôles hors référentiel : {inconnues:?}"
     );
 }
 
@@ -198,78 +198,139 @@ fn evaluation_rejouable() {
 fn verdicts_attendus_sur_l_instantane() {
     let r = rapport();
     let verdict = |regle: &str, sujet: &str| {
-        r.constats
+        r.resultats
             .iter()
-            .find(|c| c.regle == regle && c.sujet.starts_with(sujet))
+            .find(|c| c.controle == regle && c.sujet.starts_with(sujet))
             .map(|c| c.verdict)
     };
+    // Exigence : conforme ou non conforme.
     assert_eq!(verdict("T13", "https://ex.fr/"), Some(Verdict::Conforme));
-    assert_eq!(
-        verdict("T20", "https://ex.fr/orpheline"),
-        Some(Verdict::NonConforme)
-    );
-    assert_eq!(
-        verdict("T23", "https://ex.fr/old"),
-        Some(Verdict::NonConforme)
-    );
     assert_eq!(verdict("T26", "https://ex.fr/"), Some(Verdict::NonConforme));
     assert_eq!(
         verdict("T10", "https://ex.fr/sitemap.xml"),
         Some(Verdict::NonConforme)
     );
+    // Recommandation : un écart vaut « à revoir ».
+    assert_eq!(
+        verdict("T20", "https://ex.fr/orpheline"),
+        Some(Verdict::ARevoir)
+    );
+    assert_eq!(verdict("T23", "https://ex.fr/old"), Some(Verdict::ARevoir));
     assert_eq!(
         verdict("A02", "https://ex.fr/robots.txt"),
-        Some(Verdict::NeedsReview)
+        Some(Verdict::ARevoir)
     );
     assert_eq!(
         verdict("O13", "https://ex.fr/blog/page/2/"),
         Some(Verdict::Conforme)
     );
-    assert_eq!(
-        verdict("Q14", "https://ex.fr/en/"),
-        Some(Verdict::NonConforme)
-    );
+    // Repère : un écart vaut « à revoir ».
+    assert_eq!(verdict("Q14", "https://ex.fr/en/"), Some(Verdict::ARevoir));
     assert_eq!(
         verdict("S21", "https://ex.fr/en/#FAQ"),
         Some(Verdict::NonConforme)
     );
     assert_eq!(
         verdict("P01", "https://ex.fr/ (url)"),
-        Some(Verdict::NeedsReview)
+        Some(Verdict::ARevoir)
     );
     assert_eq!(
         verdict("P03", "https://ex.fr/ (url)"),
-        Some(Verdict::NonConforme)
+        Some(Verdict::ARevoir)
     );
+    // Repère : un repli sur l'origine ne vaut jamais « conforme » ; sans donnée, rien n'est mesuré.
     assert_eq!(
         verdict("P06", "https://ex.fr/blog/"),
-        Some(Verdict::Conforme)
+        Some(Verdict::RienASignaler)
     );
     assert_eq!(
         verdict("P06", "https://autre.fr/"),
-        Some(Verdict::NeedsReview)
+        Some(Verdict::NonEvalue)
     );
-    assert_eq!(
-        verdict("Y05", "https://ex.fr/old"),
-        Some(Verdict::NonConforme)
-    );
-    assert_eq!(verdict("S04", "https://ex.fr/"), Some(Verdict::NeedsReview));
+    assert_eq!(verdict("Y05", "https://ex.fr/old"), Some(Verdict::ARevoir));
+    assert_eq!(verdict("S04", "https://ex.fr/"), Some(Verdict::ARevoir));
     assert_eq!(
         verdict("S17", "https://ex.fr/#jsonld-0"),
-        Some(Verdict::NonConforme)
+        Some(Verdict::ARevoir)
     );
-    // Une heuristique ne donne jamais `non_conforme`.
-    let heuristiques: BTreeSet<&str> = catalogue()
-        .regles
+}
+
+fn natures() -> std::collections::BTreeMap<&'static str, Nature> {
+    referentiel()
+        .controles
         .iter()
-        .filter(|r| r.nature == rgaa_seo::Nature::Heuristique)
-        .map(|r| r.id.as_str())
-        .collect();
+        .map(|c| (c.id.as_str(), c.nature))
+        .collect()
+}
+
+/// Les trois règles de verdict, sur l'instantané de référence qui exerce les 173 contrôles :
+/// seule une exigence conclut « non conforme », un repère ne conclut jamais « conforme »,
+/// et une recommandation ne conclut jamais « rien à signaler ».
+#[test]
+fn le_verdict_depend_de_la_nature_du_controle() {
+    let r = rapport();
+    let natures = natures();
+    for c in &r.resultats {
+        let nature = natures[c.controle.as_str()];
+        match c.verdict {
+            Verdict::NonConforme => {
+                assert_eq!(nature, Nature::Exigence, "{} rend non_conforme", c.controle);
+            }
+            Verdict::Conforme => {
+                assert_ne!(nature, Nature::Repere, "{} rend conforme", c.controle);
+            }
+            Verdict::RienASignaler => {
+                assert_eq!(
+                    nature,
+                    Nature::Repere,
+                    "{} rend rien_a_signaler",
+                    c.controle
+                );
+            }
+            _ => {}
+        }
+    }
+    // Les trois natures sont exercées, sinon le test ne prouve rien.
+    for nature in [Nature::Exigence, Nature::Recommandation, Nature::Repere] {
+        assert!(
+            r.resultats
+                .iter()
+                .any(|c| natures[c.controle.as_str()] == nature),
+            "aucun résultat pour {nature:?}"
+        );
+    }
     assert!(r
-        .constats
+        .resultats
         .iter()
-        .filter(|c| heuristiques.contains(c.regle.as_str()))
-        .all(|c| c.verdict != Verdict::NonConforme));
+        .any(|c| c.verdict == Verdict::NonConforme));
+    assert!(r
+        .resultats
+        .iter()
+        .any(|c| c.verdict == Verdict::RienASignaler));
+}
+
+/// Un instantané sans donnée Google ni fichier du site ne mesure rien de ce qui en dépend :
+/// ces contrôles sont « non évalués », jamais « à revoir » ni « conforme ».
+#[test]
+fn rien_de_mesure_donne_non_evalue() {
+    let i = lire(br#"{ "date": "2026-12-10", "site": "https://ex.fr/" }"#).unwrap();
+    let r = evaluer(&i);
+    assert!(!r.resultats.is_empty());
+    assert!(
+        r.resultats.iter().all(|c| c.verdict == Verdict::NonEvalue),
+        "{:?}",
+        r.resultats
+            .iter()
+            .filter(|c| c.verdict != Verdict::NonEvalue)
+            .collect::<Vec<_>>()
+    );
+    let ids: BTreeSet<&str> = r.resultats.iter().map(|c| c.controle.as_str()).collect();
+    for id in [
+        "T03", "Q01", "Q05", "Y01", "P01", "P07", "R02", "O01", "S02",
+    ] {
+        let attendu = id != "Q01"; // Q01 est du moteur « existant ».
+        assert_eq!(ids.contains(id), attendu, "{id}");
+    }
 }
 
 #[test]
@@ -290,11 +351,11 @@ fn instantane_trop_gros_refuse() {
 }
 
 #[test]
-fn catalogue_coherent() {
-    let c = catalogue();
-    assert_eq!(c.regles.len(), 173);
-    let ids: BTreeSet<&str> = c.regles.iter().map(|r| r.id.as_str()).collect();
-    assert_eq!(ids.len(), c.regles.len(), "IDs en double");
+fn referentiel_coherent() {
+    let c = referentiel();
+    assert_eq!(c.controles.len(), 173);
+    let ids: BTreeSet<&str> = c.controles.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids.len(), c.controles.len(), "IDs en double");
 }
 
 #[test]
@@ -312,19 +373,19 @@ fn une_mesure_vide_ou_en_erreur_ne_vaut_pas_couverture() {
     .unwrap();
     let r = rgaa_seo::evaluer(&i);
     let v = |regle: &str, sujet: &str| {
-        r.constats
+        r.resultats
             .iter()
-            .find(|c| c.regle == regle && c.sujet == sujet)
+            .find(|c| c.controle == regle && c.sujet == sujet)
             .map(|c| c.verdict)
     };
-    // Une origine CrUX sans métrique n'est pas un repli.
-    assert_eq!(v("P06", "https://ex.fr/a"), Some(Verdict::NeedsReview));
+    // Une origine CrUX sans métrique n'est pas un repli : rien n'est mesuré.
+    assert_eq!(v("P06", "https://ex.fr/a"), Some(Verdict::NonEvalue));
     // Un résultat desktop sans audit noté ne couvre pas le desktop.
-    assert_eq!(v("P10", "https://ex.fr/"), Some(Verdict::NonConforme));
-    // Un audit sans score n'est pas un audit réussi.
+    assert_eq!(v("P10", "https://ex.fr/"), Some(Verdict::ARevoir));
+    // Un audit sans score n'est pas un audit réussi : rien n'est mesuré.
     assert_eq!(
         v("P07", "https://ex.fr/b (mobile)"),
-        Some(Verdict::NeedsReview)
+        Some(Verdict::NonEvalue)
     );
 }
 
@@ -343,15 +404,15 @@ fn q11_et_q13_ne_concluent_pas_sans_preuve() {
     .unwrap();
     let r = evaluer(&i);
     let verdict = |regle: &str| {
-        r.constats
+        r.resultats
             .iter()
-            .find(|c| c.regle == regle)
+            .find(|c| c.controle == regle)
             .map(|c| c.verdict)
     };
     // Aucun clic desktop face à 20 clics mobiles : pas un écart nul.
-    assert_eq!(verdict("Q11"), Some(Verdict::NeedsReview));
-    // Sans sitemap, l'appartenance de la page n'est pas établie : pas de Q13.
-    assert_eq!(verdict("Q13"), None);
+    assert_eq!(verdict("Q11"), Some(Verdict::ARevoir));
+    // Sans sitemap, l'appartenance de la page n'est pas établie : Q13 n'est pas évalué.
+    assert_eq!(verdict("Q13"), Some(Verdict::NonEvalue));
 }
 
 #[test]
@@ -368,19 +429,40 @@ fn donnees_structurees_sans_faux_conforme() {
     let i = lire(snap.to_string().as_bytes()).unwrap();
     let r = evaluer(&i);
     let v = |regle: &str, fin: &str| {
-        r.constats
+        r.resultats
             .iter()
-            .find(|c| c.regle == regle && c.sujet.ends_with(fin))
+            .find(|c| c.controle == regle && c.sujet.ends_with(fin))
             .map(|c| c.verdict)
     };
     // Un chemin qui contient « schema.org » n'est pas le contexte schema.org.
-    assert_eq!(v("S02", "#jsonld-0"), Some(Verdict::NonConforme));
+    assert_eq!(v("S02", "#jsonld-0"), Some(Verdict::ARevoir));
     assert_eq!(v("S02", "#jsonld-1"), Some(Verdict::Conforme));
     // `@type: null` ne type rien.
-    assert_eq!(v("S03", "#jsonld-0"), Some(Verdict::NonConforme));
+    assert_eq!(v("S03", "#jsonld-0"), Some(Verdict::ARevoir));
     // Un auteur sans `name` ; une modification sept heures avant la publication.
-    assert_eq!(v("S08", "#Article"), Some(Verdict::NonConforme));
-    assert_eq!(v("S09", "#Article"), Some(Verdict::NonConforme));
+    assert_eq!(v("S08", "#Article"), Some(Verdict::ARevoir));
+    assert_eq!(v("S09", "#Article"), Some(Verdict::ARevoir));
     // La question en accordéon est visible.
     assert_eq!(v("A10", "#FAQPage"), Some(Verdict::Conforme));
+}
+
+#[test]
+fn deux_bugs_corriges_o02_et_s16() {
+    // O02 : le <title> d'une icône SVG ne compte pas comme un second titre de page.
+    // S16 : la date d'événement de l'exemple officiel de Google (sans secondes) est valide.
+    let html = r#"<html><head><title>Accueil</title>
+      <script type="application/ld+json">{"@context":"https://schema.org","@type":"Event","name":"Salon",
+        "startDate":"2025-07-21T19:00-05:00","location":{"@type":"Place","name":"Paris"}}</script>
+      </head><body><main><h1>Accueil</h1><svg><title>Logo</title></svg></main></body></html>"#;
+    let snap = json!({ "date": "2026-12-10", "site": "https://ex.fr/",
+        "pages": [ { "url": "https://ex.fr/", "statut": 200, "html": html } ] });
+    let r = evaluer(&lire(snap.to_string().as_bytes()).unwrap());
+    let v = |id: &str| {
+        r.resultats
+            .iter()
+            .find(|c| c.controle == id)
+            .map(|c| c.verdict)
+    };
+    assert_eq!(v("O02"), Some(Verdict::Conforme));
+    assert_eq!(v("S16"), Some(Verdict::Conforme));
 }

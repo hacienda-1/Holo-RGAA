@@ -21,7 +21,7 @@ pub struct EvaluateSeoInput {
     /// Ne garder que ces familles (`tech`, `onpage`, `schema`, `aeo`, `geo`, `gsc`…).
     #[serde(default)]
     pub familles: Vec<String>,
-    /// Ne garder que les constats qui ne sont pas conformes.
+    /// Ne garder que les résultats `non_conforme`, `a_revoir` ou `non_evalue`.
     #[serde(default)]
     pub ecarts_seulement: bool,
 }
@@ -33,9 +33,9 @@ pub struct CollectPerformanceInput {
     pub url: String,
 }
 
-pub(crate) fn seo_list_rules() -> Result<Value, McpFailure> {
-    serde_json::to_value(rgaa_seo::catalogue())
-        .map_err(|e| McpFailure::execution(format!("catalogue SEO illisible : {e}")))
+pub(crate) fn seo_list_controls() -> Result<Value, McpFailure> {
+    serde_json::to_value(rgaa_seo::referentiel())
+        .map_err(|e| McpFailure::execution(format!("référentiel SEO illisible : {e}")))
 }
 
 pub(crate) fn seo_evaluate(input: EvaluateSeoInput) -> Result<Value, McpFailure> {
@@ -44,17 +44,17 @@ pub(crate) fn seo_evaluate(input: EvaluateSeoInput) -> Result<Value, McpFailure>
     let instantane = rgaa_seo::lire(&octets).map_err(|e| McpFailure::invalid(e.to_string()))?;
     let mut rapport = rgaa_seo::evaluer(&instantane);
     if !input.familles.is_empty() || input.ecarts_seulement {
-        let familles: std::collections::BTreeMap<&str, &str> = rgaa_seo::catalogue()
-            .regles
+        let familles: std::collections::BTreeMap<&str, &str> = rgaa_seo::referentiel()
+            .controles
             .iter()
-            .map(|r| (r.id.as_str(), r.famille.as_str()))
+            .map(|c| (c.id.as_str(), c.famille.as_str()))
             .collect();
-        rapport.constats.retain(|c| {
+        rapport.resultats.retain(|c| {
             let famille_ok = input.familles.is_empty()
                 || familles
-                    .get(c.regle.as_str())
+                    .get(c.controle.as_str())
                     .is_some_and(|f| input.familles.iter().any(|x| x == f));
-            famille_ok && !(input.ecarts_seulement && c.verdict == rgaa_seo::Verdict::Conforme)
+            famille_ok && (!input.ecarts_seulement || c.verdict.demande_attention())
         });
     }
     serde_json::to_value(rapport).map_err(|e| McpFailure::execution(format!("rapport SEO : {e}")))

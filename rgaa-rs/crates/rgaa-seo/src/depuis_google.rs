@@ -69,7 +69,7 @@ pub fn psi(url: &str, strategie: &str, reponse: &Value) -> Psi {
                     continue;
                 }
                 // Un audit en erreur reste présent, sans score : il n'a rien mesuré, et les
-                // règles ne doivent pas le confondre avec un audit réussi ou absent.
+                // contrôles ne doivent pas le confondre avec un audit réussi ou absent.
                 let score = if mode == "error" {
                     None
                 } else {

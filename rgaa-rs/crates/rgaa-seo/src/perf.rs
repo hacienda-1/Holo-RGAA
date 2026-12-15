@@ -1,30 +1,23 @@
 //! Core Web Vitals (CrUX, p75 sur 28 jours) et audits Lighthouse (PageSpeed Insights).
 
-use crate::{Instantane, Sortie, Verdict};
+use crate::{Instantane, Sortie};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use url::Url;
 
-/// `(règle, bon ≤, mauvais >)`, seuils publiés sur web.dev.
+/// `(contrôle, bon ≤, mauvais >)`, seuils publiés sur web.dev.
 fn seuil(
     sortie: &mut Sortie,
-    regle: &str,
+    controle: &str,
     valeur: Option<f64>,
     bon: f64,
     mauvais: f64,
     sujet: &str,
 ) {
     let Some(v) = valeur else { return };
-    let verdict = if v <= bon {
-        Verdict::Conforme
-    } else if v > mauvais {
-        Verdict::NonConforme
-    } else {
-        Verdict::NeedsReview
-    };
-    sortie.ajouter(
-        regle,
-        verdict,
+    sortie.si(
+        controle,
+        v <= bon,
         sujet,
         json!({ "p75": v, "bon": bon, "mauvais": mauvais }),
     );
@@ -42,11 +35,11 @@ fn psi_mesure(p: &crate::Psi) -> bool {
     p.audits.values().any(|m| m.values().any(Option::is_some))
 }
 
-/// Verdict d'une catégorie Lighthouse : conforme seulement si au moins un audit est noté,
-/// aucun n'est sous `min` et aucun n'a échoué à s'exécuter (score absent).
+/// Une catégorie Lighthouse est respectée si au moins un audit est noté, qu'aucun n'est sous
+/// `min` et qu'aucun n'a échoué à s'exécuter. Sans échec mais avec un score absent : non évaluée.
 fn categorie(
     s: &mut Sortie,
-    regle: &str,
+    controle: &str,
     sujet: &str,
     audits: &BTreeMap<String, Option<f64>>,
     min: f64,
@@ -62,14 +55,19 @@ fn categorie(
         .filter(|(_, sc)| sc.is_none())
         .map(|(id, _)| id)
         .collect();
-    if echecs.is_empty() && sans_score.is_empty() && !audits.is_empty() {
-        s.si(regle, true, sujet, json!({}));
+    let rien_en_echec = echecs.is_empty();
+    if rien_en_echec && sans_score.is_empty() && !audits.is_empty() {
+        s.si(controle, true, sujet, json!({}));
     } else {
         let mut v = json!({ "audits": echecs, "sans_score": sans_score });
         if let Some(r) = raison {
             v["raison"] = json!(r);
         }
-        s.ajouter(regle, Verdict::NeedsReview, sujet, v);
+        if rien_en_echec {
+            s.non_evalue(controle, sujet, v);
+        } else {
+            s.a_revoir(controle, sujet, v);
+        }
     }
 }
 
@@ -97,9 +95,8 @@ pub(crate) fn evaluer(instantane: &Instantane, s: &mut Sortie) {
         if repli {
             s.si("P06", true, absent, json!({ "repli": "origine" }));
         } else {
-            s.ajouter(
+            s.non_evalue(
                 "P06",
-                Verdict::NeedsReview,
                 absent,
                 json!({ "raison": "trafic insuffisant pour CrUX" }),
             );
@@ -128,9 +125,8 @@ pub(crate) fn evaluer(instantane: &Instantane, s: &mut Sortie) {
             let sujet_audit = format!("{sujet}#{id}");
             match score {
                 Some(v) => s.si("P08", *v >= 1.0, &sujet_audit, json!({ "score": v })),
-                None => s.ajouter(
+                None => s.non_evalue(
                     "P08",
-                    Verdict::NeedsReview,
                     &sujet_audit,
                     json!({ "raison": "audit en erreur, aucun score" }),
                 ),

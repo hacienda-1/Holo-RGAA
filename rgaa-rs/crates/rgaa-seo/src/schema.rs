@@ -3,7 +3,7 @@
 use crate::pages::{Contexte, PageAnalysee};
 use crate::site::date_w3c;
 use crate::texte::{est_question, normaliser};
-use crate::{Instantane, Sortie, Verdict};
+use crate::{Instantane, Sortie};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
@@ -326,12 +326,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         }
         // S20 : microdonnées ou RDFa.
         if a.microdonnees {
-            s.ajouter(
-                "S20",
-                Verdict::NeedsReview,
-                sujet,
-                json!({ "microdonnees_ou_rdfa": true }),
-            );
+            s.a_revoir("S20", sujet, json!({ "microdonnees_ou_rdfa": true }));
         } else {
             s.si("S20", true, sujet, json!({}));
         }
@@ -404,21 +399,11 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             .filter(|t| !TYPES.contains(&t.as_str()))
             .collect();
         if tous_types.is_empty() {
-            s.ajouter(
-                "S04",
-                Verdict::NonApplicable,
-                sujet,
-                json!({ "raison": "aucun @type" }),
-            );
+            s.non_applicable("S04", sujet, json!({ "raison": "aucun @type" }));
         } else if inconnus.is_empty() {
             s.si("S04", true, sujet, json!({}));
         } else {
-            s.ajouter(
-                "S04",
-                Verdict::NeedsReview,
-                sujet,
-                json!({ "inconnus": inconnus }),
-            );
+            s.a_revoir("S04", sujet, json!({ "inconnus": inconnus }));
         }
         for n in &tous {
             let t = types(n).join(",");
@@ -449,7 +434,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                             .any(|d| u.contains(d))
                     })
                 });
-                s.heuristique("G04", entites, &sujet_n, json!({}));
+                s.si("G04", entites, &sujet_n, json!({}));
             }
             if est(n, &["BreadcrumbList"]) {
                 let items = liste(n, "itemListElement");
@@ -607,18 +592,15 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     );
                 } else {
                     // Sans `main` ni `article`, l'absence ne s'établit pas.
-                    s.ajouter(
-                        "A10",
-                        Verdict::NeedsReview,
+                    s.non_evalue("A10",
                         &sujet_n,
                         json!({ "absentes_des_titres": absentes, "raison": "aucun contenu principal" }),
                     );
                 }
             }
             if est(n, &["HowTo"]) {
-                s.ajouter(
+                s.a_revoir(
                     "S14",
-                    Verdict::NeedsReview,
                     &sujet_n,
                     json!({ "raison": "résultat enrichi HowTo retiré par Google" }),
                 );
@@ -682,7 +664,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                         .iter()
                         .chain(a.titres.iter().filter(|(l, _)| *l == 1).map(|(_, t)| t))
                         .any(|t| normaliser(t).to_lowercase() == nom);
-                    s.heuristique("S19", ok, &sujet_n, json!({}));
+                    s.si("S19", ok, &sujet_n, json!({}));
                 }
             }
         }
@@ -696,6 +678,6 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         );
     }
     if !ctx.pages.is_empty() {
-        s.heuristique("G06", personnes, &instantane.site, json!({}));
+        s.si("G06", personnes, &instantane.site, json!({}));
     }
 }

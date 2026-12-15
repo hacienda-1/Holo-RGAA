@@ -1,19 +1,29 @@
 # Domaine SEO, AEO, GEO et données structurées
 
-Les règles vivent dans la crate `rgaa-seo`. Le catalogue est `crates/rgaa-seo/regles.toml` (v1, 173 règles, IDs stables) :
+Les contrôles vivent dans la crate `rgaa-seo`. Le référentiel est `crates/rgaa-seo/controles.toml` (v1, 173 contrôles, IDs stables) :
 
-- `moteur = "seo"` : 146 règles évaluées par `rgaa-seo` ;
-- `moteur = "existant"` : 17 règles déjà produites ailleurs (domaine `seo` de l'orchestrateur, `rgaa-research`, `rgaa-audit-traceurs`) ;
-- `moteur = "rgaa"` : 10 règles portées par le moteur RGAA, croisées sans double comptage.
+- `moteur = "seo"` : 146 contrôles évalués par `rgaa-seo` ;
+- `moteur = "existant"` : 17 contrôles déjà produites ailleurs (domaine `seo` de l'orchestrateur, `rgaa-research`, `rgaa-audit-traceurs`) ;
+- `moteur = "rgaa"` : 10 contrôles portés par le moteur RGAA, croisées sans double comptage.
 
-Le test `crates/rgaa-seo/tests/couverture.rs` échoue si une règle du moteur `seo` n'est jamais émise sur l'instantané de référence. Il échoue aussi si une règle est émise hors du catalogue.
+Le test `crates/rgaa-seo/tests/couverture.rs` échoue si un contrôle du moteur `seo` n'est jamais émis sur l'instantané de référence. Il échoue aussi si un contrôle est émis hors du référentiel.
 
-## Ce qui rend une règle déterministe
+## Ce qui rend un contrôle déterministe
 
-- Les règles sont des fonctions pures d'un **instantané** figé. Le rapport porte le SHA-256 de cet instantané : deux rapports au même hash sont identiques.
+- Les contrôles sont des fonctions pures d'un **instantané** figé. Le rapport porte le SHA-256 de cet instantané : deux rapports au même hash sont identiques.
 - Toutes les dates partent de `instantane.date`. Aucune ne vient de l'horloge.
-- Il y a quatre verdicts : `conforme`, `non_conforme`, `needs_review`, `non_applicable`. Il n'y a **aucun score agrégé**, seulement des comptes par famille.
-- Une règle `heuristique` (seuil éditorial, réglable dans `seuils`) ne rend jamais `non_conforme` : un écart vaut `needs_review`. Une règle `norme` suit un seuil publié par Google, web.dev ou le W3C.
+- Il y a six verdicts : `conforme`, `non_conforme`, `a_revoir`, `rien_a_signaler`, `non_evalue`, `non_applicable`. Il n'y a **aucun score agrégé**, seulement des comptes par famille.
+- Le verdict dépend de la **nature** du contrôle, fixée par sa source publiée :
+
+  | Nature | Respecté | Non respecté |
+  |---|---|---|
+  | `exigence` : la source impose, ou dit que le contenu sera ignoré, bloqué ou non éligible | `conforme` | `non_conforme` |
+  | `recommandation` : la source conseille | `conforme` | `a_revoir` |
+  | `repere` : aucune source, ou une source qui ne fonde pas le seuil | `rien_a_signaler` | `a_revoir` |
+
+  Seule une exigence peut rendre `non_conforme`. Un repère ne rend jamais `conforme`.
+- Un contrôle qui n'a rien pu mesurer rend `non_evalue`, jamais `a_revoir` : donnée absente de l'instantané (pas de Search Console, pas de `robots.txt`…), audit sans score, capture sans en-têtes. `non_evalue` ne vaut jamais conformité.
+- Les seuils éditoriaux des repères sont réglables dans `seuils`.
 - Les requêtes Search Console ne sortent qu'en empreinte `sha256:…`.
 - Aucun LLM n'intervient dans un verdict.
 
@@ -21,11 +31,11 @@ Le test `crates/rgaa-seo/tests/couverture.rs` échoue si une règle du moteur `s
 
 | Surface | Ce qu'elle fait | Réseau |
 |---|---|---|
-| Audit (`domains: ["seo"]`) | Évalue les pages déjà capturées par le spider ; une `DomainObservation` par constat, `source = "regles-seo:<ID>"` | aucun appel en plus |
-| MCP `seo.list_rules` | Catalogue (libre) | non |
+| Audit (`domains: ["seo"]`) | Évalue les pages déjà capturées par le spider ; une `DomainObservation` par contrôle et par sujet, `source = "controles-seo:<ID>"` | aucun appel en plus |
+| MCP `seo.list_controls` | Référentiel des contrôles (libre) | non |
 | MCP `seo.evaluate` | Rapport complet d'un instantané (licence `Research`) | non |
 | MCP `seo.collect_performance` | Sections `psi`, `crux`, `crux_absents` pour une URL (licence `Research`) | PSI + CrUX |
-| `rgaa seo regles` | Catalogue, filtrable par `--famille` | non |
+| `rgaa seo controles` | Référentiel, filtrable par `--famille` | non |
 | `rgaa seo evaluer <fichier>` | Rapport texte ou `--json` ; code de sortie 1 s'il y a un `non_conforme` | non |
 | `rgaa seo collecter-perf <url>` | Comme `seo.collect_performance` | PSI + CrUX |
 | `rgaa seo cle definir` / `etat` | Range la clé d'API (trousseau ; sous Linux `~/.rgaa/google_api_key` en 0600) / dit où elle est trouvée | non |
@@ -33,7 +43,7 @@ Le test `crates/rgaa-seo/tests/couverture.rs` échoue si une règle du moteur `s
 
 ## Format de l'instantané
 
-Seuls `date` et `site` sont obligatoires. Chaque section absente désactive les règles qui la lisent ; elle ne produit pas d'échec.
+Seuls `date` et `site` sont obligatoires. Chaque section absente rend `non_evalue` pour les contrôles qui la lisent ; elle ne produit pas d'échec.
 
 ```json
 {
@@ -84,12 +94,12 @@ Google Trends n'a pas de connecteur : l'API officielle est en alpha et son accè
 2. **Client OAuth Web.** Scopes `webmasters.readonly` et `analytics.readonly`. Le catalogue des connecteurs refuse tout autre scope. Ces scopes sont sensibles : en mode « External », l'application reste en test (100 utilisateurs test au plus) tant que Google ne l'a pas validée. Variables : `RGAA_GOOGLE_OAUTH_CLIENT_ID`, `RGAA_GOOGLE_OAUTH_CLIENT_SECRET`.
 3. **Consentement de chaque client.** L'accord `search-console` couvre aussi URL Inspection et Sitemaps (`Connecteur::ACCORD`). Le jeton de rafraîchissement va dans `MagasinJetons`.
 4. **Clé d'API PSI/CrUX.** Une clé par agence, restreinte aux deux API et à l'IP du serveur. Elle est lue dans cet ordre : credential systemd `google_api_key`, variable `RGAA_GOOGLE_API_KEY`, trousseau (service `rgaa`, élément `google_api_key`), puis fichier `~/.rgaa/google_api_key` (0600). `rgaa seo cle definir` écrit dans le trousseau sous macOS et Windows, et dans ce fichier sous Linux, où le trousseau noyau s'efface au redémarrage. Elle part dans l'en-tête `X-goog-api-key`, jamais dans l'URL. Rotation conseillée : tous les 90 jours.
-5. **Diagnostic.** `rgaa seo verifier --url https://site-du-client/` doit afficher OK partout. Un 404 CrUX signifie « pas assez de trafic » : `needs_review`, pas un échec.
+5. **Diagnostic.** `rgaa seo verifier --url https://site-du-client/` doit afficher OK partout. Un 404 CrUX signifie « pas assez de trafic » : `non_evalue`, pas un échec.
 
 Les fichiers JSON de compte de service ne sont pas pris en charge : l'accès passe par l'OAuth de chaque client.
 
 ## Limites connues
 
-- Dans le cycle d'audit, seules les règles qui lisent le HTML capturé s'appliquent. Les en-têtes, redirections, journal réseau, robots.txt et sitemaps ne sont pas encore transmis à `rgaa-seo` ; les règles concernées se taisent faute de donnée. Les pages y sont marquées `reponse_inconnue` : une règle qui suppose l'absence de `X-Robots-Tag: noindex` ou de redirection (T09, O13) rend `needs_review` au lieu de `conforme`.
+- Dans le cycle d'audit, seuls les contrôles qui lisent le HTML capturé s'appliquent. Les en-têtes, redirections, journal réseau, robots.txt et sitemaps ne sont pas encore transmis à `rgaa-seo` ; les contrôles concernés rendent `non_evalue` faute de donnée. Les pages y sont marquées `reponse_inconnue` : un contrôle qui suppose l'absence de `X-Robots-Tag: noindex` ou de redirection (T09, O13) rend `non_evalue` au lieu de `conforme`.
 - L'import GSC/GA4 par OAuth est fait par `rgaa-connecteurs`, mais l'assemblage automatique d'un instantané à partir d'un compte client n'existe pas encore : il faut convertir les réponses avec `depuis_google`.
-- La lisibilité (Flesch, Kandel-Moles) et la voix passive utilisent un découpage syllabique approché, documenté dans `texte.rs` ; ce sont des heuristiques.
+- La lisibilité (Flesch, Kandel-Moles) et la voix passive utilisent un découpage syllabique approché, documenté dans `texte.rs` ; ce sont des repères.

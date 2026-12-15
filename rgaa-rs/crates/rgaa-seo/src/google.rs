@@ -1,10 +1,10 @@
-//! Règles Search Console, GA4, GEO et Trends, sur exports figés.
+//! Contrôles Search Console, GA4, GEO et Trends, sur exports figés.
 
 use crate::pages::{cle, somme_par, Contexte};
 use crate::schema::noeuds_page;
 use crate::site::{date_w3c, sitemaps_robots};
 use crate::texte::{contient, est_question, mots, occurrences};
-use crate::{sha256, Instantane, LigneGa4, LigneGsc, Sortie, Verdict};
+use crate::{sha256, Instantane, LigneGa4, LigneGsc, Sortie};
 use rgaa_robots::RobotsTxt;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -146,13 +146,13 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let a = &p.brut;
             let sujet = p.page.url.as_str();
             let v = json!({ "requete": empreinte(q) });
-            s.heuristique(
+            s.si(
                 "O24",
                 a.titles.iter().any(|t| contient(t, q)),
                 sujet,
                 v.clone(),
             );
-            s.heuristique(
+            s.si(
                 "O25",
                 a.titres.iter().any(|(n, t)| *n == 1 && contient(t, q)),
                 sujet,
@@ -164,8 +164,8 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 .take(100)
                 .collect::<Vec<_>>()
                 .join(" ");
-            s.heuristique("O26", contient(&debut, q), sujet, v.clone());
-            s.heuristique(
+            s.si("O26", contient(&debut, q), sujet, v.clone());
+            s.si(
                 "O27",
                 a.descriptions.iter().any(|d| contient(d, q)),
                 sujet,
@@ -176,7 +176,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 let densite =
                     occurrences(&principal, q) as f64 * mots(q).len() as f64 / total as f64 * 100.0;
                 let densite = (densite * 100.0).round() / 100.0;
-                s.heuristique(
+                s.si(
                     "O28",
                     densite <= seuils.densite_max,
                     sujet,
@@ -198,7 +198,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     .iter()
                     .filter(|t| termes.iter().any(|m| mots(t).contains(m)))
                     .count();
-                s.heuristique(
+                s.si(
                     "O29",
                     avec * 3 >= h2.len(),
                     sujet,
@@ -259,7 +259,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     empreinte(l.requete.as_deref().unwrap_or_default()),
                     l.page.as_deref().unwrap_or_default()
                 );
-                s.heuristique("Q04", *ctr >= q1, &sujet, json!({ "tranche": t, "ctr": (ctr * 10000.0).round() / 10000.0, "q1": (q1 * 10000.0).round() / 10000.0 }));
+                s.si("Q04", *ctr >= q1, &sujet, json!({ "tranche": t, "ctr": (ctr * 10000.0).round() / 10000.0, "q1": (q1 * 10000.0).round() / 10000.0 }));
             }
         }
 
@@ -277,7 +277,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 continue;
             }
             let courant = clics_c.get(p).copied().unwrap_or(0.0);
-            s.heuristique("Q05", courant >= base * (1.0 - seuils.declin), p, json!({ "clics": courant, "clics_base": base, "evolution": evolution(courant, *base) }));
+            s.si("Q05", courant >= base * (1.0 - seuils.declin), p, json!({ "clics": courant, "clics_base": base, "evolution": evolution(courant, *base) }));
         }
 
         // Q06, Q07 : requêtes.
@@ -301,13 +301,13 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             };
             if *imp >= seuils.impressions_min {
                 let perte = ((pos - pos_b) * 10.0).round() / 10.0;
-                s.heuristique("Q06", perte < seuils.perte_position, &empreinte(q), json!({ "position": (pos * 10.0).round() / 10.0, "position_base": (pos_b * 10.0).round() / 10.0 }));
+                s.si("Q06", perte < seuils.perte_position, &empreinte(q), json!({ "position": (pos * 10.0).round() / 10.0, "position_base": (pos_b * 10.0).round() / 10.0 }));
             }
             if *imp >= seuils.impressions_min && *imp_b > 0.0 {
                 let hausse = imp / imp_b - 1.0 >= seuils.hausse;
                 let v = json!({ "impressions": imp, "impressions_base": imp_b });
                 if hausse {
-                    s.ajouter("Q07", Verdict::NeedsReview, &empreinte(q), v);
+                    s.a_revoir("Q07", &empreinte(q), v);
                 } else {
                     s.si("Q07", true, &empreinte(q), v);
                 }
@@ -371,7 +371,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             } else {
                 0.0
             };
-            s.heuristique("Q11", ecart <= seuils.ecart_ctr_appareil, p, json!({ "ctr_mobile": (cm * 10000.0).round() / 10000.0, "ctr_desktop": (cd * 10000.0).round() / 10000.0 }));
+            s.si("Q11", ecart <= seuils.ecart_ctr_appareil, p, json!({ "ctr_mobile": (cm * 10000.0).round() / 10000.0, "ctr_desktop": (cd * 10000.0).round() / 10000.0 }));
         }
 
         // Q13–Q18, S21 : URL Inspection.
@@ -396,56 +396,64 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 );
             }
             if let Some(r) = &i.robots_txt_state {
-                s.si(
-                    "Q15",
-                    r != "DISALLOWED",
-                    u,
-                    json!({ "robots_txt_state": r }),
-                );
+                if r.ends_with("_UNSPECIFIED") {
+                    s.non_evalue("Q15", u, json!({ "robots_txt_state": r }));
+                } else {
+                    s.si(
+                        "Q15",
+                        r != "DISALLOWED",
+                        u,
+                        json!({ "robots_txt_state": r }),
+                    );
+                }
             }
             if let Some(x) = &i.indexing_state {
-                s.si(
-                    "Q16",
-                    !matches!(x.as_str(), "BLOCKED_BY_META_TAG" | "BLOCKED_BY_HTTP_HEADER"),
-                    u,
-                    json!({ "indexing_state": x }),
-                );
+                if x.ends_with("_UNSPECIFIED") {
+                    s.non_evalue("Q16", u, json!({ "indexing_state": x }));
+                } else {
+                    s.si(
+                        "Q16",
+                        !matches!(x.as_str(), "BLOCKED_BY_META_TAG" | "BLOCKED_BY_HTTP_HEADER"),
+                        u,
+                        json!({ "indexing_state": x }),
+                    );
+                }
             }
             if let Some(f) = &i.page_fetch_state {
-                s.si(
-                    "Q17",
-                    f == "SUCCESSFUL",
-                    u,
-                    json!({ "page_fetch_state": f }),
-                );
+                if f.ends_with("_UNSPECIFIED") {
+                    s.non_evalue("Q17", u, json!({ "page_fetch_state": f }));
+                } else {
+                    s.si(
+                        "Q17",
+                        f == "SUCCESSFUL",
+                        u,
+                        json!({ "page_fetch_state": f }),
+                    );
+                }
             }
             if let Some(t) = &i.last_crawl_time {
                 match date_w3c(t) {
                     Some(d) => {
                         let jours = (instantane.date - d).num_days();
-                        s.heuristique(
+                        s.si(
                             "Q18",
                             jours <= seuils.crawl_jours,
                             u,
                             json!({ "jours": jours }),
                         );
                     }
-                    None => s.ajouter(
-                        "Q18",
-                        Verdict::NeedsReview,
-                        u,
-                        json!({ "last_crawl_time": t }),
-                    ),
+                    None => s.non_evalue("Q18", u, json!({ "last_crawl_time": t })),
                 }
             }
             for (t, v) in &i.resultats_enrichis {
-                let verdict = match v.as_str() {
-                    "PASS" => Verdict::Conforme,
-                    "FAIL" => Verdict::NonConforme,
-                    // PARTIAL, NEUTRAL, INDETERMINE : rien d'établi pour ce type.
-                    _ => Verdict::NeedsReview,
-                };
-                s.ajouter("S21", verdict, &format!("{u}#{t}"), json!({ "verdict": v }));
+                let sujet = format!("{u}#{t}");
+                let valeurs = json!({ "verdict": v });
+                match v.as_str() {
+                    "PASS" | "FAIL" => s.si("S21", v == "PASS", &sujet, valeurs),
+                    "PARTIAL" => s.a_revoir("S21", &sujet, valeurs),
+                    // NEUTRAL, VERDICT_UNSPECIFIED, INDETERMINE : rien d'établi pour ce type.
+                    _ => s.non_evalue("S21", &sujet, valeurs),
+                }
             }
         }
 
@@ -462,7 +470,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 .as_deref()
                 .and_then(date_w3c)
                 .map(|d| (instantane.date - d).num_days());
-            s.heuristique(
+            s.si(
                 "Q20",
                 !sm.is_pending && jours.is_some_and(|j| j <= seuils.sitemap_jours),
                 &sm.path,
@@ -522,7 +530,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 .max();
             if let Some(d) = modif {
                 let jours = (instantane.date - d).num_days();
-                s.heuristique(
+                s.si(
                     "G09",
                     jours <= seuils.fraicheur_jours,
                     &p.page.url,
@@ -557,7 +565,7 @@ fn ga4(instantane: &Instantane, ctx: &Contexte<'_>, g: &crate::Ga4, s: &mut Sort
             continue;
         }
         let courant = org_c.get(p).copied().unwrap_or(0.0);
-        s.heuristique(
+        s.si(
             "Y01",
             courant >= base * (1.0 - seuils.declin),
             p,
@@ -575,7 +583,7 @@ fn ga4(instantane: &Instantane, ctx: &Contexte<'_>, g: &crate::Ga4, s: &mut Sort
         if let Some(q1) = quartile(engagees.iter().map(|(_, t)| *t).collect()) {
             for (l, t) in &engagees {
                 let sujet = cle_ga4(l).unwrap_or_else(|| l.page_entree.clone());
-                s.heuristique(
+                s.si(
                     "Y02",
                     *t >= q1,
                     &format!("{sujet}|{}", l.source),
@@ -595,7 +603,7 @@ fn ga4(instantane: &Instantane, ctx: &Contexte<'_>, g: &crate::Ga4, s: &mut Sort
     }
     for (p, (sessions, ev)) in &conv {
         if *sessions >= seuils.sessions_conversion_min {
-            s.heuristique(
+            s.si(
                 "Y03",
                 *ev > 0.0,
                 p,
@@ -645,7 +653,7 @@ fn ga4(instantane: &Instantane, ctx: &Contexte<'_>, g: &crate::Ga4, s: &mut Sort
                 continue;
             }
             let ecart = (c - sess).abs() / c.max(*sess);
-            s.heuristique(
+            s.si(
                 "Y06",
                 ecart <= seuils.ecart_gsc_ga4,
                 p,
@@ -733,7 +741,7 @@ fn trends(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sortie) {
         if valeurs.len() >= 24 {
             let mediane = tri[tri.len() / 2];
             let pic = tri.last().copied().unwrap_or(0.0);
-            s.heuristique(
+            s.si(
                 "R01",
                 mediane <= 0.0 || pic < 2.0 * mediane,
                 &sujet,
@@ -754,12 +762,7 @@ fn trends(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sortie) {
         let evo = evolution(recent, avant);
         let monte = evo.is_some_and(|e| e >= 0.5);
         if monte {
-            s.ajouter(
-                "R02",
-                Verdict::NeedsReview,
-                &sujet,
-                json!({ "evolution": evo }),
-            );
+            s.a_revoir("R02", &sujet, json!({ "evolution": evo }));
         } else {
             s.si("R02", true, &sujet, json!({ "evolution": evo }));
         }
@@ -767,7 +770,7 @@ fn trends(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sortie) {
             .get(&serie.terme.to_lowercase())
             .filter(|p| **p >= 0.2)
         {
-            s.heuristique(
+            s.si(
                 "R03",
                 evo.map_or(true, |e| e > -0.3),
                 &sujet,
@@ -782,7 +785,7 @@ fn trends(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sortie) {
                     .chain(p.brut.titres.iter().map(|(_, t)| t))
                     .any(|t| contient(t, &serie.terme))
             });
-            s.heuristique("R04", couverte, &sujet, json!({}));
+            s.si("R04", couverte, &sujet, json!({}));
         }
     }
 }

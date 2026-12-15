@@ -52,10 +52,10 @@ fn evaluer_est_deterministe_et_collecter_refuse_une_url_privee() {
     let stderr = String::from_utf8_lossy(&premier.stderr);
     let rapport: serde_json::Value = serde_json::from_slice(&premier.stdout)
         .unwrap_or_else(|e| panic!("{e} ; code {:?}, stderr : {stderr}", premier.status.code()));
-    let constats = rapport["constats"].as_array().cloned().unwrap_or_default();
-    assert!(!constats.is_empty());
+    let resultats = rapport["resultats"].as_array().cloned().unwrap_or_default();
+    assert!(!resultats.is_empty());
     // Code de sortie documenté : 1 s'il y a un `non_conforme`, sinon 0.
-    let ecart = constats.iter().any(|c| c["verdict"] == "non_conforme");
+    let ecart = resultats.iter().any(|c| c["verdict"] == "non_conforme");
     assert_eq!(
         premier.status.code(),
         Some(i32::from(ecart)),

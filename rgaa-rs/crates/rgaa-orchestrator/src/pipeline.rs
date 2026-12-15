@@ -1475,7 +1475,7 @@ async fn audit_discovered_urls(
         }
         observations.extend(raw_html.values().map(spider_status_observation));
         observations.push(llms_txt_observation(url).await);
-        observations.extend(crate::seo_regles::observations(url, &raw_html));
+        observations.extend(crate::seo_controles::observations(url, &raw_html));
         return Ok(seo_only_audit(url, observations, config.audit_type));
     }
     let audit_type = config.audit_type;
@@ -1729,7 +1729,7 @@ async fn audit_discovered_urls(
     if config.domains.contains(&AuditDomain::Seo) {
         domain_observations.extend(seo_robots_observations(&urls).await);
         domain_observations.push(llms_txt_observation(url).await);
-        domain_observations.extend(crate::seo_regles::observations(url, &raw_html));
+        domain_observations.extend(crate::seo_controles::observations(url, &raw_html));
         for page in raw_html.values() {
             domain_observations.push(spider_status_observation(page));
             if !domain_observations.iter().any(|observation| {

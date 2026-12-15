@@ -1366,7 +1366,7 @@ impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
     pub const fn tool_names() -> [&'static str; 51] {
         [
-            "seo.list_rules",
+            "seo.list_controls",
             "seo.evaluate",
             "seo.collect_performance",
             "eaa.get_profile",
@@ -1424,7 +1424,7 @@ impl ToolServer {
     pub const fn tool_names() -> [&'static str; 52] {
         [
             "explore",
-            "seo.list_rules",
+            "seo.list_controls",
             "seo.evaluate",
             "seo.collect_performance",
             "eaa.get_profile",
@@ -1655,12 +1655,12 @@ macro_rules! tool_router_impl {
         #[tool_router(vis = "pub")]
         impl ToolServer {
             $($extra_tool)*
-                #[tool(name = "seo.list_rules", description = "Read the versioned catalogue of deterministic SEO, AEO, GEO, structured-data and RGAA-crosswalk rules: stable ID, family, data source, nature (norme or heuristique) and which engine evaluates it.")]
-                pub fn seo_list_rules(&self) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
-                    self.admit("seo.list_rules")?;
-                    crate::tools::seo::seo_list_rules().map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                #[tool(name = "seo.list_controls", description = "Read the versioned reference list of deterministic SEO, AEO, GEO, structured-data and RGAA-crosswalk controls: stable ID, family, data source, nature (exigence, recommandation or repere) and which engine evaluates it.")]
+                pub fn seo_list_controls(&self) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("seo.list_controls")?;
+                    crate::tools::seo::seo_list_controls().map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
-                #[tool(name = "seo.evaluate", description = "Evaluate every deterministic SEO/AEO/GEO/schema rule on a frozen snapshot (captured pages, robots.txt, sitemaps, Search Console, GA4, CrUX, PageSpeed and Trends exports). Pure and replayable: the same snapshot yields the same report and SHA-256. Verdicts are conforme, non_conforme, needs_review or non_applicable; no aggregated score. Search queries only appear as SHA-256 fingerprints.")]
+                #[tool(name = "seo.evaluate", description = "Evaluate every deterministic SEO/AEO/GEO/schema control on a frozen snapshot (captured pages, robots.txt, sitemaps, Search Console, GA4, CrUX, PageSpeed and Trends exports). Pure and replayable: the same snapshot yields the same report and SHA-256. Verdicts are conforme, non_conforme, a_revoir, rien_a_signaler, non_evalue or non_applicable; only an exigence can be non_conforme; no aggregated score. Search queries only appear as SHA-256 fingerprints.")]
                 pub async fn seo_evaluate(&self, request: rmcp::handler::server::wrapper::Parameters<EvaluateSeoInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("seo.evaluate")?;
                     let input = request.0;

@@ -521,8 +521,8 @@ async fn call_tool(
 ) -> Result<Value, ErrorData> {
     let arguments = Value::Object(arguments.unwrap_or_default());
     let value: Value = match name {
-        "list_rules" | "seo.list_rules" => {
-            let McpJson(resp) = server.seo_list_rules()?;
+        "list_controls" | "seo.list_controls" => {
+            let McpJson(resp) = server.seo_list_controls()?;
             resp
         }
         "evaluate" | "seo.evaluate" => {

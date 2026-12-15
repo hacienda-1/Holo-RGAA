@@ -104,9 +104,15 @@ pub fn export_html(audit: &rgaa_core::AuditResult, path: &Path) -> std::io::Resu
     }
 
     let mut observations = String::new();
-    if !audit.domain_observations.is_empty() {
+    // Les résultats des contrôles SEO sont pour le rapport consultant, jamais pour cet export.
+    let visibles: Vec<_> = audit
+        .domain_observations
+        .iter()
+        .filter(|o| !o.est_controle_seo())
+        .collect();
+    if !visibles.is_empty() {
         observations.push_str("<section><h2>Observations SEO / AEO</h2><ul>");
-        for observation in &audit.domain_observations {
+        for observation in visibles {
             let evidence = observation
                 .evidence_sha256
                 .as_deref()

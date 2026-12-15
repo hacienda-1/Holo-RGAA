@@ -340,7 +340,7 @@ fn seo_tools_are_sold_with_research_and_the_catalogue_is_free() {
         );
         assert_eq!(rgaa_mcp::groups::group_of_tool(name), Some("seo"));
     }
-    assert_eq!(tool_license("seo.list_rules"), Some(ToolLicense::Exempt));
+    assert_eq!(tool_license("seo.list_controls"), Some(ToolLicense::Exempt));
     assert_eq!(Feature::from_group("seo"), Some(Feature::Research));
     assert!(!Tier::Free.allows(Feature::Research));
 }
@@ -357,9 +357,9 @@ async fn free_tier_cannot_evaluate_a_seo_snapshot() {
         .seo_evaluate(rmcp::handler::server::wrapper::Parameters(input))
         .await
         .is_err());
-    assert!(server.seo_list_rules().is_ok());
+    assert!(server.seo_list_controls().is_ok());
     // Le catalogue gratuit reste visible à la découverte ; l'évaluation, non.
     let names = server.available_tool_names();
-    assert!(names.contains(&"seo.list_rules"));
+    assert!(names.contains(&"seo.list_controls"));
     assert!(!names.contains(&"seo.evaluate"));
 }

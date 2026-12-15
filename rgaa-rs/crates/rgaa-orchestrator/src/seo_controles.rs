@@ -1,11 +1,11 @@
-//! Règles déterministes `rgaa-seo` appliquées aux pages que le cycle a déjà
+//! Contrôles déterministes `rgaa-seo` appliquées aux pages que le cycle a déjà
 //! capturées : aucune nouvelle requête réseau.
 
-use rgaa_core::{AuditDomain, DomainObservation, DomainObservationState};
+use rgaa_core::{AuditDomain, DomainObservation, DomainObservationState, SOURCE_CONTROLE_SEO};
 use rgaa_seo::{Instantane, Page, Verdict};
 use std::collections::{BTreeMap, HashMap};
 
-/// Une observation par règle et par sujet, avec l'empreinte de l'instantané évalué.
+/// Une observation par contrôle et par sujet, avec l'empreinte de l'instantané évalué.
 pub(crate) fn observations(
     site: &str,
     pages: &HashMap<String, rgaa_spider::PageSummary>,
@@ -46,46 +46,46 @@ pub(crate) fn observations(
         seuils: rgaa_seo::Seuils::default(),
     };
     let rapport = rgaa_seo::evaluer(&instantane);
-    // shortcut: un constat ne dit pas quelles captures il a lues (une page, plusieurs, le
-    // site) ; une seule capture tronquée rend donc tous les constats incomplets. À affiner
+    // shortcut: un résultat ne dit pas quelles captures il a lues (une page, plusieurs, le
+    // site) ; une seule capture tronquée rend donc tous les résultats incomplets. À affiner
     // si `rgaa-seo` expose un jour les pages sources de chaque constat.
     let complete = pages.values().all(|p| !p.truncated);
-    // Le cycle garde la première observation par (sujet, source) : tous les constats d'une
-    // règle sur un sujet sont regroupés ici, et le plus grave donne l'état.
-    let mut groupes: BTreeMap<(String, String), Vec<rgaa_seo::Constat>> = BTreeMap::new();
-    for c in rapport.constats {
+    // Le cycle garde la première observation par (sujet, source) : tous les résultats d'un
+    // contrôle sur un sujet sont regroupés ici, et le plus grave donne l'état.
+    let mut groupes: BTreeMap<(String, String), Vec<rgaa_seo::Resultat>> = BTreeMap::new();
+    for c in rapport.resultats {
         groupes
-            .entry((c.regle.clone(), c.sujet.clone()))
+            .entry((c.controle.clone(), c.sujet.clone()))
             .or_default()
             .push(c);
     }
     groupes
         .into_iter()
-        .map(|((regle, sujet), constats)| {
-            let verdict = constats
+        .map(|((controle, sujet), resultats)| {
+            let verdict = resultats
                 .iter()
                 .map(|c| c.verdict)
                 .max_by_key(|v| gravite(*v))
                 .unwrap_or(Verdict::NonApplicable);
-            let details: Vec<_> = constats
+            let details: Vec<_> = resultats
                 .iter()
                 .map(|c| serde_json::json!({ "verdict": c.verdict, "valeurs": c.valeurs }))
                 .collect();
             DomainObservation {
                 domain: AuditDomain::Seo,
                 state: match verdict {
-                    Verdict::Conforme => DomainObservationState::Observed,
+                    Verdict::Conforme | Verdict::RienASignaler => DomainObservationState::Observed,
                     Verdict::NonConforme => DomainObservationState::Issue,
-                    Verdict::NeedsReview => DomainObservationState::NeedsReview,
-                    Verdict::NonApplicable => DomainObservationState::Unknown,
+                    Verdict::ARevoir => DomainObservationState::NeedsReview,
+                    Verdict::NonEvalue | Verdict::NonApplicable => DomainObservationState::Unknown,
                 },
                 complete,
-                source: format!("regles-seo:{regle}"),
+                source: format!("{SOURCE_CONTROLE_SEO}{controle}"),
                 detail: serde_json::json!({
-                    "regle": regle,
+                    "controle": controle,
                     "verdict": verdict,
-                    "constats": details,
-                    "version_catalogue": rapport.version_catalogue,
+                    "resultats": details,
+                    "version_referentiel": rapport.version_referentiel,
                 }),
                 subject_url: sujet,
                 observed_at: maintenant.to_rfc3339(),
@@ -97,9 +97,9 @@ pub(crate) fn observations(
 
 const fn gravite(v: Verdict) -> u8 {
     match v {
-        Verdict::NonApplicable => 0,
-        Verdict::Conforme => 1,
-        Verdict::NeedsReview => 2,
+        Verdict::NonApplicable | Verdict::NonEvalue => 0,
+        Verdict::Conforme | Verdict::RienASignaler => 1,
+        Verdict::ARevoir => 2,
         Verdict::NonConforme => 3,
     }
 }
@@ -140,13 +140,13 @@ mod tests {
         assert!(!a.is_empty());
         assert!(a
             .iter()
-            .all(|o| o.domain == AuditDomain::Seo && o.source.starts_with("regles-seo:")));
+            .all(|o| o.domain == AuditDomain::Seo && o.est_controle_seo()));
         let empreinte = a[0].evidence_sha256.clone();
         assert!(empreinte.is_some() && a.iter().all(|o| o.evidence_sha256 == empreinte));
-        // Une capture tronquée rend tous les constats incomplets, y compris ceux dont le
+        // Une capture tronquée rend tous les résultats incomplets, y compris ceux dont le
         // sujet n'est pas l'URL de la page (`…#Organization`, sujet du site).
         assert!(a.iter().all(|o| !o.complete));
-        // Même capture, mêmes constats : l'ordre de la HashMap ne compte pas.
+        // Même capture, mêmes résultats : l'ordre de la HashMap ne compte pas.
         let b = observations("https://ex.fr/", &pages);
         let cle = |v: &[DomainObservation]| {
             v.iter()
@@ -158,7 +158,7 @@ mod tests {
     }
 
     #[test]
-    fn sans_en_tetes_une_cible_canonique_n_est_pas_dite_indexable() {
+    fn sans_en_tetes_une_cible_canonique_n_est_pas_evaluee() {
         let pages: HashMap<_, _> = [
             (
                 "a".to_owned(),
@@ -175,14 +175,19 @@ mod tests {
         ]
         .into();
         let obs = observations("https://ex.fr/", &pages);
-        let o13: Vec<_> = obs.iter().filter(|o| o.detail["regle"] == "O13").collect();
+        let o13: Vec<_> = obs
+            .iter()
+            .filter(|o| o.detail["controle"] == "O13")
+            .collect();
         assert_eq!(o13.len(), 1);
-        // Un `X-Robots-Tag: noindex` a pu être perdu avec les en-têtes.
-        assert_eq!(o13[0].state, DomainObservationState::NeedsReview);
+        // Un `X-Robots-Tag: noindex` a pu être perdu avec les en-têtes : l'indexabilité de la
+        // cible n'est pas mesurée, donc le contrôle n'est pas évalué (jamais « conforme »).
+        assert_eq!(o13[0].state, DomainObservationState::Unknown);
+        assert_eq!(o13[0].detail["verdict"], "non_evalue");
     }
 
     #[test]
-    fn un_constat_conforme_n_efface_pas_un_ecart_sur_le_meme_sujet() {
+    fn un_resultat_conforme_n_efface_pas_un_ecart_sur_le_meme_sujet() {
         let jsonld =
             |corps: &str| format!(r#"<script type="application/ld+json">{corps}</script>"#);
         let html = format!(
@@ -204,10 +209,11 @@ mod tests {
         assert!(obs.iter().all(|o| o.complete));
         let s05: Vec<_> = obs
             .iter()
-            .filter(|o| o.source == "regles-seo:S05")
+            .filter(|o| o.source == format!("{SOURCE_CONTROLE_SEO}S05"))
             .collect();
         assert_eq!(s05.len(), 1, "un seul S05 par sujet : {s05:?}");
-        assert_eq!(s05[0].state, DomainObservationState::Issue);
-        assert_eq!(s05[0].detail["constats"].as_array().map(Vec::len), Some(2));
+        // S05 est une recommandation : l'écart vaut « à revoir », pas « non conforme ».
+        assert_eq!(s05[0].state, DomainObservationState::NeedsReview);
+        assert_eq!(s05[0].detail["resultats"].as_array().map(Vec::len), Some(2));
     }
 }

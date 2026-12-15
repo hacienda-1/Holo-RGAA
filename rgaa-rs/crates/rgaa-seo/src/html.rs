@@ -1,4 +1,4 @@
-//! Extraction, en une passe, de tout ce que les règles lisent dans une page.
+//! Extraction, en une passe, de tout ce que les contrôles lisent dans une page.
 
 use crate::texte::normaliser;
 use ego_tree::iter::Edge;
@@ -166,7 +166,16 @@ pub(crate) fn analyser(html: &str, base: Option<&Url>) -> Analyse {
             .any(|n| n.value().as_element().is_some_and(|e| e.name() == "head"))
     };
 
-    a.titles = doc.select(s!("title")).map(texte_de).collect();
+    // Le `<title>` d'un SVG nomme le dessin, pas la page.
+    let dans_svg = |el: &ElementRef<'_>| {
+        el.ancestors()
+            .any(|n| n.value().as_element().is_some_and(|e| e.name() == "svg"))
+    };
+    a.titles = doc
+        .select(s!("title"))
+        .filter(|t| !dans_svg(t))
+        .map(texte_de)
+        .collect();
     for meta in doc.select(s!("meta")) {
         let nom = attr(meta, "name").map(|n| n.to_lowercase());
         let prop = attr(meta, "property").map(|n| n.to_lowercase());

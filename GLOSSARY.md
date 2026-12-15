@@ -159,7 +159,7 @@ Ce qu'un plugin d'analyse rend sur un sujet (élément, média, page) : des mesu
 _Avoid_ : résultat, finding, constat, verdict
 
 **Observation de domaine** : fait relevé sur un actif par un domaine d'analyse, avec sa source, sa portée, sa date et l'état de complétude de la collecte. Une observation décrit un état technique ou une preuve; elle n'est pas un verdict de conformité RGAA et ne contribue pas aux taux RGAA.
-_Avoid_ : finding, constat, verdict RGAA
+_Avoid_ : finding, constat, résultat (réservé à ce que rend un contrôle), verdict RGAA
 
 ### Comptes clients des agences
 
@@ -206,6 +206,26 @@ _Avoid_ : heuristique, norme
 **Non évalué** :
 L'état d'un contrôle qui n'a rien pu mesurer. Il n'appelle aucune décision de revue et ne vaut jamais conformité.
 _Avoid_ : à revoir, non applicable
+
+**Référentiel SEO** :
+La liste versionnée des contrôles du domaine SEO, avec la nature et la source de chacun.
+_Avoid_ : catalogue (réservé aux offres d'une agence), règles SEO
+
+**Résultat** (SEO) :
+Un contrôle appliqué à une page ou au site, avec son verdict et les valeurs mesurées. Le verdict porte sur la source du contrôle, jamais sur le RGAA.
+_Avoid_ : constat, observation, problème
+
+**Rapport consultant** :
+La restitution SEO complète, réservée à l'agence : tous les résultats, avec leurs réserves et leurs valeurs. Aucun rapport client ne montre les résultats SEO tant qu'ils ne sont pas retenus par l'agence.
+_Avoid_ : rapport interne, rapport technique
+
+**Rapport client** :
+La restitution SEO remise au compte client : les seuls résultats retenus par l'agence, et un résumé des points conformes.
+_Avoid_ : synthèse, rapport simplifié
+
+**Texte explicatif** :
+Le texte fixe attaché à un contrôle : ce qui est mesuré, pourquoi c'est utile, comment corriger, et les réserves. Il est le même pour tous les comptes clients et n'est montré qu'une fois relu par une personne de Holo.
+_Avoid_ : description, aide, commentaire, recommandation
 
 **Catalogue** :
 L'ensemble des offres d'une agence, avec leurs unités et leurs fourchettes de prix, validées par elle. C'est la seule source des prix présentés à un compte client.

@@ -1,8 +1,8 @@
-//! Analyse des pages et règles qui se décident sur une page seule.
+//! Analyse des pages et contrôles qui se décident sur une page seule.
 
 use crate::html::{analyser as analyser_html, Analyse, Bloc};
 use crate::texte::{self, est_question, mots};
-use crate::{Instantane, Page, Sortie, Verdict};
+use crate::{Instantane, Page, Sortie};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use url::Url;
@@ -282,7 +282,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 .iter()
                 .filter(|r| (300..400).contains(&r.statut))
                 .count();
-            s.heuristique("T12", sauts <= 1, sujet, json!({ "sauts": sauts }));
+            s.si("T12", sauts <= 1, sujet, json!({ "sauts": sauts }));
             let mut vus = BTreeSet::new();
             let boucle = page.redirections.iter().any(|r| !vus.insert(r.url.clone()));
             s.si(
@@ -338,10 +338,10 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let t = t.to_lowercase();
             t.contains("404") || t.contains("introuvable") || t.contains("not found")
         });
-        s.heuristique("T17", !soft, sujet, json!({}));
+        s.si("T17", !soft, sujet, json!({}));
         // T18 : profondeur.
         if let Some(prof) = page.profondeur {
-            s.heuristique(
+            s.si(
                 "T18",
                 prof <= seuils.profondeur_max,
                 sujet,
@@ -360,7 +360,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             })
             .collect();
         let nofollow = internes.iter().filter(|l| l.nofollow).count();
-        s.heuristique(
+        s.si(
             "T22",
             nofollow == 0,
             sujet,
@@ -380,7 +380,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 json!({ "href": illisibles }),
             );
         }
-        s.heuristique(
+        s.si(
             "O23",
             !internes.is_empty(),
             sujet,
@@ -441,7 +441,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     .hreflang
                     .iter()
                     .any(|(l, _)| l.eq_ignore_ascii_case("x-default"));
-                s.heuristique("T31", xd, sujet, json!({ "langues": langues }));
+                s.si("T31", xd, sujet, json!({ "langues": langues }));
             }
         }
         // T33 : pagination.
@@ -452,7 +452,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     .and_then(|c| numero_page(&c))
                     .is_none()
                     && cle(url.as_str()) != Some(canon.clone());
-                s.heuristique(
+                s.si(
                     "T33",
                     !vers_un,
                     sujet,
@@ -472,7 +472,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         );
         if !title.is_empty() {
             let n = longueur(&title);
-            s.heuristique(
+            s.si(
                 "O03",
                 (seuils.title_min..=seuils.title_max).contains(&n),
                 sujet,
@@ -484,7 +484,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         s.si("O05", !desc.is_empty(), sujet, json!({}));
         if !desc.is_empty() {
             let n = longueur(&desc);
-            s.heuristique(
+            s.si(
                 "O06",
                 (seuils.description_min..=seuils.description_max).contains(&n),
                 sujet,
@@ -492,10 +492,10 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             );
         }
         // O08, O09 : h1.
-        s.heuristique("O08", h1s.len() == 1, sujet, json!({ "nombre": h1s.len() }));
+        s.si("O08", h1s.len() == 1, sujet, json!({ "nombre": h1s.len() }));
         if let Some(h1) = h1s.first() {
             let n = longueur(h1);
-            s.heuristique(
+            s.si(
                 "O09",
                 (seuils.h1_min..=seuils.h1_max).contains(&n),
                 sujet,
@@ -524,9 +524,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let rendu = canonique(r);
             let ambigu = |a: &Analyse| !a.canonicals.is_empty() && canonique(a).is_none();
             if ambigu(a) || ambigu(r) {
-                s.ajouter(
-                    "O15",
-                    Verdict::NeedsReview,
+                s.a_revoir("O15",
                     sujet,
                     json!({ "raison": "canonical contradictoire ou illisible", "brut": a.canonicals, "rendu": r.canonicals }),
                 );
@@ -552,7 +550,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             .into_iter()
             .filter(|k| a.og.get(*k).map_or(true, |v| v.trim().is_empty()))
             .collect();
-        s.heuristique(
+        s.si(
             "O17",
             manquants.is_empty(),
             sujet,
@@ -598,7 +596,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 .filter(|r| r.octets.unwrap_or(0) > seuils.image_octets_max)
                 .map(|r| json!({ "url": r.url, "octets": r.octets }))
                 .collect();
-            s.heuristique(
+            s.si(
                 "O21",
                 lourdes.is_empty(),
                 sujet,
@@ -608,23 +606,18 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
 
         // C01–C06, C12 : contenu principal.
         match &a.texte_principal {
-            None => s.ajouter(
-                "C01",
-                Verdict::NeedsReview,
-                sujet,
-                json!({ "raison": "ni main ni article" }),
-            ),
+            None => s.non_evalue("C01", sujet, json!({ "raison": "ni main ni article" })),
             Some(t) => contenu(t, a, sujet, instantane, s),
         }
         // C09, C10 : date et auteur.
         let jsonld_cle = |cle: &str| a.jsonld.iter().flatten().any(|v| contient_cle(v, cle));
-        s.heuristique(
+        s.si(
             "C09",
             a.date_visible || jsonld_cle("dateModified") || jsonld_cle("datePublished"),
             sujet,
             json!({}),
         );
-        s.heuristique(
+        s.si(
             "C10",
             a.auteur_visible || jsonld_cle("author"),
             sujet,
@@ -640,12 +633,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         if bloque {
             s.si("A12", false, sujet, json!({ "directives": directives }));
         } else if a.data_nosnippet {
-            s.ajouter(
-                "A12",
-                Verdict::NeedsReview,
-                sujet,
-                json!({ "data_nosnippet": true }),
-            );
+            s.a_revoir("A12", sujet, json!({ "data_nosnippet": true }));
         } else {
             s.si("A12", true, sujet, json!({}));
         }
@@ -655,7 +643,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             .iter()
             .filter(|b| matches!(b, Bloc::Paragraphe { texte, liens } if *liens == 0 && texte.chars().any(|c| c.is_ascii_digit()) && texte.contains('%')))
             .count();
-        s.heuristique(
+        s.si(
             "G07",
             chiffres_sans_source == 0,
             sujet,
@@ -663,7 +651,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         );
         if !a.citations.is_empty() {
             let sans = a.citations.iter().filter(|c| !**c).count();
-            s.heuristique("G08", sans == 0, sujet, json!({ "sans_attribution": sans }));
+            s.si("G08", sans == 0, sujet, json!({ "sans_attribution": sans }));
         }
     }
 }
@@ -679,12 +667,12 @@ pub(crate) fn contient_cle(v: &Value, cle: &str) -> bool {
 fn contenu(t: &str, a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
     let seuils = &instantane.seuils;
     let nb = mots(t).len();
-    s.heuristique("C01", nb >= seuils.mots_min, sujet, json!({ "mots": nb }));
+    s.si("C01", nb >= seuils.mots_min, sujet, json!({ "mots": nb }));
     let langue = a.langue.clone().unwrap_or_default();
     if langue.starts_with("fr") || langue.starts_with("en") {
         if let Some(l) = texte::lisibilite(t, &langue) {
             let l = (l * 10.0).round() / 10.0;
-            s.heuristique(
+            s.si(
                 "C02",
                 l >= seuils.lisibilite_min,
                 sujet,
@@ -692,19 +680,14 @@ fn contenu(t: &str, a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut S
             );
         }
     } else {
-        s.ajouter(
-            "C02",
-            Verdict::NonApplicable,
-            sujet,
-            json!({ "langue": langue }),
-        );
+        s.non_evalue("C02", sujet, json!({ "raison": "lisibilité mesurée en français et en anglais seulement", "langue": langue }));
     }
     let phrases = texte::phrases(t);
     if !phrases.is_empty() {
         let longueurs: Vec<usize> = phrases.iter().map(|p| mots(p).len()).collect();
         let moyenne = longueurs.iter().sum::<usize>() as f64 / longueurs.len() as f64;
         let moyenne = (moyenne * 10.0).round() / 10.0;
-        s.heuristique(
+        s.si(
             "C03",
             moyenne <= seuils.phrase_moyenne_max,
             sujet,
@@ -714,7 +697,7 @@ fn contenu(t: &str, a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut S
             .iter()
             .filter(|n| **n > seuils.phrase_longue)
             .count();
-        s.heuristique(
+        s.si(
             "C04",
             longues == 0,
             sujet,
@@ -726,7 +709,7 @@ fn contenu(t: &str, a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut S
         .iter()
         .filter(|b| matches!(b, Bloc::Paragraphe { texte, .. } if mots(texte).len() > seuils.paragraphe_max))
         .count();
-    s.heuristique(
+    s.si(
         "C05",
         longs == 0,
         sujet,
@@ -734,7 +717,7 @@ fn contenu(t: &str, a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut S
     );
     if langue.starts_with("en") {
         if let Some(part) = texte::part_passif_en(t) {
-            s.heuristique(
+            s.si(
                 "C06",
                 part <= seuils.passif_max,
                 sujet,
@@ -742,16 +725,15 @@ fn contenu(t: &str, a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut S
             );
         }
     } else {
-        s.ajouter(
+        s.non_evalue(
             "C06",
-            Verdict::NeedsReview,
             sujet,
             json!({ "raison": "passif mesuré en anglais seulement", "langue": langue }),
         );
     }
     let debut = mots(t).into_iter().take(500).collect::<Vec<_>>().join(" ");
     let cta = CTA.iter().any(|c| debut.contains(c));
-    s.heuristique("C12", cta, sujet, json!({}));
+    s.si("C12", cta, sujet, json!({}));
 }
 
 fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
@@ -797,9 +779,9 @@ fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
     }
     let rendre = |s: &mut Sortie, id: &str, liste: Vec<Value>, total: usize| {
         if total == 0 {
-            s.ajouter(id, Verdict::NonApplicable, sujet, json!({}));
+            s.non_applicable(id, sujet, json!({}));
         } else {
-            s.heuristique(
+            s.si(
                 id,
                 liste.is_empty(),
                 sujet,
@@ -858,7 +840,7 @@ fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
         .find(|b| matches!(b, Bloc::Paragraphe { .. }))
     {
         let n = mots(texte).len();
-        s.heuristique("A13", n <= seuils.reponse_max, sujet, json!({ "mots": n }));
+        s.si("A13", n <= seuils.reponse_max, sujet, json!({ "mots": n }));
     }
 }
 
@@ -880,6 +862,7 @@ pub(crate) fn somme_par<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Verdict;
 
     #[test]
     fn canonical_contradictoire_et_index_de_sitemaps() {
@@ -910,14 +893,17 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         let html = |corps: &str| analyser_html(&format!("<main>{corps}</main>"), None);
         let verdict = |a: &Analyse| {
-            let mut s = Sortie(Vec::new());
+            let mut s = Sortie::new();
             aeo(a, "p", &i, &mut s);
-            s.0.iter().find(|c| c.regle == "A08").map(|c| c.verdict)
+            s.resultats
+                .iter()
+                .find(|c| c.controle == "A08")
+                .map(|c| c.verdict)
         };
         let ailleurs = html("<h2>How to install</h2><h2>Release notes</h2><ol><li>x</li></ol>");
-        assert_ne!(verdict(&ailleurs), Some(Verdict::Conforme));
+        assert_eq!(verdict(&ailleurs), Some(Verdict::ARevoir));
         let intro = html("<h2>How to install</h2><p>Avant tout :</p><ol><li>x</li></ol>");
-        assert_eq!(verdict(&intro), Some(Verdict::Conforme));
+        assert_eq!(verdict(&intro), Some(Verdict::RienASignaler));
     }
 
     #[test]

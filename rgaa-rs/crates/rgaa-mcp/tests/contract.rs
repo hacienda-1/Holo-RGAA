@@ -52,7 +52,7 @@ fn exposes_every_registered_agent_tool() {
     let names = ToolServer::tool_names();
     #[cfg_attr(not(feature = "dev-explore"), allow(unused_mut))]
     let mut expected: Vec<&str> = vec![
-        "seo.list_rules",
+        "seo.list_controls",
         "seo.evaluate",
         "seo.collect_performance",
         "eaa.get_profile",

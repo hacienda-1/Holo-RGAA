@@ -550,6 +550,10 @@ impl From<&str> for DomainObservationState {
     }
 }
 
+/// Préfixe de `DomainObservation::source` des résultats de contrôles du référentiel SEO.
+/// Ces résultats sont pour le rapport consultant : aucun rapport client ne les affiche.
+pub const SOURCE_CONTROLE_SEO: &str = "controles-seo:";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DomainObservation {
     pub domain: AuditDomain,
@@ -560,6 +564,14 @@ pub struct DomainObservation {
     pub observed_at: String,
     pub complete: bool,
     pub evidence_sha256: Option<String>,
+}
+
+impl DomainObservation {
+    /// Résultat d'un contrôle du référentiel SEO, réservé au rapport consultant.
+    #[must_use]
+    pub fn est_controle_seo(&self) -> bool {
+        self.source.starts_with(SOURCE_CONTROLE_SEO)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
