@@ -100,6 +100,10 @@ _Avoid_ : auditeur (persona, pas rôle), validateur, utilisateur
 Le statut qu'un relecteur pose sur un test RGAA ou sur un contrôle (`conforme`, `non conforme`, `non applicable`). Seul un humain en prend une.
 _Avoid_ : verdict (réservé à la machine), validation, avis
 
+**Retenir / Écarter** :
+Les deux décisions de revue possibles sur un contrôle SEO, page par page. Un résultat retenu figure dans le rapport client : « à corriger » pour une exigence, « à améliorer » pour une recommandation ou un repère. Un résultat écarté n'y figure pas.
+_Avoid_ : valider, approuver (réservé aux livrables), rejeter
+
 **Verdict** :
 Ce que la machine (règle ou modèle) rend sur un test RGAA ou sur un contrôle. Sur un test ou un contrôle Assisté, il ne sert qu'à ordonner la file de revue.
 _Avoid_ : décision, jugement, constat
