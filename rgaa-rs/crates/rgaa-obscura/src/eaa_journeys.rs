@@ -260,14 +260,17 @@ pub fn authenticated_identification_journey(base_url: &str) -> EaaJourneyPlan {
 }
 
 fn plan(id: &str, base_url: &str, requirements: &[&str], preconditions: &[&str]) -> EaaJourneyPlan {
-    let url = base_url;
+    // Forme sérialisée de l'URL : `https://a.test` et `https://a.test/` désignent la même page
+    // racine, mais la barre finale d'un chemin (`/support/`) est conservée. Une URL illisible
+    // passe telle quelle et sera refusée à la navigation.
+    let url = url::Url::parse(base_url.trim()).map_or_else(|_| base_url.to_owned(), String::from);
     EaaJourneyPlan {
         test: GuidedTest {
             id: id.into(),
             version: 1,
             preconditions: preconditions.iter().map(|value| (*value).into()).collect(),
             steps: vec![
-                GuidedStep::Navigate { url: url.into() },
+                GuidedStep::Navigate { url },
                 GuidedStep::AccessibilityTree,
                 GuidedStep::Screenshot,
             ],
