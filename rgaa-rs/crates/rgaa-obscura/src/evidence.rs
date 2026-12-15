@@ -2,7 +2,6 @@ use crate::ObscuraError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
-#[cfg(unix)]
 use std::io;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -372,10 +371,8 @@ mod tests {
             .write(EvidenceArtifact::new("tree", expected.clone()))
             .unwrap();
         assert_eq!(store.read_verified(&reference).unwrap(), expected);
-        let artifact_id = PathBuf::from(&reference.path)
-            .file_name()
-            .unwrap()
-            .to_string_lossy();
+        let path = PathBuf::from(&reference.path);
+        let artifact_id = path.file_name().unwrap().to_string_lossy();
         let compact_reference = format!("{}:{artifact_id}", reference.sha256);
         assert_eq!(
             store.read_hashed_reference(&compact_reference).unwrap(),

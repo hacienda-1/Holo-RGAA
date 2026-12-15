@@ -1528,6 +1528,7 @@ mod tests {
             impact_relecteur: None,
             proposition_impact_machine: None,
             prix: None,
+            blockers: vec![],
         };
 
         assert_eq!(
@@ -1539,7 +1540,7 @@ mod tests {
     #[test]
     fn configuration_aeo_migration_is_scoped_and_disabled_by_default() {
         let migration =
-            include_str!("../../rgaa-storage/migrations/019_organization_aeo_config.sql");
+            include_str!("../../rgaa-storage/migrations/020_organization_aeo_config.sql");
         assert!(migration.contains("org_id UUID PRIMARY KEY REFERENCES organizations(id)"));
         assert!(migration.contains("enabled BOOLEAN NOT NULL DEFAULT FALSE"));
         assert!(migration.contains("regles_toml"));

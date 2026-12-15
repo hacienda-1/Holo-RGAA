@@ -144,6 +144,7 @@ fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
                 .iter()
                 .flat_map(|information| information.evidence.iter()),
         )
+        .map(String::as_str)
         .chain(dossier.annex_v_information.iter().flat_map(|information| {
             information.source.split("; ").filter_map(|part| {
                 part.strip_prefix("page=")
@@ -151,30 +152,41 @@ fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
                     .filter(|reference| reference.starts_with("sha256:"))
             })
         }))
-        .chain(dossier.document_observations.iter().flat_map(|document| {
-            std::iter::once(&document.source_page_evidence)
-                .chain(document.document_evidence.iter())
-                .chain(document.probe_evidence.iter())
-        }))
-        .chain(dossier.requirements.iter().flat_map(|record| {
-            record
-                .applicability
+        .chain(
+            dossier
+                .document_observations
                 .iter()
-                .flat_map(|review| review.evidence.iter())
-                .chain(
+                .flat_map(|document| {
+                    std::iter::once(&document.source_page_evidence)
+                        .chain(document.document_evidence.iter())
+                        .chain(document.probe_evidence.iter())
+                })
+                .map(String::as_str),
+        )
+        .chain(
+            dossier
+                .requirements
+                .iter()
+                .flat_map(|record| {
                     record
-                        .measurement
+                        .applicability
                         .iter()
-                        .flat_map(|measurement| measurement.evidence.iter()),
-                )
-                .chain(
-                    record
-                        .exception
-                        .iter()
-                        .flat_map(|exception| exception.evidence.iter()),
-                )
-        }))
-        .map(String::as_str)
+                        .flat_map(|review| review.evidence.iter())
+                        .chain(
+                            record
+                                .measurement
+                                .iter()
+                                .flat_map(|measurement| measurement.evidence.iter()),
+                        )
+                        .chain(
+                            record
+                                .exception
+                                .iter()
+                                .flat_map(|exception| exception.evidence.iter()),
+                        )
+                })
+                .map(String::as_str),
+        )
 }
 
 /// Build a deterministic dossier draft from an EAA profile and recorded observations.
@@ -294,7 +306,6 @@ fn technical_outcome_label(outcome: rgaa_core::EaaTechnicalOutcome) -> &'static 
 mod tests {
     use super::*;
     use rgaa_core::{EaaApplicabilityStatus, EaaTechnicalOutcome};
-    use rgaa_obscura::EvidenceArtifact;
     use rgaa_report::eaa::{
         EaaPublicInformationFormat, EaaRetentionCategory, EaaRetentionPolicy, EaaRetentionRule,
     };

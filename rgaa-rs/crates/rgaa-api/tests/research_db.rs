@@ -17,7 +17,8 @@ use uuid::Uuid;
 
 use rgaa_api::batch::{system_clock, BatchRunner, BatchService, InMemoryBatchStore};
 use rgaa_api::routes::{
-    ApiKeyValidator, AuthContext, StorageApiKeys, ADMIN_SCOPE, AUDIT_SCOPE, COMPTE_SCOPE,
+    audit_auth, cross_check_auth, ApiKeyValidator, AuthContext, StorageApiKeys, ADMIN_SCOPE,
+    AUDIT_SCOPE, COMPTE_SCOPE,
 };
 use rgaa_api::{build_app_with_api_keys, AppState};
 use rgaa_core::CrawlConfig;
@@ -127,7 +128,20 @@ async fn research_plan_est_relisible_et_isole_par_tenant() {
         .create_api_key_for_org(ORG_A, "legacy cross-check", &[COMPTE_SCOPE.into()], None)
         .await
         .expect("issue legacy account key");
-    let legacy_auth = StorageApiKeys::new(storage.clone())
+    // Le repli compte:write -> audit:write n'existe que sur les routes de
+    // contre-vérification (`cross_check_auth`, comme dans le routeur) : les
+    // autres routes d'audit gardent un contrôle de scope exact.
+    let keys: Arc<dyn ApiKeyValidator> = Arc::new(StorageApiKeys::new(storage.clone()));
+    assert!(
+        audit_auth(keys.clone())
+            .validator
+            .authenticate(&legacy_compte_key, AUDIT_SCOPE)
+            .await
+            .is_none(),
+        "a compte key must not pass an exact audit scope check"
+    );
+    let legacy_auth = cross_check_auth(keys)
+        .validator
         .authenticate(&legacy_compte_key, AUDIT_SCOPE)
         .await
         .expect("existing compte key remains authorized for same-tenant cross-check");

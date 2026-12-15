@@ -251,7 +251,7 @@ kind: sidecar
         let dir = tempdir().unwrap();
         let blocked = dir.path().join("blocked");
         std::fs::create_dir(&blocked).unwrap();
-        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000)).unwrap();
         let is_inaccessible = std::fs::read_dir(&blocked).is_err();
         let result = PluginCatalog::load(dir.path());
         std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o700)).unwrap();

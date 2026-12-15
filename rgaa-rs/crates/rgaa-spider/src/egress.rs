@@ -32,7 +32,9 @@ pub async fn download_public_pdf_accounting(
     max_bytes: usize,
     downloaded_bytes: &mut usize,
 ) -> Result<(Vec<u8>, String), crate::SpiderError> {
-    use spider::client::{redirect::Policy, Client};
+    // `cache_mem` fait de `spider::client::Client` un client à middleware, sans `builder()` :
+    // on prend le reqwest que spider embarque, pour garder le même résolveur DNS.
+    use spider::client::request_client::reqwest::{redirect::Policy, Client};
 
     if max_bytes == 0 || *downloaded_bytes >= max_bytes {
         return Err(crate::SpiderError::PageFetchFailed(

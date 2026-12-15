@@ -1230,7 +1230,6 @@ impl Orchestrator {
                 let config = config.clone();
                 let observer = Arc::clone(&observer);
                 let navigateur_audit = navigateur_audit.clone();
-                let collect_full_seo = collect_full_seo;
                 async move {
                     let _permit = semaphore
                         .acquire()

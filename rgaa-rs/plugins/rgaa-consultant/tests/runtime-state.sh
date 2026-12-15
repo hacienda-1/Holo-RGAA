@@ -8,6 +8,9 @@ trap 'rm -rf "$tmp"' EXIT
 project="$tmp/project"
 mkdir "$project" "$tmp/bin"
 printf '{"dependencies":{"react":"*"}}\n' > "$project/package.json"
+git -C "$project" init -q
+mkdir -p "$project/src"
+touch "$project/src/My file.jsx"
 # Keep the marker name stable so we can exercise an existing destination.
 printf '#!/usr/bin/env bash\nprintf "12345\\n"\n' > "$tmp/bin/date"
 chmod +x "$tmp/bin/date"
@@ -29,7 +32,7 @@ expect_rejected() {
     echo "Expected $1 to reject the runtime state path" >&2
     exit 1
   fi
-  grep -q 'Could not write runtime state' "$tmp/error"
+  grep -Eq 'Could not write runtime state|Refusing symlink path' "$tmp/error"
 }
 
 session
