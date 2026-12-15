@@ -975,7 +975,6 @@ impl Storage for PostgresStorage {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     /// `compte_fk_error` only recognizes constraints named `*_compte`; an unnamed FK
     /// would be auto-named by PostgreSQL and turn an unknown account into a 500.
     #[test]

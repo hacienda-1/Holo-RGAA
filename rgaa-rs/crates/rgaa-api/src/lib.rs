@@ -494,7 +494,7 @@ mod cors_tests {
         CorsConfigError, MAX_REQUEST_TIMEOUT_SECS,
     };
     use axum::http::Method;
-    use rgaa_license::{Classification, Feature};
+    use rgaa_license::{middleware::Classification, Feature};
 
     #[test]
     fn request_timeout_is_bounded_and_defaults_safely() {
