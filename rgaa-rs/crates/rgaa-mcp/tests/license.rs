@@ -332,21 +332,31 @@ async fn invalid_account_audit_id_does_not_change_monthly_count() {
 }
 
 #[test]
-fn seo_tools_are_sold_with_research_and_the_catalogue_is_free() {
-    for name in ["seo.evaluate", "seo.collect_performance"] {
-        assert_eq!(
-            tool_license(name),
-            Some(ToolLicense::Metered(Feature::Research, 1))
-        );
+fn seo_audit_is_free_and_performance_collection_needs_the_seo_feature() {
+    for name in [
+        "seo.evaluate",
+        "seo.collect_performance",
+        "seo.list_controls",
+    ] {
         assert_eq!(rgaa_mcp::groups::group_of_tool(name), Some("seo"));
     }
+    assert_eq!(tool_license("seo.evaluate"), Some(ToolLicense::Exempt));
     assert_eq!(tool_license("seo.list_controls"), Some(ToolLicense::Exempt));
-    assert_eq!(Feature::from_group("seo"), Some(Feature::Research));
-    assert!(!Tier::Free.allows(Feature::Research));
+    assert_eq!(
+        tool_license("seo.collect_performance"),
+        Some(ToolLicense::Metered(Feature::Seo, 1))
+    );
+    assert_eq!(Feature::from_group("seo"), Some(Feature::Seo));
+    assert!(!Tier::Free.allows(Feature::Seo));
+    // Auto Research garde sa propre fonctionnalité.
+    assert_eq!(
+        tool_license("compte_proposer_recherche"),
+        Some(ToolLicense::Metered(Feature::Research, 1))
+    );
 }
 
 #[tokio::test]
-async fn free_tier_cannot_evaluate_a_seo_snapshot() {
+async fn free_tier_evaluates_a_seo_snapshot_but_not_collect_performance() {
     let server = server(free_gate(false));
     let input = rgaa_mcp::EvaluateSeoInput {
         snapshot: serde_json::json!({ "date": "2026-12-01", "site": "https://ex.fr/" }),
@@ -356,10 +366,9 @@ async fn free_tier_cannot_evaluate_a_seo_snapshot() {
     assert!(server
         .seo_evaluate(rmcp::handler::server::wrapper::Parameters(input))
         .await
-        .is_err());
-    assert!(server.seo_list_controls().is_ok());
-    // Le catalogue gratuit reste visible à la découverte ; l'évaluation, non.
+        .is_ok());
     let names = server.available_tool_names();
+    assert!(names.contains(&"seo.evaluate"));
     assert!(names.contains(&"seo.list_controls"));
-    assert!(!names.contains(&"seo.evaluate"));
+    assert!(!names.contains(&"seo.collect_performance"));
 }

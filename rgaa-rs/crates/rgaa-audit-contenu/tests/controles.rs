@@ -1,4 +1,4 @@
-//! Fixtures déterministes des trois familles (F-AUD-11) : aucune horloge, aucun réseau.
+//! Fixtures déterministes des deux familles (F-AUD-11) : aucune horloge, aucun réseau.
 
 use std::collections::HashSet;
 
@@ -23,18 +23,14 @@ fn constats(pages: &[Page], controle: &str) -> Vec<Constat> {
 }
 
 #[test]
-fn les_donnees_declarent_trois_familles_assistees_et_sourcees() {
+fn les_donnees_declarent_deux_familles_assistees_et_sourcees() {
     let controles = ContenuAuditor::controles().expect("controles.toml");
     let ids: HashSet<_> = controles.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids.len(), controles.len(), "identifiants uniques");
     let familles: HashSet<_> = controles.iter().map(|c| c.famille.as_str()).collect();
     assert_eq!(
         familles,
-        HashSet::from([
-            "contenu-obsolescence",
-            "contenu-doublons",
-            "contenu-lisibilite"
-        ])
+        HashSet::from(["contenu-obsolescence", "contenu-doublons"])
     );
     for c in controles {
         assert_eq!(c.automatisation, Automatisation::Assiste, "{}", c.id);
@@ -182,31 +178,6 @@ fn budget_preuves_compte_les_octets_url_cumules() {
 }
 
 #[test]
-fn lisibilite_texte_difficile_propose_texte_simple_non() {
-    let pages = [
-        page(
-            "https://exemple.fr/simple",
-            include_str!("fixtures/lisible.txt"),
-        ),
-        page(
-            "https://exemple.fr/jargon",
-            include_str!("fixtures/difficile.txt"),
-        ),
-        page(
-            "https://exemple.fr/court",
-            "Réglementation interministérielle institutionnalisée.",
-        ),
-    ];
-    let trouves = constats(&pages, "contenu.lisibilite");
-    assert_eq!(trouves.len(), 1, "{trouves:#?}");
-    let c = &trouves[0];
-    assert_eq!(c.preuve.pages, ["https://exemple.fr/jargon"]);
-    assert_eq!(c.preuve.mesure.nom, "indice_kandel_moles");
-    assert!(c.preuve.mesure.valeur < 50.0);
-    assert!(!c.preuve.extrait.is_empty());
-}
-
-#[test]
 fn tout_constat_est_a_revoir_et_etiquete_par_famille() {
     let pages = [
         page(
@@ -221,7 +192,7 @@ fn tout_constat_est_a_revoir_et_etiquete_par_famille() {
     ];
     let a = ContenuAuditor::auditer(&pages, ANNEE).expect("audit");
     let familles: HashSet<_> = a.iter().map(|c| c.famille.as_str()).collect();
-    assert_eq!(familles.len(), 3, "{a:#?}");
+    assert_eq!(familles.len(), 2, "{a:#?}");
     assert!(a.iter().all(|c| c.statut == CriterionStatus::NeedsReview));
     assert_eq!(
         a,

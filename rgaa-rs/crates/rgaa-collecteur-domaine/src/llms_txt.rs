@@ -54,6 +54,10 @@ pub struct PreuveLlmsTxt {
 pub struct CollecteLlmsTxt {
     /// Preuve de lecture de `/llms.txt`.
     pub preuve: PreuveLlmsTxt,
+    /// Octets conservés (préfixe si incomplet), lus comme UTF-8 ; hors de la preuve.
+    pub contenu: String,
+    /// En-tête `Content-Type` de la réponse finale.
+    pub type_contenu: Option<String>,
 }
 
 /// Lit l'URL racine `/llms.txt`, sans suivre les URL contenues dans le fichier.
@@ -141,11 +145,18 @@ async fn collecter_llms_txt_avec(
                 raison,
                 lue_le,
             },
+            contenu: String::new(),
+            type_contenu: None,
         });
     };
 
     let statut_http = response.status().as_u16();
     let content_length = response.content_length();
+    let type_contenu = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     let url_finale = url.to_string();
     if !response.status().is_success() {
         return Ok(CollecteLlmsTxt {
@@ -163,6 +174,8 @@ async fn collecter_llms_txt_avec(
                 raison: Some(format!("réponse HTTP non réussie ({statut_http})")),
                 lue_le,
             },
+            contenu: String::new(),
+            type_contenu,
         });
     }
 
@@ -209,6 +222,8 @@ async fn collecter_llms_txt_avec(
                 .or_else(|| too_large.then(|| "corps supérieur à 256 KiB décodés".into())),
             lue_le,
         },
+        contenu: String::from_utf8_lossy(&bytes).into_owned(),
+        type_contenu,
     })
 }
 
@@ -268,6 +283,7 @@ mod tests {
         assert!(proof.complete);
         assert_eq!(proof.taille_decodee_octets, Some(3));
         assert_eq!(proof.sha256, Some(format!("{:x}", Sha256::digest(b"abc"))));
+        assert_eq!(result.contenu, "abc");
     }
 
     #[tokio::test]

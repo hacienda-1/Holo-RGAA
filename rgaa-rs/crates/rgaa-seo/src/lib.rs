@@ -78,6 +78,10 @@ pub struct Resultat {
     pub sujet: String,
     /// Les valeurs observées qui justifient le verdict.
     pub valeurs: Value,
+    /// SHA-256 de la seule preuve (contrôle, version du contrôle, sujet, valeurs) : ni date,
+    /// ni autres pages, ni verdict. Absente (vide) des anciens rapports.
+    #[serde(default)]
+    pub empreinte: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -287,12 +291,8 @@ pub struct SerieTrends {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Seuils {
-    pub title_min: usize,
     pub title_max: usize,
-    pub description_min: usize,
     pub description_max: usize,
-    pub h1_min: usize,
-    pub h1_max: usize,
     pub profondeur_max: u32,
     pub image_octets_max: u64,
     pub densite_max: f64,
@@ -302,7 +302,7 @@ pub struct Seuils {
     pub phrase_longue: usize,
     pub paragraphe_max: usize,
     pub passif_max: f64,
-    pub jaccard_doublon: f64,
+    pub lisibilite_mots_min: usize,
     pub reponse_min: usize,
     pub reponse_max: usize,
     pub fraicheur_jours: i64,
@@ -322,12 +322,8 @@ pub struct Seuils {
 impl Default for Seuils {
     fn default() -> Self {
         Self {
-            title_min: 30,
             title_max: 60,
-            description_min: 70,
             description_max: 160,
-            h1_min: 20,
-            h1_max: 80,
             profondeur_max: 3,
             image_octets_max: 200 * 1024,
             densite_max: 3.0,
@@ -337,7 +333,7 @@ impl Default for Seuils {
             phrase_longue: 35,
             paragraphe_max: 150,
             passif_max: 0.20,
-            jaccard_doublon: 0.9,
+            lisibilite_mots_min: 100,
             reponse_min: 40,
             reponse_max: 60,
             fraicheur_jours: 365,
@@ -400,6 +396,7 @@ pub struct Instantane {
 pub(crate) struct Sortie {
     resultats: Vec<Resultat>,
     natures: BTreeMap<&'static str, Nature>,
+    versions: BTreeMap<&'static str, u32>,
 }
 
 impl Sortie {
@@ -411,14 +408,21 @@ impl Sortie {
                 .iter()
                 .map(|c| (c.id.as_str(), c.nature))
                 .collect(),
+            versions: referentiel()
+                .controles
+                .iter()
+                .map(|c| (c.id.as_str(), c.version))
+                .collect(),
         }
     }
 
     fn ajouter(&mut self, controle: &str, verdict: Verdict, sujet: &str, valeurs: Value) {
+        let version = self.versions.get(controle).copied().unwrap_or(1);
         self.resultats.push(Resultat {
             controle: controle.to_owned(),
             verdict,
             sujet: sujet.to_owned(),
+            empreinte: empreinte_preuve(controle, version, sujet, &valeurs),
             valeurs,
         });
     }
@@ -437,6 +441,32 @@ impl Sortie {
             (Nature::Recommandation | Nature::Repere, false) => Verdict::ARevoir,
         };
         self.ajouter(controle, verdict, sujet, valeurs);
+    }
+
+    /// Plusieurs mesures d'une même chose : un seul résultat, respecté si toutes le sont. Les
+    /// mesures sont toutes visibles dans `valeurs` ; en désaccord, le verdict n'est jamais
+    /// celui d'une seule d'entre elles, et `accord` le dit.
+    pub(crate) fn combiner(
+        &mut self,
+        controle: &str,
+        sujet: &str,
+        mesures: &[(&str, bool, Value)],
+    ) {
+        let detail: serde_json::Map<String, Value> = mesures
+            .iter()
+            .map(|(nom, ok, v)| {
+                let mut v = v.clone();
+                v["respectee"] = Value::Bool(*ok);
+                ((*nom).to_owned(), v)
+            })
+            .collect();
+        let accord = mesures.iter().all(|m| m.1) || mesures.iter().all(|m| !m.1);
+        let valeurs = serde_json::json!({ "accord": accord, "mesures": detail });
+        if accord {
+            self.si(controle, mesures.iter().all(|m| m.1), sujet, valeurs);
+        } else {
+            self.a_revoir(controle, sujet, valeurs);
+        }
     }
 
     /// Une mesure faite, mais qui ne suffit pas à conclure.
@@ -543,6 +573,50 @@ fn non_collectes(i: &Instantane, s: &mut Sortie) {
 }
 
 /// Empreinte SHA-256 en hexadécimal.
+/// Sérialisation JSON aux clés triées : `preserve_order` peut être activé par un autre crate
+/// du workspace, l'ordre d'insertion ne doit pas changer l'empreinte.
+fn canonique(v: &Value, out: &mut String) {
+    match v {
+        Value::Object(m) => {
+            let mut cles: Vec<&String> = m.keys().collect();
+            cles.sort();
+            out.push('{');
+            for (i, k) in cles.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&Value::String(k.clone()).to_string());
+                out.push(':');
+                canonique(&m[k], out);
+            }
+            out.push('}');
+        }
+        Value::Array(a) => {
+            out.push('[');
+            for (i, x) in a.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                canonique(x, out);
+            }
+            out.push(']');
+        }
+        _ => out.push_str(&v.to_string()),
+    }
+}
+
+/// Empreinte d'un résultat sur sa seule preuve : une nouvelle version du contrôle la change.
+fn empreinte_preuve(controle: &str, version: u32, sujet: &str, valeurs: &Value) -> String {
+    let mut preuve = format!(
+        "{{\"controle\":{},\"sujet\":{},\"version\":{version},\"valeurs\":",
+        Value::String(controle.to_owned()),
+        Value::String(sujet.to_owned()),
+    );
+    canonique(valeurs, &mut preuve);
+    preuve.push('}');
+    sha256(preuve.as_bytes())
+}
+
 pub(crate) fn sha256(octets: &[u8]) -> String {
     format!("{:x}", Sha256::digest(octets))
 }
@@ -631,5 +705,19 @@ pub fn evaluer(instantane: &Instantane) -> Rapport {
         empreinte_instantane: sha256(&serde_json::to_vec(instantane).unwrap_or_default()),
         resultats,
         comptes,
+    }
+}
+
+#[cfg(test)]
+mod tests_empreinte {
+    use super::*;
+
+    #[test]
+    fn la_version_du_controle_et_non_l_ordre_des_cles_change_l_empreinte() {
+        let v1 = serde_json::json!({ "a": 1, "b": { "x": 1, "y": 2 } });
+        let v2: Value = serde_json::from_str(r#"{ "b": { "y": 2, "x": 1 }, "a": 1 }"#).unwrap();
+        let e = empreinte_preuve("T01", 1, "https://ex.fr/", &v1);
+        assert_eq!(e, empreinte_preuve("T01", 1, "https://ex.fr/", &v2));
+        assert_ne!(e, empreinte_preuve("T01", 2, "https://ex.fr/", &v1));
     }
 }
