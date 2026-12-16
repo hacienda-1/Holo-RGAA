@@ -9292,6 +9292,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "ego-tree",
+ "rgaa-core",
  "rgaa-robots",
  "roxmltree 0.21.2",
  "scraper",

@@ -12,6 +12,7 @@
 pub mod depuis_google;
 mod google;
 mod html;
+pub mod missions;
 mod pages;
 mod perf;
 mod referentiel;

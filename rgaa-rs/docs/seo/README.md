@@ -103,3 +103,27 @@ Les fichiers JSON de compte de service ne sont pas pris en charge : l'accès pas
 - Dans le cycle d'audit (crawl), l'instantané reçoit les pages avec leurs en-têtes, le `robots.txt` de l'origine du site, `/sitemap.xml`, `/llms.txt` : fichiers déjà lus par l'audit, aucune requête en plus. Un fichier absent, en erreur, tronqué, redirigé vers l'accueil ou servi en HTML est laissé hors de l'instantané : ses contrôles rendent `non_evalue`. Le journal réseau, les variantes d'origine, la profondeur et le rendu ne sont pas transmis. Le crawl ne garde pas le statut de chaque saut : une page redirigée reste `reponse_inconnue` et aucune chaîne n'est inventée (T12, T13 non évalués). Les audits d'une seule page n'appellent pas `rgaa-seo`.
 - L'import GSC/GA4 par OAuth est fait par `rgaa-connecteurs`, mais l'assemblage automatique d'un instantané à partir d'un compte client n'existe pas encore : il faut convertir les réponses avec `depuis_google`.
 - La lisibilité (Flesch, Kandel-Moles) et la voix passive utilisent un découpage syllabique approché, documenté dans `texte.rs` ; ce sont des repères.
+
+## Missions
+
+`rgaa_seo::missions` range par mission les résultats **retenus** à la revue. Les rattachements et les déclencheurs de chaque offre sont commerciaux : ils vivent dans un fichier TOML **hors de ce dépôt**, dont `RGAA_SEO_MISSIONS` donne le chemin. Sans lui, le regroupement est refusé ; il n'y a aucun rattachement par défaut.
+
+Exemple **fictif** (il ne décrit aucune offre) :
+
+```toml
+[[mission]]
+id = "mission-fictive"
+intitule = "Mission fictive"
+familles = ["famille-fictive"]   # valeurs de `famille` dans le référentiel
+controles = ["X01"]              # identifiants ; priment sur les familles
+# Un seul résultat retenu qui correspond à l'un d'eux suffit.
+declencheurs = [{ nature = "recommandation", verdict = "a_revoir" }]
+```
+
+- Une mission a au moins une famille ou un contrôle, et au moins un déclencheur. Une famille ou un contrôle ne se cite qu'une fois ; un champ inconnu est refusé.
+- `nature` vaut `exigence`, `recommandation` ou `repere` ; `verdict` est l'un des six ci-dessus.
+- Une famille ou un identifiant mal écrit n'est pas une erreur : les résultats concernés sortent dans `non_rattaches`.
+- Un résultat n'est retenu que si la dernière décision sur sa page, sa preuve et la version de son contrôle est « retenir ».
+- `missions` contient les missions à montrer au client, `non_declenchees` celles qui ont des résultats retenus sans déclencheur atteint, `non_rattaches` le reste des résultats retenus.
+
+C'est une fonction pure : les résultats SEO et les décisions de revue ne sont pas encore enregistrés, et les signatures des décisions sont à vérifier par l'appelant.
