@@ -511,23 +511,7 @@ moteur = "seo"
 [[controle]]
 id = "C02"
 famille = "contenu"
-intitule = "Indice de lisibilité selon lang : Kandel-Moles (fr) ou Flesch (en) < 50"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
-id = "C03"
-famille = "contenu"
-intitule = "Longueur moyenne des phrases > 25 mots"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
-id = "C04"
-famille = "contenu"
-intitule = "Au moins une phrase > 35 mots"
+intitule = "Lisibilité des paragraphes, un seul résultat : indice (Kandel-Moles en français, Flesch en anglais) < 50, phrase moyenne > 25 mots, phrase de plus de 35 mots"
 source = "html"
 nature = "repere"
 moteur = "seo"
@@ -554,14 +538,6 @@ famille = "contenu"
 intitule = "Contenu principal identique (empreinte exacte après normalisation) sur deux URL"
 source = "html"
 nature = "recommandation"
-moteur = "seo"
-
-[[controle]]
-id = "C08"
-famille = "contenu"
-intitule = "Quasi-doublon : Jaccard des 5-grammes de mots ≥ 0,9"
-source = "html"
-nature = "repere"
 moteur = "seo"
 
 [[controle]]
@@ -807,23 +783,7 @@ moteur = "seo"
 [[controle]]
 id = "A06"
 famille = "aeo"
-intitule = "Titre en forme de question suivi d'un paragraphe de 40 à 60 mots"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
-id = "A07"
-famille = "aeo"
-intitule = "Bloc définition : h2 « Qu'est-ce que X » puis phrase « X est … »"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
-id = "A08"
-famille = "aeo"
-intitule = "Titre « Comment … » suivi d'une liste ordonnée"
+intitule = "Réponse directe, un seul résultat : question suivie d'un paragraphe de 40 à 60 mots, définition « X est », « Comment » suivi d'une liste ordonnée, premier paragraphe de 60 mots au plus"
 source = "html"
 nature = "repere"
 moteur = "seo"
@@ -858,14 +818,6 @@ famille = "aeo"
 intitule = "nosnippet, max-snippet:0 ou data-nosnippet : extraits et réponses IA bloqués"
 source = "html"
 nature = "exigence"
-moteur = "seo"
-
-[[controle]]
-id = "A13"
-famille = "aeo"
-intitule = "Premier paragraphe du contenu principal ≤ 60 mots (réponse directe)"
-source = "html"
-nature = "repere"
 moteur = "seo"
 
 [[controle]]

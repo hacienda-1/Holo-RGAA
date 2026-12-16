@@ -706,39 +706,65 @@ fn contenu(t: &str, a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut S
     let nb = mots(t).len();
     s.si("C01", nb >= seuils.mots_min, sujet, json!({ "mots": nb }));
     let langue = a.langue.clone().unwrap_or_default();
-    if langue.starts_with("fr") || langue.starts_with("en") {
-        if let Some(l) = texte::lisibilite(t, &langue) {
-            let l = (l * 10.0).round() / 10.0;
-            s.si(
-                "C02",
-                l >= seuils.lisibilite_min,
-                sujet,
-                json!({ "indice": l, "langue": langue }),
-            );
-        }
-    } else {
+    // C02 : lisibilité mesurée sur les vrais paragraphes (ni listes de liens, ni titres, ni
+    // tableaux) ; indice, phrase moyenne et phrases longues donnent un seul résultat.
+    let paragraphes = a
+        .blocs
+        .iter()
+        .filter_map(|b| match b {
+            Bloc::Paragraphe { texte, .. } => Some(texte.trim()),
+            _ => None,
+        })
+        .map(|t| {
+            if t.ends_with(['.', '!', '?', '…']) {
+                t.to_owned()
+            } else {
+                format!("{t}.")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let nb_paragraphes = mots(&paragraphes).len();
+    if !(langue.starts_with("fr") || langue.starts_with("en")) {
         s.non_evalue("C02", sujet, json!({ "raison": "lisibilité mesurée en français et en anglais seulement", "langue": langue }));
-    }
-    let phrases = texte::phrases(t);
-    if !phrases.is_empty() {
-        let longueurs: Vec<usize> = phrases.iter().map(|p| mots(p).len()).collect();
+    } else if nb_paragraphes < seuils.lisibilite_mots_min {
+        s.non_evalue(
+            "C02",
+            sujet,
+            json!({ "raison": "paragraphes trop courts pour un indice stable", "mots": nb_paragraphes, "mots_min": seuils.lisibilite_mots_min }),
+        );
+    } else if let Some(l) = texte::lisibilite(&paragraphes, &langue) {
+        let l = (l * 10.0).round() / 10.0;
+        let longueurs: Vec<usize> = texte::phrases(&paragraphes)
+            .iter()
+            .map(|p| mots(p).len())
+            .collect();
         let moyenne = longueurs.iter().sum::<usize>() as f64 / longueurs.len() as f64;
         let moyenne = (moyenne * 10.0).round() / 10.0;
-        s.si(
-            "C03",
-            moyenne <= seuils.phrase_moyenne_max,
-            sujet,
-            json!({ "moyenne": moyenne }),
-        );
         let longues = longueurs
             .iter()
             .filter(|n| **n > seuils.phrase_longue)
             .count();
-        s.si(
-            "C04",
-            longues == 0,
+        s.combiner(
+            "C02",
             sujet,
-            json!({ "phrases_longues": longues }),
+            &[
+                (
+                    "indice",
+                    l >= seuils.lisibilite_min,
+                    json!({ "indice": l, "langue": langue, "min": seuils.lisibilite_min }),
+                ),
+                (
+                    "phrase_moyenne",
+                    moyenne <= seuils.phrase_moyenne_max,
+                    json!({ "mots": moyenne, "max": seuils.phrase_moyenne_max }),
+                ),
+                (
+                    "phrases_longues",
+                    longues == 0,
+                    json!({ "nombre": longues, "mots_max": seuils.phrase_longue }),
+                ),
+            ],
         );
     }
     let longs = a
@@ -814,22 +840,21 @@ fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
             comment.push((titre.clone(), ok));
         }
     }
-    let rendre = |s: &mut Sortie, id: &str, liste: Vec<Value>, total: usize| {
-        if total == 0 {
-            s.non_applicable(id, sujet, json!({}));
-        } else {
-            s.si(
-                id,
-                liste.is_empty(),
-                sujet,
-                json!({ "ecarts": liste, "titres": total }),
-            );
+    // A06 : réponse directe, quatre mesures d'une même chose en un seul résultat ; seules les
+    // mesures applicables à la page comptent.
+    let mut mesures: Vec<(&str, bool, Value)> = Vec::new();
+    let mut ajouter = |nom, ecarts: Vec<Value>, total: usize| {
+        if total > 0 {
+            mesures.push((
+                nom,
+                ecarts.is_empty(),
+                json!({ "ecarts": ecarts, "titres": total }),
+            ));
         }
     };
     let total = questions.len();
-    rendre(
-        s,
-        "A06",
+    ajouter(
+        "question_paragraphe",
         questions
             .into_iter()
             .filter(|q| !q.1)
@@ -838,9 +863,8 @@ fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
         total,
     );
     let total = definitions.len();
-    rendre(
-        s,
-        "A07",
+    ajouter(
+        "definition",
         definitions
             .into_iter()
             .filter(|d| !d.1)
@@ -849,9 +873,8 @@ fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
         total,
     );
     let total = comment.len();
-    rendre(
-        s,
-        "A08",
+    ajouter(
+        "comment_liste",
         comment
             .into_iter()
             .filter(|d| !d.1)
@@ -859,6 +882,23 @@ fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
             .collect(),
         total,
     );
+    if let Some(Bloc::Paragraphe { texte, .. }) = a
+        .blocs
+        .iter()
+        .find(|b| matches!(b, Bloc::Paragraphe { .. }))
+    {
+        let n = mots(texte).len();
+        mesures.push((
+            "premier_paragraphe",
+            n <= seuils.reponse_max,
+            json!({ "mots": n, "max": seuils.reponse_max }),
+        ));
+    }
+    if mesures.is_empty() {
+        s.non_applicable("A06", sujet, json!({}));
+    } else {
+        s.combiner("A06", sujet, &mesures);
+    }
     let tableaux: Vec<bool> = a
         .blocs
         .iter()
@@ -870,14 +910,6 @@ fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
     if !tableaux.is_empty() {
         let sans = tableaux.iter().filter(|t| !**t).count();
         s.si("A09", sans == 0, sujet, json!({ "tableaux_sans_th": sans }));
-    }
-    if let Some(Bloc::Paragraphe { texte, .. }) = a
-        .blocs
-        .iter()
-        .find(|b| matches!(b, Bloc::Paragraphe { .. }))
-    {
-        let n = mots(texte).len();
-        s.si("A13", n <= seuils.reponse_max, sujet, json!({ "mots": n }));
     }
 }
 
@@ -899,8 +931,6 @@ pub(crate) fn somme_par<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Verdict;
-
     #[test]
     fn canonical_contradictoire_et_index_de_sitemaps() {
         let page = Url::parse("https://ex.fr/a").ok();
@@ -934,13 +964,13 @@ mod tests {
             aeo(a, "p", &i, &mut s);
             s.resultats
                 .iter()
-                .find(|c| c.controle == "A08")
-                .map(|c| c.verdict)
+                .find(|c| c.controle == "A06")
+                .and_then(|c| c.valeurs["mesures"]["comment_liste"]["respectee"].as_bool())
         };
         let ailleurs = html("<h2>How to install</h2><h2>Release notes</h2><ol><li>x</li></ol>");
-        assert_eq!(verdict(&ailleurs), Some(Verdict::ARevoir));
+        assert_eq!(verdict(&ailleurs), Some(false));
         let intro = html("<h2>How to install</h2><p>Avant tout :</p><ol><li>x</li></ol>");
-        assert_eq!(verdict(&intro), Some(Verdict::RienASignaler));
+        assert_eq!(verdict(&intro), Some(true));
     }
 
     #[test]

@@ -1,8 +1,8 @@
 # Domaine SEO, AEO, GEO et données structurées
 
-Les contrôles vivent dans la crate `rgaa-seo`. Le référentiel est `crates/rgaa-seo/controles.toml` (v1, 172 contrôles, IDs stables) :
+Les contrôles vivent dans la crate `rgaa-seo`. Le référentiel est `crates/rgaa-seo/controles.toml` (v1, 166 contrôles, IDs stables) :
 
-- `moteur = "seo"` : 145 contrôles évalués par `rgaa-seo` ;
+- `moteur = "seo"` : 139 contrôles évalués par `rgaa-seo` ;
 - `moteur = "existant"` : 17 contrôles déjà produites ailleurs (domaine `seo` de l'orchestrateur, `rgaa-research`, `rgaa-audit-traceurs`) ;
 - `moteur = "rgaa"` : 10 contrôles portés par le moteur RGAA, croisées sans double comptage.
 

@@ -20,8 +20,8 @@ pub const MECANISME_DOUBLONS: &str = "contenu:doublons";
 
 /// Traduit les constats déterministes de contenu en constats de recherche.
 ///
-/// Seules les familles obsolescence et doublons sont retenues : la lisibilité
-/// n'est pas une opportunité SEO (D17). Les pages sont celles observées via
+/// Les familles obsolescence et doublons sont les seules que l'auditeur produit (la
+/// lisibilité est le contrôle C02 de `rgaa-seo`). Les pages sont celles observées via
 /// Search Console et collectées par l'appelant — aucun texte n'est chargé ici.
 ///
 /// # Errors
@@ -41,7 +41,7 @@ pub fn constats_contenu(
                 MECANISME_OBSOLESCENCE
             }
             "contenu.doublons" => MECANISME_DOUBLONS,
-            // Lisibilité : hors périmètre des opportunités SEO.
+            // Famille inconnue de la recherche : ignorée.
             _ => continue,
         };
 
