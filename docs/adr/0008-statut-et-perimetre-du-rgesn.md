@@ -3,7 +3,7 @@
 - Statut : **brouillon, à compléter par une personne qualifiée** (ticket #610). Aucun contrôle RGESN, aucune
   référence légale ni aucun numéro de critère ne doit être écrit tant que ce document n'est pas rempli et accepté.
 - Date : à renseigner à l'acceptation
-- Contexte d'origine : [socle audits métiers](../strategy/socle-audits-metiers-agences-esn.md),
+- Contexte d'origine : socle audits métiers (document interne),
   tickets #610 (cet ADR), #611 (contrôles), #612 (données RGESN)
 
 ## Contexte

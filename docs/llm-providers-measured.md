@@ -18,7 +18,7 @@ before relying on a figure: provider throughput and prices move.
 
 Result: 43/43 batches succeeded, 4 min 42 s for the whole audit, **0.45 €**
 billed (194 k input tokens, 163 k output tokens at 0.7 $/M and 2.1 $/M, the
-prices in `docs/strategy/p0-et-mistral-large-4.md`).
+prices in `p0-et-mistral-large-4.md` (document interne)).
 
 Large 4 always reasons, and the API then returns `message.content` as a list
 of `thinking` and `text` blocks. The agent's rig client could not decode it and
