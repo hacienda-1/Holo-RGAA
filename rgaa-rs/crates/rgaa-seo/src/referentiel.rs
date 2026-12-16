@@ -1,5 +1,6 @@
 //! Le référentiel SEO : la liste versionnée des contrôles (`controles.toml`).
 
+use crate::explication::Explication;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
@@ -37,6 +38,9 @@ pub struct Controle {
     pub source: String,
     pub nature: Nature,
     pub moteur: Moteur,
+    /// Texte explicatif, jamais sérialisé : il ne sort que par `affichage`, une fois relu.
+    #[serde(default, skip_serializing)]
+    pub explication: Option<Explication>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

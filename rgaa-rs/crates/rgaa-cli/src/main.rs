@@ -203,7 +203,7 @@ async fn run(delivery_key_file: Option<PathBuf>) {
                     Err(error) => exit_with(Err(error)),
                 }
             }
-            exit_with(rgaa_cli::commands::seo::run(args).await);
+            exit_with(rgaa_cli::commands::seo::run(args, delivery_key_file).await);
         }
         TopCommand::Deliver(args) => {
             // No audit log here, but key-loading warnings must still be seen.
