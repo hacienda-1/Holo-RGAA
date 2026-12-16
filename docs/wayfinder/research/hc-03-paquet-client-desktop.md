@@ -1,6 +1,6 @@
 # Paquet d'installation pour client agent desktop : serveur MCP local et plugin
 
-Recherche du 2026-12-02. Ticket : `tickets/hc-03-research-paquet-client-desktop.md`. Exigence servie : F-DIST-3 du PRD `docs/strategy/PRD-holo-compte-agences-esn.md` (« installation < 10 min sur poste vierge ; format choisi en hc-03 »).
+Recherche du 2026-12-02. Ticket : `tickets/hc-03-research-paquet-client-desktop.md`. Exigence servie : F-DIST-3 du PRD `PRD-holo-compte-agences-esn.md` (document interne) (« installation < 10 min sur poste vierge ; format choisi en hc-03 »).
 
 ## Limite de méthode
 

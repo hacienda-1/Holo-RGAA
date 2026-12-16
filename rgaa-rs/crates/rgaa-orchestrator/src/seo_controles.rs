@@ -2,13 +2,51 @@
 //! capturées : aucune nouvelle requête réseau.
 
 use rgaa_core::{AuditDomain, DomainObservation, DomainObservationState, SOURCE_CONTROLE_SEO};
-use rgaa_seo::{Instantane, Page, Verdict};
+use rgaa_seo::{Fichier, Instantane, Page, Verdict};
 use std::collections::{BTreeMap, HashMap};
+
+/// Les fichiers du site que l'audit a déjà lus ; une absence vaut « non évalué ».
+#[derive(Debug, Default, Clone)]
+pub(crate) struct FichiersSite {
+    pub robots_txt: Vec<Fichier>,
+    pub sitemaps: Vec<Fichier>,
+    pub llms_txt: Option<Fichier>,
+}
+
+/// Garde un fichier seulement s'il est lisible en entier et n'est pas une page HTML.
+/// Un `llms.txt` ou un sitemap redirigé vers l'accueil, ou servi en HTML, n'est pas un
+/// fichier : il est traité comme absent (`None`), donc « non évalué », jamais « conforme ».
+pub(crate) fn fichier_lu(
+    url: &str,
+    url_finale: Option<&str>,
+    statut: u16,
+    type_contenu: Option<&str>,
+    contenu: &str,
+    complet: bool,
+) -> Option<Fichier> {
+    let debut = contenu
+        .trim_start()
+        .get(..15)
+        .unwrap_or(contenu.trim_start());
+    let debut = debut.to_ascii_lowercase();
+    let html = type_contenu.is_some_and(|t| t.to_ascii_lowercase().contains("html"))
+        || debut.starts_with("<!doctype html")
+        || debut.starts_with("<html");
+    let accueil = |u: &str| url::Url::parse(u).is_ok_and(|u| u.path() == "/");
+    let vers_accueil = url_finale.is_some_and(|f| accueil(f) && !accueil(url));
+    ((200..300).contains(&statut) && complet && !html && !vers_accueil).then(|| Fichier {
+        url: url.to_owned(),
+        statut,
+        contenu: contenu.to_owned(),
+        octets: None,
+    })
+}
 
 /// Une observation par contrôle et par sujet, avec l'empreinte de l'instantané évalué.
 pub(crate) fn observations(
     site: &str,
     pages: &HashMap<String, rgaa_spider::PageSummary>,
+    fichiers: &FichiersSite,
 ) -> Vec<DomainObservation> {
     if pages.is_empty() {
         return Vec::new();
@@ -27,14 +65,21 @@ pub(crate) fn observations(
                 statut: p.status_code,
                 html: p.html.clone(),
                 html_tronque: p.truncated,
-                // `PageSummary` ne garde ni en-têtes ni redirections.
-                reponse_inconnue: true,
+                en_tetes: p.headers.clone(),
+                // Le crawl ne garde pas le statut de chaque saut : une page redirigée garde
+                // `reponse_inconnue`, et aucune chaîne n'est inventée.
+                reponse_inconnue: p.headers.is_empty() || p.redirected_to.is_some(),
                 ..Page::default()
             })
             .collect(),
-        robots_txt: None,
-        sitemaps: Vec::new(),
-        llms_txt: None,
+        // Un seul `robots.txt` par instantané : celui de l'origine du site.
+        robots_txt: fichiers
+            .robots_txt
+            .iter()
+            .find(|f| meme_origine(&f.url, site))
+            .cloned(),
+        sitemaps: fichiers.sitemaps.clone(),
+        llms_txt: fichiers.llms_txt.clone(),
         indexnow: None,
         variantes: Vec::new(),
         gsc: None,
@@ -95,6 +140,13 @@ pub(crate) fn observations(
         .collect()
 }
 
+fn meme_origine(a: &str, b: &str) -> bool {
+    url::Url::parse(a)
+        .ok()
+        .zip(url::Url::parse(b).ok())
+        .is_some_and(|(a, b)| a.origin() == b.origin())
+}
+
 const fn gravite(v: Verdict) -> u8 {
     match v {
         Verdict::NonApplicable | Verdict::NonEvalue => 0,
@@ -115,6 +167,8 @@ mod tests {
             links: Vec::new(),
             status_code: 200,
             truncated,
+            headers: BTreeMap::new(),
+            redirected_to: None,
         }
     }
 
@@ -136,7 +190,7 @@ mod tests {
         .map(|(u, h, t)| (u.to_owned(), page(u, h, t)))
         .collect();
 
-        let a = observations("https://ex.fr/", &pages);
+        let a = observations("https://ex.fr/", &pages, &FichiersSite::default());
         assert!(!a.is_empty());
         assert!(a
             .iter()
@@ -147,14 +201,16 @@ mod tests {
         // sujet n'est pas l'URL de la page (`…#Organization`, sujet du site).
         assert!(a.iter().all(|o| !o.complete));
         // Même capture, mêmes résultats : l'ordre de la HashMap ne compte pas.
-        let b = observations("https://ex.fr/", &pages);
+        let b = observations("https://ex.fr/", &pages, &FichiersSite::default());
         let cle = |v: &[DomainObservation]| {
             v.iter()
                 .map(|o| (o.source.clone(), o.subject_url.clone(), o.state))
                 .collect::<Vec<_>>()
         };
         assert_eq!(cle(&a), cle(&b));
-        assert!(observations("https://ex.fr/", &HashMap::new()).is_empty());
+        assert!(
+            observations("https://ex.fr/", &HashMap::new(), &FichiersSite::default()).is_empty()
+        );
     }
 
     #[test]
@@ -174,7 +230,7 @@ mod tests {
             ),
         ]
         .into();
-        let obs = observations("https://ex.fr/", &pages);
+        let obs = observations("https://ex.fr/", &pages, &FichiersSite::default());
         let o13: Vec<_> = obs
             .iter()
             .filter(|o| o.detail["controle"] == "O13")
@@ -205,7 +261,7 @@ mod tests {
         )]
         .into_iter()
         .collect();
-        let obs = observations("https://ex.fr/", &pages);
+        let obs = observations("https://ex.fr/", &pages, &FichiersSite::default());
         assert!(obs.iter().all(|o| o.complete));
         let s05: Vec<_> = obs
             .iter()
@@ -215,5 +271,96 @@ mod tests {
         // S05 est une recommandation : l'écart vaut « à revoir », pas « non conforme ».
         assert_eq!(s05[0].state, DomainObservationState::NeedsReview);
         assert_eq!(s05[0].detail["resultats"].as_array().map(Vec::len), Some(2));
+    }
+
+    fn deux_pages(en_tetes: bool, redirigee: bool) -> HashMap<String, rgaa_spider::PageSummary> {
+        let mut a = page(
+            "https://ex.fr/a",
+            r#"<html><head><link rel="canonical" href="https://ex.fr/b"></head></html>"#,
+            false,
+        );
+        let mut b = page("https://ex.fr/b", "<html></html>", false);
+        if en_tetes {
+            b.headers = [("content-type".to_owned(), "text/html".to_owned())].into();
+            b.redirected_to = redirigee.then(|| "https://ex.fr/c".to_owned());
+        }
+        a.headers = b.headers.clone();
+        [("a".to_owned(), a), ("b".to_owned(), b)].into()
+    }
+
+    fn etat(obs: &[DomainObservation], controle: &str) -> Vec<DomainObservationState> {
+        obs.iter()
+            .filter(|o| o.detail["controle"] == controle)
+            .map(|o| o.state)
+            .collect()
+    }
+
+    #[test]
+    fn des_en_tetes_connus_levent_l_incertitude_sur_la_cible_canonique() {
+        let vide = FichiersSite::default();
+        let obs = observations("https://ex.fr/", &deux_pages(true, false), &vide);
+        assert_eq!(etat(&obs, "O13"), [DomainObservationState::Observed]);
+        // Une redirection observée sans ses sauts garde la page « inconnue ».
+        let obs = observations("https://ex.fr/", &deux_pages(true, true), &vide);
+        assert_eq!(etat(&obs, "O13"), [DomainObservationState::Unknown]);
+    }
+
+    #[test]
+    fn un_fichier_qui_n_en_est_pas_un_est_traite_comme_absent() {
+        let ok = |url, fin, statut, ct, texte: &str, complet| {
+            fichier_lu(url, fin, statut, ct, texte, complet).is_some()
+        };
+        let llms = "https://ex.fr/llms.txt";
+        assert!(ok(llms, Some(llms), 200, Some("text/plain"), "# A", true));
+        // Redirigé vers l'accueil, même servi en 200.
+        assert!(!ok(
+            llms,
+            Some("https://ex.fr/"),
+            200,
+            Some("text/plain"),
+            "# A",
+            true
+        ));
+        // Servi en HTML : par l'en-tête, ou par le contenu quand l'en-tête manque.
+        assert!(!ok(
+            llms,
+            None,
+            200,
+            Some("text/html; charset=utf-8"),
+            "# A",
+            true
+        ));
+        assert!(!ok(llms, None, 200, None, "\n <!DOCTYPE html><html>", true));
+        // Absent, en erreur, tronqué.
+        assert!(!ok(llms, None, 404, Some("text/plain"), "", true));
+        assert!(!ok(llms, None, 200, Some("text/plain"), "# A", false));
+    }
+
+    #[test]
+    fn les_fichiers_lus_sont_evalues_et_l_absent_reste_non_evalue() {
+        let pages: HashMap<_, _> = [(
+            "https://ex.fr/".to_owned(),
+            page("https://ex.fr/", "<html></html>", false),
+        )]
+        .into();
+        let llms = fichier_lu(
+            "https://ex.fr/llms.txt",
+            None,
+            200,
+            Some("text/plain"),
+            "# Ex\n> Résumé\n## Docs\n- [A](https://ex.fr/a)\n",
+            true,
+        );
+        assert!(llms.is_some());
+        let lus = FichiersSite {
+            llms_txt: llms,
+            ..FichiersSite::default()
+        };
+        let obs = observations("https://ex.fr/", &pages, &lus);
+        assert_eq!(etat(&obs, "A04"), [DomainObservationState::Observed]);
+        let obs = observations("https://ex.fr/", &pages, &FichiersSite::default());
+        assert!(etat(&obs, "A04")
+            .iter()
+            .all(|e| *e == DomainObservationState::Unknown));
     }
 }

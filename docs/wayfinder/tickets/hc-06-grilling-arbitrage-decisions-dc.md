@@ -11,7 +11,7 @@ Le porteur retient-il, modifie-t-il ou rejette-t-il chacune des décisions propo
 
 ## Context
 
-PRD `docs/strategy/PRD-holo-compte-agences-esn.md` §0, contre-revue adversariale intégrée en v1.1 (§16). Appeler `grilling` et `domain-modeling` ; une décision retenue passe de « proposée » à « arrêtée » dans le PRD, l'ADR 0004 passe à « accepté » ou « rejeté ».
+PRD `PRD-holo-compte-agences-esn.md` (document interne) §0, contre-revue adversariale intégrée en v1.1 (§16). Appeler `grilling` et `domain-modeling` ; une décision retenue passe de « proposée » à « arrêtée » dans le PRD, l'ADR 0004 passe à « accepté » ou « rejeté ».
 
 ## Answer (to record on resolution)
 
