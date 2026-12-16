@@ -1,7 +1,7 @@
 //! Regroupement des résultats retenus par mission, d'après une configuration privée.
 //!
-//! Ce qui rattache un contrôle à une mission, et ce qui suffit à la déclencher, est commercial :
-//! rien n'est écrit ici et il n'y a aucun rattachement par défaut. La fonction est pure : ni les
+//! Ce qui rattache un contrôle à une mission, et ce qui suffit à proposer son offre, est
+//! commercial : rien n'est écrit ici et il n'y a aucun rattachement par défaut. La fonction est pure : ni les
 //! résultats SEO ni les décisions de revue ne sont enregistrés aujourd'hui, l'appelant les
 //! fournit. Les signatures des décisions ne sont pas vérifiées ici : ne passer que des
 //! décisions déjà authentifiées.
@@ -74,38 +74,45 @@ impl std::error::Error for ErreurMissions {}
 pub struct Groupe<'a> {
     pub id: String,
     pub intitule: String,
+    /// Un déclencheur est atteint. Ne décide que de l'offre : la mission et ses résultats
+    /// sont montrés dans les deux cas.
+    pub offre_proposee: bool,
     pub resultats: Vec<&'a Resultat>,
 }
 
-/// Chaque résultat retenu est dans une et une seule des trois listes.
+/// Chaque résultat retenu est dans une et une seule des deux listes.
 #[derive(Debug)]
 pub struct Regroupement<'a> {
-    /// Les seules missions à montrer au client, dans l'ordre de la configuration.
+    /// Toutes les missions qui ont un résultat retenu, dans l'ordre de la configuration.
     pub missions: Vec<Groupe<'a>>,
-    /// Missions qui ont des résultats retenus, mais aucun déclencheur atteint.
-    pub non_declenchees: Vec<Groupe<'a>>,
     /// Résultats retenus qu'aucune mission ne réclame.
     pub non_rattaches: Vec<&'a Resultat>,
 }
 
 impl Missions {
-    /// Lit la configuration, d'ordinaire depuis le chemin que donne [`VARIABLE_MISSIONS`].
+    /// Lit la configuration, d'ordinaire depuis le chemin que donne [`VARIABLE_MISSIONS`], et
+    /// la confronte au référentiel.
     ///
     /// # Errors
     /// Chemin absent ou vide, fichier illisible, TOML invalide, aucune mission, mission sans
-    /// contrôle ou sans déclencheur, identifiant, famille ou contrôle cité deux fois.
-    pub fn charger(chemin: Option<&Path>) -> Result<Self, ErreurMissions> {
+    /// contrôle ou sans déclencheur, identifiant, famille ou contrôle cité deux fois, famille
+    /// ou contrôle absent du référentiel.
+    pub fn charger(
+        chemin: Option<&Path>,
+        referentiel: &Referentiel,
+    ) -> Result<Self, ErreurMissions> {
         let chemin = chemin
             .filter(|c| !c.as_os_str().is_empty())
             .ok_or(ErreurMissions::Absente)?;
         let source = std::fs::read_to_string(chemin).map_err(ErreurMissions::Illisible)?;
         let lues: Self =
             toml::from_str(&source).map_err(|e| ErreurMissions::Invalide(e.to_string()))?;
-        lues.valider().map_err(ErreurMissions::Invalide)?;
+        lues.valider(referentiel)
+            .map_err(ErreurMissions::Invalide)?;
         Ok(lues)
     }
 
-    fn valider(&self) -> Result<(), String> {
+    fn valider(&self, referentiel: &Referentiel) -> Result<(), String> {
         if self.missions.is_empty() {
             return Err("aucune mission".to_owned());
         }
@@ -126,6 +133,21 @@ impl Missions {
             }
             if let Some(c) = m.controles.iter().find(|c| !controles.insert(*c)) {
                 return Err(format!("contrôle « {c} » cité deux fois"));
+            }
+            let connus = &referentiel.controles;
+            if let Some(f) = m
+                .familles
+                .iter()
+                .find(|f| !connus.iter().any(|c| c.famille == **f))
+            {
+                return Err(format!("famille « {f} » absente du référentiel"));
+            }
+            if let Some(id) = m
+                .controles
+                .iter()
+                .find(|id| !connus.iter().any(|c| c.id == **id))
+            {
+                return Err(format!("contrôle « {id} » absent du référentiel"));
             }
         }
         Ok(())
@@ -166,29 +188,24 @@ impl Missions {
 
         let mut regroupement = Regroupement {
             missions: Vec::new(),
-            non_declenchees: Vec::new(),
             non_rattaches,
         };
         for (mission, resultats) in self.missions.iter().zip(retenus) {
             if resultats.is_empty() {
                 continue;
             }
-            let declenchee = resultats.iter().any(|(r, nature)| {
+            let offre_proposee = resultats.iter().any(|(r, nature)| {
                 mission
                     .declencheurs
                     .iter()
                     .any(|d| d.nature == *nature && d.verdict == r.verdict)
             });
-            let groupe = Groupe {
+            regroupement.missions.push(Groupe {
                 id: mission.id.clone(),
                 intitule: mission.intitule.clone(),
+                offre_proposee,
                 resultats: resultats.into_iter().map(|(r, _)| r).collect(),
-            };
-            if declenchee {
-                regroupement.missions.push(groupe);
-            } else {
-                regroupement.non_declenchees.push(groupe);
-            }
+            });
         }
         regroupement
     }

@@ -108,7 +108,7 @@ Les fichiers JSON de compte de service ne sont pas pris en charge : l'accès pas
 
 `rgaa_seo::missions` range par mission les résultats **retenus** à la revue. Les rattachements et les déclencheurs de chaque offre sont commerciaux : ils vivent dans un fichier TOML **hors de ce dépôt**, dont `RGAA_SEO_MISSIONS` donne le chemin. Sans lui, le regroupement est refusé ; il n'y a aucun rattachement par défaut.
 
-Exemple **fictif** (il ne décrit aucune offre) :
+Exemple **fictif** (il ne décrit aucune offre, et ses noms sont à remplacer par ceux du référentiel) :
 
 ```toml
 [[mission]]
@@ -116,14 +116,14 @@ id = "mission-fictive"
 intitule = "Mission fictive"
 familles = ["famille-fictive"]   # valeurs de `famille` dans le référentiel
 controles = ["X01"]              # identifiants ; priment sur les familles
-# Un seul résultat retenu qui correspond à l'un d'eux suffit.
+# L'offre est proposée dès qu'un résultat retenu correspond à l'un d'eux.
 declencheurs = [{ nature = "recommandation", verdict = "a_revoir" }]
 ```
 
 - Une mission a au moins une famille ou un contrôle, et au moins un déclencheur. Une famille ou un contrôle ne se cite qu'une fois ; un champ inconnu est refusé.
 - `nature` vaut `exigence`, `recommandation` ou `repere` ; `verdict` est l'un des six ci-dessus.
-- Une famille ou un identifiant mal écrit n'est pas une erreur : les résultats concernés sortent dans `non_rattaches`.
+- Une famille ou un contrôle absent du référentiel est refusé.
 - Un résultat n'est retenu que si la dernière décision sur sa page, sa preuve et la version de son contrôle est « retenir ».
-- `missions` contient les missions à montrer au client, `non_declenchees` celles qui ont des résultats retenus sans déclencheur atteint, `non_rattaches` le reste des résultats retenus.
+- `missions` contient toute mission qui a au moins un résultat retenu, avec tous ses résultats retenus ; les déclencheurs ne règlent que son drapeau `offre_proposee`. `non_rattaches` contient les résultats retenus sans mission.
 
 C'est une fonction pure : les résultats SEO et les décisions de revue ne sont pas encore enregistrés, et les signatures des décisions sont à vérifier par l'appelant.

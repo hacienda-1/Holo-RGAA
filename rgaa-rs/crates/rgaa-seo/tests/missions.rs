@@ -23,7 +23,7 @@ declencheurs = [{ nature = "repere", verdict = "a_revoir" }]
 fn charger(nom: &str, contenu: &str) -> Result<Missions, ErreurMissions> {
     let chemin = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("missions-{nom}.toml"));
     std::fs::write(&chemin, contenu).expect("écriture");
-    Missions::charger(Some(&chemin))
+    Missions::charger(Some(&chemin), &referentiel())
 }
 
 /// X01 à X03 en `famille-x` (X01 recommandation, les autres repères), Y01 hors configuration.
@@ -96,12 +96,12 @@ fn ids(r: &Regroupement) -> Vec<String> {
 #[test]
 fn sans_configuration_le_rapport_client_est_refuse() {
     for chemin in [None, Some(Path::new(""))] {
-        let erreur = Missions::charger(chemin).expect_err("refus");
+        let erreur = Missions::charger(chemin, &referentiel()).expect_err("refus");
         assert!(matches!(erreur, ErreurMissions::Absente));
         assert!(erreur.to_string().contains("RGAA_SEO_MISSIONS"));
     }
     assert!(matches!(
-        Missions::charger(Some(Path::new("absent.toml"))),
+        Missions::charger(Some(Path::new("absent.toml")), &referentiel()),
         Err(ErreurMissions::Illisible(_))
     ));
 }
@@ -112,14 +112,14 @@ fn une_configuration_vide_ambigue_ou_incomplete_est_refusee() {
         format!("[[mission]]\nid = \"{id}\"\nintitule = \"Fictive\"\n{champs}\n")
     };
     let d = "declencheurs = [{ nature = \"repere\", verdict = \"a_revoir\" }]";
-    let famille = format!("familles = [\"f\"]\n{d}");
+    let famille = format!("familles = [\"famille-x\"]\n{d}");
     let controle = format!("controles = [\"X01\"]\n{d}");
     for (nom, contenu) in [
         ("vide", "mission = []".to_owned()),
         ("sans-cible", une("a", d)),
         (
             "sans-declencheur",
-            une("a", "familles = [\"f\"]\ndeclencheurs = []"),
+            une("a", "familles = [\"famille-x\"]\ndeclencheurs = []"),
         ),
         ("champ-inconnu", une("a", &format!("{famille}\nprix = 1"))),
         ("id", une("a", &famille) + &une("a", &controle)),
@@ -134,7 +134,22 @@ fn une_configuration_vide_ambigue_ou_incomplete_est_refusee() {
 }
 
 #[test]
-fn un_resultat_ecarte_non_relu_ou_perime_ne_declenche_rien() {
+fn une_famille_ou_un_controle_hors_referentiel_est_refuse() {
+    for (nom, cible) in [
+        ("famille-inconnue", "familles = [\"famille-z\"]"),
+        ("controle-inconnu", "controles = [\"Z01\"]"),
+    ] {
+        let contenu = format!(
+            "[[mission]]\nid = \"a\"\nintitule = \"Fictive\"\n{cible}\n\
+             declencheurs = [{{ nature = \"repere\", verdict = \"a_revoir\" }}]\n"
+        );
+        let erreur = charger(nom, &contenu).expect_err("refus");
+        assert!(erreur.to_string().contains("absent"), "{erreur}");
+    }
+}
+
+#[test]
+fn un_resultat_ecarte_non_relu_ou_perime_ne_montre_rien() {
     let r = [resultat("X01")];
     let mut autre_preuve = retenir(&r[0]);
     autre_preuve.evidence_digest = Some("ancienne".to_owned());
@@ -150,8 +165,7 @@ fn un_resultat_ecarte_non_relu_ou_perime_ne_declenche_rien() {
         vec![retenir(&autre_page)],
     ] {
         let g = regrouper(&r, &decisions);
-        assert!(g.missions.is_empty() && g.non_declenchees.is_empty());
-        assert!(g.non_rattaches.is_empty());
+        assert!(g.missions.is_empty() && g.non_rattaches.is_empty());
     }
     assert_eq!(ids(&regrouper(&r, &[retenir(&r[0])])), ["a"]);
 }
@@ -174,17 +188,17 @@ fn la_derniere_decision_l_emporte_et_ecarter_a_date_egale() {
 }
 
 #[test]
-fn une_mission_sans_declencheur_atteint_est_signalee_a_part() {
+fn le_declencheur_decide_de_l_offre_jamais_de_l_affichage() {
     let r = [resultat("X02")];
     let g = regrouper(&r, &[retenir(&r[0])]);
-    assert!(g.missions.is_empty());
-    assert_eq!(g.non_declenchees[0].resultats, [&r[0]]);
+    assert_eq!(g.missions[0].resultats, [&r[0]]);
+    assert!(!g.missions[0].offre_proposee);
 
-    // Un seul motif suffisant amène tous les résultats retenus de la mission.
+    // Un seul résultat suffisant propose l'offre.
     let r = [resultat("X01"), resultat("X02")];
     let g = regrouper(&r, &[retenir(&r[0]), retenir(&r[1])]);
     assert_eq!(g.missions[0].resultats.len(), 2);
-    assert!(g.non_declenchees.is_empty());
+    assert!(g.missions[0].offre_proposee);
 }
 
 #[test]
@@ -192,7 +206,7 @@ fn le_controle_nomme_prime_sur_la_famille() {
     let r = [resultat("X03")];
     let g = regrouper(&r, &[retenir(&r[0])]);
     assert_eq!(ids(&g), ["b"]);
-    assert!(g.non_declenchees.is_empty());
+    assert!(g.missions[0].offre_proposee);
 }
 
 #[test]
