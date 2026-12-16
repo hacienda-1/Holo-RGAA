@@ -35,13 +35,3 @@ seuils = [
   { nom = "ressemblance_min", valeur = 0.8, source = "Choix de départ, à calibrer : pages quasi identiques" },
   { nom = "mots_min", valeur = 20.0, source = "En deçà, une page trop courte ne permet pas de comparer" },
 ]
-
-[[controles]]
-id = "contenu.lisibilite"
-famille = "contenu-lisibilite"
-source = "Indice de Kandel et Moles (1958), adaptation au français de l'indice de Flesch : 207 - 1,015 × mots/phrase - 73,6 × syllabes/mot"
-automatisation = "assiste"
-seuils = [
-  { nom = "indice_max_difficile", valeur = 50.0, source = "Échelle de Flesch (1948) : en dessous de 50, texte « assez difficile » à « très difficile »" },
-  { nom = "mots_min", valeur = 100.0, source = "En deçà, l'indice d'une page est trop instable pour être proposé" },
-]
