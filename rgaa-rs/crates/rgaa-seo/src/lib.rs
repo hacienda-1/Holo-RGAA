@@ -283,9 +283,7 @@ pub struct SerieTrends {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Seuils {
-    pub title_min: usize,
     pub title_max: usize,
-    pub description_min: usize,
     pub description_max: usize,
     pub h1_min: usize,
     pub h1_max: usize,
@@ -318,9 +316,7 @@ pub struct Seuils {
 impl Default for Seuils {
     fn default() -> Self {
         Self {
-            title_min: 30,
             title_max: 60,
-            description_min: 70,
             description_max: 160,
             h1_min: 20,
             h1_max: 80,
@@ -433,6 +429,32 @@ impl Sortie {
             (Nature::Recommandation | Nature::Repere, false) => Verdict::ARevoir,
         };
         self.ajouter(controle, verdict, sujet, valeurs);
+    }
+
+    /// Plusieurs mesures d'une même chose : un seul résultat, respecté si toutes le sont. Les
+    /// mesures sont toutes visibles dans `valeurs` ; en désaccord, le verdict n'est jamais
+    /// celui d'une seule d'entre elles, et `accord` le dit.
+    pub(crate) fn combiner(
+        &mut self,
+        controle: &str,
+        sujet: &str,
+        mesures: &[(&str, bool, Value)],
+    ) {
+        let detail: serde_json::Map<String, Value> = mesures
+            .iter()
+            .map(|(nom, ok, v)| {
+                let mut v = v.clone();
+                v["respectee"] = Value::Bool(*ok);
+                ((*nom).to_owned(), v)
+            })
+            .collect();
+        let accord = mesures.iter().all(|m| m.1) || mesures.iter().all(|m| !m.1);
+        let valeurs = serde_json::json!({ "accord": accord, "mesures": detail });
+        if accord {
+            self.si(controle, mesures.iter().all(|m| m.1), sujet, valeurs);
+        } else {
+            self.a_revoir(controle, sujet, valeurs);
+        }
     }
 
     /// Une mesure faite, mais qui ne suffit pas à conclure.
