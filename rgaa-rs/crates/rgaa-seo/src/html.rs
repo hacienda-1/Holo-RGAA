@@ -248,12 +248,18 @@ pub(crate) fn analyser(html: &str, base: Option<&Url>) -> Analyse {
     }
     a.microdonnees = doc.select(s!("[itemscope], [typeof]")).next().is_some();
     a.data_nosnippet = doc.select(s!("[data-nosnippet]")).next().is_some();
-    a.date_visible = doc
-        .select(s!(
-            "time[datetime], [itemprop=dateModified], [itemprop=datePublished]"
-        ))
-        .next()
-        .is_some();
+    // « Publié le … » en toutes lettres compte comme une date visible, balisée ou non.
+    let libelle_date = {
+        let texte = texte_de(doc.root_element()).to_lowercase();
+        texte.contains("publié le") || texte.contains("mis à jour le")
+    };
+    a.date_visible = libelle_date
+        || doc
+            .select(s!(
+                "time[datetime], [itemprop=dateModified], [itemprop=datePublished]"
+            ))
+            .next()
+            .is_some();
     a.auteur_visible |= doc
         .select(s!(
             "[rel~=author], [itemprop=author], .author, .byline, [class*=auteur]"

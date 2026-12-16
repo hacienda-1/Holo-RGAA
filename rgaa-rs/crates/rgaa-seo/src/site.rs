@@ -401,7 +401,6 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         let manquants: Vec<&str> = [
             ("mentions légales", a(&["mention", "legal", "impressum"])),
             ("contact", a(&["contact"])),
-            ("à propos", a(&["propos", "about", "qui-sommes"])),
         ]
         .into_iter()
         .filter(|(_, ok)| !ok)

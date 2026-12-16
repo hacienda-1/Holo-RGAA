@@ -263,7 +263,7 @@ fn natures() -> std::collections::BTreeMap<&'static str, Nature> {
         .collect()
 }
 
-/// Les trois règles de verdict, sur l'instantané de référence qui exerce les 173 contrôles :
+/// Les trois règles de verdict, sur l'instantané de référence qui exerce les 172 contrôles :
 /// seule une exigence conclut « non conforme », un repère ne conclut jamais « conforme »,
 /// et une recommandation ne conclut jamais « rien à signaler ».
 #[test]
@@ -353,7 +353,7 @@ fn instantane_trop_gros_refuse() {
 #[test]
 fn referentiel_coherent() {
     let c = referentiel();
-    assert_eq!(c.controles.len(), 173);
+    assert_eq!(c.controles.len(), 172);
     let ids: BTreeSet<&str> = c.controles.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(ids.len(), c.controles.len(), "IDs en double");
 }

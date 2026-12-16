@@ -1,11 +1,15 @@
 //! Analyse des pages et contrôles qui se décident sur une page seule.
 
 use crate::html::{analyser as analyser_html, Analyse, Bloc};
+use crate::schema;
 use crate::texte::{self, est_question, mots};
 use crate::{Instantane, Page, Sortie};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use url::Url;
+
+/// CLS « bon » (p75), seuil publié sur web.dev ; le même que P03.
+const CLS_BON: f64 = 0.1;
 
 pub(crate) struct PageAnalysee<'a> {
     pub page: &'a Page,
@@ -519,7 +523,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let n = longueur(&title);
             s.si(
                 "O03",
-                (seuils.title_min..=seuils.title_max).contains(&n),
+                n <= seuils.title_max,
                 sujet,
                 json!({ "caracteres": n }),
             );
@@ -531,7 +535,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let n = longueur(&desc);
             s.si(
                 "O06",
-                (seuils.description_min..=seuils.description_max).contains(&n),
+                n <= seuils.description_max,
                 sujet,
                 json!({ "caracteres": n }),
             );
@@ -611,7 +615,8 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 json!({ "og_url": og, "canonical": canon }),
             );
         }
-        // O19, O21 : images.
+        // O19, O21 : images. Des images sans dimensions ne se signalent que si la page est
+        // mesurée instable (CLS CrUX au niveau de l'URL) : sinon rien n'établit le défaut.
         if !a.images.is_empty() {
             let sans: Vec<&str> = a
                 .images
@@ -619,12 +624,28 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 .filter(|i| !i.dimensions)
                 .map(|i| i.src.as_str())
                 .collect();
-            s.si(
-                "O19",
-                sans.is_empty(),
-                sujet,
-                json!({ "sans_dimensions": sans }),
-            );
+            let cle_page = cle(&page.url);
+            let cls = instantane
+                .crux
+                .iter()
+                .filter(|c| c.niveau == "url" && cle(&c.cible) == cle_page)
+                .find_map(|c| c.cls);
+            match cls {
+                _ if sans.is_empty() => {
+                    s.si("O19", true, sujet, json!({ "sans_dimensions": sans }))
+                }
+                Some(cls) => s.si(
+                    "O19",
+                    cls <= CLS_BON,
+                    sujet,
+                    json!({ "sans_dimensions": sans, "cls": cls, "cls_bon": CLS_BON }),
+                ),
+                None => s.non_evalue(
+                    "O19",
+                    sujet,
+                    json!({ "sans_dimensions": sans, "raison": "CLS de la page non mesuré" }),
+                ),
+            }
         }
         let images: Vec<_> = page
             .ressources
@@ -655,20 +676,36 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             None => s.non_evalue("C01", sujet, json!({ "raison": "ni main ni article" })),
             Some(t) => contenu(t, a, sujet, instantane, s),
         }
-        // C09, C10 : date et auteur.
-        let jsonld_cle = |cle: &str| a.jsonld.iter().flatten().any(|v| contient_cle(v, cle));
-        s.si(
-            "C09",
-            a.date_visible || jsonld_cle("dateModified") || jsonld_cle("datePublished"),
-            sujet,
-            json!({}),
-        );
-        s.si(
-            "C10",
-            a.auteur_visible || jsonld_cle("author"),
-            sujet,
-            json!({}),
-        );
+        // C09, C10 : date et auteur, sur les articles seulement.
+        if schema::est_article(p) {
+            let jsonld_cle = |cle: &str| a.jsonld.iter().flatten().any(|v| contient_cle(v, cle));
+            s.si(
+                "C09",
+                a.date_visible || jsonld_cle("dateModified") || jsonld_cle("datePublished"),
+                sujet,
+                json!({}),
+            );
+            s.combiner(
+                "C10",
+                sujet,
+                &[
+                    ("auteur_affiche", a.auteur_visible, json!({})),
+                    (
+                        "auteur_donnees_structurees",
+                        jsonld_cle("author"),
+                        json!({}),
+                    ),
+                ],
+            );
+        } else {
+            for id in ["C09", "C10"] {
+                s.non_applicable(
+                    id,
+                    sujet,
+                    json!({ "raison": "la page n'est pas un article" }),
+                );
+            }
+        }
 
         // A06–A09, A13 : forme des réponses.
         aeo(a, sujet, instantane, s);
@@ -774,7 +811,7 @@ fn contenu(t: &str, a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut S
         s.non_evalue(
             "C06",
             sujet,
-            json!({ "raison": "passif mesuré en anglais seulement", "langue": langue }),
+            json!({ "raison": "passif mesuré en anglais seulement : aucun seuil réglé sur des textes français", "langue": langue }),
         );
     }
     let debut = mots(t).into_iter().take(500).collect::<Vec<_>>().join(" ");

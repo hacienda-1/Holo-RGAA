@@ -310,6 +310,15 @@ fn urls_relatives(v: &Value, sortie: &mut Vec<String>) {
     }
 }
 
+/// Une page d'article : un nœud `Article` (ou dérivé) en JSON-LD, ou `og:type` = `article`.
+pub(crate) fn est_article(p: &PageAnalysee<'_>) -> bool {
+    p.brut
+        .og
+        .get("og:type")
+        .is_some_and(|t| t.trim().eq_ignore_ascii_case("article"))
+        || noeuds_page(p).iter().any(|n| est(n, ARTICLES))
+}
+
 pub(crate) fn noeuds_page(p: &PageAnalysee<'_>) -> Vec<Map<String, Value>> {
     let mut n = Vec::new();
     for v in p.brut.jsonld.iter().flatten() {
@@ -319,7 +328,6 @@ pub(crate) fn noeuds_page(p: &PageAnalysee<'_>) -> Vec<Map<String, Value>> {
 }
 
 pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sortie) {
-    let mut personnes = false;
     let mut nap: BTreeSet<String> = BTreeSet::new();
     let mut nap_vu = false;
     for p in ctx.pages.iter().filter(|p| p.ok()) {
@@ -693,9 +701,6 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     && n.contains_key("location");
                 s.si("S16", ok, &sujet_n, json!({}));
             }
-            if est(n, &["Person"]) {
-                personnes = true;
-            }
             // S19 : name/headline contre h1/title.
             if est(n, ARTICLES) || est(n, &["WebPage", "Product"]) {
                 if let Some(nom) = texte(n, "headline").or_else(|| texte(n, "name")) {
@@ -717,8 +722,5 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             &instantane.site,
             json!({ "variantes": nap.len() }),
         );
-    }
-    if !ctx.pages.is_empty() {
-        s.si("G06", personnes, &instantane.site, json!({}));
     }
 }
