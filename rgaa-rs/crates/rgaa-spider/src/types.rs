@@ -40,6 +40,12 @@ pub struct PageSummary {
     pub status_code: u16,
     /// True if the response stream or the saved HTML ended early.
     pub truncated: bool,
+    /// Response headers (lower-case names, UTF-8 values), as the crawler received them.
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
+    /// Final URL when the crawler followed a redirect; the hops' statuses are not kept.
+    #[serde(default)]
+    pub redirected_to: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

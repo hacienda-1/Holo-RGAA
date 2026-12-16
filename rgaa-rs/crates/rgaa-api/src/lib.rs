@@ -180,8 +180,7 @@ pub fn classify_route(method: &Method, path: &str) -> Classification {
         }
         "/v1/audits" if method == Method::POST => Classification::Metered(Feature::FullAudit, 1),
         // Auto Research (D16) : metered par appel de création, lecture en
-        // accès. Sans Feature::Research, la création est refusée (D12 : le
-        // palier gratuit n'ouvre pas le domaine).
+        // accès. Sans Feature::Research, la création est refusée.
         "/v1/research/plans" if method == Method::POST => {
             Classification::Metered(Feature::Research, 1)
         }

@@ -1,7 +1,7 @@
 # Wayfinder Map — SEO technique et lisibilité IA (AEO)
 
 > Label: `wayfinder:map` · Tracker: GitHub (`#626` parent, issues d'exécution liées ci-dessous)
-> Source: `docs/strategy/PRD-holo-plateforme.md` §5.2 et §8.3, snapshot `master` @ `6522d465` (merge de #839). PR #867 (`d7f38130`) porte les corrections de revue CodeRabbit et reste ouverte. PR #907 porte les règles et la configuration AEO par organisation; les corrections de sa revue CodeRabbit et leur CI sont en cours. État vérifié le 2026-12-14.
+> Source: `PRD-holo-plateforme.md` (document interne) §5.2 et §8.3, snapshot `master` @ `6522d465` (merge de #839). PR #867 (`d7f38130`) porte les corrections de revue CodeRabbit et reste ouverte. PR #907 porte les règles et la configuration AEO par organisation; les corrections de sa revue CodeRabbit et leur CI sont en cours. État vérifié le 2026-12-14.
 
 > **Périmètre rouvert le 2026-12-15.** La carte qui fait foi est l'issue [#626](https://github.com/hacienda-1/Holo-RGAA/issues/626) : elle couvre désormais toute l'offre SEO pour les agences. Search Console, GA4 et la vérification de tout le vocabulaire Schema.org y entrent, ce qui remplace les exclusions correspondantes ci-dessous. Ce fichier reste l'historique de la première tranche (#835 à #837, #827).
 
@@ -31,7 +31,7 @@ Un domaine `seo` intégrable au cycle d'audit qui expose des preuves techniques 
 
 ## Décisions du PRD et preuves déjà livrées
 
-- [PRD plateforme v2.9 brouillon (v2.6 brouillon historique)](../strategy/PRD-holo-plateforme.md): F-VISD-4 actualisée; #626 suivie comme parent, #827 comme dépendance aval; observations SEO séparées des métriques RGAA. Le PRD précise l'ordre #835 → #836 → #837 et l'état de livraison ouvert.
+- PRD plateforme v2.9 brouillon (v2.6 brouillon historique) (document interne): F-VISD-4 actualisée; #626 suivie comme parent, #827 comme dépendance aval; observations SEO séparées des métriques RGAA. Le PRD précise l'ordre #835 → #836 → #837 et l'état de livraison ouvert.
 - [Spec du domaine](../superpowers/specs/2026-12-11-seo-aeo-domain-design.md): contrat, preuves, limites de collecte et séquence d'implémentation.
 - [#746](https://github.com/hacienda-1/Holo-RGAA/pull/746): contrôle des directives `robots.txt` par robot IA fusionné.
 - [#616](https://github.com/hacienda-1/Holo-RGAA/pull/616): journal réseau Obscura fusionné; branchement à l'audit restant.

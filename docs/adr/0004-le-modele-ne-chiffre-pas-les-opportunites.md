@@ -2,7 +2,7 @@
 
 - Statut : accepté (grilling hc-06, 2026-12-02)
 - Date : 2026-12-02
-- Contexte d'origine : [PRD Holo Compte](../strategy/PRD-holo-compte-agences-esn.md) (DC-4, DC-5, R8–R11, F-OPP-1, F-CTL-1)
+- Contexte d'origine : PRD Holo Compte (document interne) (DC-4, DC-5, R8–R11, F-OPP-1, F-CTL-1)
 
 ## Contexte
 

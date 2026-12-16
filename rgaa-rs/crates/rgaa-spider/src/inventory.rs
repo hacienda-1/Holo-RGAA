@@ -223,6 +223,8 @@ mod tests {
             links: vec!["https://blog.example.test/post".into()],
             status_code: 200,
             truncated: false,
+            headers: Default::default(),
+            redirected_to: None,
         }];
         let result = inventory(&pages);
         assert!(result.assets.iter().any(|a| a.kind == AssetKind::Document));
@@ -242,6 +244,8 @@ mod tests {
             links: links.iter().map(|l| (*l).into()).collect(),
             status_code: 200,
             truncated: false,
+            headers: Default::default(),
+            redirected_to: None,
         };
         let subdomains = |pages: &[PageSummary]| -> Vec<String> {
             inventory(pages)
@@ -271,6 +275,8 @@ mod tests {
             links: vec![],
             status_code: 200,
             truncated: false,
+            headers: Default::default(),
+            redirected_to: None,
         };
         assert!(inventory(&[page]).assets.is_empty());
     }
@@ -294,6 +300,8 @@ mod tests {
             links: Vec::new(),
             status_code: 200,
             truncated: false,
+            headers: Default::default(),
+            redirected_to: None,
         };
         let coverage = measure_coverage(&expected, &inventory(&[page]));
         assert_eq!(

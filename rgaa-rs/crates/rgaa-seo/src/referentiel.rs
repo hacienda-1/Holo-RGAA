@@ -28,10 +28,18 @@ pub enum Moteur {
     Rgaa,
 }
 
+const fn version_initiale() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Controle {
     pub id: String,
+    /// Incrémentée quand la mesure ou le seuil du contrôle change : elle entre dans l'empreinte
+    /// de chaque résultat.
+    #[serde(default = "version_initiale")]
+    pub version: u32,
     pub famille: String,
     pub intitule: String,
     pub source: String,

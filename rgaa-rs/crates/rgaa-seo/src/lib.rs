@@ -74,6 +74,10 @@ pub struct Resultat {
     pub sujet: String,
     /// Les valeurs observées qui justifient le verdict.
     pub valeurs: Value,
+    /// SHA-256 de la seule preuve (contrôle, version du contrôle, sujet, valeurs) : ni date,
+    /// ni autres pages, ni verdict. Absente (vide) des anciens rapports.
+    #[serde(default)]
+    pub empreinte: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -388,6 +392,7 @@ pub struct Instantane {
 pub(crate) struct Sortie {
     resultats: Vec<Resultat>,
     natures: BTreeMap<&'static str, Nature>,
+    versions: BTreeMap<&'static str, u32>,
 }
 
 impl Sortie {
@@ -399,14 +404,21 @@ impl Sortie {
                 .iter()
                 .map(|c| (c.id.as_str(), c.nature))
                 .collect(),
+            versions: referentiel()
+                .controles
+                .iter()
+                .map(|c| (c.id.as_str(), c.version))
+                .collect(),
         }
     }
 
     fn ajouter(&mut self, controle: &str, verdict: Verdict, sujet: &str, valeurs: Value) {
+        let version = self.versions.get(controle).copied().unwrap_or(1);
         self.resultats.push(Resultat {
             controle: controle.to_owned(),
             verdict,
             sujet: sujet.to_owned(),
+            empreinte: empreinte_preuve(controle, version, sujet, &valeurs),
             valeurs,
         });
     }
@@ -557,6 +569,50 @@ fn non_collectes(i: &Instantane, s: &mut Sortie) {
 }
 
 /// Empreinte SHA-256 en hexadécimal.
+/// Sérialisation JSON aux clés triées : `preserve_order` peut être activé par un autre crate
+/// du workspace, l'ordre d'insertion ne doit pas changer l'empreinte.
+fn canonique(v: &Value, out: &mut String) {
+    match v {
+        Value::Object(m) => {
+            let mut cles: Vec<&String> = m.keys().collect();
+            cles.sort();
+            out.push('{');
+            for (i, k) in cles.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&Value::String(k.clone()).to_string());
+                out.push(':');
+                canonique(&m[k], out);
+            }
+            out.push('}');
+        }
+        Value::Array(a) => {
+            out.push('[');
+            for (i, x) in a.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                canonique(x, out);
+            }
+            out.push(']');
+        }
+        _ => out.push_str(&v.to_string()),
+    }
+}
+
+/// Empreinte d'un résultat sur sa seule preuve : une nouvelle version du contrôle la change.
+fn empreinte_preuve(controle: &str, version: u32, sujet: &str, valeurs: &Value) -> String {
+    let mut preuve = format!(
+        "{{\"controle\":{},\"sujet\":{},\"version\":{version},\"valeurs\":",
+        Value::String(controle.to_owned()),
+        Value::String(sujet.to_owned()),
+    );
+    canonique(valeurs, &mut preuve);
+    preuve.push('}');
+    sha256(preuve.as_bytes())
+}
+
 pub(crate) fn sha256(octets: &[u8]) -> String {
     format!("{:x}", Sha256::digest(octets))
 }
@@ -645,5 +701,19 @@ pub fn evaluer(instantane: &Instantane) -> Rapport {
         empreinte_instantane: sha256(&serde_json::to_vec(instantane).unwrap_or_default()),
         resultats,
         comptes,
+    }
+}
+
+#[cfg(test)]
+mod tests_empreinte {
+    use super::*;
+
+    #[test]
+    fn la_version_du_controle_et_non_l_ordre_des_cles_change_l_empreinte() {
+        let v1 = serde_json::json!({ "a": 1, "b": { "x": 1, "y": 2 } });
+        let v2: Value = serde_json::from_str(r#"{ "b": { "y": 2, "x": 1 }, "a": 1 }"#).unwrap();
+        let e = empreinte_preuve("T01", 1, "https://ex.fr/", &v1);
+        assert_eq!(e, empreinte_preuve("T01", 1, "https://ex.fr/", &v2));
+        assert_ne!(e, empreinte_preuve("T01", 2, "https://ex.fr/", &v1));
     }
 }

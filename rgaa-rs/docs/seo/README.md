@@ -100,6 +100,6 @@ Les fichiers JSON de compte de service ne sont pas pris en charge : l'accès pas
 
 ## Limites connues
 
-- Dans le cycle d'audit, seuls les contrôles qui lisent le HTML capturé s'appliquent. Les en-têtes, redirections, journal réseau, robots.txt et sitemaps ne sont pas encore transmis à `rgaa-seo` ; les contrôles concernés rendent `non_evalue` faute de donnée. Les pages y sont marquées `reponse_inconnue` : un contrôle qui suppose l'absence de `X-Robots-Tag: noindex` ou de redirection (T09, O13) rend `non_evalue` au lieu de `conforme`.
+- Dans le cycle d'audit (crawl), l'instantané reçoit les pages avec leurs en-têtes, le `robots.txt` de l'origine du site, `/sitemap.xml`, `/llms.txt` : fichiers déjà lus par l'audit, aucune requête en plus. Un fichier absent, en erreur, tronqué, redirigé vers l'accueil ou servi en HTML est laissé hors de l'instantané : ses contrôles rendent `non_evalue`. Le journal réseau, les variantes d'origine, la profondeur et le rendu ne sont pas transmis. Le crawl ne garde pas le statut de chaque saut : une page redirigée reste `reponse_inconnue` et aucune chaîne n'est inventée (T12, T13 non évalués). Les audits d'une seule page n'appellent pas `rgaa-seo`.
 - L'import GSC/GA4 par OAuth est fait par `rgaa-connecteurs`, mais l'assemblage automatique d'un instantané à partir d'un compte client n'existe pas encore : il faut convertir les réponses avec `depuis_google`.
 - La lisibilité (Flesch, Kandel-Moles) et la voix passive utilisent un découpage syllabique approché, documenté dans `texte.rs` ; ce sont des repères.
