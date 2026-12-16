@@ -54,7 +54,7 @@ pub use provider::{
 };
 pub use qualified_id::{QualifiedId, QualifiedIdError, KNOWN_REFERENTIALS};
 pub use registry::{Mechanism, MechanismKind, MechanismRegistry, Outcome};
-pub use review_decision::{BusinessImpact, ReviewDecision, ReviewSigningKey, ReviewTarget};
+pub use review_decision::{BusinessImpact, Geste, ReviewDecision, ReviewSigningKey, ReviewTarget};
 pub use test_plan::{CoverageLevel, TestRoute, TestRoutePlan};
 pub use types::{
     is_deterministic_source, is_site_level_criterion, pages_with_site_criteria,

@@ -679,3 +679,20 @@ fn every_v1_route_has_the_agreed_classification() {
         assert_eq!(classify_route(&method, path), expected, "{method} {path}");
     }
 }
+
+/// ADR 0010: an API key cannot decide on an SEO page.
+#[tokio::test]
+async fn an_api_key_cannot_decide_on_a_page() {
+    let app = app(gate(Licence::Tier(Tier::Professional, None)));
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/review/decisions")
+        .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(
+            "target_kind=control&target_id=T01&page=%2Fa&decision=conforme&reason=",
+        ))
+        .expect("request");
+    let response = app.oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
