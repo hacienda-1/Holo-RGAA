@@ -1,0 +1,14 @@
+{
+  "levier_id": "seo-suivi-mensuel",
+  "source_url": "https://developers.google.com/search/docs/monitor-debug/debugging-search-traffic-drops",
+  "consulte_le": "2026-12-16",
+  "avant": null,
+  "apres": {
+    "id": "seo-suivi-mensuel",
+    "texte": "Sans suivi régulier, une baisse du trafic venu de la recherche risque de passer inaperçue.",
+    "etat": "aide publiée par Google ; la phrase établit que le trafic varie, pas qu'un suivi est obligatoire",
+    "date": "2025-12-10",
+    "source": "https://developers.google.com/search/docs/monitor-debug/debugging-search-traffic-drops",
+    "date_revue_humaine": null
+  }
+}

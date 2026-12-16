@@ -1,0 +1,14 @@
+{
+  "levier_id": "seo-lisibilite-ia",
+  "source_url": "https://developers.openai.com/api/docs/bots",
+  "consulte_le": "2026-12-16",
+  "avant": null,
+  "apres": {
+    "id": "seo-lisibilite-ia",
+    "texte": "Un site qui bloque le robot de recherche d'un assistant risque de ne pas apparaître dans ses réponses.",
+    "etat": "documentation d'un fournisseur, non datée (consultée le 2026-12-16) ; ne vaut que pour ChatGPT",
+    "date": "2026-12-16",
+    "source": "https://developers.openai.com/api/docs/bots",
+    "date_revue_humaine": null
+  }
+}
