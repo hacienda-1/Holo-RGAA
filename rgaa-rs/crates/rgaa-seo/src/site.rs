@@ -55,10 +55,18 @@ pub(crate) fn sitemaps_robots(texte: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// `AAAA-MM-JJ` ou date-heure avec fuseau, secondes facultatives (note W3C Datetime),
-/// ramenée à sa date.
+/// `AAAA`, `AAAA-MM`, `AAAA-MM-JJ` ou date-heure avec fuseau, secondes facultatives (note W3C
+/// Datetime), ramenée à sa date (au premier jour pour une année ou un mois).
 pub(crate) fn date_w3c(v: &str) -> Option<chrono::NaiveDate> {
     let v = v.trim();
+    let chiffres = |t: &str, n: usize| t.len() == n && t.bytes().all(|c| c.is_ascii_digit());
+    match v.split_once('-') {
+        None if chiffres(v, 4) => return chrono::NaiveDate::from_ymd_opt(v.parse().ok()?, 1, 1),
+        Some((a, m)) if chiffres(a, 4) && chiffres(m, 2) => {
+            return chrono::NaiveDate::from_ymd_opt(a.parse().ok()?, m.parse().ok()?, 1);
+        }
+        _ => {}
+    }
     if let Ok(d) = chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d") {
         return Some(d);
     }
@@ -432,7 +440,8 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             .collect();
         s.si(
             "A04",
-            h1 && resume && sections && !liens.is_empty(),
+            // Seul le H1 est requis par la spécification ; le reste est facultatif.
+            h1,
             &l.url,
             json!({ "h1": h1, "resume": resume, "sections_h2": sections, "liens": liens.len() }),
         );

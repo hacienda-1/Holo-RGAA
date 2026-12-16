@@ -421,7 +421,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             }
             if let Some(f) = &i.page_fetch_state {
                 if f.ends_with("_UNSPECIFIED") {
-                    s.non_evalue("Q17", u, json!({ "page_fetch_state": f }));
+                    s.a_revoir("Q17", u, json!({ "page_fetch_state": f }));
                 } else {
                     s.si(
                         "Q17",
@@ -461,7 +461,8 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         for sm in &g.sitemaps {
             s.si(
                 "Q19",
-                sm.errors == 0 && sm.warnings == 0,
+                // Les avertissements sont « généralement non critiques » : seuls les errors comptent.
+                sm.errors == 0,
                 &sm.path,
                 json!({ "errors": sm.errors, "warnings": sm.warnings }),
             );
