@@ -86,9 +86,9 @@ pub fn group_of_tool(name: &str) -> Option<&str> {
 }
 
 /// Group whose gate decides whether `name` is listed and callable. Tools that the licence
-/// exempts from every group (the free SEO catalogue) stay visible without the group.
+/// exempts from every group (the free SEO catalogue and audit) stay visible without the group.
 pub fn gating_group(name: &str) -> Option<&str> {
-    const UNGATED: &[&str] = &["seo.list_controls"];
+    const UNGATED: &[&str] = &["seo.list_controls", "seo.evaluate"];
     if UNGATED.contains(&name) {
         return None;
     }
