@@ -19,7 +19,7 @@
 | 5 | 🟡 Mineur | `rgaa-mcp` (licence) | `source_map` refusé avec le message « `remediation` requires the professional tier » |
 | 6 | 🟡 Mineur | `rgaa-mcp` (`tools/compte.rs`) | Configuration absente signalée comme `INVALID_INPUT` |
 
-**Suivi produit** : ces constats forment le jalon **J-1 Assainissement** du [PRD Holo plateforme](../strategy/PRD-holo-plateforme.md) §7-8 :
+**Suivi produit** : ces constats forment le jalon **J-1 Assainissement** du PRD Holo plateforme (document interne) §7-8 :
 
 | Ici | PRD | Exigence |
 |---|---|---|
