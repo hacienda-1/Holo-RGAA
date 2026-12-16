@@ -25,9 +25,11 @@ pub enum Feature {
     Remediation,
     Igt,
     Batch,
-    /// Auto Research (D16) : activation du domaine `seo`, jamais vendue au
-    /// palier gratuit (D12).
+    /// Auto Research (D16) : jamais vendue au palier gratuit (D12).
     Research,
+    /// Domaine `seo` : collecte de performance, rapport client, suivi. L'audit
+    /// SEO ponctuel en local reste libre.
+    Seo,
     // One per domain plugin (PRD Holo Compte, S-5 / F-DIST-4). The names are
     // shared with the MCP tool groups: `Feature::from_group`.
     A11y,
@@ -48,13 +50,14 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub const ALL: [Feature; 19] = [
+    pub const ALL: [Feature; 20] = [
         Feature::StaticLint,
         Feature::FullAudit,
         Feature::Remediation,
         Feature::Igt,
         Feature::Batch,
         Feature::Research,
+        Feature::Seo,
         Feature::A11y,
         Feature::Deliv,
         Feature::Secu,
@@ -87,7 +90,7 @@ impl Feature {
             "depot" => Some(Feature::Depot),
             "compte" => Some(Feature::Compte),
             "eaa" => Some(Feature::EaaDossier),
-            "seo" => Some(Feature::Research),
+            "seo" => Some(Feature::Seo),
             _ => None,
         }
     }
@@ -100,6 +103,7 @@ impl Feature {
             Feature::Igt => "igt",
             Feature::Batch => "batch",
             Feature::Research => "research",
+            Feature::Seo => "seo",
             Feature::A11y => "a11y",
             Feature::Deliv => "deliv",
             Feature::Secu => "secu",
@@ -137,6 +141,7 @@ impl Feature {
             | Feature::Igt
             | Feature::Batch
             | Feature::Research
+            | Feature::Seo
             | Feature::Compte
             | Feature::EaaDossier => Tier::Professional,
         }
@@ -197,6 +202,7 @@ mod tests {
             (Free, Igt, false),
             (Free, Batch, false),
             (Free, Research, false),
+            (Free, Seo, false),
             (Free, A11y, true),
             (Free, Deliv, true),
             (Free, Secu, true),
@@ -216,6 +222,7 @@ mod tests {
             (Professional, Igt, true),
             (Professional, Batch, true),
             (Professional, Research, true),
+            (Professional, Seo, true),
             (Professional, A11y, true),
             (Professional, Deliv, true),
             (Professional, Secu, true),
@@ -235,6 +242,7 @@ mod tests {
             (Team, Igt, true),
             (Team, Batch, true),
             (Team, Research, true),
+            (Team, Seo, true),
             (Team, A11y, true),
             (Team, Deliv, true),
             (Team, Secu, true),
