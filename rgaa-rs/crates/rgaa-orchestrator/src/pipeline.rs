@@ -1464,7 +1464,7 @@ async fn audit_discovered_urls(
     if est_seo_uniquement(&config.domains) {
         let urls: Vec<String> = urls.into_iter().take(config.max_pages).collect();
         let contexts = capture_seo_contexts(&urls).await;
-        let mut observations = seo_robots_observations(&urls).await;
+        let (mut observations, mut fichiers) = seo_robots_collecte(&urls).await;
         for page_url in &urls {
             let rendered = contexts
                 .get(page_url)
@@ -1474,8 +1474,12 @@ async fn audit_discovered_urls(
             observations.push(observation);
         }
         observations.extend(raw_html.values().map(spider_status_observation));
-        observations.push(llms_txt_observation(url).await);
-        observations.extend(crate::seo_controles::observations(url, &raw_html));
+        let (llms, llms_fichier) = llms_txt_collecte(url).await;
+        observations.push(llms);
+        fichiers.llms_txt = llms_fichier;
+        observations.extend(crate::seo_controles::observations(
+            url, &raw_html, &fichiers,
+        ));
         return Ok(seo_only_audit(url, observations, config.audit_type));
     }
     let audit_type = config.audit_type;
@@ -1727,9 +1731,14 @@ async fn audit_discovered_urls(
     );
     audit.navigateur_audit = navigateur_audit;
     if config.domains.contains(&AuditDomain::Seo) {
-        domain_observations.extend(seo_robots_observations(&urls).await);
-        domain_observations.push(llms_txt_observation(url).await);
-        domain_observations.extend(crate::seo_controles::observations(url, &raw_html));
+        let (robots, mut fichiers) = seo_robots_collecte(&urls).await;
+        domain_observations.extend(robots);
+        let (llms, llms_fichier) = llms_txt_collecte(url).await;
+        domain_observations.push(llms);
+        fichiers.llms_txt = llms_fichier;
+        domain_observations.extend(crate::seo_controles::observations(
+            url, &raw_html, &fichiers,
+        ));
         for page in raw_html.values() {
             domain_observations.push(spider_status_observation(page));
             if !domain_observations.iter().any(|observation| {
@@ -1781,6 +1790,14 @@ fn seo_only_audit(
 }
 
 async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
+    seo_robots_collecte(urls).await.0
+}
+
+/// Les observations robots et sitemap, et les fichiers lus pour `rgaa-seo` (même collecte).
+async fn seo_robots_collecte(
+    urls: &[String],
+) -> (Vec<DomainObservation>, crate::seo_controles::FichiersSite) {
+    let mut fichiers = crate::seo_controles::FichiersSite::default();
     let now = chrono::Utc::now().to_rfc3339();
     let pages: Vec<&str> = urls.iter().map(String::as_str).collect();
     let collection = rgaa_collecteur_domaine::CollecteurDomaine::collecter_robots(&pages)
@@ -1793,6 +1810,15 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
         .as_ref()
         .map(|collection| collection.collectee_le.to_rfc3339())
         .unwrap_or(now);
+    if let Some(collection) = collection.as_ref() {
+        for file in &collection.preuve.fichiers {
+            if let rgaa_collecteur_domaine::Lecture::Lue(r) = &file.reponse {
+                fichiers.robots_txt.extend(crate::seo_controles::fichier_lu(
+                    &file.url, None, r.statut, None, &r.contenu, !r.tronque,
+                ));
+            }
+        }
+    }
     let mut head_requests_used = 0usize;
     let mut observations: Vec<DomainObservation> =
         if let (Some(collection), Some(report)) = (collection.as_ref(), report.as_ref()) {
@@ -1933,6 +1959,18 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                         let should_read = response.status().is_success();
                         let (bytes, mut complete, read_error) =
                             read_sitemap_body(&mut response, should_read).await;
+                        // Une redirection n'est pas suivie ici : seul un 2xx complet est gardé.
+                        fichiers.sitemaps.extend(crate::seo_controles::fichier_lu(
+                            &sitemap_url,
+                            None,
+                            status,
+                            response
+                                .headers()
+                                .get(reqwest::header::CONTENT_TYPE)
+                                .and_then(|v| v.to_str().ok()),
+                            &String::from_utf8_lossy(&bytes),
+                            complete && read_error.is_none(),
+                        ));
                         let mut links = Vec::new();
                         if status == 200 {
                             let (parsed, parsed_complete) = parse_sitemap_locs(&bytes);
@@ -2188,7 +2226,7 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
             }
         }
     }
-    observations
+    (observations, fichiers)
 }
 
 fn sitemap_policy_refusal_observation(
@@ -2480,6 +2518,11 @@ async fn capture_seo_contexts(urls: &[String]) -> HashMap<String, serde_json::Va
 }
 
 async fn llms_txt_observation(origin: &str) -> DomainObservation {
+    llms_txt_collecte(origin).await.0
+}
+
+/// L'observation `llms.txt` et le fichier lu pour `rgaa-seo` (même collecte).
+async fn llms_txt_collecte(origin: &str) -> (DomainObservation, Option<rgaa_seo::Fichier>) {
     let fallback_url = url::Url::parse(origin)
         .ok()
         .and_then(|base| base.join("/llms.txt").ok())
@@ -2511,7 +2554,17 @@ async fn llms_txt_observation(origin: &str) -> DomainObservation {
                 .url_finale
                 .clone()
                 .unwrap_or(proof.url_demandee.clone());
-            DomainObservation {
+            let fichier = proof.statut_http.and_then(|statut| {
+                crate::seo_controles::fichier_lu(
+                    &proof.url_demandee,
+                    proof.url_finale.as_deref(),
+                    statut,
+                    collection.type_contenu.as_deref(),
+                    &collection.contenu,
+                    proof.complete,
+                )
+            });
+            let observation = DomainObservation {
                 domain: AuditDomain::Seo,
                 subject_url,
                 source: "llms.txt".into(),
@@ -2521,18 +2574,22 @@ async fn llms_txt_observation(origin: &str) -> DomainObservation {
                 observed_at: proof.lue_le.to_rfc3339(),
                 complete: proof.complete && (200..300).contains(&proof.statut_http.unwrap_or(0)),
                 evidence_sha256: proof.sha256,
-            }
+            };
+            (observation, fichier)
         }
-        Err(error) => DomainObservation {
-            domain: AuditDomain::Seo,
-            subject_url: fallback_url,
-            source: "llms.txt".into(),
-            state: "unknown".into(),
-            detail: serde_json::json!({ "reason": error.to_string() }),
-            observed_at: chrono::Utc::now().to_rfc3339(),
-            complete: false,
-            evidence_sha256: None,
-        },
+        Err(error) => (
+            DomainObservation {
+                domain: AuditDomain::Seo,
+                subject_url: fallback_url,
+                source: "llms.txt".into(),
+                state: "unknown".into(),
+                detail: serde_json::json!({ "reason": error.to_string() }),
+                observed_at: chrono::Utc::now().to_rfc3339(),
+                complete: false,
+                evidence_sha256: None,
+            },
+            None,
+        ),
     }
 }
 
