@@ -289,8 +289,6 @@ pub struct SerieTrends {
 pub struct Seuils {
     pub title_max: usize,
     pub description_max: usize,
-    pub h1_min: usize,
-    pub h1_max: usize,
     pub profondeur_max: u32,
     pub image_octets_max: u64,
     pub densite_max: f64,
@@ -322,8 +320,6 @@ impl Default for Seuils {
         Self {
             title_max: 60,
             description_max: 160,
-            h1_min: 20,
-            h1_max: 80,
             profondeur_max: 3,
             image_octets_max: 200 * 1024,
             densite_max: 3.0,

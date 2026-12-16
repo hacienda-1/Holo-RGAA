@@ -292,32 +292,6 @@ fn numero_page(url: &Url) -> Option<u32> {
     par_requete.or(par_chemin).filter(|n: &u32| *n > 1)
 }
 
-const CTA: &[&str] = &[
-    "contact",
-    "devis",
-    "essai",
-    "essayer",
-    "acheter",
-    "commander",
-    "réserver",
-    "reserver",
-    "inscri",
-    "télécharger",
-    "telecharger",
-    "demander",
-    "démo",
-    "demo",
-    "buy",
-    "order",
-    "book",
-    "sign up",
-    "get started",
-    "try",
-    "download",
-    "request",
-    "subscribe",
-];
-
 pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sortie) {
     let seuils = &instantane.seuils;
     for p in &ctx.pages {
@@ -540,17 +514,8 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 json!({ "caracteres": n }),
             );
         }
-        // O08, O09 : h1.
+        // O08 : h1.
         s.si("O08", h1s.len() == 1, sujet, json!({ "nombre": h1s.len() }));
-        if let Some(h1) = h1s.first() {
-            let n = longueur(h1);
-            s.si(
-                "O09",
-                (seuils.h1_min..=seuils.h1_max).contains(&n),
-                sujet,
-                json!({ "caracteres": n }),
-            );
-        }
         // O10–O12, O15 : canonical.
         s.si("O10", !a.canonicals.is_empty(), sujet, json!({}));
         if !a.canonicals.is_empty() {
@@ -671,7 +636,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             );
         }
 
-        // C01–C06, C12 : contenu principal.
+        // C01–C06 : contenu principal.
         match &a.texte_principal {
             None => s.non_evalue("C01", sujet, json!({ "raison": "ni main ni article" })),
             Some(t) => contenu(t, a, sujet, instantane, s),
@@ -840,9 +805,6 @@ fn contenu(t: &str, a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut S
             json!({ "raison": "passif mesuré en anglais seulement : aucun seuil réglé sur des textes français", "langue": langue }),
         );
     }
-    let debut = mots(t).into_iter().take(500).collect::<Vec<_>>().join(" ");
-    let cta = CTA.iter().any(|c| debut.contains(c));
-    s.si("C12", cta, sujet, json!({}));
 }
 
 fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {

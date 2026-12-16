@@ -1,5 +1,6 @@
 //! Données structurées JSON-LD : contrôles par `@type` sur une liste de types figée.
 
+use crate::html::Analyse;
 use crate::pages::{Contexte, PageAnalysee};
 use crate::site::date_w3c;
 use crate::texte::{est_question, normaliser};
@@ -713,6 +714,22 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     s.si("S19", ok, &sujet_n, json!({}));
                 }
             }
+        }
+    }
+    // S22 : un site sans aucune donnée structurée (JSON-LD, microdonnées ou RDFa).
+    let lues: Vec<&PageAnalysee<'_>> = ctx.pages.iter().filter(|p| p.ok()).collect();
+    if !lues.is_empty() {
+        let presente = |a: &Analyse| !a.jsonld.is_empty() || a.microdonnees;
+        let avec = lues
+            .iter()
+            .filter(|p| presente(&p.brut) || p.rendu.as_ref().is_some_and(presente))
+            .count();
+        let valeurs = json!({ "pages_lues": lues.len(), "pages_avec_donnees_structurees": avec });
+        // Un HTML tronqué a pu perdre le bloc : l'absence ne s'établit pas.
+        if avec == 0 && lues.iter().any(|p| p.page.html_tronque) {
+            s.non_evalue("S22", &instantane.site, valeurs);
+        } else {
+            s.si("S22", avec > 0, &instantane.site, valeurs);
         }
     }
     if nap_vu {

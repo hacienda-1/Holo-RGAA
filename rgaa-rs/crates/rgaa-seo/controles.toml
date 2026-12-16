@@ -374,15 +374,6 @@ nature = "repere"
 moteur = "seo"
 
 [[controle]]
-id = "O09"
-version = 1
-famille = "onpage"
-intitule = "h1 non vide, entre 20 et 80 caractères"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
 id = "O10"
 version = 1
 famille = "onpage"
@@ -635,15 +626,6 @@ nature = "repere"
 moteur = "seo"
 
 [[controle]]
-id = "C12"
-version = 1
-famille = "contenu"
-intitule = "Appel à l'action dans les 500 premiers mots"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
 id = "S01"
 version = 1
 famille = "schema"
@@ -830,6 +812,15 @@ famille = "schema"
 intitule = "URL Inspection : richResultsResult FAIL pour un type détecté"
 source = "gsc"
 nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "S22"
+version = 1
+famille = "schema"
+intitule = "Au moins une page du site porte des données structurées (JSON-LD, microdonnées ou RDFa) ; aucune : à revoir"
+source = "html"
+nature = "repere"
 moteur = "seo"
 
 [[controle]]
