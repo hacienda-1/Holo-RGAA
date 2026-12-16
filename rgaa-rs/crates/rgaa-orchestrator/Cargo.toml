@@ -6,6 +6,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+rgaa-seo = { path = "../rgaa-seo" }
 rgaa-core = { path = "../rgaa-core" }
 rgaa-rules = { path = "../rgaa-rules" }
 rgaa-holo = { path = "../rgaa-holo" }

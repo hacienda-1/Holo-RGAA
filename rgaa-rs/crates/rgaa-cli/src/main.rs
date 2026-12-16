@@ -43,6 +43,8 @@ enum TopCommand {
     Export(ExportArgs),
     /// Review the lever proposals and publish the approved ones (the human step).
     Leviers(rgaa_cli::commands::leviers::LeviersArgs),
+    /// Deterministic SEO, AEO, GEO and structured-data rules; Google API key and onboarding check.
+    Seo(rgaa_cli::commands::seo::SeoArgs),
     /// Hand off a deliverable only after its signed approval is verified.
     Deliver(rgaa_cli::commands::deliver::DeliverArgs),
     /// Serve the RGAA tools over MCP (HTTP + SSE, or stdio).
@@ -156,6 +158,7 @@ async fn run(delivery_key_file: Option<PathBuf>) {
         TopCommand::Export(args) => args.command.common().log_file.clone(),
         TopCommand::Deliver(_) => None,
         TopCommand::Leviers(_) => None,
+        TopCommand::Seo(_) => None,
         // Internal pilot metrics do not open an audit monitoring log.
         TopCommand::Metrics(_) => None,
         TopCommand::McpServer(_) => None,
@@ -180,6 +183,27 @@ async fn run(delivery_key_file: Option<PathBuf>) {
         TopCommand::Export(args) => Action::Export(args.command),
         TopCommand::Leviers(args) => {
             exit_with(rgaa_cli::commands::leviers::run(args, delivery_key_file));
+        }
+        TopCommand::Seo(args) => {
+            use rgaa_cli::commands::seo::SeoCommand;
+            // Le catalogue, la clé et le diagnostic restent libres ; évaluer et
+            // collecter relèvent du domaine `seo`, vendu avec Auto Research.
+            if matches!(
+                args.command,
+                SeoCommand::Evaluer { .. } | SeoCommand::CollecterPerf { .. }
+            ) {
+                let gate = rgaa_cli::license::gate_from_env();
+                match rgaa_cli::license::admit(
+                    &gate,
+                    rgaa_license::Feature::Research,
+                    chrono::Utc::now(),
+                ) {
+                    Ok(Some(warning)) => eprintln!("{warning}"),
+                    Ok(None) => {}
+                    Err(error) => exit_with(Err(error)),
+                }
+            }
+            exit_with(rgaa_cli::commands::seo::run(args).await);
         }
         TopCommand::Deliver(args) => {
             // No audit log here, but key-loading warnings must still be seen.

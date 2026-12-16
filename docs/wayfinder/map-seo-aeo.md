@@ -3,6 +3,8 @@
 > Label: `wayfinder:map` · Tracker: GitHub (`#626` parent, issues d'exécution liées ci-dessous)
 > Source: `docs/strategy/PRD-holo-plateforme.md` §5.2 et §8.3, snapshot `master` @ `6522d465` (merge de #839). PR #867 (`d7f38130`) porte les corrections de revue CodeRabbit et reste ouverte. PR #907 porte les règles et la configuration AEO par organisation; les corrections de sa revue CodeRabbit et leur CI sont en cours. État vérifié le 2026-12-14.
 
+> **Périmètre rouvert le 2026-12-15.** La carte qui fait foi est l'issue [#626](https://github.com/hacienda-1/Holo-RGAA/issues/626) : elle couvre désormais toute l'offre SEO pour les agences. Search Console, GA4 et la vérification de tout le vocabulaire Schema.org y entrent, ce qui remplace les exclusions correspondantes ci-dessous. Ce fichier reste l'historique de la première tranche (#835 à #837, #827).
+
 ## Destination
 
 Un domaine `seo` intégrable au cycle d'audit qui expose des preuves techniques reproductibles sur l'accès des robots IA et la découvrabilité des pages. La carte est fermée quand le périmètre, l'ordre d'exécution et les exclusions sont décidés. L'implémentation est décrite dans [`2026-12-11-seo-aeo-domain-design.md`](../superpowers/specs/2026-12-11-seo-aeo-domain-design.md) et suivie dans les issues GitHub.

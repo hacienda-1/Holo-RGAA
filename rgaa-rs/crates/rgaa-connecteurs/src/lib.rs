@@ -6,15 +6,17 @@
 //! l'autorisation du compte client : les révoquer efface les deux.
 
 mod catalogue;
+mod cle;
 mod connecteur;
 mod oauth;
 
 pub use catalogue::{Catalogue, Definition, Fournisseur, CATALOGUE};
+pub use cle::{CibleCrux, CleApi, ClientCle, Strategie, CLE_CREDENTIAL, CLE_ENV};
 pub use connecteur::{
-    Connecteur, CrmGenerique, DemandeGa4, DemandeRecherche, Ga4, LigneGa4, LigneRecherche, Periode,
-    RapportGa4, RapportRecherche, RapportRechercheComplet, SearchConsole, ValeurGa4,
-    DECALAGE_FRAICHEUR_JOURS, JOURS_BASELINE, JOURS_COURANT, LIGNES_PAR_JOUR_MAX,
-    LIGNES_PAR_PAGE_MAX,
+    Connecteur, CrmGenerique, DemandeGa4, DemandeInspection, DemandeRecherche, Ga4, InspectionUrl,
+    LigneGa4, LigneRecherche, Periode, RapportGa4, RapportRecherche, RapportRechercheComplet,
+    SearchConsole, SitemapsGsc, ValeurGa4, DECALAGE_FRAICHEUR_JOURS, JOURS_BASELINE, JOURS_COURANT,
+    LIGNES_PAR_JOUR_MAX, LIGNES_PAR_PAGE_MAX,
 };
 pub use oauth::{Application, Autorisation, Connecteurs, Consentement};
 pub use rgaa_local_store::{JetonAcces, MagasinJetons};

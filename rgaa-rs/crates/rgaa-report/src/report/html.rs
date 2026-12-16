@@ -212,11 +212,17 @@ fn write_html_summary(html: &mut String, bundle: &AuditBundle) {
 }
 
 fn write_html_domain_observations(html: &mut String, bundle: &AuditBundle) {
-    if bundle.domain_observations.is_empty() {
+    // Les résultats des contrôles SEO sont pour le rapport consultant, jamais pour celui-ci.
+    let visibles: Vec<_> = bundle
+        .domain_observations
+        .iter()
+        .filter(|o| !o.est_controle_seo())
+        .collect();
+    if visibles.is_empty() {
         return;
     }
     html.push_str("<section><h2>Observations SEO / AEO</h2><ul>\n");
-    for observation in &bundle.domain_observations {
+    for observation in visibles {
         let detail = observation.detail.to_string();
         let evidence = observation
             .evidence_sha256

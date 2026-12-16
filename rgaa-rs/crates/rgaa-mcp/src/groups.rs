@@ -18,6 +18,7 @@ pub const GROUPS: &[&str] = &[
     "depot",
     "compte",
     "eaa",
+    "seo",
 ];
 
 /// Décide si un groupe est installé et couvert par la licence.
@@ -84,6 +85,16 @@ pub fn group_of_tool(name: &str) -> Option<&str> {
     })
 }
 
+/// Group whose gate decides whether `name` is listed and callable. Tools that the licence
+/// exempts from every group (the free SEO catalogue) stay visible without the group.
+pub fn gating_group(name: &str) -> Option<&str> {
+    const UNGATED: &[&str] = &["seo.list_controls"];
+    if UNGATED.contains(&name) {
+        return None;
+    }
+    group_of_tool(name)
+}
+
 /// Returns the dispatch name for a canonical or legacy MCP tool name.
 ///
 /// Qualified names are reduced to their final component only when their
@@ -109,6 +120,9 @@ mod tests {
         assert_eq!(group_of_tool("compte_demander_validation"), Some("compte"));
         assert_eq!(group_of_tool("eaa.get_profile"), Some("eaa"));
         assert_eq!(group_of_tool("eaa.get_requirement"), Some("eaa"));
+        assert_eq!(group_of_tool("seo.evaluate"), Some("seo"));
+        assert_eq!(gating_group("seo.evaluate"), Some("seo"));
+        assert_eq!(gating_group("seo.list_controls"), None);
         assert_eq!(group_of_tool("unknown"), None);
         assert_eq!(dispatch_name("a11y.analyze"), "analyze");
         assert_eq!(dispatch_name("eaa.get_profile"), "get_profile");

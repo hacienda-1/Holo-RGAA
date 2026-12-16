@@ -1,0 +1,1389 @@
+# Référentiel des contrôles SEO, AEO, GEO et schéma (v1). Les IDs sont stables.
+# nature : exigence, recommandation ou repere, d'après la source publiée de chaque contrôle.
+# Y08 s'appuie sur la CNIL, pas sur un moteur de recherche : son classement reste à arbitrer.
+# moteur : seo = cette crate ; existant = déjà produit ailleurs dans Holo ; rgaa = moteur RGAA.
+version = 1
+
+[[controle]]
+id = "T01"
+famille = "tech"
+intitule = "robots.txt récupérable (200) sur chaque origine auditée ; erreur ou absence distinguées"
+source = "html"
+nature = "exigence"
+moteur = "existant"
+
+[[controle]]
+id = "T02"
+famille = "tech"
+intitule = "Aucune URL du sitemap n'est interdite par robots.txt pour Googlebot"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "T03"
+famille = "tech"
+intitule = "robots.txt déclare au moins une directive Sitemap:"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "T04"
+famille = "tech"
+intitule = "robots.txt ≤ 500 Kio (au-delà Google ignore la suite)"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "T05"
+famille = "tech"
+intitule = "Sitemap XML bien formé, ≤ 50 000 URL et ≤ 50 Mo décompressé par fichier"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "T06"
+famille = "tech"
+intitule = "Chaque URL du sitemap répond 200 en fin de chaîne"
+source = "html"
+nature = "exigence"
+moteur = "existant"
+
+[[controle]]
+id = "T07"
+famille = "tech"
+intitule = "URL du sitemap non redirigée"
+source = "html"
+nature = "recommandation"
+moteur = "existant"
+
+[[controle]]
+id = "T08"
+famille = "tech"
+intitule = "URL du sitemap canonique d'elle-même"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "T09"
+famille = "tech"
+intitule = "URL du sitemap sans noindex (meta ou X-Robots-Tag)"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "T10"
+famille = "tech"
+intitule = "lastmod au format W3C Datetime et pas dans le futur"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "T11"
+famille = "tech"
+intitule = "Page auditée : statut final 2xx"
+source = "html"
+nature = "exigence"
+moteur = "existant"
+
+[[controle]]
+id = "T12"
+famille = "tech"
+intitule = "Chaîne de redirections ≤ 1 saut (Google en suit 10 au plus)"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "T13"
+famille = "tech"
+intitule = "Aucune boucle de redirection"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "T14"
+famille = "tech"
+intitule = "http:// redirige en 301 ou 308 vers la même ressource en https://"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "T15"
+famille = "tech"
+intitule = "Une seule variante d'hôte (www ou sans www) ; l'autre redirige"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "T16"
+famille = "tech"
+intitule = "Conflit entre meta robots et X-Robots-Tag sur une même page"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "T17"
+famille = "tech"
+intitule = "Soft 404 : statut 200 et title ou h1 contenant « 404 », « introuvable », « not found »"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "T18"
+famille = "tech"
+intitule = "Profondeur de clic ≤ 3 depuis l'accueil dans le crawl borné"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "T19"
+famille = "tech"
+intitule = "Page orpheline : dans le sitemap, aucun lien interne entrant observé"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "T20"
+famille = "tech"
+intitule = "Identifiant de session dans l'URL (PHPSESSID, jsessionid, sid=)"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "T21"
+famille = "tech"
+intitule = "URL > 2 048 caractères"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "T22"
+famille = "tech"
+intitule = "Liens internes en rel=nofollow"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "T23"
+famille = "tech"
+intitule = "Liens internes en 4xx ou 5xx (au-delà du sitemap)"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "T24"
+famille = "tech"
+intitule = "Certificat TLS valide, chaîne complète, ≥ 14 jours avant expiration"
+source = "html"
+nature = "repere"
+moteur = "existant"
+
+[[controle]]
+id = "T25"
+famille = "tech"
+intitule = "En-tête HSTS présent"
+source = "html"
+nature = "recommandation"
+moteur = "existant"
+
+[[controle]]
+id = "T26"
+famille = "tech"
+intitule = "Contenu mixte : ressource http:// chargée par une page https://"
+source = "dom"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "T27"
+famille = "tech"
+intitule = "HTML brut tronqué à 256 Kio : à revoir"
+source = "html"
+nature = "repere"
+moteur = "existant"
+
+[[controle]]
+id = "T28"
+famille = "tech"
+intitule = "Content-Type text/html avec charset déclaré"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "T29"
+famille = "tech"
+intitule = "hreflang : chaque valeur est un code BCP 47 valide ou x-default"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "T30"
+famille = "tech"
+intitule = "hreflang réciproque : la page cible renvoie vers la page source"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "T31"
+famille = "tech"
+intitule = "hreflang : x-default présent dès deux langues"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "T32"
+famille = "tech"
+intitule = "hreflang : la cible répond 200 et est canonique"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "T33"
+famille = "tech"
+intitule = "Pagination : la page n ne pointe pas son canonical vers la page 1"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "O01"
+famille = "onpage"
+intitule = "<title> présent et non vide"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "O02"
+famille = "onpage"
+intitule = "Un seul <title> dans le document"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "O03"
+famille = "onpage"
+intitule = "Longueur du title entre 30 et 60 caractères"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "O04"
+famille = "onpage"
+intitule = "Title unique sur le périmètre audité"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "O05"
+famille = "onpage"
+intitule = "Meta description présente"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "O06"
+famille = "onpage"
+intitule = "Meta description entre 70 et 160 caractères"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "O07"
+famille = "onpage"
+intitule = "Meta description unique sur le périmètre"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "O08"
+famille = "onpage"
+intitule = "Exactement un h1"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "O09"
+famille = "onpage"
+intitule = "h1 non vide, entre 20 et 80 caractères"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "O10"
+famille = "onpage"
+intitule = "Canonical présent"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "O11"
+famille = "onpage"
+intitule = "Un seul canonical, placé dans <head>"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "O12"
+famille = "onpage"
+intitule = "Canonical en URL absolue https"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "O13"
+famille = "onpage"
+intitule = "Cible du canonical : 200, non redirigée, indexable"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "O14"
+famille = "onpage"
+intitule = "Canonical autoréférent pour une page du sitemap"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "O15"
+famille = "onpage"
+intitule = "Canonical identique entre HTML brut et DOM rendu"
+source = "dom"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "O16"
+famille = "onpage"
+intitule = "meta viewport avec width=device-width"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "O17"
+famille = "onpage"
+intitule = "Open Graph : og:title, og:description, og:image, og:url présents"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "O18"
+famille = "onpage"
+intitule = "og:url égal au canonical"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "O19"
+famille = "onpage"
+intitule = "Images : width et height déclarés (stabilité de mise en page)"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "O20"
+famille = "onpage"
+intitule = "Image LCP sans loading=lazy"
+source = "psi"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "O21"
+famille = "onpage"
+intitule = "Image > 200 Ko transférés"
+source = "dom"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "O22"
+famille = "onpage"
+intitule = "Liens crawlables : <a href> avec URL résoluble, ni javascript: ni vide"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "O23"
+famille = "onpage"
+intitule = "La page a au moins un lien interne sortant"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "O24"
+famille = "onpage"
+intitule = "Requête principale de la page (1re requête GSC en clics) présente dans le title"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "O25"
+famille = "onpage"
+intitule = "… présente dans le h1"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "O26"
+famille = "onpage"
+intitule = "… présente dans les 100 premiers mots du contenu principal"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "O27"
+famille = "onpage"
+intitule = "… présente dans la meta description"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "O28"
+famille = "onpage"
+intitule = "Densité de la requête > 3 % : sur-optimisation"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "O29"
+famille = "onpage"
+intitule = "Moins d'un tiers des h2 contiennent un terme de la requête"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "C01"
+famille = "contenu"
+intitule = "Contenu principal (main, sinon article) < 300 mots"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "C02"
+famille = "contenu"
+intitule = "Indice de lisibilité selon lang : Kandel-Moles (fr) ou Flesch (en) < 50"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "C03"
+famille = "contenu"
+intitule = "Longueur moyenne des phrases > 25 mots"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "C04"
+famille = "contenu"
+intitule = "Au moins une phrase > 35 mots"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "C05"
+famille = "contenu"
+intitule = "Paragraphe > 150 mots"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "C06"
+famille = "contenu"
+intitule = "Voix passive > 20 % des phrases (en ; non évalué dans les autres langues)"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "C07"
+famille = "contenu"
+intitule = "Contenu principal identique (empreinte exacte après normalisation) sur deux URL"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "C08"
+famille = "contenu"
+intitule = "Quasi-doublon : Jaccard des 5-grammes de mots ≥ 0,9"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "C09"
+famille = "contenu"
+intitule = "Date de mise à jour visible ou dateModified présente"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "C10"
+famille = "contenu"
+intitule = "Auteur identifié (byline, rel=author ou author en JSON-LD)"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "C11"
+famille = "contenu"
+intitule = "Pages mentions légales, contact et à propos atteignables depuis l'accueil"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "C12"
+famille = "contenu"
+intitule = "Appel à l'action dans les 500 premiers mots"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "S01"
+famille = "schema"
+intitule = "Chaque bloc application/ld+json se lit comme du JSON"
+source = "html"
+nature = "exigence"
+moteur = "existant"
+
+[[controle]]
+id = "S02"
+famille = "schema"
+intitule = "@context vaut schema.org (http ou https)"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "S03"
+famille = "schema"
+intitule = "@type présent à la racine ou dans @graph"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "S04"
+famille = "schema"
+intitule = "@type connu du vocabulaire schema.org (liste figée et versionnée)"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "S05"
+famille = "schema"
+intitule = "Organization : name, url et logo"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "S06"
+famille = "schema"
+intitule = "Organization.sameAs : URL absolues"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "S07"
+famille = "schema"
+intitule = "BreadcrumbList : position 1..n consécutives, item sur le même hôte"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "S08"
+famille = "schema"
+intitule = "Article et BlogPosting : headline, image, datePublished ISO 8601, author.name"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "S09"
+famille = "schema"
+intitule = "dateModified ≥ datePublished"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "S10"
+famille = "schema"
+intitule = "Product : name et au moins offers, review ou aggregateRating"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "S11"
+famille = "schema"
+intitule = "Offer : price numérique, priceCurrency ISO 4217, availability en URL schema.org"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "S12"
+famille = "schema"
+intitule = "AggregateRating : ratingValue entre worstRating et bestRating, ratingCount > 0"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "S13"
+famille = "schema"
+intitule = "FAQPage : chaque Question a acceptedAnswer.text (résultat enrichi réservé à certains sites depuis 2023)"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "S14"
+famille = "schema"
+intitule = "HowTo : résultat enrichi retiré par Google en 2023, signalé pour information"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "S15"
+famille = "schema"
+intitule = "LocalBusiness : address en PostalAddress et telephone"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "S16"
+famille = "schema"
+intitule = "Event : startDate ISO 8601 et location"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "S17"
+famille = "schema"
+intitule = "URL des propriétés JSON-LD absolues"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "S18"
+famille = "schema"
+intitule = "JSON-LD présent dans le HTML brut, pas seulement après rendu"
+source = "dom"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "S19"
+famille = "schema"
+intitule = "name ou headline égal au h1 ou au title après normalisation (information)"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "S20"
+famille = "schema"
+intitule = "Microdonnées ou RDFa détectées (itemscope, typeof), signalées"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "S21"
+famille = "schema"
+intitule = "URL Inspection : richResultsResult FAIL pour un type détecté"
+source = "gsc"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "A01"
+famille = "aeo"
+intitule = "Accès par robot IA (GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-SearchBot, PerplexityBot, Google-Extended, Applebot-Extended, CCBot…) : autorisé, bloqué ou inconnu"
+source = "html"
+nature = "recommandation"
+moteur = "existant"
+
+[[controle]]
+id = "A02"
+famille = "aeo"
+intitule = "Google-Extended bloqué alors que Googlebot est autorisé : sans effet sur AI Overviews, signalé"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "A03"
+famille = "aeo"
+intitule = "llms.txt lu, borné à 256 Kio"
+source = "html"
+nature = "repere"
+moteur = "existant"
+
+[[controle]]
+id = "A04"
+famille = "aeo"
+intitule = "llms.txt : H1 initial, résumé en citation, sections H2 de liens Markdown"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "A05"
+famille = "aeo"
+intitule = "Liens de llms.txt : comptés par hôte, jamais suivis"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "A06"
+famille = "aeo"
+intitule = "Titre en forme de question suivi d'un paragraphe de 40 à 60 mots"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "A07"
+famille = "aeo"
+intitule = "Bloc définition : h2 « Qu'est-ce que X » puis phrase « X est … »"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "A08"
+famille = "aeo"
+intitule = "Titre « Comment … » suivi d'une liste ordonnée"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "A09"
+famille = "aeo"
+intitule = "Tableau de comparaison avec en-têtes <th>"
+source = "html"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "A10"
+famille = "aeo"
+intitule = "Questions de la FAQ visible identiques à celles du FAQPage JSON-LD"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "A11"
+famille = "aeo"
+intitule = "Titre, titres et texte principal identiques entre HTML brut et rendu"
+source = "dom"
+nature = "repere"
+moteur = "existant"
+
+[[controle]]
+id = "A12"
+famille = "aeo"
+intitule = "nosnippet, max-snippet:0 ou data-nosnippet : extraits et réponses IA bloqués"
+source = "html"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "A13"
+famille = "aeo"
+intitule = "Premier paragraphe du contenu principal ≤ 60 mots (réponse directe)"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "A14"
+famille = "aeo"
+intitule = "Fichier de clé IndexNow publié (Bing, Yandex), signalé"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "G01"
+famille = "geo"
+intitule = "GA4 : sessions venant d'assistants IA (chatgpt.com, perplexity.ai, gemini.google.com, copilot.microsoft.com, claude.ai…) par page d'entrée"
+source = "ga4"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "G02"
+famille = "geo"
+intitule = "GA4 : évolution de ces sessions, période contre période de base"
+source = "ga4"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "G03"
+famille = "geo"
+intitule = "Page qui reçoit du trafic IA alors que robots.txt bloque le robot de recherche de cet assistant"
+source = "ga4"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "G04"
+famille = "geo"
+intitule = "Organization.sameAs vers Wikidata, Wikipedia ou LinkedIn"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "G05"
+famille = "geo"
+intitule = "Nom, adresse et téléphone identiques entre les pages et LocalBusiness"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "G06"
+famille = "geo"
+intitule = "Page auteur avec Person en JSON-LD"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "G07"
+famille = "geo"
+intitule = "Chiffre ou pourcentage sans lien de source dans le même paragraphe"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "G08"
+famille = "geo"
+intitule = "Citation <blockquote> ou <q> sans attribution"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "G09"
+famille = "geo"
+intitule = "dateModified de plus de 12 mois sur une page qui reçoit des impressions"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "G10"
+famille = "geo"
+intitule = "Part des requêtes GSC de 6 mots ou plus, ou formulées en question (mesurée avant hachage)"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Q01"
+famille = "gsc"
+intitule = "Striking distance : positions 11 à 20 et impressions ≥ seuil"
+source = "gsc"
+nature = "repere"
+moteur = "existant"
+
+[[controle]]
+id = "Q02"
+famille = "gsc"
+intitule = "Cannibalisation : au moins deux pages pour une même requête"
+source = "gsc"
+nature = "repere"
+moteur = "existant"
+
+[[controle]]
+id = "Q03"
+famille = "gsc"
+intitule = "Gap de couverture"
+source = "gsc"
+nature = "repere"
+moteur = "existant"
+
+[[controle]]
+id = "Q04"
+famille = "gsc"
+intitule = "CTR sous le 1er quartile du site pour la même tranche de position (1, 2, 3, 4–5, 6–10), impressions ≥ 100"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Q05"
+famille = "gsc"
+intitule = "Page en déclin : clics −30 % contre la base, avec ≥ 50 clics en base"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Q06"
+famille = "gsc"
+intitule = "Requête qui perd ≥ 3 places de position avec ≥ 100 impressions"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Q07"
+famille = "gsc"
+intitule = "Requête en hausse : impressions +100 % contre la base"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Q08"
+famille = "gsc"
+intitule = "Page du sitemap sans impression sur 90 jours"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Q09"
+famille = "gsc"
+intitule = "Page avec impressions mais absente du sitemap"
+source = "gsc"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "Q10"
+famille = "gsc"
+intitule = "Intention commerciale de la requête, par liste de termes versionnée et par langue (mesurée avant hachage)"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Q11"
+famille = "gsc"
+intitule = "Écart de CTR mobile contre desktop au-delà du seuil sur une même page"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Q12"
+famille = "gsc"
+intitule = "Données plus anciennes que J-3 : à revoir"
+source = "gsc"
+nature = "recommandation"
+moteur = "existant"
+
+[[controle]]
+id = "Q13"
+famille = "gsc"
+intitule = "URL Inspection : URL du sitemap dont coverageState n'est pas indexée"
+source = "gsc"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "Q14"
+famille = "gsc"
+intitule = "URL Inspection : googleCanonical différent de userCanonical"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Q15"
+famille = "gsc"
+intitule = "URL Inspection : robotsTxtState DISALLOWED"
+source = "gsc"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "Q16"
+famille = "gsc"
+intitule = "URL Inspection : indexingState BLOCKED_BY_META_TAG ou BLOCKED_BY_HTTP_HEADER"
+source = "gsc"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "Q17"
+famille = "gsc"
+intitule = "URL Inspection : pageFetchState différent de SUCCESSFUL"
+source = "gsc"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "Q18"
+famille = "gsc"
+intitule = "URL Inspection : dernier crawl il y a plus de 90 jours"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Q19"
+famille = "gsc"
+intitule = "Sitemaps : sitemap soumis avec errors > 0 ou warnings > 0"
+source = "gsc"
+nature = "exigence"
+moteur = "seo"
+
+[[controle]]
+id = "Q20"
+famille = "gsc"
+intitule = "Sitemaps : lastDownloaded il y a plus de 30 jours ou isPending"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Q21"
+famille = "gsc"
+intitule = "Sitemaps déclarés dans robots.txt différents des sitemaps soumis"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Q22"
+famille = "gsc"
+intitule = "Part des impressions avec apparence enrichie (searchAppearance), pour information"
+source = "gsc"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Y01"
+famille = "ga4"
+intitule = "Page d'entrée organique : sessions −30 % contre la base"
+source = "ga4"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Y02"
+famille = "ga4"
+intitule = "engagementRate sous le 1er quartile du site avec ≥ 100 sessions"
+source = "ga4"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Y03"
+famille = "ga4"
+intitule = "Page organique sans événement clé sur 90 jours avec ≥ 200 sessions"
+source = "ga4"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Y04"
+famille = "ga4"
+intitule = "Page avec sessions GA4 mais absente du sitemap"
+source = "ga4"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Y05"
+famille = "ga4"
+intitule = "Page en 404 au crawl qui reçoit encore des sessions"
+source = "ga4"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "Y06"
+famille = "ga4"
+intitule = "Écart > 50 % entre clics GSC et sessions organiques GA4 sur une page (balisage à vérifier)"
+source = "ga4"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "Y07"
+famille = "ga4"
+intitule = "Balise GA4 (gtag ou G-…) absente d'une page auditée"
+source = "html"
+nature = "repere"
+moteur = "existant"
+
+[[controle]]
+id = "Y08"
+famille = "ga4"
+intitule = "GA4 chargé avant le consentement"
+source = "dom"
+nature = "exigence"
+moteur = "existant"
+
+[[controle]]
+id = "P01"
+famille = "perf"
+intitule = "CrUX p75 LCP : bon ≤ 2,5 s, mauvais > 4 s"
+source = "crux"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "P02"
+famille = "perf"
+intitule = "CrUX p75 INP : bon ≤ 200 ms, mauvais > 500 ms"
+source = "crux"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "P03"
+famille = "perf"
+intitule = "CrUX p75 CLS : bon ≤ 0,1, mauvais > 0,25"
+source = "crux"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "P04"
+famille = "perf"
+intitule = "CrUX p75 FCP ≤ 1,8 s (information)"
+source = "crux"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "P05"
+famille = "perf"
+intitule = "CrUX p75 TTFB ≤ 0,8 s (information)"
+source = "crux"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "P06"
+famille = "perf"
+intitule = "Pas de données CrUX pour l'URL : repli sur l'origine, sinon non évalué"
+source = "crux"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "P07"
+famille = "perf"
+intitule = "Lighthouse performance : audits en échec listés (lab, information)"
+source = "psi"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "P08"
+famille = "perf"
+intitule = "Lighthouse SEO : chaque audit binaire (document-title, meta-description, http-status-code, is-crawlable, robots-txt, hreflang, canonical, link-text, crawlable-anchors, image-alt) rapproché des contrôles HTML"
+source = "psi"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "P09"
+famille = "perf"
+intitule = "Lighthouse accessibilité rapproché des critères RGAA, sans double comptage"
+source = "psi"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "P10"
+famille = "perf"
+intitule = "Mobile et desktop mesurés tous les deux"
+source = "psi"
+nature = "recommandation"
+moteur = "seo"
+
+[[controle]]
+id = "R01"
+famille = "trends"
+intitule = "Saisonnalité : un mois ≥ 2 × la médiane sur 5 ans pour une requête majeure"
+source = "tr"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "R02"
+famille = "trends"
+intitule = "Tendance montante : +50 % sur 12 mois"
+source = "tr"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "R03"
+famille = "trends"
+intitule = "Tendance en baisse −30 % sur une requête qui fait ≥ 20 % des clics d'une page"
+source = "tr"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "R04"
+famille = "trends"
+intitule = "Requête montante sans page qui la couvre (avec le gap GSC)"
+source = "tr"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
+id = "X01"
+famille = "a11y"
+intitule = "Langue de la page (RGAA 8.3), aussi lue par les moteurs"
+source = "rgaa"
+nature = "exigence"
+moteur = "rgaa"
+
+[[controle]]
+id = "X02"
+famille = "a11y"
+intitule = "Titre de page pertinent (RGAA 8.5), même preuve que le title SEO"
+source = "rgaa"
+nature = "exigence"
+moteur = "rgaa"
+
+[[controle]]
+id = "X03"
+famille = "a11y"
+intitule = "Hiérarchie des titres (RGAA 9.1), même preuve que les contrôles h1 et AEO"
+source = "rgaa"
+nature = "exigence"
+moteur = "rgaa"
+
+[[controle]]
+id = "X04"
+famille = "a11y"
+intitule = "Alternative des images (RGAA 1.1 et 1.2), même preuve que image-alt"
+source = "rgaa"
+nature = "exigence"
+moteur = "rgaa"
+
+[[controle]]
+id = "X05"
+famille = "a11y"
+intitule = "Intitulé des liens (RGAA 6.1), même preuve que link-text"
+source = "rgaa"
+nature = "exigence"
+moteur = "rgaa"
+
+[[controle]]
+id = "X06"
+famille = "a11y"
+intitule = "En-têtes de tableaux (RGAA 5.6 et 5.7), même preuve que les tableaux AEO"
+source = "rgaa"
+nature = "exigence"
+moteur = "rgaa"
+
+[[controle]]
+id = "X07"
+famille = "a11y"
+intitule = "Zoom non bloqué par le viewport (RGAA 10.4)"
+source = "rgaa"
+nature = "exigence"
+moteur = "rgaa"
+
+[[controle]]
+id = "X08"
+famille = "a11y"
+intitule = "Contrastes (RGAA 3.2)"
+source = "rgaa"
+nature = "exigence"
+moteur = "rgaa"
+
+[[controle]]
+id = "X09"
+famille = "a11y"
+intitule = "Zones main et nav (RGAA 12.6), nécessaires aussi à l'extraction du texte principal"
+source = "rgaa"
+nature = "exigence"
+moteur = "rgaa"
+
+[[controle]]
+id = "X10"
+famille = "a11y"
+intitule = "Titre des iframes (RGAA 2.1)"
+source = "rgaa"
+nature = "exigence"
+moteur = "rgaa"

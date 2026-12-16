@@ -55,6 +55,9 @@ pub fn tool_license(tool: &str) -> Option<ToolLicense> {
         "a11y.remediate" | "a11y.verify_fix" | "remediate" | "verify_fix" => Metered(Feature::Remediation, 1),
         "depot.source_map" | "source_map" => Metered(Feature::Remediation, 1),
         "eaa.get_profile" | "eaa.get_requirement" => Access(Feature::EaaDossier),
+        // Le domaine `seo` est vendu avec Auto Research (D12, D16).
+        "seo.evaluate" | "seo.collect_performance" => Metered(Feature::Research, 1),
+        "seo.list_controls" => Exempt,
         "a11y.get_audit_result" | "a11y.list_audits" | "get_audit_result" | "list_audits" => Access(Feature::FullAudit),
         // Auto Research (D16) : the only Compte tool with a dedicated Feature.
         "compte_proposer_recherche" => Metered(Feature::Research, 1),

@@ -46,6 +46,8 @@ rgaa-catalogue = { path = "../rgaa-catalogue" }
 rgaa-connecteurs = { path = "../rgaa-connecteurs" }
 rgaa-leviers = { path = "../rgaa-leviers" }
 rgaa-research = { path = "../rgaa-research" }
+rgaa-seo = { path = "../rgaa-seo" }
+url = { version = "2" }
 rgaa-opportunites = { path = "../rgaa-opportunites" }
 rgaa-plugins = { path = "../rgaa-plugins", default-features = false }
 rgaa-core = { path = "../rgaa-core" }
@@ -57,6 +59,8 @@ rgaa-linter = { path = "../rgaa-linter" }
 rgaa-local-store = { path = "../rgaa-local-store" }
 rgaa-obscura = { path = "../rgaa-obscura" }
 rgaa-orchestrator = { path = "../rgaa-orchestrator" }
+# Contrôle d'URL publique partagé avec le crawler, avant tout envoi à Google.
+rgaa-spider = { path = "../rgaa-spider" }
 rgaa-remediation = { path = "../rgaa-remediation" }
 reqwest = { workspace = true, features = ["stream"] }
 rmcp = { workspace = true }

@@ -32,6 +32,13 @@ pub struct Definition {
     #[serde(default)]
     pub scopes: Vec<String>,
     pub api: Option<Url>,
+    /// Authentifié par une clé d'API d'agence, sans OAuth ni scope (PSI, CrUX).
+    #[serde(default)]
+    pub cle_api: bool,
+    /// Connecteur dont l'accord couvre celui-ci (`Connecteur::ACCORD`) : on ne demande pas de
+    /// consentement séparé, il serait rangé sous un identifiant que personne ne lit.
+    #[serde(default)]
+    pub accord: Option<String>,
     pub source: String,
 }
 
@@ -59,11 +66,29 @@ impl Catalogue {
             {
                 return Err(Erreur::ScopeEcriture(scope.clone()));
             }
-            if definition.actif && (definition.scopes.is_empty() || definition.api.is_none()) {
+            if definition.cle_api && !definition.scopes.is_empty() {
+                return Err(Erreur::Catalogue(format!(
+                    "connecteur à clé d'API avec des scopes OAuth : {}",
+                    definition.id
+                )));
+            }
+            if definition.actif
+                && ((definition.scopes.is_empty() && !definition.cle_api)
+                    || definition.api.is_none())
+            {
                 return Err(Erreur::Catalogue(format!(
                     "connecteur actif sans scope ou sans API : {}",
                     definition.id
                 )));
+            }
+            if let Some(accord) = &definition.accord {
+                let porteur = catalogue.connecteurs.iter().find(|d| &d.id == accord);
+                if !porteur.is_some_and(|d| d.accord.is_none() && d.scopes == definition.scopes) {
+                    return Err(Erreur::Catalogue(format!(
+                        "accord `{accord}` de {} : connecteur inconnu, délégué ou d'autres scopes",
+                        definition.id
+                    )));
+                }
             }
             adresses.extend(&definition.api);
         }

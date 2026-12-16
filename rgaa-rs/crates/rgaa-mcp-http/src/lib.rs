@@ -521,6 +521,20 @@ async fn call_tool(
 ) -> Result<Value, ErrorData> {
     let arguments = Value::Object(arguments.unwrap_or_default());
     let value: Value = match name {
+        "list_controls" | "seo.list_controls" => {
+            let McpJson(resp) = server.seo_list_controls()?;
+            resp
+        }
+        "evaluate" | "seo.evaluate" => {
+            let req: rgaa_mcp::EvaluateSeoInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.seo_evaluate(Parameters(req)).await?;
+            resp
+        }
+        "collect_performance" | "seo.collect_performance" => {
+            let req: rgaa_mcp::CollectPerformanceInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.seo_collect_performance(Parameters(req)).await?;
+            resp
+        }
         "get_profile" => {
             let McpJson(resp) = server.eaa_get_profile()?;
             serde_json::to_value(resp).map_err(|e| {

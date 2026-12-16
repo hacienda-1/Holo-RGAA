@@ -87,6 +87,7 @@ impl Feature {
             "depot" => Some(Feature::Depot),
             "compte" => Some(Feature::Compte),
             "eaa" => Some(Feature::EaaDossier),
+            "seo" => Some(Feature::Research),
             _ => None,
         }
     }
