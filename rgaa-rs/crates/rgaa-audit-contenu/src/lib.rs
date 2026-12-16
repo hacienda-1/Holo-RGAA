@@ -1,4 +1,5 @@
-//! Auditeur de contenu (F-AUD-11) : obsolescence, doublons, lisibilité.
+//! Auditeur de contenu (F-AUD-11) : obsolescence et doublons. La lisibilité est le contrôle C02
+//! de `rgaa-seo`, qui la mesure sur les paragraphes (#934).
 //!
 //! Niveau **Assisté** (`GLOSSARY.md`) : chaque constat est une proposition rendue en
 //! `review`, jamais un `pass` ni un `fail`, avec sa preuve (pages, extrait, mesure, empreinte
@@ -11,7 +12,7 @@
 
 use std::sync::OnceLock;
 
-use rgaa_analysis_text::similarite::{jetons, normaliser, tronquer};
+use rgaa_analysis_text::similarite::{jetons, tronquer};
 use rgaa_core::CriterionStatus;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -162,7 +163,6 @@ impl ContenuAuditor {
                 "contenu.obsolescence.annees" => annees(controle, pages, annee_reference)?,
                 "contenu.obsolescence.mentions" => mentions(controle, pages, annee_reference),
                 "contenu.doublons" => doublons(controle, pages)?,
-                "contenu.lisibilite" => lisibilite(controle, pages)?,
                 _ => return Err(AuditError::ControleSansCode(controle.id.clone())),
             };
             constats.extend(trouves.into_iter().map(|(proposition, preuve)| Constat {
@@ -368,102 +368,9 @@ fn doublons(controle: &Controle, pages: &[Page]) -> Result<Vec<Trouve>, AuditErr
     Ok(trouves)
 }
 
-/// Syllabes d'un mot en minuscules : groupes de voyelles, moins un « e » final muet (écrit sans
-/// accent : le « é » de « société » se prononce). shortcut: approximation orthographique courante, ignore « -ent » verbal et la
-/// diérèse ; la remplacer par un découpage phonétique si la calibration montre un biais.
-fn syllabes(mot: &str) -> usize {
-    let voyelle = |c: char| "aeiouy".contains(c);
-    let mut groupes = 0;
-    let mut precedente = false;
-    for c in normaliser(mot).chars() {
-        let v = voyelle(c);
-        if v && !precedente {
-            groupes += 1;
-        }
-        precedente = v;
-    }
-    // Après une voyelle (« journée », « adaptées »), il ne forme pas de groupe à retirer.
-    let muet = mot
-        .strip_suffix("es")
-        .or_else(|| mot.strip_suffix('e'))
-        .is_some_and(|radical| !normaliser(radical).ends_with(voyelle));
-    if muet && groupes > 1 {
-        groupes - 1
-    } else {
-        groupes
-    }
-}
-
-/// Indice de Kandel et Moles, avec le nombre de mots et la phrase la plus longue.
-fn kandel_moles(texte: &str) -> Option<(f64, usize, &str)> {
-    let mut phrases = 0usize;
-    let mut mots = 0usize;
-    let mut syll = 0usize;
-    let mut plus_longue = ("", 0usize);
-    for phrase in texte.split(['.', '!', '?', '…', '\n']) {
-        // Seuls comptent les mots qui ont une voyelle : « l' », « d' » et les nombres sont écartés.
-        let sylls: Vec<usize> = phrase
-            .to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .map(syllabes)
-            .filter(|&s| s > 0)
-            .collect();
-        if sylls.is_empty() {
-            continue;
-        }
-        phrases += 1;
-        mots += sylls.len();
-        syll += sylls.iter().sum::<usize>();
-        if sylls.len() > plus_longue.1 {
-            plus_longue = (phrase.trim(), sylls.len());
-        }
-    }
-    (mots > 0).then(|| {
-        let indice =
-            207.0 - 1.015 * (mots as f64 / phrases as f64) - 73.6 * (syll as f64 / mots as f64);
-        (indice, mots, plus_longue.0)
-    })
-}
-
-fn lisibilite(controle: &Controle, pages: &[Page]) -> Result<Vec<Trouve>, AuditError> {
-    let indice_max = controle.seuil("indice_max_difficile")?;
-    let mots_min = controle.seuil("mots_min")?;
-    Ok(pages
-        .iter()
-        .filter_map(|page| {
-            let (indice, mots, plus_longue) = kandel_moles(&page.texte)?;
-            ((mots as f64) >= mots_min && indice < indice_max).then(|| {
-                (
-                    format!("indice de lisibilité {indice:.1} (< {indice_max}) : texte difficile à lire"),
-                    preuve(
-                        page,
-                        tronquer(plus_longue, LONGUEUR_EXTRAIT),
-                        "indice_kandel_moles",
-                        indice,
-                    ),
-                )
-            })
-        })
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn syllabes_du_francais() {
-        assert_eq!(syllabes("chat"), 1);
-        assert_eq!(syllabes("maison"), 2);
-        assert_eq!(syllabes("table"), 1);
-        assert_eq!(syllabes("tables"), 1);
-        assert_eq!(syllabes("le"), 1);
-        assert_eq!(syllabes("administration"), 5);
-        assert_eq!(syllabes("société"), 3);
-        assert_eq!(syllabes("adaptées"), 3);
-        assert_eq!(syllabes("très"), 1);
-        assert_eq!(syllabes("journée"), 2);
-    }
 
     #[test]
     fn extrait_sur_l_occurrence_validee() {

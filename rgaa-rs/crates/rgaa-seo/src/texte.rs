@@ -1,6 +1,5 @@
 //! Mesures de texte déterministes : normalisation, mots, phrases, lisibilité.
 
-use std::collections::BTreeSet;
 use unicode_normalization::UnicodeNormalization;
 
 /// NFC, suites d'espaces réduites à une espace, bords nettoyés (spec du domaine `seo`).
@@ -123,27 +122,6 @@ pub(crate) fn occurrences(texte: &str, terme: &str) -> usize {
         .count()
 }
 
-/// 5-grammes de mots d'un texte, à calculer une fois par page avant les comparaisons.
-pub(crate) fn cinq_grammes(t: &str) -> BTreeSet<Vec<String>> {
-    mots(t).windows(5).map(<[String]>::to_vec).collect()
-}
-
-/// Jaccard de deux ensembles de 5-grammes.
-pub(crate) fn jaccard_grammes(ga: &BTreeSet<Vec<String>>, gb: &BTreeSet<Vec<String>>) -> f64 {
-    let inter = ga.intersection(gb).count();
-    let union = ga.len() + gb.len() - inter;
-    if union == 0 {
-        return 0.0;
-    }
-    inter as f64 / union as f64
-}
-
-/// Jaccard des 5-grammes de mots.
-#[cfg(test)]
-pub(crate) fn jaccard(a: &str, b: &str) -> f64 {
-    jaccard_grammes(&cinq_grammes(a), &cinq_grammes(b))
-}
-
 /// Titre formulé comme une question (point d'interrogation ou mot interrogatif initial).
 pub(crate) fn est_question(titre: &str) -> bool {
     let interrogatifs = [
@@ -194,7 +172,6 @@ mod tests {
         assert!(contient("Le meilleur logiciel CRM", "logiciel crm"));
         assert_eq!(occurrences("crm crm et crm", "crm"), 3);
         assert!(est_question("Comment choisir un CRM"));
-        assert!((jaccard("a b c d e f", "a b c d e f") - 1.0).abs() < f64::EPSILON);
         assert_eq!(
             part_passif_en("The page was updated. We wrote it."),
             Some(0.5)
