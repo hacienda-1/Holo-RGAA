@@ -121,7 +121,8 @@ mod tests {
         assert_eq!(group_of_tool("eaa.get_profile"), Some("eaa"));
         assert_eq!(group_of_tool("eaa.get_requirement"), Some("eaa"));
         assert_eq!(group_of_tool("seo.evaluate"), Some("seo"));
-        assert_eq!(gating_group("seo.evaluate"), Some("seo"));
+        assert_eq!(gating_group("seo.collect_performance"), Some("seo"));
+        assert_eq!(gating_group("seo.evaluate"), None);
         assert_eq!(gating_group("seo.list_controls"), None);
         assert_eq!(group_of_tool("unknown"), None);
         assert_eq!(dispatch_name("a11y.analyze"), "analyze");
