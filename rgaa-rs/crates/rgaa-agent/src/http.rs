@@ -5,7 +5,7 @@
 //! (`[{"type":"thinking",…},{"type":"text","text":…}]`) instead of a string.
 //! rig 0.42's OpenAI completions decoder only reads a string, so every call
 //! failed with `ProviderResponseError: status 200 OK` (strategy note B.3,
-//! `docs/strategy/p0-et-mistral-large-4.md`). This backend rewrites such a
+//! `p0-et-mistral-large-4.md` (document interne)). This backend rewrites such a
 //! body to the plain-string shape before rig decodes it: only `text` blocks
 //! are kept, so reasoning is never read as a verdict — the same rule as
 //! `rgaa-holo`'s transport.

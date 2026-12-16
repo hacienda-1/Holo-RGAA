@@ -1,7 +1,7 @@
 # Dépendance du collecteur Domaine : DNS TXT/MX et certificat TLS
 
 Recherche du 2026-12-02. Ticket : `tickets/hc-02-research-dependance-dns-tls.md`. Besoin : F-MES-2 du PRD
-`docs/strategy/PRD-holo-compte-agences-esn.md` (SPF, DMARC, MX, certificat TLS : émetteur, expiration ; garde
+`PRD-holo-compte-agences-esn.md` (document interne) (SPF, DMARC, MX, certificat TLS : émetteur, expiration ; garde
 anti-adresses privées).
 
 ## Limite de méthode

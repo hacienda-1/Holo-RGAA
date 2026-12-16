@@ -76,7 +76,7 @@ Obscura refuse donc les certificats invalides, mais ne dit pas pourquoi. `http:/
 - Les redirections et les échecs de sous-ressources sous Chrome sur la page locale.
 - Une source TLS autre que le navigateur, par exemple une poignée de main TLS directe depuis Rust.
 
-## 6. Conclusion pour le PRD (`docs/strategy/PRD-holo-compte-agences-esn.md`)
+## 6. Conclusion pour le PRD (`PRD-holo-compte-agences-esn.md` (document interne))
 
 - **F-MES-1 (capture réseau)** : faisable sous Obscura pour l'URL, le type, le statut et les en-têtes de réponse, avec dédup par `requestId` (indispensable, tout arrive en double). Trois réserves : 1) les octets sont **décompressés** : il faut les étiqueter ainsi, ou les mesurer autrement si l'on veut le poids transféré ; 2) l'ensemble des ressources diffère de celui d'un vrai navigateur (42 à 63 % des URL Chrome vues ; somme des octets 2,8 à 4,3 fois celle de Chrome), donc pas de « poids de page » comparable à Lighthouse ; 3) les redirections et les échecs réseau sont invisibles. Le critère d'acceptation sur une fixture locale reste atteignable.
 - **F-CAR-3 (détection de stack)** : les en-têtes de réponse (`server`, `x-powered-by`, CSP…) et les URL de premier niveau sont disponibles. Risque : les scripts chargés en module ou par d'autres scripts manquent (245 JS sur ikea), ce qui peut faire manquer des bibliothèques ou leurs versions. À compléter par les marqueurs HTML et DOM.

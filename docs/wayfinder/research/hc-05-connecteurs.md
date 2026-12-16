@@ -1,6 +1,6 @@
 # Connecteurs sous mandat : serveurs MCP officiels et API officielles
 
-Recherche du 2026-12-02. Ticket : `tickets/hc-05-research-connecteurs-et-api-tierces.md`. Exigences visées : F-DIST-5 et F-CPT-6 du PRD `docs/strategy/PRD-holo-compte-agences-esn.md`.
+Recherche du 2026-12-02. Ticket : `tickets/hc-05-research-connecteurs-et-api-tierces.md`. Exigences visées : F-DIST-5 et F-CPT-6 du PRD `PRD-holo-compte-agences-esn.md` (document interne).
 
 ## Limite de méthode
 

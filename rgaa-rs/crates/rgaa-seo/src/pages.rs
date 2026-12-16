@@ -123,6 +123,18 @@ fn lire_sitemap(url: &str, contenu: &str, octets: Option<u64>) -> SitemapLu {
                 _ => {}
             }
         }
+    } else {
+        // Google accepte aussi un fichier texte, une URL par ligne.
+        let lignes: Vec<&str> = contenu
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        let urls = |l: &&str| Url::parse(l).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
+        if !lignes.is_empty() && lignes.iter().all(urls) {
+            lu.bien_forme = true;
+            lu.locs = lignes.into_iter().map(str::to_owned).collect();
+        }
     }
     lu
 }
@@ -185,6 +197,39 @@ fn longueur(t: &str) -> usize {
 /// extensions, partie privée ; ou `x-default`.
 // shortcut: ni les étiquettes « grandfathered » (`i-klingon`) ni la partie privée seule
 // (`x-acme`), inutiles en hreflang ; à ajouter si un site en déclare.
+/// Une balise `<meta>` déclare l'encodage : `charset=` ou `http-equiv="Content-Type"`.
+fn meta_charset(html: &str) -> bool {
+    let html = html.to_lowercase();
+    html.match_indices("<meta").any(|(i, _)| {
+        html[i..]
+            .split('>')
+            .next()
+            .is_some_and(|b| b.contains("charset="))
+    })
+}
+
+/// Les seuls codes que Google prend en charge : langue ISO 639-1 (2 lettres), script ISO 15924
+/// facultatif, région ISO 3166-1 alpha-2 facultative. `EU`, `UN` et `UK` n'ont aucun effet.
+// shortcut: les tables ISO complètes ne sont pas embarquées, `xx` ou `ZZ` passent ;
+// à compléter si un faux négatif gêne.
+fn hreflang_google(code: &str) -> bool {
+    if code.eq_ignore_ascii_case("x-default") {
+        return true;
+    }
+    let alpha = |t: &str, n: usize| t.len() == n && t.chars().all(|c| c.is_ascii_alphabetic());
+    let mut t = code.split('-').peekable();
+    if !t.next().is_some_and(|l| alpha(l, 2)) {
+        return false;
+    }
+    t.next_if(|s| alpha(s, 4));
+    if let Some(r) = t.next_if(|s| alpha(s, 2)) {
+        if matches!(r.to_ascii_uppercase().as_str(), "EU" | "UN" | "UK") {
+            return false;
+        }
+    }
+    t.next().is_none()
+}
+
 fn hreflang_valide(code: &str) -> bool {
     if code.eq_ignore_ascii_case("x-default") {
         return true;
@@ -301,7 +346,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let session = url.query_pairs().any(|(k, _)| {
                 matches!(
                     k.to_lowercase().as_str(),
-                    "phpsessid" | "jsessionid" | "sid" | "sessionid" | "aspsessionid"
+                    "phpsessid" | "jsessionid" | "sessionid" | "aspsessionid"
                 )
             }) || url.path().to_lowercase().contains(";jsessionid=");
             s.si("T20", !session, sujet, json!({}));
@@ -416,8 +461,8 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         // T28 : Content-Type.
         if let Some(ct) = page.en_tetes.get("content-type") {
             let ct = ct.to_lowercase();
-            let ok = ct.contains("text/html")
-                && (ct.contains("charset=") || page.html.to_lowercase().contains("<meta charset"));
+            let ok =
+                ct.contains("text/html") && (ct.contains("charset=") || meta_charset(&page.html));
             s.si("T28", ok, sujet, json!({ "content_type": ct }));
         }
         // T29, T31 : hreflang.
@@ -425,7 +470,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let invalides: Vec<&str> = a
                 .hreflang
                 .iter()
-                .filter(|(l, _)| !hreflang_valide(l))
+                .filter(|(l, _)| !(hreflang_valide(l) && hreflang_google(l)))
                 .map(|(l, _)| l.as_str())
                 .collect();
             s.si(
@@ -533,9 +578,10 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     json!({ "raison": "canonical contradictoire ou illisible", "brut": a.canonicals, "rendu": r.canonicals }),
                 );
             } else {
+                // Google permet de poser le canonical par JavaScript et de l'omettre du brut.
                 s.si(
                     "O15",
-                    rendu == p.canonical(),
+                    p.canonical().is_none() || rendu == p.canonical(),
                     sujet,
                     json!({ "brut": p.canonical(), "rendu": rendu }),
                 );

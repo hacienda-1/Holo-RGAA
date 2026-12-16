@@ -750,6 +750,8 @@ mod tests {
             links: vec!["https://example.test/terms.pdf".into()],
             status_code: 200,
             truncated: false,
+            headers: Default::default(),
+            redirected_to: None,
         });
         let mut executor = MockExecutor::new(None);
 
