@@ -115,9 +115,18 @@ pub(crate) fn evaluer(instantane: &Instantane, s: &mut Sortie) {
         // P07 : audits de performance en échec (lab, information).
         if p.audits.contains_key("performance") {
             categorie(s, "P07", &sujet, audits("performance"), 0.9, None);
-            // O20 : image LCP chargée en lazy.
-            if let Some(Some(score)) = audits("performance").get("lcp-lazy-loaded") {
-                s.si("O20", *score >= 1.0, &sujet, json!({ "score": score }));
+            // O20 : image LCP chargée en lazy. Lighthouse 13 a retiré `lcp-lazy-loaded` au profit
+            // de `lcp-discovery-insight`, qui le couvre sans l'isoler.
+            let lazy = ["lcp-lazy-loaded", "lcp-discovery-insight"]
+                .into_iter()
+                .find_map(|id| Some((id, (*audits("performance").get(id)?)?)));
+            if let Some((audit, score)) = lazy {
+                s.si(
+                    "O20",
+                    score >= 1.0,
+                    &sujet,
+                    json!({ "audit": audit, "score": score }),
+                );
             }
         }
         // P08 : audits SEO binaires.
