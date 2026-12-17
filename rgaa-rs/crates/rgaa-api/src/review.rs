@@ -123,7 +123,6 @@ pub(crate) fn review_key(key_id: Uuid) -> Option<ReviewSigningKey> {
 }
 
 /// Renders the review surface for an authenticated personal account.
-
 pub(crate) async fn page(Extension(_auth): Extension<Reviewer>) -> Html<String> {
     Html(
         r##"<!doctype html>
