@@ -61,7 +61,8 @@ fn points(observations: &[DomainObservation]) -> BTreeMap<String, Point> {
             let Some(valeurs) = resultat.get("valeurs") else {
                 continue;
             };
-            let empreinte = rgaa_seo::empreinte_preuve(id, c.version, &o.subject_url, valeurs);
+            let empreinte =
+                rgaa_seo::empreinte_preuve(id, c.version, verdict, &o.subject_url, valeurs);
             file.insert(
                 empreinte,
                 Point {

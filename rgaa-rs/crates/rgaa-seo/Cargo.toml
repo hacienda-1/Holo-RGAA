@@ -7,6 +7,8 @@ edition = "2021"
 rust-version.workspace = true
 
 [dependencies]
+# Les décisions de revue que le regroupement par mission lit.
+rgaa-core = { path = "../rgaa-core" }
 # Le parseur robots.txt partagé avec le spider (RFC 9309) : pas de second parseur.
 rgaa-robots = { path = "../rgaa-robots" }
 # Clé personnelle du relecteur et signature : le mécanisme de `rgaa leviers approve`.
