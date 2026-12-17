@@ -5,7 +5,7 @@ use crate::mesures::{estimate_indice, Etape, Etat, Measurement, Mesures, COMPONE
 use crate::pixels::{self, PixelBounds, PixelBudget, PIXEL_LIMIT_REASON};
 use crate::snapshot::{ComponentKind, ComponentNode};
 use rgaa_analysis::color::{contrast_ratio, parse_color, Color};
-use rgaa_analysis::{PageCapture, Portee, Rect, RgbaImage};
+use rgaa_analysis::{PageCapture, Portee, QualifiedId, Rect, RgbaImage};
 
 /// Width of the adjacent-pixel ring, in CSS pixels (§3 C).
 const RING_CSS_PX: f64 = 3.0;
@@ -98,11 +98,7 @@ fn empty_measurement(
     Measurement::new(
         mesures,
         Portee::Estimee,
-        node.kind
-            .tests()
-            .iter()
-            .map(|test| (*test).to_owned())
-            .collect(),
+        QualifiedId::rgaa_tests(node.kind.tests()),
     )
     .with_indice(estimate_indice(ratio, COMPONENT_THRESHOLD, reason))
 }
@@ -199,11 +195,7 @@ pub(crate) fn measure_component_bounded(
     Measurement::new(
         mesures,
         Portee::Estimee,
-        node.kind
-            .tests()
-            .iter()
-            .map(|test| (*test).to_owned())
-            .collect(),
+        QualifiedId::rgaa_tests(node.kind.tests()),
     )
     .with_indice(estimate_indice(
         worst_ratio,

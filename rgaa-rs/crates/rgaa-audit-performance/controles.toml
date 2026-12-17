@@ -5,5 +5,8 @@ id = "perf.structure"
 source = "rgaa_obscura::NetworkCapture"
 automatisation = "automatique"
 capture = "rgaa_obscura::NetworkCapture"
+# Seuils lus dans des données, jamais codés en dur (#611) : fichier expédié vide,
+# à remplir par l'agence ou par un référentiel confirmé (ADR 0008).
+seuils = "seuils.toml"
 perimetre = "poids décompressé, requêtes, formats d'image et éco-conception structurelle (RGESN P2 hors périmètre)"
 fixtures = ["tests/audit.rs"]

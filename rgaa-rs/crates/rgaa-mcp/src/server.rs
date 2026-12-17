@@ -2465,8 +2465,8 @@ mod tests {
         fn version(&self) -> &'static str {
             "test"
         }
-        fn tests(&self) -> &'static [&'static str] {
-            &["1.1.1"]
+        fn tests(&self) -> Vec<rgaa_analysis::QualifiedId> {
+            rgaa_analysis::QualifiedId::rgaa_tests(&["1.1.1"])
         }
 
         async fn analyze(
@@ -2478,7 +2478,7 @@ mod tests {
                 plugin: self.id().to_owned(),
                 version_plugin: self.version().to_owned(),
                 version_modele: None,
-                tests: vec!["1.1.1".into()],
+                tests: vec!["1.1.1".parse().unwrap()],
                 sujet: rgaa_analysis::Subject::Page,
                 portee: rgaa_analysis::Portee::Mesuree,
                 mesures: serde_json::json!({

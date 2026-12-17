@@ -27,8 +27,8 @@ use inventory::{est_captcha, ImageNode, Snapshot};
 use mesures::{MesureCaptcha, MesureClip, MesureOcr, Mesures};
 use ocr::OcrEngine;
 use rgaa_analysis::{
-    analysis_error, AnalysisPlugin, Indice, PageCapture, PluginOptions, Portee, Preuve, Result,
-    Subject,
+    analysis_error, AnalysisPlugin, Indice, PageCapture, PluginOptions, Portee, Preuve,
+    QualifiedId, Result, Subject,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -118,8 +118,8 @@ impl AnalysisPlugin for ImagesPlugin {
         IMAGES_VERSION
     }
 
-    fn tests(&self) -> &'static [&'static str] {
-        IMAGES_TESTS
+    fn tests(&self) -> Vec<QualifiedId> {
+        QualifiedId::rgaa_tests(IMAGES_TESTS)
     }
 
     fn models(&self) -> &'static [rgaa_analysis::ModelSpec] {
@@ -315,7 +315,7 @@ fn empreinte_entree(url: &str, noeud: &ImageNode, p_hash: u64) -> String {
 #[allow(clippy::too_many_arguments)]
 fn preuve(
     mesures: Mesures,
-    tests: &[&str],
+    tests: &[&'static str],
     portee: Portee,
     indice: Option<Indice>,
     empreinte: &str,
@@ -327,7 +327,7 @@ fn preuve(
         plugin: "images".to_owned(),
         version_plugin: IMAGES_VERSION.to_owned(),
         version_modele,
-        tests: tests.iter().map(|test| (*test).to_owned()).collect(),
+        tests: QualifiedId::rgaa_tests(tests),
         sujet: Subject::Page,
         portee,
         mesures,

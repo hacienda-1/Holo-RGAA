@@ -1,0 +1,17 @@
+# Seuils du contrôle perf.structure (F-AUD-8, ticket #611).
+#
+# Les seuils ne sont JAMAIS inventés par le code : ils sont fixés par l'agence
+# ou par un référentiel confirmé (voir docs/adr/0008-statut-et-perimetre-du-rgesn.md).
+# Tant qu'un seuil n'est pas fixé ici, le contrôle émet ses mesures et reste
+# « à revoir » ; il ne conclut jamais sur la dimension non seuillée.
+#
+# Décommentez et adaptez les lignes ci-dessous pour fixer les seuils de l'agence.
+schema_version = 1
+
+# Poids total maximal décompressé de la page, toutes requêtes réussies confondues.
+# Exemple : poids_max_octets = 1500000
+# poids_max_octets =
+
+# Nombre maximal de requêtes réseau réussies (hors redirections et échecs).
+# Exemple : requetes_max = 60
+# requetes_max =

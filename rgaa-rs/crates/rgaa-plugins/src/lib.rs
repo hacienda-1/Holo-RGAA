@@ -118,8 +118,8 @@ mod tests {
         let ids: Vec<&str> = registry.iter().map(|plugin| plugin.id()).collect();
         assert!(ids.contains(&"lang"), "{ids:?}");
         let lang = registry.get("lang").expect("lang plugin");
-        assert!(lang.tests().contains(&"8.4.1"));
-        assert!(lang.tests().contains(&"8.8.1"));
+        assert!(lang.tests().iter().any(|test| test.id() == "8.4.1"));
+        assert!(lang.tests().iter().any(|test| test.id() == "8.8.1"));
         let mut sorted = ids.clone();
         sorted.sort_unstable();
         assert_eq!(ids, sorted, "the registry must be deterministic");

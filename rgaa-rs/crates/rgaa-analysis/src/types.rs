@@ -3,6 +3,7 @@
 //! A [`Preuve`] carries measurements and artefacts, never a status: the
 //! orchestrator alone turns it into a verdict (R-P1).
 
+use rgaa_core::QualifiedId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -67,7 +68,12 @@ pub struct Preuve {
     pub version_plugin: String,
     pub version_modele: Option<String>,
     /// RGAA test identifiers served by this proof, e.g. `["3.2.1"]`.
-    pub tests: Vec<String>,
+    /// Qualifiés par référentiel (#609) : un identifiant nu se lit `rgaa:` et
+    /// reste nu sur le wire ; un autre référentiel est qualifié ; un préfixe
+    /// inconnu est refusé explicitement.
+    #[serde(with = "rgaa_core::qualified_id::wire_vec")]
+    #[schemars(with = "Vec<String>")]
+    pub tests: Vec<QualifiedId>,
     pub sujet: Subject,
     pub portee: Portee,
     /// Plugin-specific measurements; their JSON Schema lives in `types/`.
@@ -150,22 +156,61 @@ pub struct PluginInfo {
 mod tests {
     use super::*;
 
-    #[test]
-    fn proof_round_trips_through_json() {
-        let proof = Preuve {
+    fn proof(tests: Vec<QualifiedId>) -> Preuve {
+        Preuve {
             plugin: "echo".into(),
             version_plugin: "0.1.0".into(),
             version_modele: None,
-            tests: vec!["1.1.1".into()],
+            tests,
             sujet: Subject::Page,
             portee: Portee::Mesuree,
             mesures: serde_json::json!({"echo": "ok"}),
             indice: Some(Indice::Neutre),
             artefacts: Vec::new(),
             empreinte_entree: "sha256:abc".into(),
-        };
+        }
+    }
+
+    #[test]
+    fn proof_round_trips_through_json() {
+        let proof = proof(vec!["1.1.1".parse().unwrap()]);
         let json = serde_json::to_string(&proof).expect("serialize");
         let decoded: Preuve = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(decoded, proof);
+    }
+
+    /// Le wire format historique ne change pas : un identifiant RGAA reste nu
+    /// (`"1.1.1"`), comme l'écrivent les sidecars et les bundles persistés
+    /// (#609 AC c).
+    #[test]
+    fn rgaa_tests_stay_bare_on_the_wire() {
+        let proof = proof(vec!["1.1.1".parse().unwrap(), "3.2.1".parse().unwrap()]);
+        let json = serde_json::to_string(&proof).expect("serialize");
+        assert!(json.contains(r#""tests":["1.1.1","3.2.1"]"#), "{json}");
+        let decoded: Preuve = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(decoded, proof);
+    }
+
+    /// Un autre référentiel est qualifié sur le wire et se relit.
+    #[test]
+    fn other_referentials_are_qualified_on_the_wire() {
+        let proof = proof(vec!["rgesn:2.1".parse().unwrap()]);
+        let json = serde_json::to_string(&proof).expect("serialize");
+        assert!(json.contains(r#""tests":["rgesn:2.1"]"#), "{json}");
+        let decoded: Preuve = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(decoded, proof);
+    }
+
+    /// Un préfixe inconnu est refusé explicitement, pas ignoré (#609 AC b).
+    #[test]
+    fn unknown_referential_prefix_is_rejected() {
+        let error = serde_json::from_str::<Preuve>(
+            r#"{"plugin":"echo","version_plugin":"0.1.0","version_modele":null,
+                "tests":["foo:1.1.1"],"sujet":"Page","portee":"mesuree",
+                "mesures":{},"indice":null,"artefacts":[],
+                "empreinte_entree":"sha256:abc"}"#,
+        )
+        .expect_err("unknown prefix must be rejected");
+        assert!(error.to_string().contains("unknown referential prefix"));
     }
 }

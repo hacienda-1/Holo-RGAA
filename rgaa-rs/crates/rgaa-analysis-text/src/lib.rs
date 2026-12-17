@@ -27,7 +27,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use llm::{appliquer_reponse, preparer_lots};
 use rgaa_analysis::{
-    analysis_error, sha256_hex, AnalysisPlugin, PageCapture, PluginOptions, Portee, Preuve, Result,
+    analysis_error, sha256_hex, AnalysisPlugin, PageCapture, PluginOptions, Portee, Preuve,
+    QualifiedId, Result,
 };
 
 /// Identifiant stable du plugin.
@@ -85,11 +86,17 @@ fn convertir(mesure: Mesure, entre: &str, page_url: &str) -> Result<Preuve> {
     let mesures = serde_json::to_value(&mesure.donnees)
         .map_err(|error| analysis_error(TEXT_ID, format!("mesures sérialisables : {error}")))?;
     let empreinte = sha256_hex(format!("text\0{page_url}\0{entre}\0{}", mesure.test).as_bytes());
+    let test_id: QualifiedId = mesure.test.parse().map_err(|error| {
+        analysis_error(
+            TEXT_ID,
+            format!("identifiant de test invalide {:?} : {error:?}", mesure.test),
+        )
+    })?;
     Ok(Preuve {
         plugin: TEXT_ID.to_owned(),
         version_plugin: env!("CARGO_PKG_VERSION").to_owned(),
         version_modele: Some(llm::version_modele()),
-        tests: vec![mesure.test.to_owned()],
+        tests: vec![test_id],
         sujet: mesure.sujet,
         portee: mesure.portee,
         mesures,
@@ -109,8 +116,8 @@ impl AnalysisPlugin for TextPlugin {
         env!("CARGO_PKG_VERSION")
     }
 
-    fn tests(&self) -> &'static [&'static str] {
-        TEXT_TESTS
+    fn tests(&self) -> Vec<QualifiedId> {
+        QualifiedId::rgaa_tests(TEXT_TESTS)
     }
 
     async fn analyze(
@@ -184,7 +191,7 @@ mod tests {
         let plugin = TextPlugin::new();
         assert_eq!(plugin.id(), "text");
         assert_eq!(plugin.version(), env!("CARGO_PKG_VERSION"));
-        assert_eq!(plugin.tests(), TEXT_TESTS);
+        assert_eq!(plugin.tests(), QualifiedId::rgaa_tests(TEXT_TESTS));
         assert!(
             plugin.models().is_empty(),
             "aucun modèle téléchargé en audit"

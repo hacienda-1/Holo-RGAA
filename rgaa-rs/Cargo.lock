@@ -8701,6 +8701,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-audit-rgesn"
+version = "0.1.0"
+dependencies = [
+ "rgaa-audit-performance",
+ "rgaa-core",
+ "rgaa-obscura",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "rgaa-audit-securite"
 version = "0.1.0"
 dependencies = [

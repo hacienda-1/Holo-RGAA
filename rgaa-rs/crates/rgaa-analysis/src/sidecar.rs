@@ -45,7 +45,10 @@ pub struct BinaireRequis {
 pub struct SidecarManifest {
     pub id: String,
     pub version: String,
-    pub tests: Vec<String>,
+    /// Identifiants de tests qualifiés par référentiel (#609) : `rgaa:` pour un
+    /// identifiant nu, préfixe inconnu refusé au chargement du manifeste.
+    #[serde(with = "rgaa_core::qualified_id::wire_vec")]
+    pub tests: Vec<rgaa_core::QualifiedId>,
     pub commande: Vec<String>,
     #[serde(default)]
     pub mode: SidecarMode,
@@ -117,7 +120,7 @@ pub struct SidecarPlugin {
     manifest_dir: PathBuf,
     id: &'static str,
     version: &'static str,
-    tests: &'static [&'static str],
+    tests: Vec<rgaa_core::QualifiedId>,
     executable_sha256: Option<String>,
     /// Extra `analyser` parameters (file paths, timed actions) set by the
     /// caller. P-10 uses this to hand a speech journal to its sidecar without
@@ -149,14 +152,7 @@ impl SidecarPlugin {
         Ok(Self {
             id: Box::leak(manifest.id.clone().into_boxed_str()),
             version: Box::leak(manifest.version.clone().into_boxed_str()),
-            tests: Box::leak(
-                manifest
-                    .tests
-                    .iter()
-                    .map(|test| Box::leak(test.clone().into_boxed_str()) as &str)
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice(),
-            ),
+            tests: manifest.tests.clone(),
             manifest,
             manifest_dir: manifest_dir.to_path_buf(),
             executable_sha256,
@@ -372,8 +368,8 @@ impl AnalysisPlugin for SidecarPlugin {
     fn version(&self) -> &'static str {
         self.version
     }
-    fn tests(&self) -> &'static [&'static str] {
-        self.tests
+    fn tests(&self) -> Vec<rgaa_core::QualifiedId> {
+        self.tests.clone()
     }
     fn kind(&self) -> PluginKind {
         PluginKind::Sidecar

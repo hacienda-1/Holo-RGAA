@@ -1,0 +1,19 @@
+# Contrôles RGESN de la version 1 (ticket #612, ADR 0008 accepté).
+#
+# Chaque contrôle sert UN critère du référentiel (identifiant `rgesn:…`, vérifié
+# contre `RgesnCatalog`). `automatisation` suit les niveaux du plan #612 :
+# automatique (une preuve tranchée), assiste (mesure + jugement plafonné « à
+# revoir »), irreductible (humain par conception). Les 77 critères sans contrôle
+# déclarés ici sortent « à revoir » : rien ne s'affirme sans preuve.
+
+schema_version = 1
+referentiel = "rgesn"
+version_referentiel = "2024"
+
+[[controles]]
+id = "rgesn.perf.structure"
+critere = "rgesn:6.1"
+automatisation = "assiste"
+source = "rgaa_audit_performance::AuditeurPerformance"
+preuve = "capture réseau : poids décompressé, nombre de requêtes, formats d'image (tickets #608, #611)"
+limite = "verdict plafonné « à revoir » tant que les seuils de l'agence ne sont pas fixés dans seuils.toml ; le critère 6.1 porte sur un poids et une limite de requêtes PAR ÉCRAN, la capture actuelle en observe une page"

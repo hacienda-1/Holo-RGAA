@@ -70,14 +70,15 @@ impl Registry {
         self.iter().map(|plugin| plugin.info()).collect()
     }
 
-    /// RGAA tests served by more than one plugin, in registry order.
+    /// RGAA tests served by more than one plugin, in registry order. Keys keep
+    /// the legacy wire spelling (bare for RGAA, qualified otherwise — #609).
     #[must_use]
     pub fn duplicate_tests(&self) -> IndexMap<String, Vec<String>> {
         let mut providers: IndexMap<String, Vec<String>> = IndexMap::new();
         for plugin in self.iter() {
             for test in plugin.tests() {
                 providers
-                    .entry((*test).to_owned())
+                    .entry(test.finding_wire_id().into_owned())
                     .or_default()
                     .push(plugin.id().to_owned());
             }
@@ -134,6 +135,7 @@ mod tests {
     use crate::capture::PageCapture;
     use crate::types::{PluginOptions, Preuve};
     use async_trait::async_trait;
+    use rgaa_core::QualifiedId;
 
     struct PluginA;
     struct PluginB;
@@ -147,8 +149,8 @@ mod tests {
         fn version(&self) -> &'static str {
             "0.1.0"
         }
-        fn tests(&self) -> &'static [&'static str] {
-            &["1.1.1"]
+        fn tests(&self) -> Vec<QualifiedId> {
+            QualifiedId::rgaa_tests(&["1.1.1"])
         }
         async fn analyze(
             &self,
@@ -167,8 +169,8 @@ mod tests {
         fn version(&self) -> &'static str {
             "0.1.0"
         }
-        fn tests(&self) -> &'static [&'static str] {
-            &["1.1.1", "2.2.2"]
+        fn tests(&self) -> Vec<QualifiedId> {
+            QualifiedId::rgaa_tests(&["1.1.1", "2.2.2"])
         }
         async fn analyze(
             &self,
@@ -187,8 +189,8 @@ mod tests {
         fn version(&self) -> &'static str {
             "0.1.0"
         }
-        fn tests(&self) -> &'static [&'static str] {
-            &["1.1.1"]
+        fn tests(&self) -> Vec<QualifiedId> {
+            QualifiedId::rgaa_tests(&["1.1.1"])
         }
         async fn analyze(
             &self,

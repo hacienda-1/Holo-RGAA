@@ -5,7 +5,7 @@
 //! extension point for a future LLM second opinion; this plugin leaves it
 //! `None` and makes no network call (R-P3).
 
-use rgaa_analysis::{Artefact, Indice, Portee, Rect};
+use rgaa_analysis::{Artefact, Indice, Portee, QualifiedId, Rect};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -167,18 +167,20 @@ pub struct Measurement {
     pub mesures: Mesures,
     pub portee: Portee,
     pub indice: Option<Indice>,
-    pub tests: Vec<String>,
+    /// Tests servis, qualifiés par référentiel (#609) : `rgaa:` pour un
+    /// identifiant nu, préfixe inconnu refusé à la construction.
+    pub tests: Vec<QualifiedId>,
     pub artefacts: Vec<Artefact>,
 }
 
 impl Measurement {
     #[must_use]
-    pub fn new(mesures: Mesures, portee: Portee, tests: &[&str]) -> Self {
+    pub fn new(mesures: Mesures, portee: Portee, tests: &[&'static str]) -> Self {
         Self {
             mesures,
             portee,
             indice: None,
-            tests: tests.iter().map(|test| (*test).to_owned()).collect(),
+            tests: QualifiedId::rgaa_tests(tests),
             artefacts: Vec::new(),
         }
     }

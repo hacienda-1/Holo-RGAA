@@ -81,6 +81,87 @@ impl FromStr for QualifiedId {
     }
 }
 
+impl QualifiedId {
+    /// Construit la liste d'identifiants `rgaa:` servie par un plugin ou un
+    /// mécanisme, depuis des identifiants statiques écrits dans le code.
+    ///
+    /// # Panics
+    /// Si un identifiant est invalide : ces listes sont écrites par les
+    /// développeurs, pas lues d'une entrée utilisateur — un identifiant qui ne
+    /// parse pas est un bug, pas une erreur à gérer.
+    #[must_use]
+    pub fn rgaa_tests(ids: &[&'static str]) -> Vec<Self> {
+        ids.iter()
+            .map(|id| {
+                id.parse().unwrap_or_else(|error| {
+                    panic!("identifiant de test rgaa invalide : {id:?} ({error:?})")
+                })
+            })
+            .collect()
+    }
+}
+
+/// La syntaxe d'un identifiant qualifié, **sans** la porte du référentiel
+/// connu : forme `referentiel:identifiant` (ou identifiant nu = `rgaa:`),
+/// préfixe alphanumérique, identifiant en `[A-Za-z0-9._-]`.
+///
+/// Séparée de [`QualifiedId::from_str`] pour les chemins qui valident la
+/// forme d'un identifiant d'un référentiel *chargé depuis des données* dont
+/// l'enregistrement côté moteur ([`KNOWN_REFERENTIALS`]) est un pas séparé.
+#[must_use]
+pub fn est_syntaxiquement_valide(value: &str) -> bool {
+    let (referential, id) = match value.split_once(':') {
+        Some(("", _)) | None => return false,
+        Some((referential, id)) => (referential, id),
+    };
+    !id.is_empty()
+        && referential.bytes().all(|b| b.is_ascii_alphanumeric())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+/// Serde pour un champ `Vec<QualifiedId>` qui doit garder le format wire
+/// historique : identifiant RGAA nu (`"1.1.1"`), autre référentiel qualifié
+/// (`"rgesn:2.1"`). La lecture accepte les deux graphies pour RGAA et refuse
+/// explicitement un préfixe inconnu (ticket #609).
+pub mod wire_vec {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::QualifiedId;
+
+    pub fn serialize<S: Serializer>(ids: &[QualifiedId], serializer: S) -> Result<S::Ok, S::Error> {
+        ids.iter()
+            .map(|id| id.finding_wire_id().into_owned())
+            .collect::<Vec<String>>()
+            .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<QualifiedId>, D::Error> {
+        Vec::<QualifiedId>::deserialize(deserializer)
+    }
+}
+
+impl schemars::JsonSchema for QualifiedId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("QualifiedId")
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed(concat!(module_path!(), "::QualifiedId"))
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "pattern": "^([a-z][a-z0-9]*:)?[A-Za-z0-9._-]+$",
+            "examples": ["1.1.1", "rgesn:2.1"]
+        })
+    }
+}
+
 impl fmt::Display for QualifiedId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}", self.referential, self.id)

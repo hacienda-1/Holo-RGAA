@@ -36,7 +36,7 @@ use mesures::{
 };
 use rgaa_analysis::{
     analysis_error, sha256_hex, AnalysisPlugin, Indice, PageCapture, PluginKind, PluginOptions,
-    Portee, Preuve, Result, Subject,
+    Portee, Preuve, QualifiedId, Result, Subject,
 };
 use serde_json::Value;
 
@@ -78,8 +78,8 @@ impl AnalysisPlugin for MediaPlugin {
         PLUGIN_VERSION
     }
 
-    fn tests(&self) -> &'static [&'static str] {
-        TESTS
+    fn tests(&self) -> Vec<QualifiedId> {
+        QualifiedId::rgaa_tests(TESTS)
     }
 
     /// Declares Silero VAD (ONNX, via the shared `ort`) and Whisper small
@@ -362,7 +362,7 @@ fn mesures_audiodescription(media: &MediaItem) -> AudiodescriptionMesure {
 
 fn new_preuve(
     url: &str,
-    tests: &[&str],
+    tests: &[&'static str],
     mesures: Value,
     indice: Option<Indice>,
     empreinte: &str,
@@ -371,7 +371,7 @@ fn new_preuve(
         plugin: PLUGIN_ID.to_owned(),
         version_plugin: PLUGIN_VERSION.to_owned(),
         version_modele: None,
-        tests: tests.iter().map(|test| (*test).to_owned()).collect(),
+        tests: QualifiedId::rgaa_tests(tests),
         sujet: Subject::Media {
             url: url.to_owned(),
         },

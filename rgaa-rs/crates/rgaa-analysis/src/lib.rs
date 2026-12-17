@@ -27,6 +27,7 @@ pub use error::{analysis_error, missing_proof, Result, RgaaError};
 pub use plugin::{echo_plugin, EchoPlugin};
 pub use plugin::{AnalysisPlugin, ECHO_TEST, ECHO_VERSION};
 pub use registry::{Registry, RegistryBuilder};
+pub use rgaa_core::QualifiedId;
 pub use types::{
     Artefact, Indice, ModelInfo, ModelSpec, PluginInfo, PluginKind, PluginOptions, Portee, Preuve,
     Rect, Subject,

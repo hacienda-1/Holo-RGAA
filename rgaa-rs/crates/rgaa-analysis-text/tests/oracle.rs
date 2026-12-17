@@ -129,7 +129,7 @@ fn oracle_6_1_sept_liens_identiques_vers_sept_cibles_un_seul_appel_llm() {
 
     let generiques: Vec<_> = preuves
         .iter()
-        .filter(|preuve| preuve.tests.iter().any(|test| test == "6.1.1"))
+        .filter(|preuve| preuve.tests.iter().any(|test| test.id() == "6.1.1"))
         .collect();
     assert_eq!(generiques.len(), 7, "une preuve par lien");
     for preuve in &generiques {
@@ -185,7 +185,7 @@ fn oracle_8_6_titre_repete_sur_douze_pages() {
     let preuves = analyser(&snapshot, Arc::new(RecordingClient::default()));
     let titres: Vec<_> = preuves
         .iter()
-        .filter(|preuve| preuve.tests.iter().any(|test| test == "8.6.1"))
+        .filter(|preuve| preuve.tests.iter().any(|test| test.id() == "8.6.1"))
         .collect();
     assert_eq!(titres.len(), 12);
     for preuve in &titres {
@@ -214,7 +214,7 @@ fn oracle_11_13_courriel_avec_autocomplete_tel() {
     let preuves = analyser(&snapshot, Arc::new(RecordingClient::default()));
     let champ = preuves
         .iter()
-        .find(|preuve| preuve.tests.iter().any(|test| test == "11.13.1"))
+        .find(|preuve| preuve.tests.iter().any(|test| test.id() == "11.13.1"))
         .expect("preuve 11.13");
     match mesures(champ) {
         Mesures::Champ(mesure) => {
@@ -255,7 +255,7 @@ fn oracle_11_10_11_11_messages_captures_sans_aucune_soumission() {
         assert!(
             preuves
                 .iter()
-                .any(|preuve| preuve.tests.iter().any(|t| t == test)),
+                .any(|preuve| preuve.tests.iter().any(|t| t.id() == test)),
             "preuve attendue pour {test}"
         );
     }
@@ -292,7 +292,7 @@ fn oracle_11_12_bouton_payer_aucune_soumission_etre_sensible() {
     let preuves = analyser(&snapshot, Arc::new(RecordingClient::default()));
     let sensible = preuves
         .iter()
-        .find(|preuve| preuve.tests.iter().any(|test| test == "11.12.1"))
+        .find(|preuve| preuve.tests.iter().any(|test| test.id() == "11.12.1"))
         .expect("preuve 11.12");
     match mesures(sensible) {
         Mesures::Formulaire(mesure) => {
@@ -321,7 +321,7 @@ fn oracle_2_2_cadre_sans_titre_est_mesure() {
     let preuves = analyser(&snapshot, Arc::new(RecordingClient::default()));
     let cadre = preuves
         .iter()
-        .find(|preuve| preuve.tests.iter().any(|test| test == "2.2.1"))
+        .find(|preuve| preuve.tests.iter().any(|test| test.id() == "2.2.1"))
         .expect("preuve 2.2");
     assert_eq!(cadre.portee, rgaa_analysis::Portee::Mesuree);
     match mesures(cadre) {
@@ -347,7 +347,7 @@ fn oracle_5_2_5_5_tableau_complexe_sans_resume_ni_caption() {
     for test in ["5.2.1", "5.5.1"] {
         let preuve = preuves
             .iter()
-            .find(|preuve| preuve.tests.iter().any(|t| t == test))
+            .find(|preuve| preuve.tests.iter().any(|t| t.id() == test))
             .expect("preuve tableau");
         assert_eq!(preuve.portee, rgaa_analysis::Portee::Mesuree);
     }
@@ -359,7 +359,7 @@ fn oracle_12_3_plan_absent_puis_couverture_estimee() {
     let preuves = analyser(&sans_plan, Arc::new(RecordingClient::default()));
     let plan = preuves
         .iter()
-        .find(|preuve| preuve.tests.iter().any(|test| test == "12.3.1"))
+        .find(|preuve| preuve.tests.iter().any(|test| test.id() == "12.3.1"))
         .expect("preuve 12.3");
     assert_eq!(plan.portee, rgaa_analysis::Portee::Mesuree);
     match mesures(plan) {
@@ -381,7 +381,7 @@ fn oracle_12_3_plan_absent_puis_couverture_estimee() {
     let preuves = analyser(&avec_plan, Arc::new(RecordingClient::default()));
     let plan = preuves
         .iter()
-        .find(|preuve| preuve.tests.iter().any(|test| test == "12.3.1"))
+        .find(|preuve| preuve.tests.iter().any(|test| test.id() == "12.3.1"))
         .expect("preuve 12.3");
     match mesures(plan) {
         Mesures::PlanSite(mesure) => {
@@ -410,7 +410,7 @@ fn oracle_13_4_similarite_et_couverture_de_la_version_alternative() {
     let preuves = analyser(&snapshot, Arc::new(RecordingClient::default()));
     let version = preuves
         .iter()
-        .find(|preuve| preuve.tests.iter().any(|test| test == "13.4.1"))
+        .find(|preuve| preuve.tests.iter().any(|test| test.id() == "13.4.1"))
         .expect("preuve 13.4");
     assert_eq!(version.portee, rgaa_analysis::Portee::Estimee);
     match mesures(version) {
@@ -458,13 +458,13 @@ fn oracle_1_5_7_2_13_6_alternative_absente_est_mesuree_presente_est_groupee() {
         assert!(
             preuves
                 .iter()
-                .any(|preuve| preuve.tests.iter().any(|t| t == test)),
+                .any(|preuve| preuve.tests.iter().any(|t| t.id() == test)),
             "preuve attendue pour {test}"
         );
     }
     let captcha = preuves
         .iter()
-        .find(|preuve| preuve.tests.iter().any(|test| test == "1.5.1"))
+        .find(|preuve| preuve.tests.iter().any(|test| test.id() == "1.5.1"))
         .expect("preuve 1.5");
     assert_eq!(captcha.portee, rgaa_analysis::Portee::Mesuree);
 }
@@ -495,7 +495,7 @@ fn lot_et_reponse_sont_versionnes_et_l_avis_modele_ne_jamais_le_statut() {
     assert_eq!(appel.prompt_sha256.len(), 64, "empreinte sha-256 du prompt");
     let preuve = preuves
         .iter()
-        .find(|preuve| preuve.tests.iter().any(|test| test == "6.1.1"))
+        .find(|preuve| preuve.tests.iter().any(|test| test.id() == "6.1.1"))
         .expect("preuve 6.1");
     assert!(
         preuve
@@ -626,7 +626,7 @@ fn une_reponse_d_un_autre_prompt_est_ignoree_sans_polluer_la_preuve() {
     let preuves = analyser(&snapshot, client);
     let preuve = preuves
         .iter()
-        .find(|preuve| preuve.tests.iter().any(|test| test == "6.1.1"))
+        .find(|preuve| preuve.tests.iter().any(|test| test.id() == "6.1.1"))
         .expect("preuve 6.1");
     match mesures(preuve) {
         Mesures::Lien(mesure) => assert!(mesure.avis_modele.is_none()),
