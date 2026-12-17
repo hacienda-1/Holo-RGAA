@@ -26,3 +26,19 @@ Dans la section Revue SEO, charger l’identifiant d’un audit de l’agence en
 Déplier un contrôle et cocher les pages à retenir ou écarter. Le motif est obligatoire pour écarter une non-conformité. Le serveur relit les preuves de l’agence et signe les décisions au nom de la personne connectée. Un lot est enregistré dans une seule transaction PostgreSQL.
 
 La reprise nécessite la même page, le même contrôle, la même version et les mêmes valeurs. Le nom et la date de la décision précédente sont affichés si la signature est encore vérifiable avec les clés configurées de cette agence. Une ancienne signature dont la clé n’est plus disponible reste en base et la décision doit être revue.
+
+## PDF client et approbation distincte
+
+Configurer dans le service de revue, pour chaque agence, les chemins `RGAA_SEO_MISSIONS_<org_id>` (configuration privée de missions) et `RGAA_SEO_BRAND_<org_id>` (marque CabinetBrand). Définir `RGAA_CHROMIUM_BIN` si Chromium ne se nomme pas `chromium`. Le service utilise le moteur PDF de rgaa-report.
+
+Le fichier privé `RGAA_SEO_APPROVAL_KEY_FILE_<id>` est celui du relecteur pour les explications signées et l’approbation du livrable. Fournir le même fichier à la commande d’envoi via `RGAA_APPROVAL_KEY_FILE`. Garder cette clé hors de portée du processus agent. La clé de signature des décisions de page reste distincte.
+
+Depuis l’audit, préparer le PDF. Une non-conformité sans décision bloque la préparation. Les points sans explication signée à jour et les points « à revoir » non relus sont exclus. Le compteur des « à revoir » exclus et l’empreinte sont affichés avant approbation. Sans point publiable, le rapport reste bloqué.
+
+Télécharger et relire le PDF. L’approbation personnelle distincte télécharge le JSON DeliverableApproval. Elle exige le dernier aperçu du compte, valable 15 minutes, et un contenu toujours identique. Aucun fichier fourni par le navigateur ne peut être soumis à signature. Ne pas renommer les fichiers.
+
+La commande suivante effectue la remise locale et consomme l’approbation pour le mois indiqué dans le nom du PDF. L’exemple utilise décembre 2026.
+
+```sh
+rgaa deliver --file rapport-seo-2026-12.pdf --approval rapport-seo-2026-12.pdf.json > remise.pdf
+```

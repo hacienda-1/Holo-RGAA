@@ -161,7 +161,7 @@ impl CabinetBrand {
     }
 
     /// Header colours; they must survive printing, or white text lands on white paper.
-    pub(crate) fn style_html(&self) -> String {
+    pub fn style_html(&self) -> String {
         format!(
             "<style>header {{ background: linear-gradient(135deg, {}, {}); color: #fff; \
              -webkit-print-color-adjust: exact; print-color-adjust: exact; }} \
@@ -172,7 +172,7 @@ impl CabinetBrand {
     }
 
     /// Escaped logo and name.
-    pub(crate) fn identity_html(&self) -> String {
+    pub fn identity_html(&self) -> String {
         let logo = match (&self.logo_data_uri, &self.logo_alt) {
             (Some(uri), Some(alt)) => format!(
                 "<img class=\"brand-logo\" alt=\"{}\" src=\"{uri}\"> ",

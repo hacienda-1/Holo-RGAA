@@ -295,7 +295,7 @@ pub struct DeclarationFrInput<'a> {
     pub plan_action_url: Option<&'a str>,
 }
 
-pub(crate) fn echappe(value: &str) -> String {
+pub fn echappe(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")

@@ -1,4 +1,6 @@
 //! Revue des seules preuves SEO conservées dans le bundle de l’agence.
+pub(crate) mod pdf;
+
 use crate::{
     review::review_key,
     reviewer::{accounts, Reviewer},
@@ -99,7 +101,16 @@ pub(crate) async fn queue(
     Extension(actor): Extension<Reviewer>,
     Path(audit): Path<String>,
 ) -> Result<Json<BTreeMap<String, Point>>, StatusCode> {
-    let mut file = load(&state, &actor, &audit).await?;
+    let file = load(&state, &actor, &audit).await?;
+    Ok(Json(verified(&state, &actor, file).await?.0))
+}
+
+async fn verified(
+    state: &AppState,
+    actor: &Reviewer,
+    mut file: BTreeMap<String, Point>,
+) -> Result<(BTreeMap<String, Point>, Vec<ReviewDecision>), StatusCode> {
+    let mut retained = Vec::new();
     let digests: Vec<_> = file.keys().cloned().collect();
     let decisions = state
         .storage
@@ -135,10 +146,11 @@ pub(crate) async fn queue(
                 .get(&d.event.author)
                 .is_some_and(|key| d.verify_signature(key))
         {
-            p.reprise = Some((geste, d.event.author, d.event.reviewed_at));
+            p.reprise = Some((geste, d.event.author.clone(), d.event.reviewed_at.clone()));
+            retained.push(d);
         }
     }
-    Ok(Json(file))
+    Ok((file, retained))
 }
 
 #[derive(Deserialize)]
