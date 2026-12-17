@@ -136,6 +136,20 @@ fn texte_de(el: ElementRef<'_>) -> String {
     normaliser(&sortie)
 }
 
+/// Recherche la citation dans le texte visible, sans le balisage ni les scripts.
+#[must_use]
+pub fn contient_citation(page: &str, citation: &str) -> bool {
+    let phrase = normaliser(citation);
+    !phrase.is_empty() && texte_de(Html::parse_document(page).root_element()).contains(&phrase)
+}
+
+#[test]
+fn citation_visible_sur_plusieurs_balises() {
+    let page = "<p>Une <em>phrase</em> exacte.</p><script>cachée</script>";
+    assert!(contient_citation(page, "Une phrase  exacte."));
+    assert!(!contient_citation(page, "cachée"));
+}
+
 fn attr(el: ElementRef<'_>, nom: &str) -> Option<String> {
     el.value().attr(nom).map(str::to_owned)
 }

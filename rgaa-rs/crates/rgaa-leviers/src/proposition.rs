@@ -31,6 +31,7 @@ pub struct Contenu {
     pub etat: String,
     pub date: String,
     pub source: String,
+    pub source_phrase: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +123,7 @@ pub fn preparer(
             etat: contenu.etat,
             date: contenu.date,
             source: contenu.source,
+            source_phrase: contenu.source_phrase,
             date_revue_humaine: None,
         }),
     };
@@ -183,6 +185,11 @@ pub fn appliquer(
                 table.decor_mut().set_prefix(commentaire);
             }
             let date_revue = date_revue.to_string();
+            if let Some(phrase) = &levier.source_phrase {
+                table["source_phrase"] = value(phrase.as_str());
+            } else {
+                table.remove("source_phrase");
+            }
             for (cle, texte) in champs(levier)
                 .into_iter()
                 .chain([("date_revue_humaine", date_revue.as_str())])
@@ -251,6 +258,16 @@ impl Proposition {
             }
             if let Some((cle, texte)) = nouveau {
                 lignes.push(format!("+ {cle} = {texte:?}"));
+            }
+        }
+        let avant = self.avant.as_ref().and_then(|l| l.source_phrase.as_ref());
+        let apres = self.apres.as_ref().and_then(|l| l.source_phrase.as_ref());
+        if avant != apres {
+            if let Some(t) = avant {
+                lignes.push(format!("- source_phrase = {t:?}"));
+            }
+            if let Some(t) = apres {
+                lignes.push(format!("+ source_phrase = {t:?}"));
             }
         }
         lignes.join("\n")
@@ -335,6 +352,7 @@ date_revue_humaine = "2026-01-02"
             etat: "levier-test".into(),
             date: "2026-01-01".into(),
             source: "https://example.invalid/levier-test".into(),
+            source_phrase: None,
         })
     }
 
@@ -396,6 +414,19 @@ date_revue_humaine = "2026-01-02"
                 "{operation:?} {id}"
             );
         }
+    }
+
+    #[test]
+    fn la_citation_est_visible_et_publiee() {
+        let mut c = contenu("Texte").unwrap();
+        c.source_phrase = Some("Citation exacte".into());
+        let p = deposer(Operation::Modification, "levier-test", Some(c)).unwrap();
+        assert!(p.diff().contains("Citation exacte"));
+        let registre = charger(&appliquer(REGISTRE, &p, jour()).unwrap()).unwrap();
+        assert_eq!(
+            registre.leviers[0].source_phrase.as_deref(),
+            Some("Citation exacte")
+        );
     }
 
     #[test]

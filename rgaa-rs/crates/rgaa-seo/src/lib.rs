@@ -13,6 +13,7 @@ pub mod depuis_google;
 mod explication;
 mod google;
 mod html;
+pub use html::contient_citation;
 mod pages;
 mod perf;
 mod referentiel;

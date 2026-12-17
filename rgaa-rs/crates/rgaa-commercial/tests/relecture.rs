@@ -43,6 +43,7 @@ fn demande() -> DemandeValidation {
             etat: "en vigueur".into(),
             date: "2026-01-01".into(),
             source: "https://example.invalid/levier".into(),
+            source_phrase: None,
             date_revue_humaine: Some("2026-01-02".into()),
         }],
     };

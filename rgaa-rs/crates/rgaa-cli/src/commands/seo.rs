@@ -1,8 +1,7 @@
 //! `rgaa seo` : référentiel des contrôles, évaluation d'un instantané, clé d'API
 //! Google et diagnostic d'onboarding (`verifier`).
 //!
-//! L'évaluation est pure : le même instantané donne le même rapport. Seuls
-//! `collecter-perf` et `verifier --url` appellent Google.
+//! Seule la vérification des sources lit les citations publiques du registre.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -20,6 +19,14 @@ pub struct SeoArgs {
 
 #[derive(Debug, clap::Subcommand)]
 pub enum SeoCommand {
+    /// Check public citations and report reviews expiring within 30 days.
+    VerifierSources {
+        #[clap(long, env = "RGAA_COMPTE_LEVIERS")]
+        registre: Option<PathBuf>,
+        /// Report review deadlines without any network request.
+        #[clap(long)]
+        echeances: bool,
+    },
     /// List the deterministic controls (ID, family, source, nature, engine).
     Controles {
         #[clap(long)]
@@ -127,6 +134,10 @@ pub async fn run(args: SeoArgs, key_file: Option<PathBuf>) -> Result<i32, CliErr
             .map_err(|e| CliError::execution(e.to_string()))
     };
     match args.command {
+        SeoCommand::VerifierSources {
+            registre,
+            echeances,
+        } => verifier_sources(registre, echeances).await,
         SeoCommand::Controles { famille, json } => {
             let controles: Vec<_> = rgaa_seo::referentiel()
                 .controles
@@ -338,4 +349,73 @@ fn client() -> Result<ClientCle, CliError> {
     let catalogue =
         Catalogue::charger(CATALOGUE).map_err(|e| CliError::execution(e.to_string()))?;
     ClientCle::new(&catalogue, cle).map_err(|e| CliError::execution(e.to_string()))
+}
+
+async fn verifier_sources(registre: Option<PathBuf>, echeances: bool) -> Result<i32, CliError> {
+    let leviers = if let Some(path) = registre {
+        let data = super::leviers::lire_borne(&path, rgaa_leviers::MAX_REGISTRE_BYTES)?;
+        rgaa_leviers::charger(
+            std::str::from_utf8(&data).map_err(|e| CliError::invalid_input(e.to_string()))?,
+        )
+    } else {
+        rgaa_leviers::registre_du_depot()
+    }
+    .map_err(|e| CliError::invalid_input(e.to_string()))?;
+    let mut sources = std::collections::BTreeMap::<&str, Vec<(&str, &str)>>::new();
+    let today = chrono::Utc::now().date_naive();
+    let mut alertes = 0;
+    let mut inscrire = |id: &str, date: Option<&str>, validite: i64| {
+        if let Some(date) = date.and_then(|d| d.parse::<chrono::NaiveDate>().ok()) {
+            let reste = validite - (today - date).num_days();
+            if reste <= 30 {
+                eprintln!("{id:?} — relecture à renouveler, jours restants : {reste}");
+                alertes += 1;
+            }
+        }
+    };
+    for l in &leviers.leviers {
+        inscrire(
+            &l.id,
+            l.date_revue_humaine.as_deref(),
+            rgaa_leviers::FRAICHEUR_MAX_REVUE_JOURS,
+        );
+        sources
+            .entry(&l.source)
+            .or_default()
+            .push((&l.id, l.source_phrase.as_deref().unwrap_or_default()));
+    }
+    for c in &rgaa_seo::referentiel().controles {
+        if let Some(e) = &c.explication {
+            inscrire(
+                &c.id,
+                e.date_relecture.as_deref(),
+                rgaa_seo::RELECTURE_MAX_JOURS,
+            );
+            sources
+                .entry(e.source_adresse.as_deref().unwrap_or_default())
+                .or_default()
+                .push((&c.id, e.source_phrase.as_deref().unwrap_or_default()));
+        }
+    }
+    if echeances {
+        return Ok(i32::from(alertes > 0));
+    }
+    for (url, entries) in sources {
+        let page = if entries.iter().any(|(_, p)| !p.trim().is_empty()) {
+            rgaa_spider::download_public_source(url).await.ok()
+        } else {
+            None
+        };
+        for (id, phrase) in entries {
+            let motif = match page.as_deref() {
+                _ if phrase.trim().is_empty() => "phrase à renseigner",
+                None => "source indisponible",
+                Some(html) if !rgaa_seo::contient_citation(html, phrase) => "phrase introuvable",
+                _ => continue,
+            };
+            eprintln!("{id:?} — {motif} ({url:?})");
+            alertes += 1;
+        }
+    }
+    Ok(i32::from(alertes > 0))
 }

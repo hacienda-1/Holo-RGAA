@@ -104,6 +104,7 @@ pub struct LevierContenuInput {
     /// Date du texte, au format AAAA-MM-JJ.
     pub date: String,
     pub source: String,
+    pub source_phrase: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -375,6 +376,7 @@ async fn deposer_proposition(
             etat: contenu.etat,
             date: contenu.date,
             source: contenu.source,
+            source_phrase: contenu.source_phrase,
         }),
         &input.source_url,
         &input.consulte_le,
