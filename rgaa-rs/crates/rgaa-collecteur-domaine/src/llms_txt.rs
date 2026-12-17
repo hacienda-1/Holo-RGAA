@@ -200,6 +200,9 @@ async fn collecter_llms_txt_avec(
 
     let too_large = bytes.len() > LIMITE_OCTETS_DECODED;
     bytes.truncate(LIMITE_OCTETS_DECODED);
+    if statut_http == 206 {
+        raison.get_or_insert_with(|| "réponse HTTP partielle (206)".into());
+    }
     let complete = raison.is_none() && !too_large;
     let sha256 = format!("{:x}", Sha256::digest(&bytes));
     Ok(CollecteLlmsTxt {
@@ -270,6 +273,23 @@ mod tests {
             "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         )
+    }
+
+    #[tokio::test]
+    async fn conserve_le_fragment_206_sans_conclure() {
+        let origin = serveur(vec![response(
+            "206 Partial Content",
+            "Content-Range: bytes 0-2/10\r\n",
+            "abc",
+        )])
+        .await;
+        let result = collecter_llms_txt_avec(&origin, &client_local(), |_| true)
+            .await
+            .unwrap();
+        assert_eq!(result.preuve.etat, EtatLlmsTxt::Incomplet);
+        assert!(!result.preuve.complete);
+        assert_eq!(result.preuve.taille_decodee_octets, None);
+        assert_eq!(result.contenu, "abc");
     }
 
     #[tokio::test]
