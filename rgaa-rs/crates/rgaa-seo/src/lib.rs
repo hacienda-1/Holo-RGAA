@@ -9,6 +9,7 @@
 //! Les requêtes Search Console en clair ne sortent jamais : un résultat ne cite
 //! que leur empreinte SHA-256, comme `rgaa-research`.
 
+pub mod comparaison;
 pub mod depuis_google;
 mod explication;
 mod google;
