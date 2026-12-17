@@ -20,6 +20,8 @@ mod schema;
 mod site;
 mod texte;
 
+mod consultant;
+pub use consultant::rapport_consultant;
 pub use explication::{
     signer_lot, Affichage, Explication, Statut, EN_COURS_DE_RELECTURE, RELECTURE_MAX_JOURS,
 };
