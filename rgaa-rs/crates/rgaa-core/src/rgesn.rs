@@ -16,6 +16,11 @@ use std::sync::OnceLock;
 
 const RGESN_JSON: &str = include_str!("../data/rgesn-2024/referentiel.json");
 
+/// Catalogue chargé une fois par processus (`OnceLock`). Le premier accès
+/// initialise le référentiel embarqué : il peut [`panic!`](std::panic) si les données
+/// embarquées se corrompent, et [`Self::by_id`] renvoie `None` pour tout
+/// identifiant absent du référentiel — notamment les références d'un autre
+/// référentiel. Les accès ultérieurs sont sans coût de parsing.
 pub struct RgesnCatalog;
 
 static CATALOG: OnceLock<ReferentielCharge> = OnceLock::new();

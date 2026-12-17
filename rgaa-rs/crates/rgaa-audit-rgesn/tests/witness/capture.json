@@ -104,5 +104,6 @@
       "response_headers": { "content-type": "text/css" }
     }
   ],
-  "cookies": null
+  "cookies": null,
+  "content_encoding_collecte": true
 }

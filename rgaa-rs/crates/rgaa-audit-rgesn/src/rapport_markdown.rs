@@ -58,6 +58,12 @@ pub fn rendre(rapport: &RapportRgesn) -> String {
     if let Some(empreinte) = &rapport.empreinte_capture {
         out.push_str(&format!("Empreinte de la capture : `{empreinte}`\n\n"));
     }
+    if let Some(date) = &rapport.date_evaluation {
+        out.push_str(&format!("Date d'évaluation : `{date}`\n\n"));
+    }
+    if let Some(empreinte) = &rapport.empreinte_declaration {
+        out.push_str(&format!("Déclaration prise en compte : `{empreinte}`\n\n"));
+    }
 
     out.push_str("| Critère | État | Contrôle | Motifs |\n");
     out.push_str("|---|---|---|---|\n");
@@ -148,6 +154,7 @@ mod tests {
         document_headers.insert("content-type".to_owned(), "text/html".to_owned());
         document_headers.insert("content-encoding".to_owned(), "gzip".to_owned());
         let capture = NetworkCapture {
+            content_encoding_collecte: true,
             requests: vec![
                 NetworkRequest {
                     id: "doc".to_owned(),

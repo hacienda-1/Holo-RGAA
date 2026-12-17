@@ -1,4 +1,7 @@
 version: 1
+# Service auquel cette déclaration s'applique, sous la forme d'un nom de
+# domaine. Si l'audit porte sur un autre service, la déclaration est ignorée.
+# service: exemple.fr
 # Les confirmations sont liées à l'empreinte exacte de la réponse confirmée :
 # toute modification de la réponse les invalide. La signature est produite avec
 # la clé de l'équipe (HMAC-SHA256 signé par `ReviewSigningKey`) : sans elle, une

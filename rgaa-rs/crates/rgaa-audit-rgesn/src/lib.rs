@@ -166,6 +166,14 @@ pub struct RapportRgesn {
     /// été mesuré, sans secret. `None` si aucune capture n'a été fournie.
     #[serde(default)]
     pub empreinte_capture: Option<String>,
+    /// Empreinte canonique de la déclaration prise en compte, le cas
+    /// échéant : la déclaration exacte qui étaye les verdicts établis.
+    #[serde(default)]
+    pub empreinte_declaration: Option<String>,
+    /// Date d'évaluation (`AAAA-MM-JJ`) : la date à laquelle les validités
+    /// (`expire_le`) ont été comparées. `None` quand elle n'est pas fournie.
+    #[serde(default)]
+    pub date_evaluation: Option<String>,
     pub criteres: Vec<StatutCritere>,
 }
 
@@ -175,7 +183,9 @@ impl RapportRgesn {
     /// ici : l'audit ne télécharge rien, comme tout le moteur).
     #[must_use]
     pub fn auditer(capture: Option<&NetworkCapture>) -> Self {
-        Self::auditer_avec(capture, None, "9999-12-31", None, None)
+        let mut rapport = Self::auditer_avec(capture, None, "9999-12-31", None, None);
+        rapport.date_evaluation = None;
+        rapport
     }
 
     /// Audite avec une déclaration d'équipe, une date d'évaluation
@@ -203,6 +213,7 @@ impl RapportRgesn {
         let domaines_controles: Vec<String> = controles_ok
             .map(|c| c.domaines_controles.clone())
             .unwrap_or_default();
+        let declaration_hors_perimetre = declaration_hors_perimetre(declaration, capture);
         let mut criteres = Vec::with_capacity(RgesnCatalog::count());
         for theme in RgesnCatalog::all() {
             for critere in &theme.criteria {
@@ -215,14 +226,18 @@ impl RapportRgesn {
                 let mapping = MappingRgesn::pour_criterion(&id);
                 let mut exigences = Vec::with_capacity(mapping.len());
                 for exigence in mapping {
+                    let contexte = ContexteAudit {
+                        date,
+                        hotes: &domaines_controles,
+                        cle_signature,
+                        declaration_hors_perimetre: declaration_hors_perimetre.as_deref(),
+                    };
                     exigences.push(statut_exigence(
                         exigence,
                         declaration,
-                        date,
                         capture,
                         controle,
-                        &domaines_controles,
-                        cle_signature,
+                        &contexte,
                     ));
                 }
 
@@ -324,6 +339,8 @@ impl RapportRgesn {
         Self {
             version_referentiel: RgesnCatalog::version().to_owned(),
             empreinte_capture,
+            empreinte_declaration: declaration.map(Declaration::empreinte),
+            date_evaluation: Some(date.to_owned()),
             criteres,
         }
     }
@@ -347,16 +364,30 @@ fn statut_depuis_check(
     }
 }
 
+/// Contexte commun à toutes les exigences d'un audit : ce qui est vrai pour
+/// toute l'audit — la date, les hôtes contrôlés, la clé du relecteur, la
+/// portée de la déclaration — et non pour une exigence en particulier.
+struct ContexteAudit<'a> {
+    date: &'a str,
+    hotes: &'a [String],
+    cle_signature: Option<&'a rgaa_core::ReviewSigningKey>,
+    declaration_hors_perimetre: Option<&'a str>,
+}
+
 /// Verdict d'une exigence : mesure, déclaration ou configuration projet.
 fn statut_exigence(
     exigence: &rgaa_core::Exigence,
     declaration: Option<&Declaration>,
-    date: &str,
     capture: Option<&NetworkCapture>,
     controle: Option<&ControleRgesn>,
-    hotes: &[String],
-    cle_signature: Option<&rgaa_core::ReviewSigningKey>,
+    contexte: &ContexteAudit<'_>,
 ) -> StatutExigence {
+    let ContexteAudit {
+        date,
+        hotes,
+        cle_signature,
+        declaration_hors_perimetre,
+    } = *contexte;
     let base =
         |statut: CriterionStatus, justification: String, provenance: Option<&str>| StatutExigence {
             id: exigence.id.clone(),
@@ -414,6 +445,15 @@ fn statut_exigence(
             )
         }
         NaturePreuve::Declaration => {
+            if let Some(service) = declaration_hors_perimetre {
+                return base(
+                    CriterionStatus::NeedsReview,
+                    format!(
+                        "à revoir : déclaration d'un autre service (déclaré pour `{service}`) — non applicable à l'audit en cours"
+                    ),
+                    None,
+                );
+            }
             let Some(reponse) =
                 declaration.and_then(|d| d.statut_de(&exigence.id, date, cle_signature))
             else {
@@ -466,6 +506,36 @@ fn statut_exigence(
             None,
         ),
     }
+}
+
+/// La déclaration de l'équipe ne s'applique qu'au service qu'elle décrit
+/// (champ `service`) : si la capture montre un document servi par un autre
+/// domaine, la déclaration n'établit rien pour cet audit. `None` quand la
+/// comparaison est impossible (pas de capture, pas de document, pas de
+/// `service` déclaré) — la portée est alors indéterminée, pas élargie.
+fn declaration_hors_perimetre(
+    declaration: Option<&Declaration>,
+    capture: Option<&NetworkCapture>,
+) -> Option<String> {
+    let declaration = declaration?;
+    let service = declaration.service.as_ref()?;
+    let capture = capture?;
+    let document = capture
+        .requests
+        .iter()
+        .find(|r| r.resource_type.as_deref() == Some("Document"))?;
+    let hote = checks::host(&document.url);
+    if hote.is_empty() {
+        return None;
+    }
+    let hote_nu = hote.trim_start_matches("www.");
+    let service = service.trim_start_matches("www.");
+    // Comparaison stricte sur les sous-domaines : « app.exemple.fr » est dans
+    // la portée de « exemple.fr », « autre.fr » ne l'est jamais.
+    if hote_nu == service || hote_nu.ends_with(&format!(".{service}")) {
+        return None;
+    }
+    Some(service.to_owned())
 }
 
 /// Le verdict du critère est le plus prudent de ses exigences.
@@ -521,6 +591,8 @@ mod tests {
 
     fn capture(requests: Vec<NetworkRequest>) -> NetworkCapture {
         NetworkCapture {
+            content_encoding_collecte: true,
+
             requests,
             cookies: None,
         }
@@ -876,5 +948,85 @@ mod tests {
             .iter()
             .find(|c| c.critere.to_string() == "rgesn:6.7")
             .is_some_and(|c| !c.etablit_conformite));
+    }
+
+    fn capture_documente(url: &str) -> NetworkCapture {
+        NetworkCapture {
+            content_encoding_collecte: true,
+            requests: vec![NetworkRequest {
+                id: "doc".into(),
+                url: url.into(),
+                status: Some(200),
+                resource_type: Some("Document".into()),
+                transferred_bytes: None,
+                decoded_bytes: Some(1_000),
+                third_party: false,
+                response_headers: std::collections::HashMap::new(),
+            }],
+            cookies: None,
+        }
+    }
+
+    /// Une déclaration posée pour un autre service n'établit rien pour
+    /// l'audit en cours ; la même déclaration s'applique au service déclaré.
+    #[test]
+    fn une_declaration_dun_autre_service_nest_pas_appliquee() {
+        use rgaa_core::ReviewSigningKey;
+        let cle = ReviewSigningKey::new(b"cle-de-test".to_vec());
+        let mut declaration = Declaration::from_yaml(include_str!("../declaration-exemple.yaml"))
+            .expect("déclaration valide");
+        declaration.service = Some("exemple.fr".to_owned());
+        for confirmation in &mut declaration.confirmations {
+            let reponse = declaration
+                .reponses
+                .iter()
+                .find(|r| r.exigence == confirmation.exigence)
+                .expect("réponse confirmée");
+            confirmation.empreinte_reponse = Declaration::empreinte_reponse(reponse);
+            confirmation.signature =
+                Declaration::signer_confirmation(&cle, &confirmation.empreinte_reponse);
+        }
+
+        let autre = RapportRgesn::auditer_avec(
+            Some(&capture_documente("https://hors-service.test/")),
+            Some(&declaration),
+            "2026-12-17",
+            None,
+            Some(&cle),
+        );
+        let un_trois = autre
+            .criteres
+            .iter()
+            .find(|c| c.id == "rgesn:1.3")
+            .expect("1.3 présent");
+        assert_eq!(un_trois.statut, CriterionStatus::NeedsReview);
+        assert!(un_trois.exigences.iter().all(|ex| !ex.etabli));
+        assert!(un_trois
+            .exigences
+            .iter()
+            .any(|ex| ex.justification.contains("déclaration d'un autre service")));
+
+        let meme = RapportRgesn::auditer_avec(
+            Some(&capture_documente("https://app.exemple.fr/")),
+            Some(&declaration),
+            "2026-12-17",
+            None,
+            Some(&cle),
+        );
+        let un_trois = meme
+            .criteres
+            .iter()
+            .find(|c| c.id == "rgesn:1.3")
+            .expect("1.3 présent");
+        assert_eq!(un_trois.statut, CriterionStatus::Pass);
+
+        assert_eq!(
+            meme.empreinte_declaration.as_deref(),
+            Some(declaration.empreinte().as_str())
+        );
+        assert_eq!(meme.date_evaluation.as_deref(), Some("2026-12-17"));
+        let markdown = crate::rapport_markdown::rendre(&meme);
+        assert!(markdown.contains("Date d'évaluation"));
+        assert!(markdown.contains("Déclaration prise en compte"));
     }
 }

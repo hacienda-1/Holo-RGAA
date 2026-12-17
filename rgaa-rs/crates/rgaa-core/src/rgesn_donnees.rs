@@ -206,13 +206,12 @@ impl Exigence {
         self.id.split_once('/').map(|(criterion, _)| criterion)
     }
 
-    /// Identifiant du contrôle, sans la `@revision` (« `compression-texte@1` »
-    /// → « `compression-texte` »).
+    /// Identifiant du contrôle dans le mapping, **avec** sa révision
+    /// (`compression-texte@1`). Le dispatcher de contrôles accepte exactement
+    /// cet identifiant versionné.
     #[must_use]
     pub fn controle(&self) -> Option<&str> {
-        self.checks
-            .first()
-            .map(|check| check.split_once('@').map_or(check.as_str(), |(id, _)| id))
+        self.checks.first().map(String::as_str)
     }
 }
 
@@ -227,6 +226,19 @@ pub struct MappingRgesn {
     pub a_decouper: Vec<String>,
     #[serde(default)]
     pub exigences: HashMap<String, Vec<Exigence>>,
+}
+
+/// Un identifiant de contrôle dans le mapping est `nom@revision`
+/// (`compression-texte@1`), exactement ce que le dispatcher attend.
+fn checks_valide(check: &str) -> bool {
+    let Some((name, revision)) = check.split_once('@') else {
+        return false;
+    };
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        && revision.parse::<u32>().is_ok()
 }
 
 /// Erreur de chargement du mapping.
@@ -270,10 +282,7 @@ impl MappingRgesn {
                             return Err(ErreurMapping::CritereInconnu(exigence.id.clone()));
                         }
                         for check in &exigence.checks {
-                            let (name, revision) = check.split_once('@').ok_or_else(|| {
-                                ErreurMapping::ControleInvalide(exigence.id.clone())
-                            })?;
-                            if name.is_empty() || revision.parse::<u32>().is_err() {
+                            if !checks_valide(check) {
                                 return Err(ErreurMapping::ControleInvalide(exigence.id.clone()));
                             }
                         }
@@ -367,6 +376,27 @@ mod tests {
     }
 
     #[test]
+    fn les_identifiants_de_controle_portent_une_revision() {
+        let mapping = MappingRgesn::builtin().expect("mapping valide");
+        for exigences in mapping.exigences.values() {
+            for exigence in exigences {
+                assert_eq!(
+                    exigence.controle(),
+                    exigence.checks.first().map(String::as_str)
+                );
+                // Les exigences de nature déclaration n'ont pas de contrôle :
+                // seules celles qui en déclarent un doivent le porter versionné.
+                if let Some(controle) = exigence.controle() {
+                    let (_, revision) = controle
+                        .split_once('@')
+                        .expect("le contrôle porte une révision");
+                    assert!(revision.parse::<u32>().is_ok(), "{controle}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn les_exigences_sont_attachees_a_des_critères_connus_et_citent_leurs_fiches() {
         let mapping = MappingRgesn::builtin().expect("mapping valide");
         for (criterion, exigences) in &mapping.exigences {
@@ -383,7 +413,7 @@ mod tests {
         let mapping = MappingRgesn::builtin().expect("mapping valide");
         let compression = &mapping.exigences["6.3"][0];
         assert_eq!(compression.nature, NaturePreuve::Mesure);
-        assert_eq!(compression.controle(), Some("compression-texte"));
+        assert_eq!(compression.controle(), Some("compression-texte@1"));
         assert!(compression
             .seuils
             .iter()

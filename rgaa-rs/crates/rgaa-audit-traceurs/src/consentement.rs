@@ -220,6 +220,7 @@ fn tierces(capture: Option<&NetworkCapture>) -> Vec<RequeteTierce> {
     capture
         .map(|c| {
             TraceursAuditor::auditer(&NetworkCapture {
+                content_encoding_collecte: true,
                 requests: c.requests.clone(),
                 cookies: None,
             })
@@ -236,6 +237,8 @@ fn nouveaux_cookies(session: &ActionCapture) -> Option<Vec<CookieDepose>> {
     let nouveaux = apres.iter().filter(|c| !avant.contains(&cle(c)));
     Some(
         TraceursAuditor::auditer(&NetworkCapture {
+            content_encoding_collecte: true,
+
             requests: Vec::new(),
             cookies: Some(nouveaux.cloned().collect()),
         })

@@ -125,27 +125,25 @@ impl ReferentielCharge {
         for theme in &fichier.themes {
             for critere in &theme.criteria {
                 let id = critere.id(&fichier.referentiel, theme.number);
-                let qualifies: Result<Vec<_>, _> = std::iter::once(id.clone())
+                std::iter::once(id.clone())
                     .chain(
                         critere
                             .tests
                             .keys()
                             .map(|test_key| format!("{id}.{test_key}")),
                     )
-                    .map(|candidat| {
+                    .try_for_each(|candidat| -> Result<(), ErreurReferentiel> {
                         // Syntaxe seule : la porte du référentiel connu est un
                         // pas séparé (voir `prefix_est_connu`).
-                        crate::qualified_id::est_syntaxiquement_valide(&candidat)
-                            .then_some(candidat.clone())
-                            .ok_or_else(|| {
-                                ErreurReferentiel::IdentifiantInvalide(
-                                    candidat.clone(),
-                                    "syntaxe attendue : referentiel:identifiant".to_owned(),
-                                )
-                            })
-                    })
-                    .collect();
-                qualifies?;
+                        if crate::qualified_id::est_syntaxiquement_valide(&candidat) {
+                            Ok(())
+                        } else {
+                            Err(ErreurReferentiel::IdentifiantInvalide(
+                                candidat,
+                                "syntaxe attendue : referentiel:identifiant".to_owned(),
+                            ))
+                        }
+                    })?;
                 if !vus.insert(id.clone()) {
                     return Err(ErreurReferentiel::Doublon(id));
                 }

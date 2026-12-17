@@ -3,7 +3,10 @@
 //!
 //! Format : `declaration-exemple.yaml` (mêmes noms de champs que le drop :
 //! `reponses`, `decision`, `par`, `le`, `expire_le`), plus une section
-//! `confirmations`. Une réponse valide **propose** un verdict (« à confirmer »).
+//! `confirmations` et, optionnellement, `service` : le nom de domaine auquel
+//! la déclaration s'applique. Une déclaration posée pour un autre service ne
+//! vaut rien pour celui-ci ; sans `service`, la portée est indéterminée.
+//! Une réponse valide **propose** un verdict (« à confirmer »).
 //! Une confirmation établit le verdict uniquement si elle est **signée par la
 //! clé du relecteur** (`ReviewSigningKey`) : la signature couvre l'empreinte
 //! exacte de la réponse confirmée, donc modifier la réponse invalide la
@@ -65,10 +68,46 @@ pub struct Confirmation {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub struct Declaration {
     pub version: u32,
+    /// Service auquel la déclaration s'applique, sous la forme d'un domaine
+    /// (`exemple.fr` ou `app.exemple.fr`). La déclaration d'une équipe ne
+    /// vaut que pour le service qu'elle décrit : à l'audit, une déclaration
+    /// visant un autre domaine n'établit rien. Absent, la portée est
+    /// indéterminée et la déclaration s'applique telle quelle (compatibilité
+    /// avec les déclarations existantes).
+    #[serde(default)]
+    pub service: Option<String>,
     #[serde(default)]
     pub reponses: Vec<Reponse>,
     #[serde(default)]
     pub confirmations: Vec<Confirmation>,
+}
+
+/// Normalise un nom de service déclaré : minuscules, sans `www.` initial,
+/// sans schéma ni chemin. `None` si la valeur n'est pas un nom de domaine.
+#[must_use]
+pub fn service_normalise(service: &str) -> Option<String> {
+    let nettoye = service
+        .trim()
+        .to_ascii_lowercase()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim_start_matches("www.")
+        .to_owned();
+    let valide = nettoye.len() <= 253
+        && nettoye.contains('.')
+        && nettoye.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        });
+    valide.then_some(nettoye)
 }
 
 /// Erreurs de lecture d'une déclaration.
@@ -92,6 +131,8 @@ pub enum ErreurDeclaration {
     EmpreinteReponseInvalide(String),
     #[error("confirmation de {0} : signature hexadécimale attendue")]
     SignatureInvalide(String),
+    #[error("service invalide : {0} — attendu un nom de domaine, p. ex. « exemple.fr »")]
+    ServiceInvalide(String),
 }
 
 fn date_valide(value: &str) -> bool {
@@ -118,6 +159,14 @@ impl Declaration {
         if declaration.version != 1 {
             return Err(ErreurDeclaration::Version(declaration.version));
         }
+        let mut declaration = declaration;
+        declaration.service = match declaration.service.as_deref() {
+            None => None,
+            Some(service) => Some(
+                service_normalise(service)
+                    .ok_or_else(|| ErreurDeclaration::ServiceInvalide(service.to_owned()))?,
+            ),
+        };
         let mutation = MappingRgesn::builtin()
             .map_err(|e| ErreurDeclaration::Yaml(format!("mapping RGESN indisponible : {e}")))?;
         let connues: std::collections::HashSet<&str> = mutation
@@ -211,7 +260,6 @@ impl Declaration {
 
     /// Message signé par une confirmation : l'empreinte de la réponse, sous un
     /// domaine de version. La clé ne signe jamais un contenu libre.
-
     fn message_confirmation(empreinte_reponse: &str) -> Vec<u8> {
         format!("rgesn-declaration-v1\0{empreinte_reponse}").into_bytes()
     }
@@ -253,8 +301,14 @@ impl Declaration {
     ) -> Option<DeclarationStatut> {
         let reponse = self.reponses.iter().find(|r| r.exigence == exigence)?;
         let expiree = reponse.expire_le.as_str() < date;
+        // Une confirmation n'établit le verdict que si elle est datée après la
+        // réponse et pas après la date d'évaluation : une confirmation posée
+        // avant le fait (ou trop tard) ne dit rien.
         let confirmation = self.confirmations.iter().find(|confirmation| {
-            confirmation.exigence == exigence && confirmation.decision == reponse.decision
+            confirmation.exigence == exigence
+                && confirmation.decision == reponse.decision
+                && confirmation.le.as_str() >= reponse.le.as_str()
+                && confirmation.le.as_str() <= date
         });
         let etabli = match (confirmation, cle) {
             (Some(confirmation), Some(cle)) if !expiree => {
@@ -362,6 +416,26 @@ mod tests {
             .statut_de("1.3/referent-identifie", "2026-12-17", Some(&autre))
             .expect("réponse 1.3");
         assert!(!confirme.etabli);
+    }
+
+    #[test]
+    fn une_confirmation_antedee_ou_signature_invalide_la_confirmation() {
+        let d = declaration_signee();
+        let cle = cle();
+        // Confirmation antidatée : posée avant la réponse ou après l'audit, elle n'établit rien.
+        let mut avant = d.clone();
+        avant.confirmations[0].le = "2026-11-19".parse().unwrap();
+        let avant_acquit = avant
+            .statut_de("1.3/referent-identifie", "2026-10-01", Some(&cle))
+            .expect("réponse 1.3");
+        assert!(!avant_acquit.etabli);
+        let apres = d
+            .statut_de("1.3/referent-identifie", "2026-11-19", Some(&cle))
+            .expect("réponse 1.3");
+        assert!(
+            !apres.etabli,
+            "date d'évaluation trop basse pour comparer : la réponse date du 2026-11-20"
+        );
     }
 
     #[test]

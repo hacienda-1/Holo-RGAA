@@ -70,7 +70,11 @@
   `controles.toml` (un CDN tiers se déclare explicitement).
 - **Déclaration** : une réponse propose, seule une confirmation **signée** (clés du relecteur,
   HMAC-SHA256 sur l'empreinte canonique de la réponse) établit le verdict. Sans clé fournie,
-  aucune confirmation n'établit rien.
+  aucune confirmation n'établit rien. Si la déclaration porte un champ `service`
+  (nom de domaine), elle ne s'applique qu'à ce service : à l'audit d'un autre
+  domaine, elle est ignorée et les exigences restent « à revoir ». Le rapport
+  porte l'empreinte de la capture, l'empreinte de la déclaration prise en
+  compte et la date d'évaluation.
 - **Motifs** : les URL des motifs et observations sont sanitisées (aucune query/fragment).
 
 ## Garde-fous inchangés

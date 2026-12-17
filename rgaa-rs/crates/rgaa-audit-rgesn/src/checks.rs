@@ -129,10 +129,10 @@ fn document_charge(capture: &NetworkCapture) -> bool {
 /// Domaine enregistrable simplifié (dernier label unique + suffixe) : suffisant
 /// pour distinguer « même site » d'un service tiers, avec `controles` comme
 /// liste blanche explicite pour les hébergeurs multi-domaines.
-fn domaine_enregistrable(host: &str) -> &str {
+pub(crate) fn domaine_enregistrable(host: &str) -> &str {
     let labels: Vec<&str> = host.rsplit('.').collect();
     match labels.len() {
-        0 | 1 | 2 => host,
+        0..=2 => host,
         _ => {
             let debut = host.len() - labels[0].len() - 1 - labels[1].len();
             &host[debut..]
@@ -206,16 +206,30 @@ fn content_type(request: &NetworkRequest) -> &str {
 }
 
 fn est_texte(request: &NetworkRequest) -> bool {
-    let mime = content_type(request).split(';').next().unwrap_or_default();
+    let mime = content_type(request)
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
     mime.starts_with("text/")
         || matches!(
-            mime,
-            "application/javascript" | "application/json" | "application/xml" | "image/svg+xml"
+            mime.as_str(),
+            "application/javascript"
+                | "application/json"
+                | "application/xml"
+                | "application/xhtml+xml"
+                | "image/svg+xml"
         )
 }
 
 fn est_police(request: &NetworkRequest) -> bool {
-    let mime = content_type(request).split(';').next().unwrap_or_default();
+    let mime = content_type(request)
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
     mime.starts_with("font/")
         || mime == "application/font-woff"
         || [".woff", ".woff2", ".ttf", ".otf", ".eot"]
@@ -224,7 +238,13 @@ fn est_police(request: &NetworkRequest) -> bool {
 }
 
 fn est_image(request: &NetworkRequest) -> bool {
-    content_type(request).starts_with("image/") || request.resource_type.as_deref() == Some("Image")
+    let mime = content_type(request)
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    mime.starts_with("image/") || request.resource_type.as_deref() == Some("Image")
 }
 
 fn est_statique(request: &NetworkRequest) -> bool {
@@ -234,7 +254,7 @@ fn est_statique(request: &NetworkRequest) -> bool {
     )
 }
 
-fn host(value: &str) -> String {
+pub(crate) fn host(value: &str) -> String {
     url::Url::parse(value)
         .ok()
         .and_then(|parsed| parsed.host_str().map(str::to_owned))
@@ -255,15 +275,23 @@ pub fn compression_texte(
             observations: vec!["capture échouée ou vide : rien n'a pu être jugé".to_owned()],
         };
     }
+    // Une capture antérieure au collecteur `content-encoding` ne peut pas
+    // distinguer « pas d'en-tête envoyé » de « en-tête non relevé » : aucune
+    // conclusion ne peut être tirée. Le collecteur marque ses captures.
+    if !capture.content_encoding_collecte {
+        return ResultatCheck {
+            id: COMPRESSION_TEXTE.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![Motif::simple("enregistrement_content_encoding_absent")],
+            observations: vec![
+                "capture antérieure au collecteur content-encoding : recollecter".to_owned(),
+            ],
+        };
+    }
     let juges: Vec<_> = capture
         .requests
         .iter()
-        .filter(|r| {
-            succes(r)
-                && hotes.contains(&host(&r.url))
-                && est_texte(r)
-                && r.decoded_bytes.unwrap_or(0) > 0
-        })
+        .filter(|r| succes(r) && hotes.contains(&host(&r.url)) && est_texte(r))
         .collect();
     if juges.is_empty() {
         return ResultatCheck {
@@ -273,7 +301,15 @@ pub fn compression_texte(
             observations: vec!["aucune réponse texte servie par un hôte contrôlé".to_owned()],
         };
     }
-    let fautifs: Vec<_> = juges
+    // Une réponse sans octets décodés : sa présence est connue, sa mesure ne
+    // l'est pas. Elle ne compte pas comme « compressée », elle bloque la
+    // conclusion globale sans inventer un échec.
+    let connus: Vec<_> = juges
+        .iter()
+        .filter(|r| r.decoded_bytes.unwrap_or(0) > 0)
+        .collect();
+    let mesures_incompletes = connus.len() != juges.len();
+    let fautifs: Vec<_> = connus
         .iter()
         .filter(|r| {
             header(r, "content-encoding").map_or(true, |value| {
@@ -282,17 +318,23 @@ pub fn compression_texte(
             })
         })
         .collect();
-    let motifs = fautifs
+    let mut motifs: Vec<Motif> = fautifs
         .iter()
         .map(|r| Motif::sur("texte_non_compresse", url_publique(&r.url)))
         .collect();
+    if mesures_incompletes {
+        motifs.push(Motif::simple("mesure_incomplete"));
+    }
+    let issue = if !fautifs.is_empty() {
+        Issue::NonConforme
+    } else if mesures_incompletes {
+        Issue::SansObjet
+    } else {
+        Issue::Conforme
+    };
     ResultatCheck {
         id: COMPRESSION_TEXTE.id,
-        issue: if fautifs.is_empty() {
-            Issue::Conforme
-        } else {
-            Issue::NonConforme
-        },
+        issue,
         motifs,
         observations: juges
             .iter()
@@ -328,25 +370,33 @@ pub fn polices_limitees(
         .iter()
         .filter(|r| succes(r) && hotes.contains(&host(&r.url)) && est_police(r))
         .collect();
+    let tailles_inconnues = polices.iter().filter(|r| r.decoded_bytes.is_none()).count();
     let octets: u64 = polices.iter().filter_map(|r| r.decoded_bytes).sum();
-    let respecte = polices.len() <= MAX_POLICES
-        || polices.len() <= MAX_VARIANTES && octets <= MAX_OCTETS_POLICES;
-    let motifs = if respecte {
-        vec![]
+    let trop_de_variantes = polices.len() > MAX_VARIANTES;
+    let depasse_octets =
+        polices.len() > MAX_POLICES && tailles_inconnues == 0 && octets > MAX_OCTETS_POLICES;
+    let (motifs, issue) = if trop_de_variantes || depasse_octets {
+        (
+            vec![Motif::sur(
+                "trop_de_polices",
+                format!("{} requête(s), {octets} octets", polices.len()),
+            )],
+            Issue::NonConforme,
+        )
+    } else if polices.len() > MAX_POLICES && tailles_inconnues > 0 {
+        (
+            vec![Motif::simple("taille_police_inconnue")],
+            Issue::SansObjet,
+        )
     } else {
-        vec![Motif::sur(
-            "trop_de_polices",
-            format!("{} requête(s), {octets} octets", polices.len()),
-        )]
+        (vec![], Issue::Conforme)
     };
     ResultatCheck {
         id: POLICES_LIMITEES.id,
         issue: if polices.is_empty() {
             Issue::SansObjet
-        } else if respecte {
-            Issue::Conforme
         } else {
-            Issue::NonConforme
+            issue
         },
         motifs,
         observations: polices
@@ -386,8 +436,16 @@ pub fn formats_images(capture: &NetworkCapture, hotes_supplementaires: &[String]
     let anciens: Vec<_> = images
         .iter()
         .filter(|r| {
-            let mime = content_type(r).split(';').next().unwrap_or_default();
-            matches!(mime, "image/jpeg" | "image/png" | "image/gif" | "image/bmp")
+            let mime = content_type(r)
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            matches!(
+                mime.as_str(),
+                "image/jpeg" | "image/png" | "image/gif" | "image/bmp"
+            )
         })
         .collect();
     let motifs: Vec<Motif> = if anciens.is_empty() {
@@ -527,9 +585,29 @@ mod tests {
         let mut requests = vec![document];
         requests.extend(extra);
         NetworkCapture {
+            content_encoding_collecte: true,
+
             requests,
             cookies: None,
         }
+    }
+
+    #[test]
+    fn une_capture_sans_marquage_content_encoding_est_non_evaluee() {
+        let mut capture = capture(vec![req(
+            "https://exemple.test/a.css",
+            "Stylesheet",
+            "text/css",
+            None,
+            1000,
+        )]);
+        capture.content_encoding_collecte = false;
+        let rapport = compression_texte(&capture, &[]);
+        assert_eq!(rapport.issue, Issue::NonEvalue);
+        assert!(rapport
+            .motifs
+            .iter()
+            .any(|m| m.code == "enregistrement_content_encoding_absent"));
     }
 
     #[test]
@@ -680,6 +758,7 @@ mod tests {
     #[test]
     fn une_capture_vide_donne_non_evalue_jamais_conforme() {
         let capture_vide = NetworkCapture {
+            content_encoding_collecte: true,
             requests: vec![],
             cookies: None,
         };

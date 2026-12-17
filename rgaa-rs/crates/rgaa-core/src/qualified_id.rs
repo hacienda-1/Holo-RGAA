@@ -102,23 +102,32 @@ impl QualifiedId {
 }
 
 /// La syntaxe d'un identifiant qualifié, **sans** la porte du référentiel
-/// connu : forme `referentiel:identifiant` (ou identifiant nu = `rgaa:`),
-/// préfixe alphanumérique, identifiant en `[A-Za-z0-9._-]`.
+/// connu : forme `referentiel:identifiant`, ou identifiant nu (`1.1.1`) lu
+/// comme un identifiant `rgaa:` — cohérent avec [`QualifiedId::from_str`].
+/// Le préfixe, quand il existe, est alphanumérique et l'identifiant en
+/// `[A-Za-z0-9._-]`.
 ///
 /// Séparée de [`QualifiedId::from_str`] pour les chemins qui valident la
 /// forme d'un identifiant d'un référentiel *chargé depuis des données* dont
 /// l'enregistrement côté moteur ([`KNOWN_REFERENTIALS`]) est un pas séparé.
 #[must_use]
 pub fn est_syntaxiquement_valide(value: &str) -> bool {
-    let (referential, id) = match value.split_once(':') {
-        Some(("", _)) | None => return false,
-        Some((referential, id)) => (referential, id),
-    };
-    !id.is_empty()
-        && referential.bytes().all(|b| b.is_ascii_alphanumeric())
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    match value.split_once(':') {
+        None => {
+            !value.is_empty()
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        }
+        Some(("", _)) => false,
+        Some((referential, id)) => {
+            !id.is_empty()
+                && referential.bytes().all(|b| b.is_ascii_alphanumeric())
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        }
+    }
 }
 
 /// Serde pour un champ `Vec<QualifiedId>` qui doit garder le format wire

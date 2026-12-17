@@ -36,6 +36,8 @@ fn sans_libelles_de_rendu(json: &str) {
 #[test]
 fn fixture_legere_passe_et_expose_les_formats() {
     let capture = NetworkCapture {
+        content_encoding_collecte: true,
+
         requests: vec![
             req(100, "Document", "text/html", Some(200)),
             req(200, "Image", "image/avif", Some(200)),
@@ -53,6 +55,8 @@ fn fixture_legere_passe_et_expose_les_formats() {
 #[test]
 fn fixture_lourde_echoue_et_ne_revendiqe_pas_des_indicateurs_de_rendu() {
     let capture = NetworkCapture {
+        content_encoding_collecte: true,
+
         requests: vec![
             req(2_000, "Document", "text/html", Some(200)),
             req(
@@ -73,6 +77,8 @@ fn fixture_lourde_echoue_et_ne_revendiqe_pas_des_indicateurs_de_rendu() {
 #[test]
 fn redirections_et_echecs_sont_hors_perimetre() {
     let capture = NetworkCapture {
+        content_encoding_collecte: true,
+
         requests: vec![
             req(3 * 1024 * 1024, "Document", "text/html", Some(302)),
             req(
@@ -98,6 +104,8 @@ fn redirections_et_echecs_sont_hors_perimetre() {
 #[test]
 fn sans_seuils_la_mesure_est_emise_et_le_verdict_est_a_revoir() {
     let capture = NetworkCapture {
+        content_encoding_collecte: true,
+
         requests: vec![
             req(100, "Document", "text/html", Some(200)),
             req(200, "Image", "image/avif", Some(200)),
@@ -120,6 +128,8 @@ fn sans_seuils_la_mesure_est_emise_et_le_verdict_est_a_revoir() {
 #[test]
 fn un_seuil_partiel_depasse_echoue_quand_meme() {
     let capture = NetworkCapture {
+        content_encoding_collecte: true,
+
         requests: vec![req(3 * 1024 * 1024, "Document", "text/html", Some(200))],
         cookies: None,
     };
@@ -138,6 +148,8 @@ fn un_seuil_partiel_depasse_echoue_quand_meme() {
 #[test]
 fn des_seuils_partiels_respectes_ne_passent_pas() {
     let capture = NetworkCapture {
+        content_encoding_collecte: true,
+
         requests: vec![req(100, "Document", "text/html", Some(200))],
         cookies: None,
     };
@@ -154,6 +166,8 @@ fn des_seuils_partiels_respectes_ne_passent_pas() {
 #[test]
 fn capture_sans_document_reussi_n_est_pas_exploitable() {
     let capture = NetworkCapture {
+        content_encoding_collecte: true,
+
         requests: vec![req(100, "Script", "application/javascript", Some(200))],
         cookies: None,
     };
