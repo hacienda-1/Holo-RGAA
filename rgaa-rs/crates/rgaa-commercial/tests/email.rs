@@ -98,6 +98,7 @@ fn decision(brouillon: &BrouillonEmail, key: &ReviewSigningKey) -> ReviewDecisio
         control_version: Some("commercial-v1".into()),
         signature: None,
         business_impact: None,
+        geste: None,
         carried_from: None,
         event: ReviewEvent {
             status: CriterionStatus::Pass,

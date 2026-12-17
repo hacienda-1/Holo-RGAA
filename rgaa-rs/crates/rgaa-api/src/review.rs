@@ -30,6 +30,7 @@ pub struct ReviewSubmission {
     pub fingerprint: Option<String>,
     pub control_version: Option<String>,
     pub test_key: Option<String>,
+    pub page: Option<String>,
 }
 
 fn default_target_kind() -> String {
@@ -43,6 +44,10 @@ pub async fn submit(
     Extension(auth): Extension<AuthContext>,
     Form(input): Form<ReviewSubmission>,
 ) -> Result<Response, StatusCode> {
+    // ADR 0010: this route authenticates an API key, which must not decide on an SEO page.
+    if input.page.is_some_and(|page| !page.trim().is_empty()) {
+        return Err(StatusCode::FORBIDDEN);
+    }
     let decision_status = match input.decision.as_str() {
         "conforme" | "approuve" => CriterionStatus::Pass,
         "non_conforme" | "refuse" => CriterionStatus::Fail,
@@ -59,6 +64,7 @@ pub async fn submit(
         },
         "control" => ReviewTarget::Control {
             control_id: input.target_id.clone(),
+            page: None,
         },
         "deliverable" => ReviewTarget::Deliverable {
             deliverable_id: input.target_id.clone(),
@@ -83,6 +89,7 @@ pub async fn submit(
         signature: None,
         // Documented as control-only; the page form always posts an impact.
         business_impact: input.impact.filter(|_| is_control),
+        geste: None,
         carried_from: None,
         event: ReviewEvent {
             status: decision_status,
