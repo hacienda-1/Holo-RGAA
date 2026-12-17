@@ -6,6 +6,7 @@ version = 1
 
 [[controle]]
 id = "T01"
+version = 1
 famille = "tech"
 intitule = "robots.txt récupérable (200) sur chaque origine auditée ; erreur ou absence distinguées"
 source = "html"
@@ -14,6 +15,7 @@ moteur = "existant"
 
 [[controle]]
 id = "T02"
+version = 1
 famille = "tech"
 intitule = "Aucune URL du sitemap n'est interdite par robots.txt pour Googlebot"
 source = "html"
@@ -22,6 +24,7 @@ moteur = "seo"
 
 [[controle]]
 id = "T03"
+version = 1
 famille = "tech"
 intitule = "robots.txt déclare au moins une directive Sitemap:"
 source = "html"
@@ -38,6 +41,7 @@ source_phrase = "sitemap: [Optional, zero or more per file] The location of a si
 
 [[controle]]
 id = "T04"
+version = 1
 famille = "tech"
 intitule = "robots.txt ≤ 500 Kio (au-delà Google ignore la suite)"
 source = "html"
@@ -54,14 +58,16 @@ source_phrase = "Google enforces a robots.txt file size limit of 500 kibibytes (
 
 [[controle]]
 id = "T05"
+version = 1
 famille = "tech"
-intitule = "Sitemap XML bien formé, ≤ 50 000 URL et ≤ 50 Mo décompressé par fichier"
+intitule = "Sitemap (XML ou texte, une URL par ligne) bien formé, ≤ 50 000 URL et ≤ 50 Mo décompressé par fichier"
 source = "html"
 nature = "exigence"
 moteur = "seo"
 
 [[controle]]
 id = "T06"
+version = 1
 famille = "tech"
 intitule = "Chaque URL du sitemap répond 200 en fin de chaîne"
 source = "html"
@@ -70,6 +76,7 @@ moteur = "existant"
 
 [[controle]]
 id = "T07"
+version = 1
 famille = "tech"
 intitule = "URL du sitemap non redirigée"
 source = "html"
@@ -78,6 +85,7 @@ moteur = "existant"
 
 [[controle]]
 id = "T08"
+version = 1
 famille = "tech"
 intitule = "URL du sitemap canonique d'elle-même"
 source = "html"
@@ -86,6 +94,7 @@ moteur = "seo"
 
 [[controle]]
 id = "T09"
+version = 1
 famille = "tech"
 intitule = "URL du sitemap sans noindex (meta ou X-Robots-Tag)"
 source = "html"
@@ -94,14 +103,16 @@ moteur = "seo"
 
 [[controle]]
 id = "T10"
+version = 1
 famille = "tech"
-intitule = "lastmod au format W3C Datetime et pas dans le futur"
+intitule = "lastmod au format W3C Datetime (AAAA, AAAA-MM, AAAA-MM-JJ ou date-heure, secondes facultatives) et pas dans le futur"
 source = "html"
 nature = "exigence"
 moteur = "seo"
 
 [[controle]]
 id = "T11"
+version = 1
 famille = "tech"
 intitule = "Page auditée : statut final 2xx"
 source = "html"
@@ -110,6 +121,7 @@ moteur = "existant"
 
 [[controle]]
 id = "T12"
+version = 1
 famille = "tech"
 intitule = "Chaîne de redirections ≤ 1 saut (Google en suit 10 au plus)"
 source = "html"
@@ -118,6 +130,7 @@ moteur = "seo"
 
 [[controle]]
 id = "T13"
+version = 1
 famille = "tech"
 intitule = "Aucune boucle de redirection"
 source = "html"
@@ -126,6 +139,7 @@ moteur = "seo"
 
 [[controle]]
 id = "T14"
+version = 1
 famille = "tech"
 intitule = "http:// redirige en 301 ou 308 vers la même ressource en https://"
 source = "html"
@@ -134,6 +148,7 @@ moteur = "seo"
 
 [[controle]]
 id = "T15"
+version = 1
 famille = "tech"
 intitule = "Une seule variante d'hôte (www ou sans www) ; l'autre redirige"
 source = "html"
@@ -150,6 +165,7 @@ source_phrase = "Pick one of those URLs as your canonical URL, and use redirects
 
 [[controle]]
 id = "T16"
+version = 1
 famille = "tech"
 intitule = "Conflit entre meta robots et X-Robots-Tag sur une même page"
 source = "html"
@@ -158,6 +174,7 @@ moteur = "seo"
 
 [[controle]]
 id = "T17"
+version = 1
 famille = "tech"
 intitule = "Soft 404 : statut 200 et title ou h1 contenant « 404 », « introuvable », « not found »"
 source = "html"
@@ -166,6 +183,7 @@ moteur = "seo"
 
 [[controle]]
 id = "T18"
+version = 1
 famille = "tech"
 intitule = "Profondeur de clic ≤ 3 depuis l'accueil dans le crawl borné"
 source = "html"
@@ -174,6 +192,7 @@ moteur = "seo"
 
 [[controle]]
 id = "T19"
+version = 1
 famille = "tech"
 intitule = "Page orpheline : dans le sitemap, aucun lien interne entrant observé"
 source = "html"
@@ -182,14 +201,16 @@ moteur = "seo"
 
 [[controle]]
 id = "T20"
+version = 1
 famille = "tech"
-intitule = "Identifiant de session dans l'URL (PHPSESSID, jsessionid, sid=)"
+intitule = "Identifiant de session dans l'URL (PHPSESSID, jsessionid, sessionid) ; sid= est l'exemple recommandé par Google"
 source = "html"
 nature = "recommandation"
 moteur = "seo"
 
 [[controle]]
 id = "T21"
+version = 1
 famille = "tech"
 intitule = "URL > 2 048 caractères"
 source = "html"
@@ -198,6 +219,7 @@ moteur = "seo"
 
 [[controle]]
 id = "T22"
+version = 1
 famille = "tech"
 intitule = "Liens internes en rel=nofollow"
 source = "html"
@@ -206,6 +228,7 @@ moteur = "seo"
 
 [[controle]]
 id = "T23"
+version = 1
 famille = "tech"
 intitule = "Liens internes en 4xx ou 5xx (au-delà du sitemap)"
 source = "html"
@@ -222,6 +245,7 @@ source_phrase = "In general, we recommend fixing only 404 errors that you link t
 
 [[controle]]
 id = "T24"
+version = 1
 famille = "tech"
 intitule = "Certificat TLS valide, chaîne complète, ≥ 14 jours avant expiration"
 source = "html"
@@ -230,6 +254,7 @@ moteur = "existant"
 
 [[controle]]
 id = "T25"
+version = 1
 famille = "tech"
 intitule = "En-tête HSTS présent"
 source = "html"
@@ -238,6 +263,7 @@ moteur = "existant"
 
 [[controle]]
 id = "T26"
+version = 1
 famille = "tech"
 intitule = "Contenu mixte : ressource http:// chargée par une page https://"
 source = "dom"
@@ -246,6 +272,7 @@ moteur = "seo"
 
 [[controle]]
 id = "T27"
+version = 1
 famille = "tech"
 intitule = "HTML brut tronqué à 256 Kio : à revoir"
 source = "html"
@@ -254,22 +281,25 @@ moteur = "existant"
 
 [[controle]]
 id = "T28"
+version = 1
 famille = "tech"
-intitule = "Content-Type text/html avec charset déclaré"
+intitule = "Content-Type text/html avec charset déclaré (en-tête, <meta charset> ou <meta http-equiv=\"Content-Type\">)"
 source = "html"
 nature = "exigence"
 moteur = "seo"
 
 [[controle]]
 id = "T29"
+version = 1
 famille = "tech"
-intitule = "hreflang : chaque valeur est un code BCP 47 valide ou x-default"
+intitule = "hreflang : chaque valeur est un code BCP 47 valide limité aux codes pris en charge par Google (langue ISO 639-1, région ISO 3166-1 alpha-2) ou x-default"
 source = "html"
 nature = "exigence"
 moteur = "seo"
 
 [[controle]]
 id = "T30"
+version = 1
 famille = "tech"
 intitule = "hreflang réciproque : la page cible renvoie vers la page source"
 source = "html"
@@ -286,6 +316,7 @@ source_phrase = "If two pages don't both point to each other, the tags will be i
 
 [[controle]]
 id = "T31"
+version = 1
 famille = "tech"
 intitule = "hreflang : x-default présent dès deux langues"
 source = "html"
@@ -294,6 +325,7 @@ moteur = "seo"
 
 [[controle]]
 id = "T32"
+version = 1
 famille = "tech"
 intitule = "hreflang : la cible répond 200 et est canonique"
 source = "html"
@@ -302,6 +334,7 @@ moteur = "seo"
 
 [[controle]]
 id = "T33"
+version = 1
 famille = "tech"
 intitule = "Pagination : la page n ne pointe pas son canonical vers la page 1"
 source = "html"
@@ -310,6 +343,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O01"
+version = 1
 famille = "onpage"
 intitule = "<title> présent et non vide"
 source = "html"
@@ -326,6 +360,7 @@ source_phrase = "Make sure every page on your site has a title specified in the 
 
 [[controle]]
 id = "O02"
+version = 1
 famille = "onpage"
 intitule = "Un seul <title> dans le document"
 source = "html"
@@ -334,14 +369,16 @@ moteur = "seo"
 
 [[controle]]
 id = "O03"
+version = 1
 famille = "onpage"
-intitule = "Longueur du title entre 30 et 60 caractères"
+intitule = "Title de 60 caractères au plus (repère : pas de minimum)"
 source = "html"
 nature = "repere"
 moteur = "seo"
 
 [[controle]]
 id = "O04"
+version = 1
 famille = "onpage"
 intitule = "Title unique sur le périmètre audité"
 source = "html"
@@ -350,6 +387,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O05"
+version = 1
 famille = "onpage"
 intitule = "Meta description présente"
 source = "html"
@@ -358,14 +396,16 @@ moteur = "seo"
 
 [[controle]]
 id = "O06"
+version = 1
 famille = "onpage"
-intitule = "Meta description entre 70 et 160 caractères"
+intitule = "Meta description de 160 caractères au plus (repère : pas de minimum)"
 source = "html"
 nature = "repere"
 moteur = "seo"
 
 [[controle]]
 id = "O07"
+version = 1
 famille = "onpage"
 intitule = "Meta description unique sur le périmètre"
 source = "html"
@@ -382,6 +422,7 @@ source_phrase = "Identical or similar descriptions on every page of a site aren'
 
 [[controle]]
 id = "O08"
+version = 1
 famille = "onpage"
 intitule = "Exactement un h1"
 source = "html"
@@ -389,15 +430,8 @@ nature = "repere"
 moteur = "seo"
 
 [[controle]]
-id = "O09"
-famille = "onpage"
-intitule = "h1 non vide, entre 20 et 80 caractères"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
 id = "O10"
+version = 1
 famille = "onpage"
 intitule = "Canonical présent"
 source = "html"
@@ -406,6 +440,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O11"
+version = 1
 famille = "onpage"
 intitule = "Un seul canonical, placé dans <head>"
 source = "html"
@@ -422,6 +457,7 @@ source_phrase = "The rel=\"canonical\" link element is only accepted if it appea
 
 [[controle]]
 id = "O12"
+version = 1
 famille = "onpage"
 intitule = "Canonical en URL absolue https"
 source = "html"
@@ -430,6 +466,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O13"
+version = 1
 famille = "onpage"
 intitule = "Cible du canonical : 200, non redirigée, indexable"
 source = "html"
@@ -438,6 +475,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O14"
+version = 1
 famille = "onpage"
 intitule = "Canonical autoréférent pour une page du sitemap"
 source = "html"
@@ -446,14 +484,16 @@ moteur = "seo"
 
 [[controle]]
 id = "O15"
+version = 1
 famille = "onpage"
-intitule = "Canonical identique entre HTML brut et DOM rendu"
+intitule = "Canonical identique entre HTML brut et DOM rendu (un canonical posé seulement par JavaScript est permis)"
 source = "dom"
 nature = "recommandation"
 moteur = "seo"
 
 [[controle]]
 id = "O16"
+version = 1
 famille = "onpage"
 intitule = "meta viewport avec width=device-width"
 source = "html"
@@ -462,6 +502,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O17"
+version = 1
 famille = "onpage"
 intitule = "Open Graph : og:title, og:description, og:image, og:url présents"
 source = "html"
@@ -470,6 +511,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O18"
+version = 1
 famille = "onpage"
 intitule = "og:url égal au canonical"
 source = "html"
@@ -478,22 +520,25 @@ moteur = "seo"
 
 [[controle]]
 id = "O19"
+version = 1
 famille = "onpage"
-intitule = "Images : width et height déclarés (stabilité de mise en page)"
-source = "html"
+intitule = "Images sans width et height, signalées seulement si le CLS de la page est mesuré et mauvais (> 0,1)"
+source = "crux"
 nature = "recommandation"
 moteur = "seo"
 
 [[controle]]
 id = "O20"
+version = 1
 famille = "onpage"
-intitule = "Image LCP sans loading=lazy"
+intitule = "Image LCP sans loading=lazy (audit lcp-lazy-loaded, ou lcp-discovery-insight depuis Lighthouse 13)"
 source = "psi"
 nature = "recommandation"
 moteur = "seo"
 
 [[controle]]
 id = "O21"
+version = 1
 famille = "onpage"
 intitule = "Image > 200 Ko transférés"
 source = "dom"
@@ -502,6 +547,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O22"
+version = 1
 famille = "onpage"
 intitule = "Liens crawlables : <a href> avec URL résoluble, ni javascript: ni vide"
 source = "html"
@@ -510,6 +556,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O23"
+version = 1
 famille = "onpage"
 intitule = "La page a au moins un lien interne sortant"
 source = "html"
@@ -518,6 +565,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O24"
+version = 1
 famille = "onpage"
 intitule = "Requête principale de la page (1re requête GSC en clics) présente dans le title"
 source = "gsc"
@@ -526,6 +574,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O25"
+version = 1
 famille = "onpage"
 intitule = "… présente dans le h1"
 source = "gsc"
@@ -534,6 +583,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O26"
+version = 1
 famille = "onpage"
 intitule = "… présente dans les 100 premiers mots du contenu principal"
 source = "gsc"
@@ -542,6 +592,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O27"
+version = 1
 famille = "onpage"
 intitule = "… présente dans la meta description"
 source = "gsc"
@@ -550,6 +601,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O28"
+version = 1
 famille = "onpage"
 intitule = "Densité de la requête > 3 % : sur-optimisation"
 source = "gsc"
@@ -558,6 +610,7 @@ moteur = "seo"
 
 [[controle]]
 id = "O29"
+version = 1
 famille = "onpage"
 intitule = "Moins d'un tiers des h2 contiennent un terme de la requête"
 source = "gsc"
@@ -566,6 +619,7 @@ moteur = "seo"
 
 [[controle]]
 id = "C01"
+version = 1
 famille = "contenu"
 intitule = "Contenu principal (main, sinon article) < 300 mots"
 source = "html"
@@ -574,30 +628,16 @@ moteur = "seo"
 
 [[controle]]
 id = "C02"
+version = 1
 famille = "contenu"
-intitule = "Indice de lisibilité selon lang : Kandel-Moles (fr) ou Flesch (en) < 50"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
-id = "C03"
-famille = "contenu"
-intitule = "Longueur moyenne des phrases > 25 mots"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
-id = "C04"
-famille = "contenu"
-intitule = "Au moins une phrase > 35 mots"
+intitule = "Lisibilité des paragraphes, un seul résultat : indice (Kandel-Moles en français, Flesch en anglais) < 50, phrase moyenne > 25 mots, phrase de plus de 35 mots"
 source = "html"
 nature = "repere"
 moteur = "seo"
 
 [[controle]]
 id = "C05"
+version = 1
 famille = "contenu"
 intitule = "Paragraphe > 150 mots"
 source = "html"
@@ -606,14 +646,16 @@ moteur = "seo"
 
 [[controle]]
 id = "C06"
+version = 1
 famille = "contenu"
-intitule = "Voix passive > 20 % des phrases (en ; non évalué dans les autres langues)"
+intitule = "Voix passive > 20 % des phrases (en ; non évalué dans les autres langues, faute de seuil réglé sur des textes français)"
 source = "html"
 nature = "repere"
 moteur = "seo"
 
 [[controle]]
 id = "C07"
+version = 1
 famille = "contenu"
 intitule = "Contenu principal identique (empreinte exacte après normalisation) sur deux URL"
 source = "html"
@@ -621,47 +663,35 @@ nature = "recommandation"
 moteur = "seo"
 
 [[controle]]
-id = "C08"
-famille = "contenu"
-intitule = "Quasi-doublon : Jaccard des 5-grammes de mots ≥ 0,9"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
 id = "C09"
+version = 1
 famille = "contenu"
-intitule = "Date de mise à jour visible ou dateModified présente"
+intitule = "Article : date de publication ou de mise à jour visible (« Publié le », time) ou en données structurées ; non applicable hors article"
 source = "html"
 nature = "repere"
 moteur = "seo"
 
 [[controle]]
 id = "C10"
+version = 1
 famille = "contenu"
-intitule = "Auteur identifié (byline, rel=author ou author en JSON-LD)"
+intitule = "Article : auteur affiché (byline, rel=author) et auteur en données structurées, un seul résultat ; non applicable hors article"
 source = "html"
 nature = "repere"
 moteur = "seo"
 
 [[controle]]
 id = "C11"
+version = 1
 famille = "contenu"
-intitule = "Pages mentions légales, contact et à propos atteignables depuis l'accueil"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
-id = "C12"
-famille = "contenu"
-intitule = "Appel à l'action dans les 500 premiers mots"
+intitule = "Pages mentions légales et contact atteignables depuis l'accueil"
 source = "html"
 nature = "repere"
 moteur = "seo"
 
 [[controle]]
 id = "S01"
+version = 1
 famille = "schema"
 intitule = "Chaque bloc application/ld+json se lit comme du JSON"
 source = "html"
@@ -670,6 +700,7 @@ moteur = "existant"
 
 [[controle]]
 id = "S02"
+version = 1
 famille = "schema"
 intitule = "@context vaut schema.org (http ou https)"
 source = "html"
@@ -678,6 +709,7 @@ moteur = "seo"
 
 [[controle]]
 id = "S03"
+version = 1
 famille = "schema"
 intitule = "@type présent à la racine ou dans @graph"
 source = "html"
@@ -686,6 +718,7 @@ moteur = "seo"
 
 [[controle]]
 id = "S04"
+version = 1
 famille = "schema"
 intitule = "@type connu du vocabulaire schema.org (liste figée et versionnée)"
 source = "html"
@@ -694,6 +727,7 @@ moteur = "seo"
 
 [[controle]]
 id = "S05"
+version = 1
 famille = "schema"
 intitule = "Organization : name, url et logo"
 source = "html"
@@ -702,6 +736,7 @@ moteur = "seo"
 
 [[controle]]
 id = "S06"
+version = 1
 famille = "schema"
 intitule = "Organization.sameAs : URL absolues"
 source = "html"
@@ -710,14 +745,16 @@ moteur = "seo"
 
 [[controle]]
 id = "S07"
+version = 1
 famille = "schema"
-intitule = "BreadcrumbList : position 1..n consécutives, item sur le même hôte"
+intitule = "BreadcrumbList : au moins deux ListItem, positions 1..n consécutives"
 source = "html"
 nature = "exigence"
 moteur = "seo"
 
 [[controle]]
 id = "S08"
+version = 1
 famille = "schema"
 intitule = "Article et BlogPosting : headline, image, datePublished ISO 8601, author.name"
 source = "html"
@@ -726,6 +763,7 @@ moteur = "seo"
 
 [[controle]]
 id = "S09"
+version = 1
 famille = "schema"
 intitule = "dateModified ≥ datePublished"
 source = "html"
@@ -734,6 +772,7 @@ moteur = "seo"
 
 [[controle]]
 id = "S10"
+version = 1
 famille = "schema"
 intitule = "Product : name et au moins offers, review ou aggregateRating"
 source = "html"
@@ -750,46 +789,52 @@ source_phrase = "Product snippets require either review or aggregateRating or of
 
 [[controle]]
 id = "S11"
+version = 1
 famille = "schema"
-intitule = "Offer : price numérique, priceCurrency ISO 4217, availability en URL schema.org"
+intitule = "Offer : price (ou priceSpecification.price) numérique, priceCurrency ISO 4217 si présente, availability en URL schema.org ou nom court"
 source = "html"
 nature = "exigence"
 moteur = "seo"
 
 [[controle]]
 id = "S12"
+version = 1
 famille = "schema"
-intitule = "AggregateRating : ratingValue entre worstRating et bestRating, ratingCount > 0"
+intitule = "AggregateRating : ratingValue (nombre, fraction ou pourcentage) entre worstRating et bestRating, ratingCount > 0"
 source = "html"
 nature = "exigence"
 moteur = "seo"
 
 [[controle]]
 id = "S13"
+version = 1
 famille = "schema"
-intitule = "FAQPage : chaque Question a acceptedAnswer.text (résultat enrichi réservé à certains sites depuis 2023)"
+intitule = "FAQPage : chaque Question a acceptedAnswer.text (Google n'affiche plus ce résultat enrichi)"
 source = "html"
 nature = "repere"
 moteur = "seo"
 
 [[controle]]
 id = "S14"
+version = 1
 famille = "schema"
-intitule = "HowTo : résultat enrichi retiré par Google en 2023, signalé pour information"
+intitule = "HowTo : Google n'affiche plus ce résultat enrichi, signalé pour information"
 source = "html"
 nature = "repere"
 moteur = "seo"
 
 [[controle]]
 id = "S15"
+version = 1
 famille = "schema"
-intitule = "LocalBusiness : address en PostalAddress et telephone"
+intitule = "LocalBusiness : address en PostalAddress et name (telephone est recommandé, non requis)"
 source = "html"
 nature = "exigence"
 moteur = "seo"
 
 [[controle]]
 id = "S16"
+version = 1
 famille = "schema"
 intitule = "Event : startDate ISO 8601 et location"
 source = "html"
@@ -798,6 +843,7 @@ moteur = "seo"
 
 [[controle]]
 id = "S17"
+version = 1
 famille = "schema"
 intitule = "URL des propriétés JSON-LD absolues"
 source = "html"
@@ -806,6 +852,7 @@ moteur = "seo"
 
 [[controle]]
 id = "S18"
+version = 1
 famille = "schema"
 intitule = "JSON-LD présent dans le HTML brut, pas seulement après rendu"
 source = "dom"
@@ -814,6 +861,7 @@ moteur = "seo"
 
 [[controle]]
 id = "S19"
+version = 1
 famille = "schema"
 intitule = "name ou headline égal au h1 ou au title après normalisation (information)"
 source = "html"
@@ -822,6 +870,7 @@ moteur = "seo"
 
 [[controle]]
 id = "S20"
+version = 1
 famille = "schema"
 intitule = "Microdonnées ou RDFa détectées (itemscope, typeof), signalées"
 source = "html"
@@ -830,6 +879,7 @@ moteur = "seo"
 
 [[controle]]
 id = "S21"
+version = 1
 famille = "schema"
 intitule = "URL Inspection : richResultsResult FAIL pour un type détecté"
 source = "gsc"
@@ -837,7 +887,17 @@ nature = "exigence"
 moteur = "seo"
 
 [[controle]]
+id = "S22"
+version = 1
+famille = "schema"
+intitule = "Au moins une page du site porte des données structurées (JSON-LD, microdonnées ou RDFa) ; aucune : à revoir"
+source = "html"
+nature = "repere"
+moteur = "seo"
+
+[[controle]]
 id = "A01"
+version = 1
 famille = "aeo"
 intitule = "Accès par robot IA (GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-SearchBot, PerplexityBot, Google-Extended, Applebot-Extended, CCBot…) : autorisé, bloqué ou inconnu"
 source = "html"
@@ -846,6 +906,7 @@ moteur = "existant"
 
 [[controle]]
 id = "A02"
+version = 1
 famille = "aeo"
 intitule = "Google-Extended bloqué alors que Googlebot est autorisé : sans effet sur AI Overviews, signalé"
 source = "html"
@@ -862,6 +923,7 @@ source_phrase = "Google-Extended doesn't impact a site's inclusion in Google Sea
 
 [[controle]]
 id = "A03"
+version = 1
 famille = "aeo"
 intitule = "llms.txt lu, borné à 256 Kio"
 source = "html"
@@ -870,14 +932,16 @@ moteur = "existant"
 
 [[controle]]
 id = "A04"
+version = 1
 famille = "aeo"
-intitule = "llms.txt : H1 initial, résumé en citation, sections H2 de liens Markdown"
+intitule = "llms.txt : H1 initial (seule section requise ; citation et sections H2 de liens sont facultatives)"
 source = "html"
 nature = "exigence"
 moteur = "seo"
 
 [[controle]]
 id = "A05"
+version = 1
 famille = "aeo"
 intitule = "Liens de llms.txt : comptés par hôte, jamais suivis"
 source = "html"
@@ -886,30 +950,16 @@ moteur = "seo"
 
 [[controle]]
 id = "A06"
+version = 1
 famille = "aeo"
-intitule = "Titre en forme de question suivi d'un paragraphe de 40 à 60 mots"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
-id = "A07"
-famille = "aeo"
-intitule = "Bloc définition : h2 « Qu'est-ce que X » puis phrase « X est … »"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
-id = "A08"
-famille = "aeo"
-intitule = "Titre « Comment … » suivi d'une liste ordonnée"
+intitule = "Réponse directe, un seul résultat : question suivie d'un paragraphe de 40 à 60 mots, définition « X est », « Comment » suivi d'une liste ordonnée, premier paragraphe de 60 mots au plus"
 source = "html"
 nature = "repere"
 moteur = "seo"
 
 [[controle]]
 id = "A09"
+version = 1
 famille = "aeo"
 intitule = "Tableau de comparaison avec en-têtes <th>"
 source = "html"
@@ -918,6 +968,7 @@ moteur = "seo"
 
 [[controle]]
 id = "A10"
+version = 1
 famille = "aeo"
 intitule = "Questions de la FAQ visible identiques à celles du FAQPage JSON-LD"
 source = "html"
@@ -926,6 +977,7 @@ moteur = "seo"
 
 [[controle]]
 id = "A11"
+version = 1
 famille = "aeo"
 intitule = "Titre, titres et texte principal identiques entre HTML brut et rendu"
 source = "dom"
@@ -934,6 +986,7 @@ moteur = "existant"
 
 [[controle]]
 id = "A12"
+version = 1
 famille = "aeo"
 intitule = "nosnippet, max-snippet:0 ou data-nosnippet : extraits et réponses IA bloqués"
 source = "html"
@@ -941,15 +994,8 @@ nature = "exigence"
 moteur = "seo"
 
 [[controle]]
-id = "A13"
-famille = "aeo"
-intitule = "Premier paragraphe du contenu principal ≤ 60 mots (réponse directe)"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
 id = "A14"
+version = 1
 famille = "aeo"
 intitule = "Fichier de clé IndexNow publié (Bing, Yandex), signalé"
 source = "html"
@@ -958,6 +1004,7 @@ moteur = "seo"
 
 [[controle]]
 id = "G01"
+version = 1
 famille = "geo"
 intitule = "GA4 : sessions venant d'assistants IA (chatgpt.com, perplexity.ai, gemini.google.com, copilot.microsoft.com, claude.ai…) par page d'entrée"
 source = "ga4"
@@ -966,6 +1013,7 @@ moteur = "seo"
 
 [[controle]]
 id = "G02"
+version = 1
 famille = "geo"
 intitule = "GA4 : évolution de ces sessions, période contre période de base"
 source = "ga4"
@@ -974,6 +1022,7 @@ moteur = "seo"
 
 [[controle]]
 id = "G03"
+version = 1
 famille = "geo"
 intitule = "Page qui reçoit du trafic IA alors que robots.txt bloque le robot de recherche de cet assistant"
 source = "ga4"
@@ -982,6 +1031,7 @@ moteur = "seo"
 
 [[controle]]
 id = "G04"
+version = 1
 famille = "geo"
 intitule = "Organization.sameAs vers Wikidata, Wikipedia ou LinkedIn"
 source = "html"
@@ -990,6 +1040,7 @@ moteur = "seo"
 
 [[controle]]
 id = "G05"
+version = 1
 famille = "geo"
 intitule = "Nom, adresse et téléphone identiques entre les pages et LocalBusiness"
 source = "html"
@@ -997,15 +1048,8 @@ nature = "repere"
 moteur = "seo"
 
 [[controle]]
-id = "G06"
-famille = "geo"
-intitule = "Page auteur avec Person en JSON-LD"
-source = "html"
-nature = "repere"
-moteur = "seo"
-
-[[controle]]
 id = "G07"
+version = 1
 famille = "geo"
 intitule = "Chiffre ou pourcentage sans lien de source dans le même paragraphe"
 source = "html"
@@ -1014,6 +1058,7 @@ moteur = "seo"
 
 [[controle]]
 id = "G08"
+version = 1
 famille = "geo"
 intitule = "Citation <blockquote> ou <q> sans attribution"
 source = "html"
@@ -1022,6 +1067,7 @@ moteur = "seo"
 
 [[controle]]
 id = "G09"
+version = 1
 famille = "geo"
 intitule = "dateModified de plus de 12 mois sur une page qui reçoit des impressions"
 source = "html"
@@ -1030,6 +1076,7 @@ moteur = "seo"
 
 [[controle]]
 id = "G10"
+version = 1
 famille = "geo"
 intitule = "Part des requêtes GSC de 6 mots ou plus, ou formulées en question (mesurée avant hachage)"
 source = "gsc"
@@ -1038,6 +1085,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q01"
+version = 1
 famille = "gsc"
 intitule = "Striking distance : positions 11 à 20 et impressions ≥ seuil"
 source = "gsc"
@@ -1046,6 +1094,7 @@ moteur = "existant"
 
 [[controle]]
 id = "Q02"
+version = 1
 famille = "gsc"
 intitule = "Cannibalisation : au moins deux pages pour une même requête"
 source = "gsc"
@@ -1054,6 +1103,7 @@ moteur = "existant"
 
 [[controle]]
 id = "Q03"
+version = 1
 famille = "gsc"
 intitule = "Gap de couverture"
 source = "gsc"
@@ -1062,6 +1112,7 @@ moteur = "existant"
 
 [[controle]]
 id = "Q04"
+version = 1
 famille = "gsc"
 intitule = "CTR sous le 1er quartile du site pour la même tranche de position (1, 2, 3, 4–5, 6–10), impressions ≥ 100"
 source = "gsc"
@@ -1070,6 +1121,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q05"
+version = 1
 famille = "gsc"
 intitule = "Page en déclin : clics −30 % contre la base, avec ≥ 50 clics en base"
 source = "gsc"
@@ -1078,6 +1130,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q06"
+version = 1
 famille = "gsc"
 intitule = "Requête qui perd ≥ 3 places de position avec ≥ 100 impressions"
 source = "gsc"
@@ -1086,6 +1139,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q07"
+version = 1
 famille = "gsc"
 intitule = "Requête en hausse : impressions +100 % contre la base"
 source = "gsc"
@@ -1094,6 +1148,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q08"
+version = 1
 famille = "gsc"
 intitule = "Page du sitemap sans impression sur 90 jours"
 source = "gsc"
@@ -1102,6 +1157,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q09"
+version = 1
 famille = "gsc"
 intitule = "Page avec impressions mais absente du sitemap"
 source = "gsc"
@@ -1110,6 +1166,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q10"
+version = 1
 famille = "gsc"
 intitule = "Intention commerciale de la requête, par liste de termes versionnée et par langue (mesurée avant hachage)"
 source = "gsc"
@@ -1118,6 +1175,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q11"
+version = 1
 famille = "gsc"
 intitule = "Écart de CTR mobile contre desktop au-delà du seuil sur une même page"
 source = "gsc"
@@ -1126,6 +1184,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q12"
+version = 1
 famille = "gsc"
 intitule = "Données plus anciennes que J-3 : à revoir"
 source = "gsc"
@@ -1134,6 +1193,7 @@ moteur = "existant"
 
 [[controle]]
 id = "Q13"
+version = 1
 famille = "gsc"
 intitule = "URL Inspection : URL du sitemap dont coverageState n'est pas indexée"
 source = "gsc"
@@ -1142,6 +1202,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q14"
+version = 1
 famille = "gsc"
 intitule = "URL Inspection : googleCanonical différent de userCanonical"
 source = "gsc"
@@ -1150,6 +1211,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q15"
+version = 1
 famille = "gsc"
 intitule = "URL Inspection : robotsTxtState DISALLOWED"
 source = "gsc"
@@ -1158,6 +1220,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q16"
+version = 1
 famille = "gsc"
 intitule = "URL Inspection : indexingState BLOCKED_BY_META_TAG ou BLOCKED_BY_HTTP_HEADER"
 source = "gsc"
@@ -1166,6 +1229,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q17"
+version = 1
 famille = "gsc"
 intitule = "URL Inspection : pageFetchState différent de SUCCESSFUL"
 source = "gsc"
@@ -1174,6 +1238,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q18"
+version = 1
 famille = "gsc"
 intitule = "URL Inspection : dernier crawl il y a plus de 90 jours"
 source = "gsc"
@@ -1182,14 +1247,16 @@ moteur = "seo"
 
 [[controle]]
 id = "Q19"
+version = 1
 famille = "gsc"
-intitule = "Sitemaps : sitemap soumis avec errors > 0 ou warnings > 0"
+intitule = "Sitemaps : sitemap soumis avec errors > 0 (les warnings ne sont pas critiques)"
 source = "gsc"
 nature = "exigence"
 moteur = "seo"
 
 [[controle]]
 id = "Q20"
+version = 1
 famille = "gsc"
 intitule = "Sitemaps : lastDownloaded il y a plus de 30 jours ou isPending"
 source = "gsc"
@@ -1198,6 +1265,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q21"
+version = 1
 famille = "gsc"
 intitule = "Sitemaps déclarés dans robots.txt différents des sitemaps soumis"
 source = "gsc"
@@ -1206,6 +1274,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Q22"
+version = 1
 famille = "gsc"
 intitule = "Part des impressions avec apparence enrichie (searchAppearance), pour information"
 source = "gsc"
@@ -1214,6 +1283,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Y01"
+version = 1
 famille = "ga4"
 intitule = "Page d'entrée organique : sessions −30 % contre la base"
 source = "ga4"
@@ -1222,6 +1292,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Y02"
+version = 1
 famille = "ga4"
 intitule = "engagementRate sous le 1er quartile du site avec ≥ 100 sessions"
 source = "ga4"
@@ -1230,6 +1301,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Y03"
+version = 1
 famille = "ga4"
 intitule = "Page organique sans événement clé sur 90 jours avec ≥ 200 sessions"
 source = "ga4"
@@ -1238,6 +1310,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Y04"
+version = 1
 famille = "ga4"
 intitule = "Page avec sessions GA4 mais absente du sitemap"
 source = "ga4"
@@ -1246,6 +1319,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Y05"
+version = 1
 famille = "ga4"
 intitule = "Page en 404 au crawl qui reçoit encore des sessions"
 source = "ga4"
@@ -1254,6 +1328,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Y06"
+version = 1
 famille = "ga4"
 intitule = "Écart > 50 % entre clics GSC et sessions organiques GA4 sur une page (balisage à vérifier)"
 source = "ga4"
@@ -1262,6 +1337,7 @@ moteur = "seo"
 
 [[controle]]
 id = "Y07"
+version = 1
 famille = "ga4"
 intitule = "Balise GA4 (gtag ou G-…) absente d'une page auditée"
 source = "html"
@@ -1270,6 +1346,7 @@ moteur = "existant"
 
 [[controle]]
 id = "Y08"
+version = 1
 famille = "ga4"
 intitule = "GA4 chargé avant le consentement"
 source = "dom"
@@ -1278,6 +1355,7 @@ moteur = "existant"
 
 [[controle]]
 id = "P01"
+version = 1
 famille = "perf"
 intitule = "CrUX p75 LCP : bon ≤ 2,5 s, mauvais > 4 s"
 source = "crux"
@@ -1286,6 +1364,7 @@ moteur = "seo"
 
 [[controle]]
 id = "P02"
+version = 1
 famille = "perf"
 intitule = "CrUX p75 INP : bon ≤ 200 ms, mauvais > 500 ms"
 source = "crux"
@@ -1294,6 +1373,7 @@ moteur = "seo"
 
 [[controle]]
 id = "P03"
+version = 1
 famille = "perf"
 intitule = "CrUX p75 CLS : bon ≤ 0,1, mauvais > 0,25"
 source = "crux"
@@ -1302,6 +1382,7 @@ moteur = "seo"
 
 [[controle]]
 id = "P04"
+version = 1
 famille = "perf"
 intitule = "CrUX p75 FCP ≤ 1,8 s (information)"
 source = "crux"
@@ -1310,6 +1391,7 @@ moteur = "seo"
 
 [[controle]]
 id = "P05"
+version = 1
 famille = "perf"
 intitule = "CrUX p75 TTFB ≤ 0,8 s (information)"
 source = "crux"
@@ -1318,6 +1400,7 @@ moteur = "seo"
 
 [[controle]]
 id = "P06"
+version = 1
 famille = "perf"
 intitule = "Pas de données CrUX pour l'URL : repli sur l'origine, sinon non évalué"
 source = "crux"
@@ -1326,6 +1409,7 @@ moteur = "seo"
 
 [[controle]]
 id = "P07"
+version = 1
 famille = "perf"
 intitule = "Lighthouse performance : audits en échec listés (lab, information)"
 source = "psi"
@@ -1334,6 +1418,7 @@ moteur = "seo"
 
 [[controle]]
 id = "P08"
+version = 1
 famille = "perf"
 intitule = "Lighthouse SEO : chaque audit binaire (document-title, meta-description, http-status-code, is-crawlable, robots-txt, hreflang, canonical, link-text, crawlable-anchors, image-alt) rapproché des contrôles HTML"
 source = "psi"
@@ -1342,6 +1427,7 @@ moteur = "seo"
 
 [[controle]]
 id = "P09"
+version = 1
 famille = "perf"
 intitule = "Lighthouse accessibilité rapproché des critères RGAA, sans double comptage"
 source = "psi"
@@ -1350,6 +1436,7 @@ moteur = "seo"
 
 [[controle]]
 id = "P10"
+version = 1
 famille = "perf"
 intitule = "Mobile et desktop mesurés tous les deux"
 source = "psi"
@@ -1358,6 +1445,7 @@ moteur = "seo"
 
 [[controle]]
 id = "R01"
+version = 1
 famille = "trends"
 intitule = "Saisonnalité : un mois ≥ 2 × la médiane sur 5 ans pour une requête majeure"
 source = "tr"
@@ -1366,6 +1454,7 @@ moteur = "seo"
 
 [[controle]]
 id = "R02"
+version = 1
 famille = "trends"
 intitule = "Tendance montante : +50 % sur 12 mois"
 source = "tr"
@@ -1374,6 +1463,7 @@ moteur = "seo"
 
 [[controle]]
 id = "R03"
+version = 1
 famille = "trends"
 intitule = "Tendance en baisse −30 % sur une requête qui fait ≥ 20 % des clics d'une page"
 source = "tr"
@@ -1382,6 +1472,7 @@ moteur = "seo"
 
 [[controle]]
 id = "R04"
+version = 1
 famille = "trends"
 intitule = "Requête montante sans page qui la couvre (avec le gap GSC)"
 source = "tr"
@@ -1390,6 +1481,7 @@ moteur = "seo"
 
 [[controle]]
 id = "X01"
+version = 1
 famille = "a11y"
 intitule = "Langue de la page (RGAA 8.3), aussi lue par les moteurs"
 source = "rgaa"
@@ -1398,6 +1490,7 @@ moteur = "rgaa"
 
 [[controle]]
 id = "X02"
+version = 1
 famille = "a11y"
 intitule = "Titre de page pertinent (RGAA 8.5), même preuve que le title SEO"
 source = "rgaa"
@@ -1406,6 +1499,7 @@ moteur = "rgaa"
 
 [[controle]]
 id = "X03"
+version = 1
 famille = "a11y"
 intitule = "Hiérarchie des titres (RGAA 9.1), même preuve que les contrôles h1 et AEO"
 source = "rgaa"
@@ -1414,6 +1508,7 @@ moteur = "rgaa"
 
 [[controle]]
 id = "X04"
+version = 1
 famille = "a11y"
 intitule = "Alternative des images (RGAA 1.1 et 1.2), même preuve que image-alt"
 source = "rgaa"
@@ -1422,6 +1517,7 @@ moteur = "rgaa"
 
 [[controle]]
 id = "X05"
+version = 1
 famille = "a11y"
 intitule = "Intitulé des liens (RGAA 6.1), même preuve que link-text"
 source = "rgaa"
@@ -1430,6 +1526,7 @@ moteur = "rgaa"
 
 [[controle]]
 id = "X06"
+version = 1
 famille = "a11y"
 intitule = "En-têtes de tableaux (RGAA 5.6 et 5.7), même preuve que les tableaux AEO"
 source = "rgaa"
@@ -1438,6 +1535,7 @@ moteur = "rgaa"
 
 [[controle]]
 id = "X07"
+version = 1
 famille = "a11y"
 intitule = "Zoom non bloqué par le viewport (RGAA 10.4)"
 source = "rgaa"
@@ -1446,6 +1544,7 @@ moteur = "rgaa"
 
 [[controle]]
 id = "X08"
+version = 1
 famille = "a11y"
 intitule = "Contrastes (RGAA 3.2)"
 source = "rgaa"
@@ -1454,6 +1553,7 @@ moteur = "rgaa"
 
 [[controle]]
 id = "X09"
+version = 1
 famille = "a11y"
 intitule = "Zones main et nav (RGAA 12.6), nécessaires aussi à l'extraction du texte principal"
 source = "rgaa"
@@ -1462,6 +1562,7 @@ moteur = "rgaa"
 
 [[controle]]
 id = "X10"
+version = 1
 famille = "a11y"
 intitule = "Titre des iframes (RGAA 2.1)"
 source = "rgaa"
