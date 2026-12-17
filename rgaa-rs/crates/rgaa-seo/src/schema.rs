@@ -1,5 +1,6 @@
 //! Données structurées JSON-LD : contrôles par `@type` sur une liste de types figée.
 
+use crate::html::Analyse;
 use crate::pages::{Contexte, PageAnalysee};
 use crate::site::date_w3c;
 use crate::texte::{est_question, normaliser};
@@ -158,6 +159,19 @@ const COMMERCES: &[&str] = &[
     "TravelAgency",
     "FinancialService",
 ];
+/// `ItemAvailability` de schema.org.
+const DISPONIBILITES: &[&str] = &[
+    "BackOrder",
+    "Discontinued",
+    "InStock",
+    "InStoreOnly",
+    "LimitedAvailability",
+    "OnlineOnly",
+    "OutOfStock",
+    "PreOrder",
+    "PreSale",
+    "SoldOut",
+];
 const ISO_4217: &[&str] = &[
     "EUR", "USD", "GBP", "CHF", "CAD", "AUD", "JPY", "CNY", "SEK", "NOK", "DKK", "PLN", "CZK",
     "HUF", "RON", "BGN", "MAD", "TND", "XOF", "XAF", "BRL", "MXN", "INR",
@@ -297,6 +311,15 @@ fn urls_relatives(v: &Value, sortie: &mut Vec<String>) {
     }
 }
 
+/// Une page d'article : un nœud `Article` (ou dérivé) en JSON-LD, ou `og:type` = `article`.
+pub(crate) fn est_article(p: &PageAnalysee<'_>) -> bool {
+    p.brut
+        .og
+        .get("og:type")
+        .is_some_and(|t| t.trim().eq_ignore_ascii_case("article"))
+        || noeuds_page(p).iter().any(|n| est(n, ARTICLES))
+}
+
 pub(crate) fn noeuds_page(p: &PageAnalysee<'_>) -> Vec<Map<String, Value>> {
     let mut n = Vec::new();
     for v in p.brut.jsonld.iter().flatten() {
@@ -306,7 +329,6 @@ pub(crate) fn noeuds_page(p: &PageAnalysee<'_>) -> Vec<Map<String, Value>> {
 }
 
 pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sortie) {
-    let mut personnes = false;
     let mut nap: BTreeSet<String> = BTreeSet::new();
     let mut nap_vu = false;
     for p in ctx.pages.iter().filter(|p| p.ok()) {
@@ -450,21 +472,12 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                         .iter()
                         .enumerate()
                         .all(|(i, p)| *p == i as i64 + 1);
-                let hote = p.url.as_ref().and_then(|u| u.host_str().map(str::to_owned));
-                let ailleurs: Vec<String> = items
-                    .iter()
-                    .filter_map(|i| {
-                        let item = i.get("item")?;
-                        let u = item.as_str().or_else(|| item.get("@id")?.as_str())?;
-                        let h = url::Url::parse(u).ok()?.host_str()?.to_owned();
-                        (Some(&h) != hote.as_ref()).then(|| u.to_owned())
-                    })
-                    .collect();
+                // Google : « at least two ListItems ». Aucune source n'exige le même hôte.
                 s.si(
                     "S07",
-                    suite && !items.is_empty() && ailleurs.is_empty(),
+                    suite && items.len() >= 2,
                     &sujet_n,
-                    json!({ "positions": positions, "hors_hote": ailleurs }),
+                    json!({ "positions": positions }),
                 );
             }
             if est(n, ARTICLES) {
@@ -517,13 +530,34 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 s.si("S10", ok, &sujet_n, json!({}));
             }
             if est(n, &["Offer"]) {
-                let prix = nombre(n, "price").is_some();
-                let devise = texte(n, "priceCurrency").is_some_and(|d| {
+                // `price` ou `priceSpecification.price` ; idem pour la devise.
+                let spec = liste(n, "priceSpecification");
+                let dans = |cle: &str| {
+                    nombre(n, cle).is_some()
+                        || spec
+                            .iter()
+                            .any(|v| v.as_object().is_some_and(|o| nombre(o, cle).is_some()))
+                };
+                let prix = dans("price");
+                // La devise n'est que recommandée pour un extrait produit : vérifiée si présente.
+                let devises: Vec<String> = texte(n, "priceCurrency")
+                    .into_iter()
+                    .chain(
+                        spec.iter()
+                            .filter_map(|v| texte(v.as_object()?, "priceCurrency")),
+                    )
+                    .collect();
+                let devise = devises.iter().all(|d| {
                     ISO_4217.contains(&d.as_str())
                         || (d.len() == 3 && d.chars().all(|c| c.is_ascii_uppercase()))
                 });
+                // Les noms courts (`BackOrder`) valent l'URL schema.org.
                 let dispo = texte(n, "availability").map_or(true, |d| {
-                    d.starts_with("https://schema.org/") || d.starts_with("http://schema.org/")
+                    let nom = d
+                        .strip_prefix("https://schema.org/")
+                        .or_else(|| d.strip_prefix("http://schema.org/"))
+                        .unwrap_or(&d);
+                    DISPONIBILITES.contains(&nom)
                 });
                 s.si(
                     "S11",
@@ -539,7 +573,22 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 let compte = nombre(n, "ratingCount")
                     .or_else(|| nombre(n, "reviewCount"))
                     .unwrap_or(0.0);
-                let ok = note.is_some_and(|v| v >= pire && v <= meilleur) && compte > 0.0;
+                // Google accepte aussi une fraction (`6 / 10`) ou un pourcentage (`60%`).
+                let relative = n
+                    .get("ratingValue")
+                    .and_then(Value::as_str)
+                    .is_some_and(|v| {
+                        let v = v.trim();
+                        v.strip_suffix('%')
+                            .and_then(|p| p.trim().parse::<f64>().ok())
+                            .is_some_and(|p| (0.0..=100.0).contains(&p))
+                            || v.split_once('/').is_some_and(|(a, b)| {
+                                matches!((a.trim().parse::<f64>(), b.trim().parse::<f64>()),
+                                (Ok(a), Ok(b)) if b > 0.0 && (0.0..=b).contains(&a))
+                            })
+                    });
+                let ok =
+                    (relative || note.is_some_and(|v| v >= pire && v <= meilleur)) && compte > 0.0;
                 s.si(
                     "S12",
                     ok,
@@ -613,9 +662,10 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 let tel = texte(n, "telephone");
                 s.si(
                     "S15",
-                    adresse && tel.is_some(),
+                    // Requis par Google : address et name ; telephone est recommandé.
+                    adresse && texte(n, "name").is_some(),
                     &sujet_n,
-                    json!({ "adresse": adresse, "telephone": tel.is_some() }),
+                    json!({ "adresse": adresse, "nom": texte(n, "name").is_some() }),
                 );
                 nap_vu = true;
                 let rue = n
@@ -652,9 +702,6 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     && n.contains_key("location");
                 s.si("S16", ok, &sujet_n, json!({}));
             }
-            if est(n, &["Person"]) {
-                personnes = true;
-            }
             // S19 : name/headline contre h1/title.
             if est(n, ARTICLES) || est(n, &["WebPage", "Product"]) {
                 if let Some(nom) = texte(n, "headline").or_else(|| texte(n, "name")) {
@@ -669,6 +716,22 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             }
         }
     }
+    // S22 : un site sans aucune donnée structurée (JSON-LD, microdonnées ou RDFa).
+    let lues: Vec<&PageAnalysee<'_>> = ctx.pages.iter().filter(|p| p.ok()).collect();
+    if !lues.is_empty() {
+        let presente = |a: &Analyse| !a.jsonld.is_empty() || a.microdonnees;
+        let avec = lues
+            .iter()
+            .filter(|p| presente(&p.brut) || p.rendu.as_ref().is_some_and(presente))
+            .count();
+        let valeurs = json!({ "pages_lues": lues.len(), "pages_avec_donnees_structurees": avec });
+        // Un HTML tronqué a pu perdre le bloc : l'absence ne s'établit pas.
+        if avec == 0 && lues.iter().any(|p| p.page.html_tronque) {
+            s.non_evalue("S22", &instantane.site, valeurs);
+        } else {
+            s.si("S22", avec > 0, &instantane.site, valeurs);
+        }
+    }
     if nap_vu {
         s.si(
             "G05",
@@ -676,8 +739,5 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             &instantane.site,
             json!({ "variantes": nap.len() }),
         );
-    }
-    if !ctx.pages.is_empty() {
-        s.si("G06", personnes, &instantane.site, json!({}));
     }
 }

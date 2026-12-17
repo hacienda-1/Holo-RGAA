@@ -1,7 +1,7 @@
 # 0005 — Une suite de plugins de domaine sur un seul moteur MCP
 
 - Statut : accepté (2026-12-02)
-- Contexte d'origine : [PRD Holo Compte](../strategy/PRD-holo-compte-agences-esn.md) §0.3 (S-1, S-2)
+- Contexte d'origine : PRD Holo Compte (document interne) §0.3 (S-1, S-2)
 
 ## Contexte
 

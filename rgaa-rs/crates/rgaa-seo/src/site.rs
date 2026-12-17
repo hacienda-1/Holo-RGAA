@@ -1,7 +1,7 @@
 //! Contrôles qui comparent plusieurs pages ou lisent les fichiers du site.
 
 use crate::pages::{cle, cle_page, meme_hote, resoudre, Contexte, PageAnalysee};
-use crate::texte::{cinq_grammes, jaccard_grammes, mots, normaliser};
+use crate::texte::{mots, normaliser};
 use crate::{sha256, Instantane, Sortie};
 use rgaa_robots::RobotsTxt;
 use serde_json::{json, Value};
@@ -55,10 +55,18 @@ pub(crate) fn sitemaps_robots(texte: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// `AAAA-MM-JJ` ou date-heure avec fuseau, secondes facultatives (note W3C Datetime),
-/// ramenée à sa date.
+/// `AAAA`, `AAAA-MM`, `AAAA-MM-JJ` ou date-heure avec fuseau, secondes facultatives (note W3C
+/// Datetime), ramenée à sa date (au premier jour pour une année ou un mois).
 pub(crate) fn date_w3c(v: &str) -> Option<chrono::NaiveDate> {
     let v = v.trim();
+    let chiffres = |t: &str, n: usize| t.len() == n && t.bytes().all(|c| c.is_ascii_digit());
+    match v.split_once('-') {
+        None if chiffres(v, 4) => return chrono::NaiveDate::from_ymd_opt(v.parse().ok()?, 1, 1),
+        Some((a, m)) if chiffres(a, 4) && chiffres(m, 2) => {
+            return chrono::NaiveDate::from_ymd_opt(a.parse().ok()?, m.parse().ok()?, 1);
+        }
+        _ => {}
+    }
     if let Ok(d) = chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d") {
         return Some(d);
     }
@@ -321,7 +329,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         }
     }
 
-    // C07, C08 : doublons du contenu principal.
+    // C07 : doublons exacts du contenu principal (les quasi-doublons : contenu.doublons).
     let textes: Vec<(&str, String)> = ctx
         .pages
         .iter()
@@ -345,42 +353,6 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             s.si("C07", urls.len() == 1, u, v);
         }
     }
-    // Comparaison deux à deux : au-delà de C08_PAGES_MAX pages, elle n'est pas faite et le
-    // contrôle le dit, plutôt que de comparer un échantillon choisi au hasard.
-    if textes.len() > C08_PAGES_MAX {
-        s.non_evalue(
-            "C08",
-            site,
-            json!({ "pages_eligibles": textes.len(), "limite": C08_PAGES_MAX }),
-        );
-    }
-    let comparables = if textes.len() > C08_PAGES_MAX {
-        &[][..]
-    } else {
-        &textes[..]
-    };
-    let grammes: Vec<_> = comparables.iter().map(|(_, t)| cinq_grammes(t)).collect();
-    for (i, (a, ta)) in comparables.iter().enumerate() {
-        for (k, (b, tb)) in comparables.iter().enumerate().skip(i + 1) {
-            if ta == tb {
-                continue;
-            }
-            let j = jaccard_grammes(&grammes[i], &grammes[k]);
-            if j >= instantane.seuils.jaccard_doublon {
-                let j = (j * 1000.0).round() / 1000.0;
-                s.a_revoir("C08", &format!("{a} <> {b}"), json!({ "jaccard": j }));
-            }
-        }
-    }
-    if textes.len() >= 2 && !s.contient("C08") {
-        s.si(
-            "C08",
-            true,
-            site,
-            json!({ "pages_comparees": textes.len() }),
-        );
-    }
-
     // C11 : pages de confiance atteignables depuis l'accueil.
     if let Some(accueil) = ctx.site.as_ref().and_then(|u| ctx.page(u.as_str())) {
         let chemins: Vec<String> = accueil
@@ -393,7 +365,6 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         let manquants: Vec<&str> = [
             ("mentions légales", a(&["mention", "legal", "impressum"])),
             ("contact", a(&["contact"])),
-            ("à propos", a(&["propos", "about", "qui-sommes"])),
         ]
         .into_iter()
         .filter(|(_, ok)| !ok)
@@ -432,7 +403,8 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             .collect();
         s.si(
             "A04",
-            h1 && resume && sections && !liens.is_empty(),
+            // Seul le H1 est requis par la spécification ; le reste est facultatif.
+            h1,
             &l.url,
             json!({ "h1": h1, "resume": resume, "sections_h2": sections, "liens": liens.len() }),
         );
@@ -469,8 +441,6 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
     }
 }
 
-/// Pages au plus comparées deux à deux par C08.
-const C08_PAGES_MAX: usize = 1_000;
 /// URL au plus citées dans un résultat de doublon : la liste complète ferait grandir le
 /// rapport comme le carré du nombre de pages qui partagent la même valeur.
 const PARTAGE_MAX: usize = 10;

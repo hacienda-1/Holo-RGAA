@@ -1,5 +1,6 @@
 //! Le référentiel SEO : la liste versionnée des contrôles (`controles.toml`).
 
+use crate::explication::Explication;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
@@ -28,15 +29,26 @@ pub enum Moteur {
     Rgaa,
 }
 
+const fn version_initiale() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Controle {
     pub id: String,
+    /// Incrémentée quand la mesure ou le seuil du contrôle change : elle entre dans l'empreinte
+    /// de chaque résultat.
+    #[serde(default = "version_initiale")]
+    pub version: u32,
     pub famille: String,
     pub intitule: String,
     pub source: String,
     pub nature: Nature,
     pub moteur: Moteur,
+    /// Texte explicatif, jamais sérialisé : il ne sort que par `affichage`, une fois relu.
+    #[serde(default, skip_serializing)]
+    pub explication: Option<Explication>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

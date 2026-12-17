@@ -3,7 +3,7 @@
 - Statut : **accepté** (table rempli par recherche outillée le 2026-12-16, relu et accepté par le
   responsable du projet le 2026-12-17).
 - Date : 2026-12-17
-- Contexte d'origine : [socle audits métiers](../strategy/socle-audits-metiers-agences-esn.md),
+- Contexte d'origine : socle audits métiers (document interne),
   tickets #610 (cet ADR), #611 (contrôles), #612 (données RGESN)
 
 ## Contexte

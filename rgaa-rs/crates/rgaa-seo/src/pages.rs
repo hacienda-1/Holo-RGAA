@@ -1,11 +1,15 @@
 //! Analyse des pages et contrôles qui se décident sur une page seule.
 
 use crate::html::{analyser as analyser_html, Analyse, Bloc};
+use crate::schema;
 use crate::texte::{self, est_question, mots};
 use crate::{Instantane, Page, Sortie};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use url::Url;
+
+/// CLS « bon » (p75), seuil publié sur web.dev ; le même que P03.
+const CLS_BON: f64 = 0.1;
 
 pub(crate) struct PageAnalysee<'a> {
     pub page: &'a Page,
@@ -119,6 +123,18 @@ fn lire_sitemap(url: &str, contenu: &str, octets: Option<u64>) -> SitemapLu {
                 _ => {}
             }
         }
+    } else {
+        // Google accepte aussi un fichier texte, une URL par ligne.
+        let lignes: Vec<&str> = contenu
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        let urls = |l: &&str| Url::parse(l).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
+        if !lignes.is_empty() && lignes.iter().all(urls) {
+            lu.bien_forme = true;
+            lu.locs = lignes.into_iter().map(str::to_owned).collect();
+        }
     }
     lu
 }
@@ -181,6 +197,39 @@ fn longueur(t: &str) -> usize {
 /// extensions, partie privée ; ou `x-default`.
 // shortcut: ni les étiquettes « grandfathered » (`i-klingon`) ni la partie privée seule
 // (`x-acme`), inutiles en hreflang ; à ajouter si un site en déclare.
+/// Une balise `<meta>` déclare l'encodage : `charset=` ou `http-equiv="Content-Type"`.
+fn meta_charset(html: &str) -> bool {
+    let html = html.to_lowercase();
+    html.match_indices("<meta").any(|(i, _)| {
+        html[i..]
+            .split('>')
+            .next()
+            .is_some_and(|b| b.contains("charset="))
+    })
+}
+
+/// Les seuls codes que Google prend en charge : langue ISO 639-1 (2 lettres), script ISO 15924
+/// facultatif, région ISO 3166-1 alpha-2 facultative. `EU`, `UN` et `UK` n'ont aucun effet.
+// shortcut: les tables ISO complètes ne sont pas embarquées, `xx` ou `ZZ` passent ;
+// à compléter si un faux négatif gêne.
+fn hreflang_google(code: &str) -> bool {
+    if code.eq_ignore_ascii_case("x-default") {
+        return true;
+    }
+    let alpha = |t: &str, n: usize| t.len() == n && t.chars().all(|c| c.is_ascii_alphabetic());
+    let mut t = code.split('-').peekable();
+    if !t.next().is_some_and(|l| alpha(l, 2)) {
+        return false;
+    }
+    t.next_if(|s| alpha(s, 4));
+    if let Some(r) = t.next_if(|s| alpha(s, 2)) {
+        if matches!(r.to_ascii_uppercase().as_str(), "EU" | "UN" | "UK") {
+            return false;
+        }
+    }
+    t.next().is_none()
+}
+
 fn hreflang_valide(code: &str) -> bool {
     if code.eq_ignore_ascii_case("x-default") {
         return true;
@@ -243,32 +292,6 @@ fn numero_page(url: &Url) -> Option<u32> {
     par_requete.or(par_chemin).filter(|n: &u32| *n > 1)
 }
 
-const CTA: &[&str] = &[
-    "contact",
-    "devis",
-    "essai",
-    "essayer",
-    "acheter",
-    "commander",
-    "réserver",
-    "reserver",
-    "inscri",
-    "télécharger",
-    "telecharger",
-    "demander",
-    "démo",
-    "demo",
-    "buy",
-    "order",
-    "book",
-    "sign up",
-    "get started",
-    "try",
-    "download",
-    "request",
-    "subscribe",
-];
-
 pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sortie) {
     let seuils = &instantane.seuils;
     for p in &ctx.pages {
@@ -297,7 +320,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let session = url.query_pairs().any(|(k, _)| {
                 matches!(
                     k.to_lowercase().as_str(),
-                    "phpsessid" | "jsessionid" | "sid" | "sessionid" | "aspsessionid"
+                    "phpsessid" | "jsessionid" | "sessionid" | "aspsessionid"
                 )
             }) || url.path().to_lowercase().contains(";jsessionid=");
             s.si("T20", !session, sujet, json!({}));
@@ -412,8 +435,8 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         // T28 : Content-Type.
         if let Some(ct) = page.en_tetes.get("content-type") {
             let ct = ct.to_lowercase();
-            let ok = ct.contains("text/html")
-                && (ct.contains("charset=") || page.html.to_lowercase().contains("<meta charset"));
+            let ok =
+                ct.contains("text/html") && (ct.contains("charset=") || meta_charset(&page.html));
             s.si("T28", ok, sujet, json!({ "content_type": ct }));
         }
         // T29, T31 : hreflang.
@@ -421,7 +444,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let invalides: Vec<&str> = a
                 .hreflang
                 .iter()
-                .filter(|(l, _)| !hreflang_valide(l))
+                .filter(|(l, _)| !(hreflang_valide(l) && hreflang_google(l)))
                 .map(|(l, _)| l.as_str())
                 .collect();
             s.si(
@@ -474,7 +497,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let n = longueur(&title);
             s.si(
                 "O03",
-                (seuils.title_min..=seuils.title_max).contains(&n),
+                n <= seuils.title_max,
                 sujet,
                 json!({ "caracteres": n }),
             );
@@ -486,22 +509,13 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let n = longueur(&desc);
             s.si(
                 "O06",
-                (seuils.description_min..=seuils.description_max).contains(&n),
+                n <= seuils.description_max,
                 sujet,
                 json!({ "caracteres": n }),
             );
         }
-        // O08, O09 : h1.
+        // O08 : h1.
         s.si("O08", h1s.len() == 1, sujet, json!({ "nombre": h1s.len() }));
-        if let Some(h1) = h1s.first() {
-            let n = longueur(h1);
-            s.si(
-                "O09",
-                (seuils.h1_min..=seuils.h1_max).contains(&n),
-                sujet,
-                json!({ "caracteres": n }),
-            );
-        }
         // O10–O12, O15 : canonical.
         s.si("O10", !a.canonicals.is_empty(), sujet, json!({}));
         if !a.canonicals.is_empty() {
@@ -529,9 +543,10 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     json!({ "raison": "canonical contradictoire ou illisible", "brut": a.canonicals, "rendu": r.canonicals }),
                 );
             } else {
+                // Google permet de poser le canonical par JavaScript et de l'omettre du brut.
                 s.si(
                     "O15",
-                    rendu == p.canonical(),
+                    p.canonical().is_none() || rendu == p.canonical(),
                     sujet,
                     json!({ "brut": p.canonical(), "rendu": rendu }),
                 );
@@ -565,7 +580,8 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 json!({ "og_url": og, "canonical": canon }),
             );
         }
-        // O19, O21 : images.
+        // O19, O21 : images. Des images sans dimensions ne se signalent que si la page est
+        // mesurée instable (CLS CrUX au niveau de l'URL) : sinon rien n'établit le défaut.
         if !a.images.is_empty() {
             let sans: Vec<&str> = a
                 .images
@@ -573,12 +589,28 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 .filter(|i| !i.dimensions)
                 .map(|i| i.src.as_str())
                 .collect();
-            s.si(
-                "O19",
-                sans.is_empty(),
-                sujet,
-                json!({ "sans_dimensions": sans }),
-            );
+            let cle_page = cle(&page.url);
+            let cls = instantane
+                .crux
+                .iter()
+                .filter(|c| c.niveau == "url" && cle(&c.cible) == cle_page)
+                .find_map(|c| c.cls);
+            match cls {
+                _ if sans.is_empty() => {
+                    s.si("O19", true, sujet, json!({ "sans_dimensions": sans }))
+                }
+                Some(cls) => s.si(
+                    "O19",
+                    cls <= CLS_BON,
+                    sujet,
+                    json!({ "sans_dimensions": sans, "cls": cls, "cls_bon": CLS_BON }),
+                ),
+                None => s.non_evalue(
+                    "O19",
+                    sujet,
+                    json!({ "sans_dimensions": sans, "raison": "CLS de la page non mesuré" }),
+                ),
+            }
         }
         let images: Vec<_> = page
             .ressources
@@ -604,25 +636,41 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             );
         }
 
-        // C01–C06, C12 : contenu principal.
+        // C01–C06 : contenu principal.
         match &a.texte_principal {
             None => s.non_evalue("C01", sujet, json!({ "raison": "ni main ni article" })),
             Some(t) => contenu(t, a, sujet, instantane, s),
         }
-        // C09, C10 : date et auteur.
-        let jsonld_cle = |cle: &str| a.jsonld.iter().flatten().any(|v| contient_cle(v, cle));
-        s.si(
-            "C09",
-            a.date_visible || jsonld_cle("dateModified") || jsonld_cle("datePublished"),
-            sujet,
-            json!({}),
-        );
-        s.si(
-            "C10",
-            a.auteur_visible || jsonld_cle("author"),
-            sujet,
-            json!({}),
-        );
+        // C09, C10 : date et auteur, sur les articles seulement.
+        if schema::est_article(p) {
+            let jsonld_cle = |cle: &str| a.jsonld.iter().flatten().any(|v| contient_cle(v, cle));
+            s.si(
+                "C09",
+                a.date_visible || jsonld_cle("dateModified") || jsonld_cle("datePublished"),
+                sujet,
+                json!({}),
+            );
+            s.combiner(
+                "C10",
+                sujet,
+                &[
+                    ("auteur_affiche", a.auteur_visible, json!({})),
+                    (
+                        "auteur_donnees_structurees",
+                        jsonld_cle("author"),
+                        json!({}),
+                    ),
+                ],
+            );
+        } else {
+            for id in ["C09", "C10"] {
+                s.non_applicable(
+                    id,
+                    sujet,
+                    json!({ "raison": "la page n'est pas un article" }),
+                );
+            }
+        }
 
         // A06–A09, A13 : forme des réponses.
         aeo(a, sujet, instantane, s);
@@ -669,39 +717,65 @@ fn contenu(t: &str, a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut S
     let nb = mots(t).len();
     s.si("C01", nb >= seuils.mots_min, sujet, json!({ "mots": nb }));
     let langue = a.langue.clone().unwrap_or_default();
-    if langue.starts_with("fr") || langue.starts_with("en") {
-        if let Some(l) = texte::lisibilite(t, &langue) {
-            let l = (l * 10.0).round() / 10.0;
-            s.si(
-                "C02",
-                l >= seuils.lisibilite_min,
-                sujet,
-                json!({ "indice": l, "langue": langue }),
-            );
-        }
-    } else {
+    // C02 : lisibilité mesurée sur les vrais paragraphes (ni listes de liens, ni titres, ni
+    // tableaux) ; indice, phrase moyenne et phrases longues donnent un seul résultat.
+    let paragraphes = a
+        .blocs
+        .iter()
+        .filter_map(|b| match b {
+            Bloc::Paragraphe { texte, .. } => Some(texte.trim()),
+            _ => None,
+        })
+        .map(|t| {
+            if t.ends_with(['.', '!', '?', '…']) {
+                t.to_owned()
+            } else {
+                format!("{t}.")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let nb_paragraphes = mots(&paragraphes).len();
+    if !(langue.starts_with("fr") || langue.starts_with("en")) {
         s.non_evalue("C02", sujet, json!({ "raison": "lisibilité mesurée en français et en anglais seulement", "langue": langue }));
-    }
-    let phrases = texte::phrases(t);
-    if !phrases.is_empty() {
-        let longueurs: Vec<usize> = phrases.iter().map(|p| mots(p).len()).collect();
+    } else if nb_paragraphes < seuils.lisibilite_mots_min {
+        s.non_evalue(
+            "C02",
+            sujet,
+            json!({ "raison": "paragraphes trop courts pour un indice stable", "mots": nb_paragraphes, "mots_min": seuils.lisibilite_mots_min }),
+        );
+    } else if let Some(l) = texte::lisibilite(&paragraphes, &langue) {
+        let l = (l * 10.0).round() / 10.0;
+        let longueurs: Vec<usize> = texte::phrases(&paragraphes)
+            .iter()
+            .map(|p| mots(p).len())
+            .collect();
         let moyenne = longueurs.iter().sum::<usize>() as f64 / longueurs.len() as f64;
         let moyenne = (moyenne * 10.0).round() / 10.0;
-        s.si(
-            "C03",
-            moyenne <= seuils.phrase_moyenne_max,
-            sujet,
-            json!({ "moyenne": moyenne }),
-        );
         let longues = longueurs
             .iter()
             .filter(|n| **n > seuils.phrase_longue)
             .count();
-        s.si(
-            "C04",
-            longues == 0,
+        s.combiner(
+            "C02",
             sujet,
-            json!({ "phrases_longues": longues }),
+            &[
+                (
+                    "indice",
+                    l >= seuils.lisibilite_min,
+                    json!({ "indice": l, "langue": langue, "min": seuils.lisibilite_min }),
+                ),
+                (
+                    "phrase_moyenne",
+                    moyenne <= seuils.phrase_moyenne_max,
+                    json!({ "mots": moyenne, "max": seuils.phrase_moyenne_max }),
+                ),
+                (
+                    "phrases_longues",
+                    longues == 0,
+                    json!({ "nombre": longues, "mots_max": seuils.phrase_longue }),
+                ),
+            ],
         );
     }
     let longs = a
@@ -728,12 +802,9 @@ fn contenu(t: &str, a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut S
         s.non_evalue(
             "C06",
             sujet,
-            json!({ "raison": "passif mesuré en anglais seulement", "langue": langue }),
+            json!({ "raison": "passif mesuré en anglais seulement : aucun seuil réglé sur des textes français", "langue": langue }),
         );
     }
-    let debut = mots(t).into_iter().take(500).collect::<Vec<_>>().join(" ");
-    let cta = CTA.iter().any(|c| debut.contains(c));
-    s.si("C12", cta, sujet, json!({}));
 }
 
 fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
@@ -777,22 +848,21 @@ fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
             comment.push((titre.clone(), ok));
         }
     }
-    let rendre = |s: &mut Sortie, id: &str, liste: Vec<Value>, total: usize| {
-        if total == 0 {
-            s.non_applicable(id, sujet, json!({}));
-        } else {
-            s.si(
-                id,
-                liste.is_empty(),
-                sujet,
-                json!({ "ecarts": liste, "titres": total }),
-            );
+    // A06 : réponse directe, quatre mesures d'une même chose en un seul résultat ; seules les
+    // mesures applicables à la page comptent.
+    let mut mesures: Vec<(&str, bool, Value)> = Vec::new();
+    let mut ajouter = |nom, ecarts: Vec<Value>, total: usize| {
+        if total > 0 {
+            mesures.push((
+                nom,
+                ecarts.is_empty(),
+                json!({ "ecarts": ecarts, "titres": total }),
+            ));
         }
     };
     let total = questions.len();
-    rendre(
-        s,
-        "A06",
+    ajouter(
+        "question_paragraphe",
         questions
             .into_iter()
             .filter(|q| !q.1)
@@ -801,9 +871,8 @@ fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
         total,
     );
     let total = definitions.len();
-    rendre(
-        s,
-        "A07",
+    ajouter(
+        "definition",
         definitions
             .into_iter()
             .filter(|d| !d.1)
@@ -812,9 +881,8 @@ fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
         total,
     );
     let total = comment.len();
-    rendre(
-        s,
-        "A08",
+    ajouter(
+        "comment_liste",
         comment
             .into_iter()
             .filter(|d| !d.1)
@@ -822,6 +890,23 @@ fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
             .collect(),
         total,
     );
+    if let Some(Bloc::Paragraphe { texte, .. }) = a
+        .blocs
+        .iter()
+        .find(|b| matches!(b, Bloc::Paragraphe { .. }))
+    {
+        let n = mots(texte).len();
+        mesures.push((
+            "premier_paragraphe",
+            n <= seuils.reponse_max,
+            json!({ "mots": n, "max": seuils.reponse_max }),
+        ));
+    }
+    if mesures.is_empty() {
+        s.non_applicable("A06", sujet, json!({}));
+    } else {
+        s.combiner("A06", sujet, &mesures);
+    }
     let tableaux: Vec<bool> = a
         .blocs
         .iter()
@@ -833,14 +918,6 @@ fn aeo(a: &Analyse, sujet: &str, instantane: &Instantane, s: &mut Sortie) {
     if !tableaux.is_empty() {
         let sans = tableaux.iter().filter(|t| !**t).count();
         s.si("A09", sans == 0, sujet, json!({ "tableaux_sans_th": sans }));
-    }
-    if let Some(Bloc::Paragraphe { texte, .. }) = a
-        .blocs
-        .iter()
-        .find(|b| matches!(b, Bloc::Paragraphe { .. }))
-    {
-        let n = mots(texte).len();
-        s.si("A13", n <= seuils.reponse_max, sujet, json!({ "mots": n }));
     }
 }
 
@@ -862,8 +939,6 @@ pub(crate) fn somme_par<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Verdict;
-
     #[test]
     fn canonical_contradictoire_et_index_de_sitemaps() {
         let page = Url::parse("https://ex.fr/a").ok();
@@ -897,13 +972,13 @@ mod tests {
             aeo(a, "p", &i, &mut s);
             s.resultats
                 .iter()
-                .find(|c| c.controle == "A08")
-                .map(|c| c.verdict)
+                .find(|c| c.controle == "A06")
+                .and_then(|c| c.valeurs["mesures"]["comment_liste"]["respectee"].as_bool())
         };
         let ailleurs = html("<h2>How to install</h2><h2>Release notes</h2><ol><li>x</li></ol>");
-        assert_eq!(verdict(&ailleurs), Some(Verdict::ARevoir));
+        assert_eq!(verdict(&ailleurs), Some(false));
         let intro = html("<h2>How to install</h2><p>Avant tout :</p><ol><li>x</li></ol>");
-        assert_eq!(verdict(&intro), Some(Verdict::RienASignaler));
+        assert_eq!(verdict(&intro), Some(true));
     }
 
     #[test]

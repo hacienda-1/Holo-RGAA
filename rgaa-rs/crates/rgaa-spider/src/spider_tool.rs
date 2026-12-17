@@ -339,6 +339,15 @@ impl PortableTool for SpiderTool {
                                 ),
                                 status_code: page.status_code.as_u16(),
                                 truncated: truncated || page.content_truncated,
+                                headers: page
+                                    .headers
+                                    .iter()
+                                    .flatten()
+                                    .filter_map(|(k, v)| {
+                                        Some((k.as_str().to_owned(), v.to_str().ok()?.to_owned()))
+                                    })
+                                    .collect(),
+                                redirected_to: page.final_redirect_destination.clone(),
                             });
                         }
                     }

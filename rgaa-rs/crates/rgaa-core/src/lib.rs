@@ -60,7 +60,7 @@ pub use referentiel::{
     CritereReferentiel, ErreurReferentiel, FichierReferentiel, ReferentielCharge, ThemeReferentiel,
 };
 pub use registry::{Mechanism, MechanismKind, MechanismRegistry, Outcome};
-pub use review_decision::{BusinessImpact, ReviewDecision, ReviewSigningKey, ReviewTarget};
+pub use review_decision::{BusinessImpact, Geste, ReviewDecision, ReviewSigningKey, ReviewTarget};
 pub use rgesn::RgesnCatalog;
 pub use rgesn_donnees::{
     BlocFiche, ErreurMapping, Exigence, Extrait, FamilleOfficielle, FicheCritere, MappingRgesn,

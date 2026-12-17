@@ -239,6 +239,8 @@ mod tests {
             links: vec![],
             status_code: 503,
             truncated: false,
+            headers: Default::default(),
+            redirected_to: None,
         }];
         let rows = capture_service_info_candidates(&pages, "2026-12-10T12:00:00Z", &store)
             .await
@@ -261,6 +263,8 @@ mod tests {
             links: vec![],
             status_code: 200,
             truncated: false,
+            headers: Default::default(),
+            redirected_to: None,
         }];
 
         let results = capture_service_info_candidates(&pages, "2026-12-10T12:00:00Z", &store)

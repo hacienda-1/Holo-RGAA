@@ -109,11 +109,11 @@ pub fn run(args: LeviersArgs, key_file: Option<PathBuf>) -> Result<i32, CliError
     Ok(0)
 }
 
-fn erreur(chemin: &Path, cause: impl std::fmt::Display) -> CliError {
+pub(crate) fn erreur(chemin: &Path, cause: impl std::fmt::Display) -> CliError {
     CliError::execution(format!("{}: {cause}", chemin.display()))
 }
 
-fn lire_borne(chemin: &Path, max: usize) -> Result<Vec<u8>, CliError> {
+pub(crate) fn lire_borne(chemin: &Path, max: usize) -> Result<Vec<u8>, CliError> {
     let metadata = std::fs::symlink_metadata(chemin).map_err(|e| erreur(chemin, e))?;
     if !metadata.is_file() || metadata.len() > max as u64 {
         return Err(erreur(
@@ -202,10 +202,10 @@ fn lister(
 }
 
 /// Lock file held while a decision is written, removed on drop.
-struct Verrou(PathBuf);
+pub(crate) struct Verrou(PathBuf);
 
 impl Verrou {
-    fn prendre(registre: &Path) -> Result<Self, CliError> {
+    pub(crate) fn prendre(registre: &Path) -> Result<Self, CliError> {
         let mut chemin = registre.as_os_str().to_owned();
         chemin.push(".lock");
         let chemin = PathBuf::from(chemin);
@@ -230,7 +230,7 @@ impl Drop for Verrou {
 }
 
 /// Replaces the registry atomically, keeping its permissions.
-fn publier(registre: &Path, contenu: &str) -> std::io::Result<()> {
+pub(crate) fn publier(registre: &Path, contenu: &str) -> std::io::Result<()> {
     let parent = registre
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

@@ -194,16 +194,13 @@ async fn run(delivery_key_file: Option<PathBuf>) {
         }
         TopCommand::Seo(args) => {
             use rgaa_cli::commands::seo::SeoCommand;
-            // Le catalogue, la clé et le diagnostic restent libres ; évaluer et
-            // collecter relèvent du domaine `seo`, vendu avec Auto Research.
-            if matches!(
-                args.command,
-                SeoCommand::Evaluer { .. } | SeoCommand::CollecterPerf { .. }
-            ) {
+            // Le référentiel, l'évaluation, la clé et le diagnostic restent
+            // libres ; seule la collecte de performance relève de `seo`.
+            if matches!(args.command, SeoCommand::CollecterPerf { .. }) {
                 let gate = rgaa_cli::license::gate_from_env();
                 match rgaa_cli::license::admit(
                     &gate,
-                    rgaa_license::Feature::Research,
+                    rgaa_license::Feature::Seo,
                     chrono::Utc::now(),
                 ) {
                     Ok(Some(warning)) => eprintln!("{warning}"),
@@ -211,7 +208,7 @@ async fn run(delivery_key_file: Option<PathBuf>) {
                     Err(error) => exit_with(Err(error)),
                 }
             }
-            exit_with(rgaa_cli::commands::seo::run(args).await);
+            exit_with(rgaa_cli::commands::seo::run(args, delivery_key_file).await);
         }
         TopCommand::Deliver(args) => {
             // No audit log here, but key-loading warnings must still be seen.
