@@ -8589,6 +8589,7 @@ dependencies = [
  "rgaa-remediation",
  "rgaa-report",
  "rgaa-research",
+ "rgaa-seo",
  "rgaa-spider",
  "rgaa-storage",
  "serde",

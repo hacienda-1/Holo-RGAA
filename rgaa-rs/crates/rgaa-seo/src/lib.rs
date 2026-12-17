@@ -606,7 +606,9 @@ fn canonique(v: &Value, out: &mut String) {
 }
 
 /// Empreinte d'un résultat sur sa seule preuve : une nouvelle version du contrôle la change.
-fn empreinte_preuve(controle: &str, version: u32, sujet: &str, valeurs: &Value) -> String {
+/// Recalcule la preuve de page pour la revue depuis les valeurs conservées dans le bundle.
+#[must_use]
+pub fn empreinte_preuve(controle: &str, version: u32, sujet: &str, valeurs: &Value) -> String {
     let mut preuve = format!(
         "{{\"controle\":{},\"sujet\":{},\"version\":{version},\"valeurs\":",
         Value::String(controle.to_owned()),

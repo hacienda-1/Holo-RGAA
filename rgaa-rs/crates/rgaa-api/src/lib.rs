@@ -7,6 +7,7 @@ pub mod opportunite;
 pub mod research;
 pub mod research_webhook;
 pub mod review;
+mod review_seo;
 mod reviewer;
 pub mod routes;
 pub mod usage;
@@ -315,6 +316,10 @@ pub fn build_app_with_api_keys(
         .with_state(browser.clone())
         .route("/review", get(review::page))
         .route("/review/decisions", post(review::submit))
+        .route(
+            "/review/seo/:audit",
+            get(review_seo::queue).post(review_seo::decide),
+        )
         .route_layer(middleware::from_fn_with_state(
             license_layer.clone(),
             enforce,

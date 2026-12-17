@@ -104,6 +104,11 @@ pub(crate) fn observations(
             .or_default()
             .push(c);
     }
+    let versions: BTreeMap<_, _> = rgaa_seo::referentiel()
+        .controles
+        .iter()
+        .map(|c| (c.id.as_str(), c.version))
+        .collect();
     groupes
         .into_iter()
         .map(|((controle, sujet), resultats)| {
@@ -131,6 +136,7 @@ pub(crate) fn observations(
                     "verdict": verdict,
                     "resultats": details,
                     "version_referentiel": rapport.version_referentiel,
+                    "version_controle": versions.get(controle.as_str()),
                 }),
                 subject_url: sujet,
                 observed_at: maintenant.to_rfc3339(),

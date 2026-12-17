@@ -29,6 +29,31 @@ pub struct PostgresStorage {
 }
 
 impl PostgresStorage {
+    async fn insert_reviews<'a>(
+        &self,
+        org_id: Uuid,
+        reviews: impl IntoIterator<Item = (Uuid, &'a ReviewDecision)> + Send,
+    ) -> Result<(), StorageError> {
+        let mut tx = self.pool.begin().await?;
+        for (id, decision) in reviews {
+            let data = serde_json::to_value(decision)?;
+            sqlx::query(
+                "INSERT INTO review_decisions (id, org_id, account, evidence_digest, control_version, signature, decision, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())",
+            )
+            .bind(id)
+            .bind(org_id)
+            .bind(decision.account.as_deref())
+            .bind(decision.evidence_digest.as_deref())
+            .bind(decision.control_version.as_deref())
+            .bind(decision.signature.as_deref())
+            .bind(data)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn new(database_url: &str) -> Result<Self, StorageError> {
         let pool = PgPoolOptions::new()
             .max_connections(MAX_POOL_CONNECTIONS)
@@ -150,26 +175,36 @@ impl Storage for PostgresStorage {
         self.get_bundle_for_org(legacy_org_id(), audit_id).await
     }
 
+    async fn page_reviews(
+        &self,
+        org_id: Uuid,
+        digests: &[String],
+    ) -> Result<Vec<ReviewDecision>, StorageError> {
+        let rows = sqlx::query_scalar::<_, Value>(
+            "SELECT decision FROM review_decisions WHERE org_id = $1 AND evidence_digest = ANY($2) AND decision->>'geste' IS NOT NULL ORDER BY created_at DESC, id DESC"
+        ).bind(org_id).bind(digests).fetch_all(&self.pool).await?;
+        rows.into_iter()
+            .map(|row| Ok(serde_json::from_value(row)?))
+            .collect()
+    }
+
     async fn save_review_decision(
         &self,
         org_id: Uuid,
         decision: &ReviewDecision,
     ) -> Result<Uuid, StorageError> {
         let id = Uuid::new_v4();
-        let data = serde_json::to_value(decision)?;
-        sqlx::query(
-            "INSERT INTO review_decisions (id, org_id, account, evidence_digest, control_version, signature, decision, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())",
-        )
-        .bind(id)
-        .bind(org_id)
-        .bind(decision.account.as_deref())
-        .bind(decision.evidence_digest.as_deref())
-        .bind(decision.control_version.as_deref())
-        .bind(decision.signature.as_deref())
-        .bind(data)
-        .execute(&self.pool)
-        .await?;
+        self.insert_reviews(org_id, [(id, decision)]).await?;
         Ok(id)
+    }
+
+    async fn save_page_reviews(
+        &self,
+        org_id: Uuid,
+        decisions: &[ReviewDecision],
+    ) -> Result<(), StorageError> {
+        self.insert_reviews(org_id, decisions.iter().map(|d| (Uuid::new_v4(), d)))
+            .await
     }
 
     async fn save_audit_for_org(

@@ -21,6 +21,7 @@ indexmap = { workspace = true }
 # `reqwest-egress` est un alias de `reqwest` 0.13 (voir lockfile) : version alignée sur celle
 # que tire `spider`, car `rgaa_spider::PublicResolver` implémente le trait DNS de reqwest 0.13.
 reqwest-egress = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls"] }
+rgaa-seo = { path = "../rgaa-seo" }
 rgaa-storage = { path = "../rgaa-storage" }
 rgaa-orchestrator = { path = "../rgaa-orchestrator" }
 rgaa-audit-lisibilite-ia = { path = "../rgaa-audit-lisibilite-ia" }

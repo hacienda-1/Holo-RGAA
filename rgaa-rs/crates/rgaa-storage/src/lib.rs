@@ -124,6 +124,22 @@ pub trait Storage: Send + Sync {
         &self,
         audit_id: &str,
     ) -> Result<Option<AuditBundle>, StorageError>;
+    async fn page_reviews(
+        &self,
+        _org_id: Uuid,
+        _digests: &[String],
+    ) -> Result<Vec<ReviewDecision>, StorageError> {
+        Err(StorageError::UnsupportedReviewDecisions)
+    }
+
+    async fn save_page_reviews(
+        &self,
+        _org_id: Uuid,
+        _decisions: &[ReviewDecision],
+    ) -> Result<(), StorageError> {
+        Err(StorageError::UnsupportedReviewDecisions)
+    }
+
     async fn save_review_decision(
         &self,
         org_id: Uuid,

@@ -126,10 +126,7 @@ pub(crate) async fn connect(
     }
     let email = input.email.ok_or(StatusCode::BAD_REQUEST)?;
     let origin = origin().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let accounts: Vec<Reviewer> = env::var("RGAA_REVIEWERS")
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let accounts = accounts()?;
     let mut matches = accounts.iter().filter(|r| r.email == email.trim());
     if let Some(person) = matches.next().filter(|r| {
         matches.next().is_none()
@@ -152,6 +149,13 @@ pub(crate) async fn connect(
         }
     }
     Ok("Si cette adresse est autorisée, un lien valable 15 minutes sera envoyé.".into_response())
+}
+
+pub(crate) fn accounts() -> Result<Vec<Reviewer>, StatusCode> {
+    env::var("RGAA_REVIEWERS")
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)
 }
 
 fn cookie(headers: &HeaderMap) -> Option<Uuid> {
