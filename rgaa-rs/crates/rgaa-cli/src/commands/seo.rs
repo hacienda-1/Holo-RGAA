@@ -19,14 +19,6 @@ pub struct SeoArgs {
 
 #[derive(Debug, clap::Subcommand)]
 pub enum SeoCommand {
-    /// Check public citations and report reviews expiring within 30 days.
-    VerifierSources {
-        #[clap(long, env = "RGAA_COMPTE_LEVIERS")]
-        registre: Option<PathBuf>,
-        /// Report review deadlines without any network request.
-        #[clap(long)]
-        echeances: bool,
-    },
     /// List the deterministic controls (ID, family, source, nature, engine).
     Controles {
         #[clap(long)]
@@ -53,6 +45,14 @@ pub enum SeoCommand {
         #[clap(long)]
         reviewer: String,
         ids: Vec<String>,
+    },
+    /// Check public citations and report reviews expiring within 30 days.
+    VerifierSources {
+        #[clap(long, env = "RGAA_COMPTE_LEVIERS")]
+        registre: Option<PathBuf>,
+        /// Report review deadlines without any network request.
+        #[clap(long)]
+        echeances: bool,
     },
     /// Manage the agency Google API key (PageSpeed Insights + CrUX).
     Cle {
@@ -134,10 +134,6 @@ pub async fn run(args: SeoArgs, key_file: Option<PathBuf>) -> Result<i32, CliErr
             .map_err(|e| CliError::execution(e.to_string()))
     };
     match args.command {
-        SeoCommand::VerifierSources {
-            registre,
-            echeances,
-        } => verifier_sources(registre, echeances).await,
         SeoCommand::Controles { famille, json } => {
             let controles: Vec<_> = rgaa_seo::referentiel()
                 .controles
@@ -180,6 +176,10 @@ pub async fn run(args: SeoArgs, key_file: Option<PathBuf>) -> Result<i32, CliErr
                 .any(|c| c.verdict == Verdict::NonConforme);
             Ok(i32::from(non_conforme))
         }
+        SeoCommand::VerifierSources {
+            registre,
+            echeances,
+        } => verifier_sources(registre, echeances).await,
         SeoCommand::Cle {
             action: CleAction::Definir,
         } => {
@@ -413,7 +413,7 @@ async fn verifier_sources(registre: Option<PathBuf>, echeances: bool) -> Result<
                 Some(html) if !rgaa_seo::contient_citation(html, phrase) => "phrase introuvable",
                 _ => continue,
             };
-            eprintln!("{id:?} — {motif} ({url:?})");
+            eprintln!("{id:?} — {motif}");
             alertes += 1;
         }
     }
