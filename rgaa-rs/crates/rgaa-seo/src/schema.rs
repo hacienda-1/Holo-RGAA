@@ -264,6 +264,26 @@ fn nombre(m: &Map<String, Value>, cle: &str) -> Option<f64> {
     }
 }
 
+fn domaine_reference(raw: &str) -> Option<&'static str> {
+    let url = url::Url::parse(raw).ok()?;
+    if !matches!(url.scheme(), "https" | "http")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let host = url.domain()?;
+    let host = host.strip_suffix('.').unwrap_or(host);
+    ["wikidata.org", "wikipedia.org", "linkedin.com"]
+        .into_iter()
+        .find(|d| {
+            host == *d
+                || host
+                    .strip_suffix(*d)
+                    .is_some_and(|prefix| prefix.ends_with('.'))
+        })
+}
+
 fn liste(m: &Map<String, Value>, cle: &str) -> Vec<Value> {
     match m.get(cle) {
         Some(Value::Array(a)) => a.clone(),
@@ -449,14 +469,17 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     });
                     s.si("S06", ok, &sujet_n, json!({ "same_as": same }));
                 }
-                let entites = same.iter().any(|u| {
-                    u.as_str().is_some_and(|u| {
-                        ["wikidata.org", "wikipedia.org", "linkedin.com"]
-                            .iter()
-                            .any(|d| u.contains(d))
-                    })
-                });
-                s.si("G04", entites, &sujet_n, json!({}));
+                let domaines: BTreeSet<_> = same
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(domaine_reference)
+                    .collect();
+                s.si(
+                    "G04",
+                    !domaines.is_empty(),
+                    &sujet_n,
+                    json!({"domaines":domaines}),
+                );
             }
             if est(n, &["BreadcrumbList"]) {
                 let items = liste(n, "itemListElement");
@@ -739,5 +762,26 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             &instantane.site,
             json!({ "variantes": nap.len() }),
         );
+    }
+}
+
+#[test]
+fn g04_verifie_le_domaine_et_non_le_texte_du_lien() {
+    for url in [
+        "https://example.org/linkedin.com",
+        "https://example.org/?site=wikipedia.org",
+        "https://notwikidata.org",
+        "https://linkedin.com.example.org",
+        "https://linkedin.com@example.org/",
+        "ftp://linkedin.com/x",
+    ] {
+        assert_eq!(domaine_reference(url), None, "{url}");
+    }
+    for (url, domaine) in [
+        ("https://fr.WIKIPEDIA.org/wiki/Exemple", "wikipedia.org"),
+        ("https://www.linkedin.com/company/test", "linkedin.com"),
+        ("https://wikidata.org./", "wikidata.org"),
+    ] {
+        assert_eq!(domaine_reference(url), Some(domaine));
     }
 }
