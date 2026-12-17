@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
-use crate::ReviewEvent;
+use crate::{CriterionStatus, ReviewEvent};
 
 fn hex(bytes: impl AsRef<[u8]>) -> String {
     bytes
@@ -33,8 +33,12 @@ pub enum ReviewTarget {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         test_key: Option<String>,
     },
-    /// A non-RGAA control of the catalogue.
-    Control { control_id: String },
+    /// A non-RGAA control of the catalogue. An SEO decision also names the page it is about.
+    Control {
+        control_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<String>,
+    },
     /// A deliverable meant for a client account (brief, quote, e-mail, PR).
     Deliverable { deliverable_id: String },
 }
@@ -46,6 +50,16 @@ pub enum BusinessImpact {
     Mineur,
     Majeur,
     Bloquant,
+}
+
+/// Les deux décisions de revue d'un résultat SEO.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Geste {
+    /// Le point part au client.
+    Retenir,
+    /// Il n'y part pas.
+    Ecarter,
 }
 
 /// Clé détenue uniquement par le relecteur authentifié.
@@ -85,6 +99,9 @@ pub struct ReviewDecision {
     /// Impact métier, uniquement pour une cible contrôle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub business_impact: Option<BusinessImpact>,
+    /// Retenir ou écarter; only on an SEO page decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geste: Option<Geste>,
     /// Set when the decision was carried to a later pass: the pass it was first taken on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carried_from: Option<String>,
@@ -93,8 +110,41 @@ pub struct ReviewDecision {
 }
 
 impl ReviewDecision {
+    /// Retenir ou écarter le résultat d'un contrôle SEO sur une page, à signer ensuite.
+    /// `event.status` est le verdict relu (`Fail` pour « non conforme ») et `event.author` le
+    /// compte personnel du relecteur. `None` si un « non conforme » est écarté sans motif.
+    pub fn sur_page(
+        control_id: String,
+        page: String,
+        geste: Geste,
+        evidence_digest: String,
+        control_version: String,
+        event: ReviewEvent,
+    ) -> Option<Self> {
+        if geste == Geste::Ecarter
+            && event.status == CriterionStatus::Fail
+            && event.reason.trim().is_empty()
+        {
+            return None;
+        }
+        Some(Self {
+            target: ReviewTarget::Control {
+                control_id,
+                page: Some(page),
+            },
+            account: Some(event.author.clone()),
+            evidence_digest: Some(evidence_digest),
+            control_version: Some(control_version),
+            signature: None,
+            business_impact: None,
+            geste: Some(geste),
+            carried_from: None,
+            event,
+        })
+    }
+
     fn signing_payload(&self) -> Vec<u8> {
-        serde_json::to_vec(&(
+        let mut payload = serde_json::to_vec(&(
             &self.target,
             &self.account,
             &self.evidence_digest,
@@ -102,7 +152,12 @@ impl ReviewDecision {
             &self.business_impact,
             &self.event,
         ))
-        .expect("review decision fields are serializable")
+        .expect("review decision fields are serializable");
+        // Appended only when set, so that older signatures stay valid.
+        if let Some(geste) = self.geste {
+            payload.extend(serde_json::to_vec(&geste).expect("a unit variant is serializable"));
+        }
+        payload
     }
 
     /// Signs the complete decision with the reviewer's private key.
@@ -142,6 +197,7 @@ impl ReviewDecision {
             control_version: None,
             signature: None,
             business_impact: None,
+            geste: None,
             carried_from: None,
             event,
         }
@@ -172,7 +228,6 @@ impl ReviewDecision {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::CriterionStatus;
 
     fn event() -> ReviewEvent {
         ReviewEvent {
@@ -192,6 +247,7 @@ mod tests {
             control_version: Some("v1".to_string()),
             signature: None,
             business_impact: None,
+            geste: None,
             carried_from: None,
             event: event(),
         }
@@ -200,6 +256,7 @@ mod tests {
     fn control() -> ReviewTarget {
         ReviewTarget::Control {
             control_id: "ctl-1".to_string(),
+            page: None,
         }
     }
 
@@ -257,5 +314,61 @@ mod tests {
         let mut changed = signed.clone();
         changed.event.reason.push('x');
         assert!(!changed.verify_signature(&key));
+    }
+
+    fn sur_page(page: &str, geste: Geste, status: CriterionStatus) -> Option<ReviewDecision> {
+        let event = ReviewEvent {
+            status,
+            reason: String::new(),
+            ..event()
+        };
+        ReviewDecision::sur_page(
+            "T01".to_string(),
+            page.to_string(),
+            geste,
+            "sha256:aa".to_string(),
+            "1".to_string(),
+            event,
+        )
+    }
+
+    #[test]
+    fn only_discarding_a_non_conforming_result_requires_a_reason() {
+        use CriterionStatus::{Fail, NeedsReview};
+        assert!(sur_page("/a", Geste::Ecarter, Fail).is_none());
+        assert!(sur_page("/a", Geste::Ecarter, NeedsReview).is_some());
+        assert!(sur_page("/a", Geste::Retenir, Fail).is_some());
+    }
+
+    #[test]
+    fn a_page_decision_signs_its_page_and_gesture_and_carries_them() {
+        let key = ReviewSigningKey::new(b"reviewer-secret".to_vec());
+        let signed = sur_page("/a", Geste::Retenir, CriterionStatus::Fail)
+            .expect("decision")
+            .sign(&key);
+        let carried = signed.carry_forward("sha256:aa", "1").expect("carried");
+        assert!(carried.verify_signature(&key));
+        assert_eq!(carried.target, signed.target);
+        assert_eq!(carried.geste, Some(Geste::Retenir));
+
+        let mut other_gesture = signed.clone();
+        other_gesture.geste = Some(Geste::Ecarter);
+        assert!(!other_gesture.verify_signature(&key));
+        let mut other_page = signed.clone();
+        other_page.target = ReviewTarget::Control {
+            control_id: "T01".to_string(),
+            page: Some("/b".to_string()),
+        };
+        assert!(!other_page.verify_signature(&key));
+    }
+
+    #[test]
+    fn a_decision_stored_before_page_and_gesture_still_verifies() -> serde_json::Result<()> {
+        let json = r#"{"target":{"kind":"control","control_id":"ctl-1"},"account":"relectrice@agence.test","evidence_digest":"sha256:aa","control_version":"v1","signature":"05a5b6810f43e3c0cd54b5e4eb50c146a1c38a0bd7fe4a6121d8cb72d7a23ee2","event":{"status":"pass","author":"auditrice","reviewed_at":"2026-10-07T10:00:00Z","reason":"alternative présente"}}"#;
+        let stored: ReviewDecision = serde_json::from_str(json)?;
+        assert_eq!(stored.target, control());
+        assert_eq!(stored.geste, None);
+        assert!(stored.verify_signature(&ReviewSigningKey::new(b"reviewer-secret".to_vec())));
+        Ok(())
     }
 }
