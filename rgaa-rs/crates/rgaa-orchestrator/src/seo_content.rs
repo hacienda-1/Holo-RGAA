@@ -264,35 +264,35 @@ pub(crate) fn extract_json_ld_bodies(bodies: &[(String, bool)]) -> JsonLdSummary
     let blocks: Vec<JsonLdBlock> = bodies
         .iter()
         .enumerate()
-        .map(
-            |(index, (element, truncated))| match serde_json::from_str::<Value>(element) {
-                Ok(value) => {
+        .map(|(index, (element, truncated))| {
+            match (!truncated).then(|| serde_json::from_str::<Value>(element)) {
+                Some(Ok(value)) => {
                     let mut types = Vec::new();
                     collect_types(&value, &mut types, &mut HashSet::new());
                     JsonLdBlock {
                         index: index + 1,
-                        valid: !truncated,
-                        truncated: *truncated,
+                        valid: true,
+                        truncated: false,
                         types,
                         parse_error: None,
                     }
                 }
-                Err(_) if *truncated => JsonLdBlock {
+                None => JsonLdBlock {
                     index: index + 1,
                     valid: false,
                     truncated: true,
                     types: Vec::new(),
                     parse_error: None,
                 },
-                Err(error) => JsonLdBlock {
+                Some(Err(error)) => JsonLdBlock {
                     index: index + 1,
                     valid: false,
                     truncated: false,
                     types: Vec::new(),
                     parse_error: Some(error.to_string()),
                 },
-            },
-        )
+            }
+        })
         .inspect(|block| {
             for kind in &block.types {
                 if seen.insert(kind.clone()) {
@@ -484,6 +484,18 @@ mod tests {
         assert_eq!(summary.truncated_blocks, 1);
         assert!(!summary.blocks[0].valid);
         assert!(summary.blocks[0].truncated);
+        assert!(summary.blocks[0].parse_error.is_none());
+    }
+
+    #[test]
+    fn un_prefixe_json_valide_tronque_ne_fournit_pas_de_type() {
+        let summary = extract_json_ld_bodies(&[
+            (r#"{"@type":"Product"}"#.into(), true),
+            (r#"{"@type":"Article"}"#.into(), false),
+        ]);
+        assert_eq!(summary.types, ["Article"]);
+        assert_eq!(summary.valid_blocks, 1);
+        assert!(summary.blocks[0].types.is_empty());
         assert!(summary.blocks[0].parse_error.is_none());
     }
 

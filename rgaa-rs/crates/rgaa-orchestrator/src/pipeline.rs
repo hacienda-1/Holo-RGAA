@@ -2481,7 +2481,8 @@ fn compare_raw_and_rendered(
         .get("capture_available")
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
-    let state = if !capture_available || comparison.needs_review {
+    let json_ld_complete = observation.detail["json_ld"]["truncated_blocks"].as_u64() == Some(0);
+    let state = if !capture_available || comparison.needs_review || !json_ld_complete {
         "needs_review"
     } else {
         "observed"
@@ -3307,6 +3308,38 @@ fn select_holo_candidates(
 #[cfg(test)]
 mod routing_tests {
     use super::*;
+
+    #[test]
+    fn json_ld_tronque_impose_une_revue_meme_si_le_html_est_identique() {
+        let page = rgaa_spider::PageSummary {
+            url: "https://example.test/".into(),
+            status_code: 200,
+            html: "<title>Accueil</title>".into(),
+            truncated: false,
+            links: Vec::new(),
+            headers: Default::default(),
+            redirected_to: None,
+        };
+        for truncated in [false, true] {
+            let capture = serde_json::json!({"title":"Accueil", "headings":[],
+                "jsonld":[{"text":r#"{"@type":"Organization"}"#, "truncated":truncated}]});
+            let mut observation = seo_content_observation(&page.url, Some(&capture));
+            compare_raw_and_rendered(&mut observation, Some(&page));
+            assert_eq!(observation.complete, !truncated);
+            assert_eq!(
+                observation.state.as_str(),
+                if truncated {
+                    "needs_review"
+                } else {
+                    "observed"
+                }
+            );
+            assert_eq!(
+                observation.detail["json_ld"]["valid_blocks"],
+                usize::from(!truncated)
+            );
+        }
+    }
 
     #[test]
     fn duplicate_seo_domain_selection_keeps_seo_only_routing() {
