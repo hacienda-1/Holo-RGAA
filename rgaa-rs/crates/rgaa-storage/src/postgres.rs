@@ -29,10 +29,10 @@ pub struct PostgresStorage {
 }
 
 impl PostgresStorage {
-    async fn insert_reviews<'a>(
+    async fn insert_reviews(
         &self,
         org_id: Uuid,
-        reviews: impl IntoIterator<Item = (Uuid, &'a ReviewDecision)> + Send,
+        reviews: Vec<(Uuid, &ReviewDecision)>,
     ) -> Result<(), StorageError> {
         let mut tx = self.pool.begin().await?;
         for (id, decision) in reviews {
@@ -194,7 +194,7 @@ impl Storage for PostgresStorage {
         decision: &ReviewDecision,
     ) -> Result<Uuid, StorageError> {
         let id = Uuid::new_v4();
-        self.insert_reviews(org_id, [(id, decision)]).await?;
+        self.insert_reviews(org_id, vec![(id, decision)]).await?;
         Ok(id)
     }
 
@@ -203,8 +203,11 @@ impl Storage for PostgresStorage {
         org_id: Uuid,
         decisions: &[ReviewDecision],
     ) -> Result<(), StorageError> {
-        self.insert_reviews(org_id, decisions.iter().map(|d| (Uuid::new_v4(), d)))
-            .await
+        self.insert_reviews(
+            org_id,
+            decisions.iter().map(|d| (Uuid::new_v4(), d)).collect(),
+        )
+        .await
     }
 
     async fn save_audit_for_org(
