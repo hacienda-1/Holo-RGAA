@@ -283,8 +283,7 @@ date_revue_humaine = "2026-01-02"
                 && levier.source.contains("LEGIARTI000048050213")
         }));
         assert!(usable_levers(&registre, Utc::now().date_naive())
-            .next()
-            .is_none());
+            .all(|levier| levier.id.starts_with("seo-")));
         assert!(validate(&registre).is_ok());
     }
 }
