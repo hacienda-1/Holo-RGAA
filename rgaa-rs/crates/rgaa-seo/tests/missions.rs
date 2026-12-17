@@ -36,6 +36,7 @@ fn referentiel() -> Referentiel {
         source: String::new(),
         nature,
         moteur: Moteur::Seo,
+        explication: None,
     };
     Referentiel {
         version: 1,

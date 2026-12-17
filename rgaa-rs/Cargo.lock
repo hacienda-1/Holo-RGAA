@@ -9293,6 +9293,7 @@ dependencies = [
  "chrono",
  "ego-tree",
  "rgaa-core",
+ "rgaa-remediation",
  "rgaa-robots",
  "roxmltree 0.21.2",
  "scraper",
@@ -9300,6 +9301,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml",
+ "toml_edit 0.22.27",
  "unicode-normalization",
  "url",
 ]

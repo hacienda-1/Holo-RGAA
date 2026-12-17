@@ -10,6 +10,7 @@
 //! que leur empreinte SHA-256, comme `rgaa-research`.
 
 pub mod depuis_google;
+mod explication;
 mod google;
 mod html;
 pub mod missions;
@@ -20,6 +21,9 @@ mod schema;
 mod site;
 mod texte;
 
+pub use explication::{
+    signer_lot, Affichage, Explication, Statut, EN_COURS_DE_RELECTURE, RELECTURE_MAX_JOURS,
+};
 pub use referentiel::{referentiel, Controle, Moteur, Nature, Referentiel};
 
 use serde::{Deserialize, Serialize};
