@@ -12,6 +12,7 @@ pub mod plugins;
 pub mod policy;
 pub mod report;
 pub mod review;
+pub mod rgesn;
 pub mod seo;
 pub mod status;
 pub mod verify;

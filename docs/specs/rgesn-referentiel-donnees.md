@@ -51,6 +51,16 @@
 5. **CI** : un audit RGESN complet sur le corpus local, sans secret ni réseau externe ; le
    rapport n'affirme que ce qui est prouvé.
 
+## Surface utilisateur
+
+- **CLI** : `rgaa rgesn referentiel` (78 critères + provenance) et
+  `rgaa rgesn audit --capture <capture.json> [--declaration <ecoconception.yaml>]
+  [--date AAAA-MM-JJ] [--format md|json] [--out <fichier>]`. Aucun navigateur, aucun
+  réseau, aucun score ; la déclaration ne propose qu'un verdict, la confirmation humaine
+  l'établit.
+- **MCP** : outil `a11y.rgesn_audit` (`capture_json`, `declaration_yaml?`, `date?`) — même moteur,
+  classé `FullAudit` dans la licence, retourne `{rapport, markdown}`.
+
 ## Garde-fous inchangés
 
 - Les seuils du contrôle de performance structurelle (#611) restent dans `seuils.toml`,

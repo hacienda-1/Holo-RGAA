@@ -52,6 +52,9 @@ pub fn tool_license(tool: &str) -> Option<ToolLicense> {
         "a11y.lint_static" | "lint_static" => Metered(Feature::StaticLint, 1),
         "a11y.analyze" | "a11y.audit_url" | "analyze" | "audit_url" => Metered(Feature::FullAudit, 1),
         "a11y.igt" | "igt" => Metered(Feature::Igt, 1),
+        // Audit RGESN : lecture seule d'une capture fournie, mais même
+        // domaine facturé qu'un audit complet.
+        "a11y.rgesn_audit" => Metered(Feature::FullAudit, 1),
         "a11y.remediate" | "a11y.verify_fix" | "remediate" | "verify_fix" => Metered(Feature::Remediation, 1),
         "depot.source_map" | "source_map" => Metered(Feature::Remediation, 1),
         "eaa.get_profile" | "eaa.get_requirement" => Access(Feature::EaaDossier),
