@@ -11,6 +11,10 @@ rgaa-audit-performance = { path = "../rgaa-audit-performance" }
 rgaa-core = { path = "../rgaa-core" }
 rgaa-obscura = { path = "../rgaa-obscura" }
 serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = "0.9"
+sha2 = "0.10"
+thiserror = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]

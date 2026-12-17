@@ -6,15 +6,24 @@
 > que l'ADR n'est pas accepté. Cette page fixe la forme du dépôt pour que l'acceptation de #610
 > déclenche une opération mécanique, pas un chantier.
 
-## Ce qui est déjà en place (plomberie sans numéros)
+## Ce qui est déjà en place
 
 - `QualifiedId` qualifie les identifiants par référentiel (`rgaa:` nu sur le wire, préfixe
-  inconnu rejeté) — ticket #609. `rgesn` est **réservé** dans `KNOWN_REFERENTIALS`
-  (`rgaa-core/src/qualified_id.rs`), sans critère défini.
-- `rgaa-core/src/referentiel.rs` charge un référentiel depuis des données : thèmes → critères
-  numérotés, invariants (uniques, syntaxe `est_syntaxiquement_valide`, préfixe séparé du
-  statut « connu »). Testé contre un référentiel synthétique (`refx:`) — jamais contre des
-  identifiants RGESN.
+  inconnu rejeté) — ticket #609. `rgesn` est enregistré dans `KNOWN_REFERENTIALS`
+  (`rgaa-core/src/qualified_id.rs`).
+- `rgaa-core/src/referentiel.rs` : chargeur générique, invariants (unicité, syntaxe, préfixe
+  séparé du statut « connu »), testé contre un référentiel synthétique `refx:`.
+- **ADR 0008 accepté le 2026-12-17** : données vendues et chargées —
+  - `data/rgesn-2024/referentiel.json` : catalogue normalisé (78 critères) utilisé par `RgesnCatalog` ;
+  - `data/rgesn-2024/rgesn-2024.json` : 78 **fiches officielles** (sections, pages, métiers,
+    SHA-256 du PDF et du XLSX) — source de vérité vérifiée ;
+  - `data/rgesn-2024/rgesn-mapping.json` : mapping rév. 2 (10 exigences citées dans les fiches,
+    74 critères dans `a_decouper`), chargé par `MappingRgesn` avec validation des identifiants.
+  - `rgaa-core/src/rgesn_donnees.rs` porte les types et un test de cohérence entre les deux jeux.
+- `rgaa-audit-rgesn/src/declaration.rs` : déclaration d'équipe (YAML `reponses` / `confirmations`,
+  même vocabulaire que `rgesn-audit`), proposition « à confirmer » puis verdict établi après
+  confirmation humaine ; réponse échue proposée seulement. `RapportRgesn::auditer_avec` agrège le
+  verdict du critère à partir de ses exigences, **sans calculer de score**.
 - Le pipeline d'analyse porte déjà les niveaux de contrôle : `AnalysisPlugin::tests()` +
   `Preuve.portee` (`Mesuree`/`Estimee`) couvrent Automatique / Assisté ; Irréductible est le
   fallback humain, comme pour le RGAA (R-P1 : une preuve ne porte jamais de verdict).

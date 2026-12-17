@@ -25,7 +25,9 @@ La table ci-dessous a été remplie le 2026-12-16 par recherche web outillée co
    volontaire ; la déclaration d'écoconception n'est requise que pour s'en prévaloir publiquement.
    L'outil produit des mesures et des statuts « à revoir » : aucun taux de conformité RGESN n'est
    calculé tant que la couverture de contrôles ne le porte pas (même discipline que le cap
-   « partielle » du RGAA).
+   « partielle » du RGAA). Une réponse de l'équipe ne **propose** un verdict que ; seule une
+   confirmation humaine le rend **établi**, avec provenance `declaration` explicite — c'est
+   l'équipe qui affirme, pas l'outil.
 3. **Périmètre v1** : le contrôle de performance structurelle (`rgesn.perf.structure`,
    tickets #608/#611) sert le critère **rgesn:6.1** (« poids maximum et limite de requête par
    écran ») en niveau **assisté** — verdict plafonné « à revoir » tant que les seuils de l'agence

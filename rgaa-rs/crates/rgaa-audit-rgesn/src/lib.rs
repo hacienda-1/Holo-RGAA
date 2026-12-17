@@ -16,8 +16,11 @@
 //!   que lorsqu'une couverture réelle le porte. Publier un score RGESN sur un
 //!   seul contrôle serait une non-conformité inventée dans 77 branches.
 
+pub mod declaration;
+
+use declaration::{Declaration, DeclarationStatut};
 use rgaa_audit_performance::AuditeurPerformance;
-use rgaa_core::{CriterionStatus, QualifiedId, RgesnCatalog};
+use rgaa_core::{CriterionStatus, MappingRgesn, NaturePreuve, QualifiedId, RgesnCatalog};
 use rgaa_obscura::NetworkCapture;
 use serde::Serialize;
 
@@ -97,7 +100,25 @@ pub fn controles() -> Result<&'static ReferentielControles, String> {
         .map_err(|e| e.clone())
 }
 
-/// Le statut d'un critère RGESN pour cette audit.
+/// Le statut d'une exigence (unité réellement jugeable, `6.3/compression-texte`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StatutExigence {
+    pub id: String,
+    /// Nature de la preuve qui peut trancher cette exigence, telle que déclarée
+    /// dans le mapping (`mesure`, `configuration`, `declaration`).
+    pub nature: Option<NaturePreuve>,
+    pub statut: CriterionStatus,
+    /// Verdict proposé par une déclaration non encore confirmée, ou échue.
+    pub proposition: Option<CriterionStatus>,
+    /// Une réponse déclarative confirmée par une personne rend le verdict établi.
+    pub etabli: bool,
+    pub provenance: Option<String>,
+    pub justification: String,
+}
+
+/// Le statut d'un critère RGESN pour cet audit. Le verdict du critère est le
+/// plus prudent de ses exigences (une seule exigence en échec fait échouer le
+/// critère ; toutes conformes le rendent conforme).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StatutCritere {
     /// Identifiant canonique `rgesn:theme.numero`.
@@ -107,6 +128,11 @@ pub struct StatutCritere {
     /// Le contrôle qui a produit le verdict, s'il existe.
     pub controle: Option<String>,
     pub justification: String,
+    /// Exigences découvertes dans le mapping. Vide pour les 74 critères non
+    /// encore découpés (`a_decouper`) : le statut vient alors du contrôle
+    /// direct ou reste « à revoir ».
+    #[serde(default)]
+    pub exigences: Vec<StatutExigence>,
 }
 
 /// L'audit RGESN complet d'un service : un statut par critère du référentiel.
@@ -117,11 +143,25 @@ pub struct RapportRgesn {
 }
 
 impl RapportRgesn {
-    /// Audite tous les critères du référentiel. `capture` est la capture réseau
-    /// de la page (aucune requête n'est faite ici : l'audit ne télécharge rien,
-    /// comme tout le moteur).
+    /// Audite tous les critères du référentiel, sans déclaration d'équipe.
+    /// `capture` est la capture réseau de la page (aucune requête n'est faite
+    /// ici : l'audit ne télécharge rien, comme tout le moteur).
     #[must_use]
     pub fn auditer(capture: Option<&NetworkCapture>) -> Self {
+        Self::auditer_avec(capture, None, "9999-12-31")
+    }
+
+    /// Audite avec une déclaration d'équipe et une date d'évaluation
+    /// (`AAAA-MM-JJ`). Une réponse déclarative **propose** un verdict ; une
+    /// confirmation humaine concordante le rend **établi**. Une réponse échue
+    /// ne propose que. Le résultat ne porte toujours aucun score : la
+    /// conformité RGESN n'est pas une mesure que l'outil puisse calculer.
+    #[must_use]
+    pub fn auditer_avec(
+        capture: Option<&NetworkCapture>,
+        declaration: Option<&Declaration>,
+        date: &str,
+    ) -> Self {
         let controles_ok = controles().ok();
         let mut criteres = Vec::with_capacity(RgesnCatalog::count());
         for theme in RgesnCatalog::all() {
@@ -132,32 +172,57 @@ impl RapportRgesn {
                         .iter()
                         .find(|controle| controle.critere.to_string() == id)
                 });
-                let (statut, justification) = match (controle, capture) {
-                    // Le contrôle de performance mesure ce que la capture a vu.
-                    (Some(controle), Some(capture)) => {
-                        let rapport = AuditeurPerformance::auditer(capture);
-                        let justification =
-                            format!("{} : {}. {}", controle.id, rapport.libelle, controle.limite);
-                        (rapport.statut, justification)
-                    }
-                    // Le contrôle est déclaré mais aucune capture : pas une
-                    // observation d'absence, la mesure n'a pas tourné.
-                    (Some(controle), None) => (
-                        CriterionStatus::NotTested,
+                let mapping = MappingRgesn::pour_criterion(&id);
+                let mut exigences = Vec::with_capacity(mapping.len());
+                for exigence in mapping {
+                    exigences.push(statut_exigence(
+                        exigence,
+                        declaration,
+                        date,
+                        capture,
+                        controle,
+                    ));
+                }
+
+                let (statut, justification) = if !exigences.is_empty() {
+                    (
+                        reduire_exigences(&exigences),
                         format!(
-                            "{} : aucune capture réseau fournie — mesure non exécutée. {}",
-                            controle.id, controle.limite
+                            "{} exigence(s) découpée(s) dans le mapping : le verdict du critère \
+                             est le plus prudent de ses exigences",
+                            exigences.len()
                         ),
-                    ),
-                    // Aucun contrôle v1 : un critère sans preuve est un critère
-                    // à revoir, jamais conforme.
-                    (None, _) => (
-                        CriterionStatus::NeedsReview,
-                        "à revoir : aucun contrôle automatisé en version 1 ; la preuve exigée \
-                         par le référentiel (déclaration d'écoconception, contrat d'hébergement \
-                         ou jugement éditorial) est hors de portée de l'audit automatisé"
-                            .to_owned(),
-                    ),
+                    )
+                } else {
+                    match (controle, capture) {
+                        // Le contrôle de performance mesure ce que la capture a vu.
+                        (Some(controle), Some(capture)) => {
+                            let rapport = AuditeurPerformance::auditer(capture);
+                            let justification = format!(
+                                "{} : {}. {}",
+                                controle.id, rapport.libelle, controle.limite
+                            );
+                            (rapport.statut, justification)
+                        }
+                        // Le contrôle est déclaré mais aucune capture : pas une
+                        // observation d'absence, la mesure n'a pas tourné.
+                        (Some(controle), None) => (
+                            CriterionStatus::NotTested,
+                            format!(
+                                "{} : aucune capture réseau fournie — mesure non exécutée. {}",
+                                controle.id, controle.limite
+                            ),
+                        ),
+                        // Aucun contrôle v1 : un critère sans preuve est un critère
+                        // à revoir, jamais conforme.
+                        (None, _) => (
+                            CriterionStatus::NeedsReview,
+                            "à revoir : aucun contrôle automatisé en version 1 ; la preuve exigée \
+                             par le référentiel (déclaration d'écoconception, contrat d'hébergement \
+                             ou jugement éditorial) est hors de portée de l'audit automatisé"
+                                .to_owned(),
+                        ),
+                    }
                 };
                 criteres.push(StatutCritere {
                     id,
@@ -165,6 +230,7 @@ impl RapportRgesn {
                     statut,
                     controle: controle.map(|c| c.id.clone()),
                     justification,
+                    exigences,
                 });
             }
         }
@@ -173,6 +239,136 @@ impl RapportRgesn {
             criteres,
         }
     }
+}
+
+/// Verdict d'une exigence : mesure, déclaration ou configuration projet.
+fn statut_exigence(
+    exigence: &rgaa_core::Exigence,
+    declaration: Option<&Declaration>,
+    date: &str,
+    capture: Option<&NetworkCapture>,
+    controle: Option<&ControleRgesn>,
+) -> StatutExigence {
+    let base =
+        |statut: CriterionStatus, justification: String, provenance: Option<&str>| StatutExigence {
+            id: exigence.id.clone(),
+            nature: Some(exigence.nature),
+            statut,
+            proposition: None,
+            etabli: false,
+            provenance: provenance.map(str::to_owned),
+            justification,
+        };
+
+    match exigence.nature {
+        NaturePreuve::Mesure => {
+            // Un seul contrôle est implémenté en v1 : perf.structure. Les
+            // exigences de mesure du mapping (ex. compression-texte) n'ont pas
+            // encore de contrôle : on le dit, sans jamais conclure à leur place.
+            if let (Some(controle), Some(capture)) = (controle, capture) {
+                let rapport = AuditeurPerformance::auditer(capture);
+                let statut = rapport.statut;
+                let etabli = statut != CriterionStatus::NeedsReview;
+                let mut resultat = base(
+                    statut,
+                    format!("{} : {}", controle.id, rapport.libelle),
+                    Some("mesure"),
+                );
+                resultat.etabli = etabli;
+                resultat
+            } else {
+                let nom = exigence
+                    .controle()
+                    .map_or("aucun contrôle déclaré".to_owned(), |name| {
+                        format!("contrôle {name} non implémenté en version 1")
+                    });
+                base(
+                    CriterionStatus::NeedsReview,
+                    format!("à revoir : {nom} — aucune mesure ne tranche cette exigence"),
+                    None,
+                )
+            }
+        }
+        NaturePreuve::Declaration => {
+            let Some(reponse) = declaration.and_then(|d| d.statut_de(&exigence.id, date)) else {
+                return base(
+                    CriterionStatus::NeedsReview,
+                    "à revoir : aucune réponse de l'équipe pour cette exigence".to_owned(),
+                    None,
+                );
+            };
+            let DeclarationStatut {
+                statut,
+                etabli,
+                expiree,
+                auteur,
+                justification,
+                publication,
+            } = reponse;
+            let justification = if expiree {
+                format!("à confirmer (proposé) : déclaration échue de {auteur} — {justification}")
+            } else if etabli {
+                format!("déclaration confirmée par {auteur} — {justification}")
+            } else {
+                format!("à confirmer (proposé par {auteur}) — {justification}")
+            };
+            let justification = match publication {
+                Some(publication) if !publication.trim().is_empty() => {
+                    format!("{justification} Publication : {publication}")
+                }
+                _ => justification,
+            };
+            let mut resultat = base(
+                if etabli {
+                    statut.clone()
+                } else {
+                    CriterionStatus::NeedsReview
+                },
+                justification,
+                Some("declaration"),
+            );
+            resultat.etabli = etabli;
+            if !etabli {
+                resultat.proposition = Some(statut);
+            }
+            resultat
+        }
+        NaturePreuve::Configuration => base(
+            CriterionStatus::NeedsReview,
+            "à revoir : la configuration du projet n'est pas observable depuis la page auditée"
+                .to_owned(),
+            None,
+        ),
+    }
+}
+
+/// Le verdict du critère est le plus prudent de ses exigences.
+fn reduire_exigences(exigences: &[StatutExigence]) -> CriterionStatus {
+    if exigences
+        .iter()
+        .any(|exigence| exigence.statut == CriterionStatus::Fail)
+    {
+        return CriterionStatus::Fail;
+    }
+    if exigences
+        .iter()
+        .any(|exigence| exigence.statut == CriterionStatus::NotTested)
+    {
+        return CriterionStatus::NotTested;
+    }
+    if exigences
+        .iter()
+        .any(|exigence| exigence.statut == CriterionStatus::NeedsReview)
+    {
+        return CriterionStatus::NeedsReview;
+    }
+    if exigences
+        .iter()
+        .all(|exigence| exigence.statut == CriterionStatus::NotApplicable)
+    {
+        return CriterionStatus::NotApplicable;
+    }
+    CriterionStatus::Pass
 }
 
 #[cfg(test)]
@@ -257,7 +453,21 @@ mod tests {
                 "{}",
                 critere.id
             );
-            assert!(critere.justification.contains("à revoir"), "{}", critere.id);
+            if critere.exigences.is_empty() {
+                assert!(critere.justification.contains("à revoir"), "{}", critere.id);
+            } else {
+                // Les critères découpés portent le « à revoir » sur chaque
+                // exigence sans preuve, pas sur la phrase d'agrégation.
+                assert!(
+                    critere
+                        .exigences
+                        .iter()
+                        .all(|ex| ex.justification.contains("revoir")
+                            || ex.justification.contains("à confirmer")),
+                    "{}",
+                    critere.id
+                );
+            }
         }
     }
 
@@ -319,6 +529,72 @@ mod tests {
         assert!(json.get("taux_global").is_none());
         assert!(json.get("taux_conformite").is_none());
         assert!(json.get("score").is_none());
+    }
+
+    /// Une déclaration d'équipe transforme les exigences « à revoir » en
+    /// propositions, et une confirmation en verdict établi — sans jamais
+    /// calculer de score.
+    #[test]
+    fn la_declaration_propose_puis_etablit_sans_score() {
+        let declaration = Declaration::from_yaml(include_str!("../declaration-exemple.yaml"))
+            .expect("déclaration valide");
+        let rapport = RapportRgesn::auditer_avec(None, Some(&declaration), "2026-12-17");
+
+        let premiere = rapport
+            .criteres
+            .iter()
+            .find(|c| c.id == "rgesn:1.3")
+            .expect("1.3 présent");
+        assert_eq!(
+            premiere.statut,
+            CriterionStatus::Pass,
+            "confirmation établie"
+        );
+        assert_eq!(premiere.exigences.len(), 2);
+        assert!(premiere
+            .exigences
+            .iter()
+            .any(|ex| ex.etabli && ex.provenance.as_deref() == Some("declaration")));
+
+        let protocoles = rapport
+            .criteres
+            .iter()
+            .find(|c| c.id == "rgesn:3.3")
+            .expect("3.3 présent");
+        assert_eq!(protocoles.statut, CriterionStatus::NeedsReview, "échue");
+        assert!(protocoles
+            .exigences
+            .iter()
+            .any(|ex| ex.proposition == Some(CriterionStatus::Pass) && !ex.etabli));
+
+        let compression = rapport
+            .criteres
+            .iter()
+            .find(|c| c.id == "rgesn:6.3")
+            .expect("6.3 présent");
+        assert_eq!(compression.exigences.len(), 1);
+        assert_eq!(compression.exigences[0].nature, Some(NaturePreuve::Mesure));
+        assert_eq!(compression.statut, CriterionStatus::NeedsReview);
+
+        sans_libelles_de_rendu(&serde_json::to_string(&rapport).unwrap());
+        let json = serde_json::to_value(&rapport).unwrap();
+        assert!(json.get("score").is_none());
+    }
+
+    /// Les 74 critères non découpés restent « à revoir » et ne portent pas
+    /// d'exigence inventée.
+    #[test]
+    fn les_criteres_non_decoupes_ne_portent_aucune_exigence_inventee() {
+        let rapport = RapportRgesn::auditer(None);
+        assert_eq!(
+            rapport
+                .criteres
+                .iter()
+                .filter(|c| !c.exigences.is_empty())
+                .count(),
+            4,
+            "seuls 1.3, 3.3, 6.2 et 6.3 sont découpés dans le mapping rév. 2"
+        );
     }
 
     /// Le référentiel des contrôles est validé : un critère absent du catalogue

@@ -21,6 +21,7 @@ pub mod referentiel;
 pub mod registry;
 pub mod review_decision;
 pub mod rgesn;
+pub mod rgesn_donnees;
 pub mod test_plan;
 pub mod types;
 
@@ -61,6 +62,10 @@ pub use referentiel::{
 pub use registry::{Mechanism, MechanismKind, MechanismRegistry, Outcome};
 pub use review_decision::{BusinessImpact, ReviewDecision, ReviewSigningKey, ReviewTarget};
 pub use rgesn::RgesnCatalog;
+pub use rgesn_donnees::{
+    BlocFiche, ErreurMapping, Exigence, Extrait, FamilleOfficielle, FicheCritere, MappingRgesn,
+    NaturePreuve, NatureSeuil, ReferentielOfficiel, Seuil, SourceOfficielle,
+};
 pub use test_plan::{CoverageLevel, TestRoute, TestRoutePlan};
 pub use types::{
     is_deterministic_source, is_site_level_criterion, pages_with_site_criteria,
