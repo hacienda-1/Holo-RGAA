@@ -22,7 +22,7 @@
   - `rgaa-core/src/rgesn_donnees.rs` porte les types et un test de cohérence entre les deux jeux.
 - `rgaa-audit-rgesn/src/declaration.rs` : déclaration d'équipe (YAML `reponses` / `confirmations`,
   même vocabulaire que `rgesn-audit`), proposition « à confirmer » puis verdict établi après
-  confirmation humaine ; réponse échue proposée seulement. `RapportRgesn::auditer_avec` agrège le
+  confirmation signée ; réponse échue proposée seulement. `RapportRgesn::auditer_avec` agrège le
   verdict du critère à partir de ses exigences, **sans calculer de score**.
 - Le pipeline d'analyse porte déjà les niveaux de contrôle : `AnalysisPlugin::tests()` +
   `Preuve.portee` (`Mesuree`/`Estimee`) couvrent Automatique / Assisté ; Irréductible est le
@@ -55,11 +55,23 @@
 
 - **CLI** : `rgaa rgesn referentiel` (78 critères + provenance) et
   `rgaa rgesn audit --capture <capture.json> [--declaration <ecoconception.yaml>]
-  [--date AAAA-MM-JJ] [--format md|json] [--out <fichier>]`. Aucun navigateur, aucun
-  réseau, aucun score ; la déclaration ne propose qu'un verdict, la confirmation humaine
-  l'établit.
-- **MCP** : outil `a11y.rgesn_audit` (`capture_json`, `declaration_yaml?`, `date?`) — même moteur,
-  classé `FullAudit` dans la licence, retourne `{rapport, markdown}`.
+  [--date AAAA-MM-JJ] [--format md|json] [--out <fichier>]
+  [--seuils <seuils.toml>] [--cle-signature <fichier-hex>]`.
+  Aucun navigateur, aucun réseau, aucun score ; la déclaration ne propose qu'un verdict,
+  la confirmation signée l'établit.
+- **MCP** : outil `a11y.rgesn_audit` (`capture_json`, `declaration_yaml?`, `date?`,
+  `seuils_toml?`, `cle_signature_hex?`) — même moteur, classé `FullAudit` dans la licence,
+  retourne `{rapport, markdown}`.
+
+## Triage des preuves
+
+- **Mesure** : le document doit être chargé (succès 2xx) — sinon `Non évalué`, jamais « sans objet ».
+- **Hôtes contrôlés** : domaine enregistrable du document, union des `domaines_controles` de
+  `controles.toml` (un CDN tiers se déclare explicitement).
+- **Déclaration** : une réponse propose, seule une confirmation **signée** (clés du relecteur,
+  HMAC-SHA256 sur l'empreinte canonique de la réponse) établit le verdict. Sans clé fournie,
+  aucune confirmation n'établit rien.
+- **Motifs** : les URL des motifs et observations sont sanitisées (aucune query/fragment).
 
 ## Garde-fous inchangés
 

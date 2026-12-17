@@ -65,6 +65,10 @@ pub struct ReferentielControles {
     pub schema_version: u32,
     pub referentiel: String,
     pub version_referentiel: String,
+    /// Hôtes considérés « contrôlés par le service » pour les contrôles
+    /// réseau. Absent : tout hôte du domaine enregistrable du document.
+    #[serde(default)]
+    pub domaines_controles: Vec<String>,
     pub controles: Vec<ControleRgesn>,
 }
 
@@ -171,21 +175,34 @@ impl RapportRgesn {
     /// ici : l'audit ne télécharge rien, comme tout le moteur).
     #[must_use]
     pub fn auditer(capture: Option<&NetworkCapture>) -> Self {
-        Self::auditer_avec(capture, None, "9999-12-31")
+        Self::auditer_avec(capture, None, "9999-12-31", None, None)
     }
 
-    /// Audite avec une déclaration d'équipe et une date d'évaluation
-    /// (`AAAA-MM-JJ`). Une réponse déclarative **propose** un verdict ; une
-    /// confirmation humaine concordante le rend **établi**. Une réponse échue
-    /// ne propose que. Le résultat ne porte toujours aucun score : la
-    /// conformité RGESN n'est pas une mesure que l'outil puisse calculer.
+    /// Audite avec une déclaration d'équipe, une date d'évaluation
+    /// (`AAAA-MM-JJ`) et, optionnellement, les seuils du contrôle de
+    /// performance (sinon, le verdict de 6.1 reste « à revoir »). Une réponse
+    /// déclarative **propose** un verdict ; une confirmation signée par la clé
+    /// de l'équipe le rend **établi**. Une réponse échue ne propose que. Le
+    /// résultat ne porte toujours aucun score : la conformité RGESN n'est pas
+    /// une mesure que l'outil puisse calculer.
     #[must_use]
     pub fn auditer_avec(
         capture: Option<&NetworkCapture>,
         declaration: Option<&Declaration>,
         date: &str,
+        seuils: Option<&rgaa_audit_performance::Seuils>,
+        cle_signature: Option<&rgaa_core::ReviewSigningKey>,
     ) -> Self {
         let controles_ok = controles().ok();
+        // Hôtes « contrôlés par le service » : ceux déclarés dans
+        // `controles.toml`, sinon tout hôte du domaine enregistrable du
+        // document chargé.
+        // Hôtes « contrôlés par le service » : ceux qui partagent le domaine
+        // enregistrable du document, plus ceux déclarés explicitement dans
+        // `controles.toml` (`domaines_controles`, p. ex. un CDN tiers du service).
+        let domaines_controles: Vec<String> = controles_ok
+            .map(|c| c.domaines_controles.clone())
+            .unwrap_or_default();
         let mut criteres = Vec::with_capacity(RgesnCatalog::count());
         for theme in RgesnCatalog::all() {
             for critere in &theme.criteria {
@@ -204,6 +221,8 @@ impl RapportRgesn {
                         date,
                         capture,
                         controle,
+                        &domaines_controles,
+                        cle_signature,
                     ));
                 }
 
@@ -220,10 +239,14 @@ impl RapportRgesn {
                     match (controle, capture) {
                         // Un contrôle mesurable déclaré dans controles.toml.
                         (Some(controle), Some(capture)) if controle.check.is_some() => {
-                            let check = checks::run(controle.check.as_deref().unwrap(), capture)
-                                .unwrap_or_else(|| {
-                                    panic!("check inexistant : {:?}", controle.check)
-                                });
+                            let check = checks::run(
+                                controle.check.as_deref().unwrap(),
+                                capture,
+                                &domaines_controles,
+                            )
+                            .unwrap_or_else(|| {
+                                panic!("check inexistant : {:?}", controle.check)
+                            });
                             let statut =
                                 statut_depuis_check(&check, controle.etablit_conformite);
                             let justification = format!(
@@ -237,7 +260,12 @@ impl RapportRgesn {
                         }
                         // Le contrôle de performance mesure ce que la capture a vu.
                         (Some(controle), Some(capture)) => {
-                            let rapport = AuditeurPerformance::auditer(capture);
+                            let rapport = match seuils {
+                                Some(seuils) => {
+                                    AuditeurPerformance::auditer_avec_seuils(capture, seuils)
+                                }
+                                None => AuditeurPerformance::auditer(capture),
+                            };
                             let justification = format!(
                                 "{} : {}. {}",
                                 controle.id, rapport.libelle, controle.limite
@@ -273,7 +301,7 @@ impl RapportRgesn {
                     controle
                         .and_then(|c| c.check.as_deref())
                         .zip(capture)
-                        .and_then(|(id, capture)| checks::run(id, capture))
+                        .and_then(|(id, capture)| checks::run(id, capture, &domaines_controles))
                         .map_or_else(Vec::new, |resultat| resultat.motifs)
                 };
                 criteres.push(StatutCritere {
@@ -315,6 +343,7 @@ fn statut_depuis_check(
         checks::Issue::NonConforme => CriterionStatus::Fail,
         checks::Issue::SansObjet if !resultat.motifs.is_empty() => CriterionStatus::NeedsReview,
         checks::Issue::SansObjet => CriterionStatus::NotApplicable,
+        checks::Issue::NonEvalue => CriterionStatus::NotTested,
     }
 }
 
@@ -325,6 +354,8 @@ fn statut_exigence(
     date: &str,
     capture: Option<&NetworkCapture>,
     controle: Option<&ControleRgesn>,
+    hotes: &[String],
+    cle_signature: Option<&rgaa_core::ReviewSigningKey>,
 ) -> StatutExigence {
     let base =
         |statut: CriterionStatus, justification: String, provenance: Option<&str>| StatutExigence {
@@ -346,7 +377,7 @@ fn statut_exigence(
                 .and_then(|c| c.check.as_deref())
                 .or_else(|| exigence.controle());
             if let (Some(id), Some(capture)) = (check_id, capture) {
-                if let Some(resultat_check) = checks::run(id, capture) {
+                if let Some(resultat_check) = checks::run(id, capture, hotes) {
                     let statut = statut_depuis_check(
                         &resultat_check,
                         controle.is_some_and(|c| c.etablit_conformite),
@@ -365,9 +396,10 @@ fn statut_exigence(
                         ),
                         Some("mesure"),
                     );
-                    resultat.etabli = resultat.statut == CriterionStatus::Pass
-                        || resultat.statut == CriterionStatus::Fail
-                        || resultat.statut == CriterionStatus::NotApplicable;
+                    resultat.etabli = matches!(
+                        resultat.statut,
+                        CriterionStatus::Pass | CriterionStatus::Fail
+                    );
                     resultat.motifs = resultat_check.motifs;
                     return resultat;
                 }
@@ -382,7 +414,9 @@ fn statut_exigence(
             )
         }
         NaturePreuve::Declaration => {
-            let Some(reponse) = declaration.and_then(|d| d.statut_de(&exigence.id, date)) else {
+            let Some(reponse) =
+                declaration.and_then(|d| d.statut_de(&exigence.id, date, cle_signature))
+            else {
                 return base(
                     CriterionStatus::NeedsReview,
                     "à revoir : aucune réponse de l'équipe pour cette exigence".to_owned(),
@@ -596,14 +630,21 @@ mod tests {
             "sans seuil fixé dans la configuration par défaut, la mesure reste à revoir"
         );
 
-        // Avec les seuils de l'agence, la même page échoue franchement.
-        let mut avec_seuils = six_un.clone();
-        avec_seuils.statut = rgaa_audit_performance::AuditeurPerformance::auditer_avec_seuils(
-            &lourde,
-            &seuils_agence,
-        )
-        .statut;
-        assert_eq!(avec_seuils.statut, CriterionStatus::Fail);
+        // Avec les seuils de l'agence, la même page échoue franchement —
+        // vérifié à travers l'API publique, pas en réimplémentant la mesure.
+        let rapport_seuils = RapportRgesn::auditer_avec(
+            Some(&lourde),
+            None,
+            "2026-12-17",
+            Some(&seuils_agence),
+            None,
+        );
+        let six_un_seuils = rapport_seuils
+            .criteres
+            .iter()
+            .find(|c| c.id == "rgesn:6.1")
+            .unwrap();
+        assert_eq!(six_un_seuils.statut, CriterionStatus::Fail);
     }
 
     /// Les contrôles P1 lèvent des manquements prouvés ou des motifs à revoir,
@@ -614,7 +655,7 @@ mod tests {
         let textes_non_compresses: Vec<_> = (0..6)
             .map(|i| rgaa_obscura::NetworkRequest {
                 id: i.to_string(),
-                url: format!("https://exemple.test/f{i}.css"),
+                url: format!("https://example.test/f{i}.css"),
                 status: Some(200),
                 resource_type: Some("Stylesheet".to_owned()),
                 transferred_bytes: None,
@@ -626,11 +667,24 @@ mod tests {
                 )]),
             })
             .collect();
-        let mut requetes = textes_non_compresses;
+        let mut requetes = vec![rgaa_obscura::NetworkRequest {
+            id: "doc".to_owned(),
+            url: "https://example.test/".to_owned(),
+            status: Some(200),
+            resource_type: Some("Document".to_owned()),
+            transferred_bytes: None,
+            decoded_bytes: Some(2000),
+            third_party: false,
+            response_headers: std::collections::HashMap::from([(
+                "content-type".to_owned(),
+                "text/html".to_owned(),
+            )]),
+        }];
+        requetes.extend(textes_non_compresses);
         for i in 0..5 {
             requetes.push(rgaa_obscura::NetworkRequest {
                 id: format!("police-{i}"),
-                url: format!("https://exemple.test/p{i}.woff2"),
+                url: format!("https://example.test/p{i}.woff2"),
                 status: Some(200),
                 resource_type: Some("Font".to_owned()),
                 transferred_bytes: None,
@@ -645,7 +699,7 @@ mod tests {
         requetes.push(req(500, "Image", "image/png", Some(200)));
         requetes.push(rgaa_obscura::NetworkRequest {
             id: "autre-domaine".to_owned(),
-            url: "https://static.autre.test/a.css".to_owned(),
+            url: "https://cdn.example.test/a.css".to_owned(),
             status: Some(200),
             resource_type: Some("Stylesheet".to_owned()),
             transferred_bytes: None,
@@ -695,7 +749,7 @@ mod tests {
         // absent qui se tait silencieusement).
         for definition in checks::DEFINITIONS {
             let _: &DefinitionCheck = definition;
-            assert!(checks::run(definition.id, &capture).is_some());
+            assert!(checks::run(definition.id, &capture, &[]).is_some());
         }
     }
 
@@ -725,9 +779,23 @@ mod tests {
     /// calculer de score.
     #[test]
     fn la_declaration_propose_puis_etablit_sans_score() {
-        let declaration = Declaration::from_yaml(include_str!("../declaration-exemple.yaml"))
+        use rgaa_core::ReviewSigningKey;
+        let cle = ReviewSigningKey::new(b"cle-de-test".to_vec());
+        let mut declaration = Declaration::from_yaml(include_str!("../declaration-exemple.yaml"))
             .expect("déclaration valide");
-        let rapport = RapportRgesn::auditer_avec(None, Some(&declaration), "2026-12-17");
+        // L'équipe signe ses confirmations : c'est ce qui établit le verdict.
+        for confirmation in &mut declaration.confirmations {
+            let reponse = declaration
+                .reponses
+                .iter()
+                .find(|r| r.exigence == confirmation.exigence)
+                .expect("réponse confirmée");
+            confirmation.empreinte_reponse = Declaration::empreinte_reponse(reponse);
+            confirmation.signature =
+                Declaration::signer_confirmation(&cle, &confirmation.empreinte_reponse);
+        }
+        let rapport =
+            RapportRgesn::auditer_avec(None, Some(&declaration), "2026-12-17", None, Some(&cle));
 
         let premiere = rapport
             .criteres
@@ -798,7 +866,7 @@ mod tests {
         for controle in &parsed.controles {
             if let Some(check) = &controle.check {
                 assert!(
-                    checks::run(check, &NetworkCapture::default()).is_some(),
+                    checks::run(check, &NetworkCapture::default(), &[]).is_some(),
                     "check inconnu : {check}"
                 );
             }

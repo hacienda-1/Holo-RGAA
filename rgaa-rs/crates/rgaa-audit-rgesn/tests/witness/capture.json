@@ -95,7 +95,7 @@
     },
     {
       "id": "static-autre",
-      "url": "https://static.autre.test/a.css",
+      "url": "https://cdn.temoin.test/a.css",
       "status": 200,
       "resource_type": "Stylesheet",
       "transferred_bytes": null,

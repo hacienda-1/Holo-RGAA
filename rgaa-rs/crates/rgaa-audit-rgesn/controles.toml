@@ -14,6 +14,13 @@ schema_version = 1
 referentiel = "rgesn"
 version_referentiel = "2024"
 
+# Hôtes considérés « contrôlés par le service » pour les contrôles réseau
+# (6.3, 6.7, …). Absent : tout hôte du domaine enregistrable du document est
+# contrôlé, un hôte hors de ce domaine est un service tiers et est exclu.
+# Renseigner explicitement quand le service sert ses ressources statiques sur
+# des domaines distincts (ex. ["temoin.test", "static-temoin.com"]).
+# domaines_controles = []
+
 [[controles]]
 id = "rgesn.perf.structure"
 critere = "rgesn:6.1"
@@ -42,7 +49,7 @@ etablit_conformite = true
 motifs = ["trop_de_polices"]
 source = "capture réseau : requêtes de polices et octets décodés"
 preuve = "seuils cités dans la fiche : 2 polices / 4 variantes au plus, ou 400 Ko au plus"
-limite = "au-delà, police et variante ne se distinguent pas depuis le réseau : la fiche est à revoir avec la page"
+limite = "au-delà des seuils de la fiche, la mesure est suffisante pour conclure à la non-conformité du critère 4.8"
 
 [[controles]]
 id = "rgesn.formats.images"

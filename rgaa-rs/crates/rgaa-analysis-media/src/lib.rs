@@ -388,8 +388,8 @@ fn to_value<T: serde::Serialize>(value: &T) -> Result<Value> {
         .map_err(|error| analysis_error(PLUGIN_ID, format!("mesures non sérialisables : {error}")))
 }
 
-fn test_ids() -> Vec<String> {
-    TESTS.iter().map(|test| (*test).to_owned()).collect()
+fn test_ids() -> Vec<QualifiedId> {
+    QualifiedId::rgaa_tests(TESTS)
 }
 
 fn extension_from_url(url: &str) -> Option<&str> {
@@ -673,7 +673,7 @@ mod tests {
             .is_some_and(|note| note.contains("preuve manquante")));
         let proof = proofs
             .iter()
-            .find(|proof| proof.tests == vec!["4.10".to_owned()])
+            .find(|proof| proof.tests == vec!["4.10".parse().unwrap()])
             .expect("4.10 proof");
         let son_auto: SonAutoMesure =
             serde_json::from_value(proof.mesures.clone()).expect("son auto");

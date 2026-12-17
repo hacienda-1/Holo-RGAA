@@ -34,13 +34,19 @@ impl Motif {
     }
 }
 
-/// Issue d'un contrôle, dans le vocabulaire du drop.
+/// Issue d'un contrôle, dans le vocabulaire du drop, complété d'une issue
+/// « non évaluable » : une capture vide ou échouée n'est PAS une observation
+/// d'absence (un outil absent n'est pas un succès, et il n'est pas non plus
+/// « sans objet »).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Issue {
     Conforme,
     NonConforme,
     SansObjet,
+    /// Aucune observation exploitable : le document n'a pas été chargé, ou la
+    /// capture est vide. Se traduit par « non évalué », jamais par `Pass`.
+    NonEvalue,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -111,6 +117,82 @@ fn succes(request: &NetworkRequest) -> bool {
         .is_some_and(|status| (200..300).contains(&status))
 }
 
+/// Une capture où le document a été chargé (200-2xx) permet d'affirmer une
+/// observation ; sans lui, tout contrôle est « non évalué ».
+fn document_charge(capture: &NetworkCapture) -> bool {
+    capture
+        .requests
+        .iter()
+        .any(|r| r.resource_type.as_deref() == Some("Document") && succes(r))
+}
+
+/// Domaine enregistrable simplifié (dernier label unique + suffixe) : suffisant
+/// pour distinguer « même site » d'un service tiers, avec `controles` comme
+/// liste blanche explicite pour les hébergeurs multi-domaines.
+fn domaine_enregistrable(host: &str) -> &str {
+    let labels: Vec<&str> = host.rsplit('.').collect();
+    match labels.len() {
+        0 | 1 | 2 => host,
+        _ => {
+            let debut = host.len() - labels[0].len() - 1 - labels[1].len();
+            &host[debut..]
+        }
+    }
+}
+
+/// Les hôtes considérés « contrôlés par le service » : ceux qui partagent
+/// le domaine enregistrable du document **plus** ceux déclarés explicitement
+/// dans `controles.toml` (`domaines_controles`, p. ex. un CDN sur un autre
+/// domaine). Un service tiers hors de cette union ne sert jamais de preuve
+/// ni de contre-exemple.
+fn hotes_controles(
+    capture: &NetworkCapture,
+    controles: &[String],
+) -> std::collections::HashSet<String> {
+    let hotes: std::collections::HashSet<String> = capture
+        .requests
+        .iter()
+        .map(|r| host(&r.url))
+        .filter(|h| !h.is_empty())
+        .collect();
+    let mut gardes = std::collections::HashSet::new();
+    if let Some(document) = capture
+        .requests
+        .iter()
+        .find(|r| r.resource_type.as_deref() == Some("Document"))
+        .map(|r| host(&r.url))
+    {
+        let racine = domaine_enregistrable(&document).to_owned();
+        gardes.extend(
+            hotes
+                .iter()
+                .filter(|h| domaine_enregistrable(h) == racine)
+                .cloned(),
+        );
+    }
+    gardes.extend(
+        controles
+            .iter()
+            .map(|h| h.trim().to_ascii_lowercase())
+            .filter(|h| !h.is_empty()),
+    );
+    gardes
+}
+
+/// URL présentable sans fuite : aucun identifiant d'URL (query, fragment) ne
+/// quitte l'outil dans un motif ou une observation.
+pub fn url_publique(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(parsed) => format!(
+            "{}://{}{}",
+            parsed.scheme(),
+            parsed.host_str().unwrap_or(""),
+            parsed.path()
+        ),
+        Err(_) => url.split(['?', '#']).next().unwrap_or_default().to_owned(),
+    }
+}
+
 fn header<'a>(request: &'a NetworkRequest, name: &str) -> Option<&'a str> {
     request
         .response_headers
@@ -160,18 +242,35 @@ fn host(value: &str) -> String {
 }
 
 /// 6.3 : le texte servi par un hôte contrôlé est compressé.
-pub fn compression_texte(capture: &NetworkCapture) -> ResultatCheck {
+pub fn compression_texte(
+    capture: &NetworkCapture,
+    hotes_supplementaires: &[String],
+) -> ResultatCheck {
+    let hotes = hotes_controles(capture, hotes_supplementaires);
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: COMPRESSION_TEXTE.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["capture échouée ou vide : rien n'a pu être jugé".to_owned()],
+        };
+    }
     let juges: Vec<_> = capture
         .requests
         .iter()
-        .filter(|r| succes(r) && !r.third_party && est_texte(r) && r.decoded_bytes.unwrap_or(0) > 0)
+        .filter(|r| {
+            succes(r)
+                && hotes.contains(&host(&r.url))
+                && est_texte(r)
+                && r.decoded_bytes.unwrap_or(0) > 0
+        })
         .collect();
     if juges.is_empty() {
         return ResultatCheck {
             id: COMPRESSION_TEXTE.id,
             issue: Issue::SansObjet,
             motifs: vec![],
-            observations: vec!["aucune réponse texte contrôlée avec un corps".to_owned()],
+            observations: vec!["aucune réponse texte servie par un hôte contrôlé".to_owned()],
         };
     }
     let fautifs: Vec<_> = juges
@@ -185,7 +284,7 @@ pub fn compression_texte(capture: &NetworkCapture) -> ResultatCheck {
         .collect();
     let motifs = fautifs
         .iter()
-        .map(|r| Motif::sur("texte_non_compresse", &r.url))
+        .map(|r| Motif::sur("texte_non_compresse", url_publique(&r.url)))
         .collect();
     ResultatCheck {
         id: COMPRESSION_TEXTE.id,
@@ -209,13 +308,25 @@ pub fn compression_texte(capture: &NetworkCapture) -> ResultatCheck {
 }
 
 /// 4.8 : deux polices / quatre variantes au plus, ou 400 Ko au plus (fiche).
-/// Au-delà, on ne peut pas distinguer police et variante depuis le réseau :
-/// le contrôle propose une revue, jamais une non-conformité inventée.
-pub fn polices_limitees(capture: &NetworkCapture) -> ResultatCheck {
+/// Au-delà, c'est un manquement mesurable constaté par la mesure : le contrôle
+/// le rend (`Fail` via `NonConforme`), la fiche étant citée mot à mot.
+pub fn polices_limitees(
+    capture: &NetworkCapture,
+    hotes_supplementaires: &[String],
+) -> ResultatCheck {
+    let hotes = hotes_controles(capture, hotes_supplementaires);
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: POLICES_LIMITEES.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["capture échouée ou vide : rien n'a pu être jugé".to_owned()],
+        };
+    }
     let polices: Vec<_> = capture
         .requests
         .iter()
-        .filter(|r| succes(r) && est_police(r))
+        .filter(|r| succes(r) && hotes.contains(&host(&r.url)) && est_police(r))
         .collect();
     let octets: u64 = polices.iter().filter_map(|r| r.decoded_bytes).sum();
     let respecte = polices.len() <= MAX_POLICES
@@ -240,34 +351,64 @@ pub fn polices_limitees(capture: &NetworkCapture) -> ResultatCheck {
         motifs,
         observations: polices
             .iter()
-            .map(|r| format!("{} : {} octets", r.url, r.decoded_bytes.unwrap_or(0)))
+            .map(|r| {
+                format!(
+                    "{} : {} octets",
+                    url_publique(&r.url),
+                    r.decoded_bytes.unwrap_or(0)
+                )
+            })
             .collect(),
     }
 }
 
 /// 5.1 : signaler les formats matriciels déconseillés par la fiche (JPEG, PNG,
 /// GIF) ; la fiche admet des exceptions (deux formats avec fallback), donc le
-/// contrôle ne conclut jamais seul — il donne des motifs à examiner.
-pub fn formats_images(capture: &NetworkCapture) -> ResultatCheck {
-    let anciens: Vec<_> = capture
+/// contrôle ne conclut jamais seul. Aucune image observée : « sans objet ».
+/// Des images observées, toutes modernes : un motif « à confirmer » — la fiche
+/// demande une vérification humaine, le silence du contrôle ne vaut pas
+/// conformité.
+pub fn formats_images(capture: &NetworkCapture, hotes_supplementaires: &[String]) -> ResultatCheck {
+    let hotes = hotes_controles(capture, hotes_supplementaires);
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: FORMATS_IMAGES.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["capture échouée ou vide : rien n'a pu être jugé".to_owned()],
+        };
+    }
+    let images: Vec<_> = capture
         .requests
         .iter()
-        .filter(|r| succes(r) && est_image(r))
+        .filter(|r| succes(r) && est_image(r) && hotes.contains(&host(&r.url)))
+        .collect();
+    let anciens: Vec<_> = images
+        .iter()
         .filter(|r| {
             let mime = content_type(r).split(';').next().unwrap_or_default();
             matches!(mime, "image/jpeg" | "image/png" | "image/gif" | "image/bmp")
         })
         .collect();
+    let motifs: Vec<Motif> = if anciens.is_empty() {
+        images
+            .iter()
+            .map(|_| Motif::simple("format_conforme_a_confirmer"))
+            .take(1)
+            .collect()
+    } else {
+        anciens
+            .iter()
+            .map(|r| Motif::sur("format_image_a_examiner", url_publique(&r.url)))
+            .collect()
+    };
     ResultatCheck {
         id: FORMATS_IMAGES.id,
         issue: Issue::SansObjet,
-        motifs: anciens
+        motifs,
+        observations: images
             .iter()
-            .map(|r| Motif::sur("format_image_a_examiner", &r.url))
-            .collect(),
-        observations: anciens
-            .iter()
-            .map(|r| format!("{} : {}", r.url, content_type(r)))
+            .map(|r| format!("{} : {}", url_publique(&r.url), content_type(r)))
             .collect(),
     }
 }
@@ -276,11 +417,26 @@ pub fn formats_images(capture: &NetworkCapture) -> ResultatCheck {
 /// seul nom de domaine à un instant t. Une pluralité est un manquement prouvé ;
 /// le protocole HTTP/2 ou HTTP/3 demandé par la même fiche n'est pas observable
 /// dans cette capture, donc un silence ne peut pas valider le critère entier.
-pub fn ressources_statiques(capture: &NetworkCapture) -> ResultatCheck {
+/// Les hôtes contrôlés sont ceux du domaine enregistrable du document, ou ceux
+/// déclarés dans `controles.toml` (`domaines_controles`) — un CDN tiers hors
+/// liste n'est pas le service.
+pub fn ressources_statiques(
+    capture: &NetworkCapture,
+    hotes_supplementaires: &[String],
+) -> ResultatCheck {
+    let hotes = hotes_controles(capture, hotes_supplementaires);
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: RESSOURCES_STATIQUES.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["capture échouée ou vide : rien n'a pu être jugé".to_owned()],
+        };
+    }
     let statiques: Vec<_> = capture
         .requests
         .iter()
-        .filter(|r| succes(r) && est_statique(r) && !r.third_party)
+        .filter(|r| succes(r) && est_statique(r) && hotes.contains(&host(&r.url)))
         .collect();
     let hosts: std::collections::BTreeSet<String> =
         statiques.iter().map(|r| host(&r.url)).collect();
@@ -310,13 +466,17 @@ pub fn ressources_statiques(capture: &NetworkCapture) -> ResultatCheck {
 /// Exécute un contrôle par identifiant stable `nom@revision`. `None` pour un
 /// identifiant inconnu : un contrôle non déclaré n'est jamais un contrôle qui
 /// se tait (un outil absent n'est pas un succès).
+///
+/// `hotes_controles` restreint le périmètre aux hôtes déclarés dans
+/// `controles.toml` ou, à défaut, au domaine enregistrable du document.
 #[must_use]
-pub fn run(id: &str, capture: &NetworkCapture) -> Option<ResultatCheck> {
-    match id {
-        "compression-texte@1" => Some(compression_texte(capture)),
-        "polices-limitees@1" => Some(polices_limitees(capture)),
-        "formats-images@1" => Some(formats_images(capture)),
-        "ressources-statiques@1" => Some(ressources_statiques(capture)),
+pub fn run(id: &str, capture: &NetworkCapture, hotes: &[String]) -> Option<ResultatCheck> {
+    let nom = id.split('@').next().unwrap_or(id);
+    match nom {
+        "compression-texte" => Some(compression_texte(capture, hotes)),
+        "polices-limitees" => Some(polices_limitees(capture, hotes)),
+        "formats-images" => Some(formats_images(capture, hotes)),
+        "ressources-statiques" => Some(ressources_statiques(capture, hotes)),
         _ => None,
     }
 }
@@ -349,7 +509,23 @@ mod tests {
         }
     }
 
-    fn capture(requests: Vec<NetworkRequest>) -> NetworkCapture {
+    fn capture(extra: Vec<NetworkRequest>) -> NetworkCapture {
+        // Toutes les vérifications exigent un document chargé : sans lui,
+        // elles doivent échouer en « non évalué », jamais conclure quoi que ce
+        // soit. Les fixtures simulent une page chargée et compressée (le
+        // document ne doit pas être le seul texte non compressé).
+        let mut document = req(
+            "https://exemple.test/",
+            "Document",
+            "text/html",
+            Some("gzip"),
+            100,
+        );
+        document
+            .response_headers
+            .insert("content-encoding".to_owned(), "gzip".to_owned());
+        let mut requests = vec![document];
+        requests.extend(extra);
         NetworkCapture {
             requests,
             cookies: None,
@@ -358,13 +534,16 @@ mod tests {
 
     #[test]
     fn compression_echec_avec_code_de_motif_stable() {
-        let rapport = compression_texte(&capture(vec![req(
-            "https://exemple.test/a.css",
-            "Stylesheet",
-            "text/css",
-            None,
-            1000,
-        )]));
+        let rapport = compression_texte(
+            &capture(vec![req(
+                "https://exemple.test/a.css",
+                "Stylesheet",
+                "text/css",
+                None,
+                1000,
+            )]),
+            &[],
+        );
         assert_eq!(rapport.issue, Issue::NonConforme);
         assert_eq!(rapport.motifs[0].code, "texte_non_compresse");
         assert_eq!(
@@ -375,13 +554,16 @@ mod tests {
 
     #[test]
     fn compression_conforme_quand_le_txt_est_compresse() {
-        let rapport = compression_texte(&capture(vec![req(
-            "https://exemple.test/a.js",
-            "Script",
-            "application/javascript",
-            Some("gzip"),
-            1000,
-        )]));
+        let rapport = compression_texte(
+            &capture(vec![req(
+                "https://exemple.test/a.js",
+                "Script",
+                "application/javascript",
+                Some("gzip"),
+                1000,
+            )]),
+            &[],
+        );
         assert_eq!(rapport.issue, Issue::Conforme);
         assert!(rapport.motifs.is_empty());
     }
@@ -399,7 +581,7 @@ mod tests {
                 )
             })
             .collect();
-        let rapport = polices_limitees(&capture(polices));
+        let rapport = polices_limitees(&capture(polices), &[]);
         assert_eq!(rapport.issue, Issue::Conforme);
     }
 
@@ -416,26 +598,29 @@ mod tests {
                 )
             })
             .collect();
-        let rapport = polices_limitees(&capture(polices));
+        let rapport = polices_limitees(&capture(polices), &[]);
         assert_eq!(rapport.issue, Issue::NonConforme);
         assert_eq!(rapport.motifs[0].code, "trop_de_polices");
     }
 
     #[test]
     fn format_png_donne_un_motif_a_examiner_jamais_un_verdict() {
-        let rapport = formats_images(&capture(vec![req(
-            "https://exemple.test/logo.png",
-            "Image",
-            "image/png",
-            None,
-            1000,
-        )]));
+        let rapport = formats_images(
+            &capture(vec![req(
+                "https://exemple.test/logo.png",
+                "Image",
+                "image/png",
+                None,
+                1000,
+            )]),
+            &[],
+        );
         assert_eq!(rapport.issue, Issue::SansObjet);
         assert_eq!(rapport.motifs[0].code, "format_image_a_examiner");
     }
 
     #[test]
-    fn ressources_statiques_sur_deux_domaines_sont_un_manquement_prouve() {
+    fn ressources_statiques_sur_deux_hotes_du_meme_site_sont_un_manquement_prouve() {
         let a = req(
             "https://exemple.test/a.css",
             "Stylesheet",
@@ -443,24 +628,24 @@ mod tests {
             None,
             100,
         );
-        let mut b = req(
-            "https://cdn.autre.test/b.js",
+        // Deux hôtes du même domaine enregistrable : le service sert ses
+        // ressources statiques depuis deux origines à l'instant t.
+        let b = req(
+            "https://static.exemple.test/b.js",
             "Script",
             "application/javascript",
             None,
             100,
         );
-        b.third_party = true;
-        // Le contrôle ne juge que les ressources « dont il est l'émetteur » :
-        // un hôte tiers est exclu, un sous-domaine ajouté l'est aussi.
-        let c = req(
-            "https://autre.exemple.test/c.css",
-            "Stylesheet",
-            "text/css",
+        // Un service tiers hors domaine enregistrable est exclu.
+        let tiers = req(
+            "https://analytics.autre.test/c.js",
+            "Script",
+            "application/javascript",
             None,
             100,
         );
-        let rapport = ressources_statiques(&capture(vec![a, b, c]));
+        let rapport = ressources_statiques(&capture(vec![a, b, tiers]), &[]);
         assert_eq!(rapport.issue, Issue::NonConforme);
         assert!(rapport
             .motifs
@@ -470,6 +655,59 @@ mod tests {
             .motifs
             .iter()
             .any(|m| m.code == "protocole_non_observable"));
+    }
+
+    #[test]
+    fn ressources_statiques_sur_un_seul_domaine_sont_conformes() {
+        let a = req(
+            "https://exemple.test/a.css",
+            "Stylesheet",
+            "text/css",
+            None,
+            100,
+        );
+        let b = req(
+            "https://exemple.test/b.js",
+            "Script",
+            "application/javascript",
+            None,
+            100,
+        );
+        let rapport = ressources_statiques(&capture(vec![a, b]), &[]);
+        assert_eq!(rapport.issue, Issue::Conforme);
+    }
+
+    #[test]
+    fn une_capture_vide_donne_non_evalue_jamais_conforme() {
+        let capture_vide = NetworkCapture {
+            requests: vec![],
+            cookies: None,
+        };
+        for rapport in [
+            compression_texte(&capture_vide, &[]),
+            polices_limitees(&capture_vide, &[]),
+            formats_images(&capture_vide, &[]),
+            ressources_statiques(&capture_vide, &[]),
+        ] {
+            assert_eq!(rapport.issue, Issue::NonEvalue, "{}", rapport.id);
+            assert!(rapport.motifs.is_empty(), "{}", rapport.id);
+        }
+    }
+
+    #[test]
+    fn les_images_toutes_modernes_donnent_un_motif_a_confirmer() {
+        let rapport = formats_images(
+            &capture(vec![req(
+                "https://exemple.test/logo.avif",
+                "Image",
+                "image/avif",
+                None,
+                1000,
+            )]),
+            &[],
+        );
+        assert_eq!(rapport.issue, Issue::SansObjet);
+        assert_eq!(rapport.motifs[0].code, "format_conforme_a_confirmer");
     }
 
     #[test]

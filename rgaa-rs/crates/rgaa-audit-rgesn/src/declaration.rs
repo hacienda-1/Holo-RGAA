@@ -3,15 +3,18 @@
 //!
 //! Format : `declaration-exemple.yaml` (mêmes noms de champs que le drop :
 //! `reponses`, `decision`, `par`, `le`, `expire_le`), plus une section
-//! `confirmations` : une réponse valide **propose** un verdict (« à confirmer »)
-//! et une confirmation humaine le rend **établi**. Une déclaration échue ne
-//! propose plus qu'un verdict, même confirmée.
+//! `confirmations`. Une réponse valide **propose** un verdict (« à confirmer »).
+//! Une confirmation établit le verdict uniquement si elle est **signée par la
+//! clé du relecteur** (`ReviewSigningKey`) : la signature couvre l'empreinte
+//! exacte de la réponse confirmée, donc modifier la réponse invalide la
+//! confirmation. Sans clé fournie, aucune confirmation ne rend un verdict
+//! établi — un appelant (y compris un agent) ne peut pas s'auto-confirmer.
 //!
 //! C'est l'équipe qui affirme, pas l'outil : l'ADR 0008 interdit tout score
 //! RGESN calculé par l'outil. La provenance `declaration` reste explicite sur
 //! chaque exigence, avec l'empreinte du fichier de déclaration.
 
-use rgaa_core::{CriterionStatus, MappingRgesn};
+use rgaa_core::{CriterionStatus, MappingRgesn, ReviewSigningKey};
 use serde::Deserialize;
 
 /// Décision d'une réponse ou d'une confirmation.
@@ -51,6 +54,12 @@ pub struct Confirmation {
     pub decision: Decision,
     pub par: String,
     pub le: String,
+    /// Empreinte canonique de la réponse confirmée : lie la confirmation à
+    /// son contenu, pas seulement à l'exigence. Calculée par
+    /// [`Declaration::empreinte_reponse`].
+    pub empreinte_reponse: String,
+    /// Signature de l'empreinte par la clé du relecteur, hexadécimale.
+    pub signature: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
@@ -79,6 +88,10 @@ pub enum ErreurDeclaration {
     ConfirmationOrpheline(String),
     #[error("date invalide pour {0} : attendu AAAA-MM-JJ")]
     DateInvalide(String),
+    #[error("confirmation de {0} : l'empreinte ne correspond pas à la réponse")]
+    EmpreinteReponseInvalide(String),
+    #[error("confirmation de {0} : signature hexadécimale attendue")]
+    SignatureInvalide(String),
 }
 
 fn date_valide(value: &str) -> bool {
@@ -128,8 +141,32 @@ impl Declaration {
         }
         let mut confirmees = std::collections::HashSet::new();
         for confirmation in &declaration.confirmations {
-            if !vues.contains(confirmation.exigence.as_str()) {
+            let Some(_reponse) = declaration
+                .reponses
+                .iter()
+                .find(|r| r.exigence == confirmation.exigence)
+            else {
                 return Err(ErreurDeclaration::ConfirmationOrpheline(
+                    confirmation.exigence.clone(),
+                ));
+            };
+            // La liaison confirmation ↔ réponse est vérifiée à l'usage, pas au
+            // chargement : le fichier reste lisible tel quel, et une
+            // confirmation inadaptée ne peut jamais établir un verdict.
+            if confirmation.empreinte_reponse.trim().is_empty()
+                || !confirmation.empreinte_reponse.starts_with("sha256:")
+            {
+                return Err(ErreurDeclaration::EmpreinteReponseInvalide(
+                    confirmation.exigence.clone(),
+                ));
+            }
+            if confirmation.signature.trim().is_empty()
+                || !confirmation
+                    .signature
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(ErreurDeclaration::SignatureInvalide(
                     confirmation.exigence.clone(),
                 ));
             }
@@ -160,22 +197,77 @@ impl Declaration {
         )
     }
 
-    /// État d'une exigence à la date donnée (`AAAA-MM-JJ`).
-    /// Une réponse non échue **propose** ; une confirmation concordante la rend
-    /// **établie**. Une réponse échue ne propose que, même confirmée.
+    /// Empreinte canonique de UNE réponse : la confirmation s'y lie, pas
+    /// seulement à l'exigence. Toute modification de la réponse (décision,
+    /// justification, dates…) invalide la confirmation associée.
     #[must_use]
-    pub fn statut_de(&self, exigence: &str, date: &str) -> Option<DeclarationStatut> {
+    pub fn empreinte_reponse(reponse: &Reponse) -> String {
+        let valeur = serde_json::to_value(reponse).expect("réponse sérialisable");
+        format!(
+            "sha256:{}",
+            rgaa_core::domain_observation_detail_sha256(&valeur)
+        )
+    }
+
+    /// Message signé par une confirmation : l'empreinte de la réponse, sous un
+    /// domaine de version. La clé ne signe jamais un contenu libre.
+
+    fn message_confirmation(empreinte_reponse: &str) -> Vec<u8> {
+        format!("rgesn-declaration-v1\0{empreinte_reponse}").into_bytes()
+    }
+
+    /// Signature de l'empreinte d'une réponse, pour la produire localement
+    /// (outil de l'équipe) avant de la déposer dans la déclaration.
+    #[must_use]
+    pub fn signer_confirmation(cle: &ReviewSigningKey, empreinte_reponse: &str) -> String {
+        cle.sign_message(&Self::message_confirmation(empreinte_reponse))
+    }
+
+    /// Vérifie une confirmation pour une réponse donnée : empreinte identique
+    /// et signature valide pour la clé fournie.
+    #[must_use]
+    pub fn confirmation_valide(
+        cle: &ReviewSigningKey,
+        reponse: &Reponse,
+        confirmation: &Confirmation,
+    ) -> bool {
+        Self::empreinte_reponse(reponse) == confirmation.empreinte_reponse
+            && cle.verify_message(
+                &Self::message_confirmation(&confirmation.empreinte_reponse),
+                &confirmation.signature,
+            )
+    }
+
+    /// État d'une exigence à la date donnée (`AAAA-MM-JJ`).
+    ///
+    /// Une réponse non échue **propose** un verdict. Une confirmation ne le
+    /// rend **établi** que si elle est signée par `cle` et lie exactement cette
+    /// réponse (empreinte) ; sinon la réponse reste une proposition. Sans clé,
+    /// aucune confirmation n'établit rien.
+    #[must_use]
+    pub fn statut_de(
+        &self,
+        exigence: &str,
+        date: &str,
+        cle: Option<&ReviewSigningKey>,
+    ) -> Option<DeclarationStatut> {
         let reponse = self.reponses.iter().find(|r| r.exigence == exigence)?;
         let expiree = reponse.expire_le.as_str() < date;
-        let confirmation = self
-            .confirmations
-            .iter()
-            .find(|c| c.exigence == exigence && c.decision == reponse.decision && !expiree);
+        let confirmation = self.confirmations.iter().find(|confirmation| {
+            confirmation.exigence == exigence && confirmation.decision == reponse.decision
+        });
+        let etabli = match (confirmation, cle) {
+            (Some(confirmation), Some(cle)) if !expiree => {
+                Self::confirmation_valide(cle, reponse, confirmation)
+            }
+            _ => false,
+        };
         Some(DeclarationStatut {
             statut: reponse.decision.into(),
-            etabli: confirmation.is_some(),
+            etabli,
             expiree,
             auteur: confirmation
+                .filter(|_| etabli)
                 .map_or(reponse.par.as_str(), |c| c.par.as_str())
                 .to_owned(),
             justification: reponse.justification.clone(),
@@ -211,20 +303,83 @@ mod tests {
         assert!(d.empreinte().starts_with("sha256:"));
     }
 
+    const CLE_TEST: &[u8] = b"cle-de-test-pour-les-signatures";
+
+    fn cle() -> ReviewSigningKey {
+        ReviewSigningKey::new(CLE_TEST.to_vec())
+    }
+
+    /// Construit une déclaration dont les confirmations sont réellement
+    /// signées par `cle`, comme le ferait l'outil de l'équipe.
+    fn declaration_signee() -> Declaration {
+        let mut d = Declaration::from_yaml(EXEMPLE).expect("déclaration valide");
+        let cle = cle();
+        for confirmation in &mut d.confirmations {
+            let reponse = d
+                .reponses
+                .iter()
+                .find(|r| r.exigence == confirmation.exigence)
+                .expect("réponse");
+            confirmation.empreinte_reponse = Declaration::empreinte_reponse(reponse);
+            confirmation.signature =
+                Declaration::signer_confirmation(&cle, &confirmation.empreinte_reponse);
+        }
+        d
+    }
+
     #[test]
     fn une_reponse_confirmee_est_etablie_et_les_autres_restent_proposees() {
-        let d = Declaration::from_yaml(EXEMPLE).expect("déclaration valide");
+        let d = declaration_signee();
+        let cle = cle();
         let confirme = d
-            .statut_de("1.3/referent-identifie", "2026-12-17")
+            .statut_de("1.3/referent-identifie", "2026-12-17", Some(&cle))
             .expect("réponse 1.3");
         assert!(confirme.etabli);
         assert_eq!(confirme.statut, CriterionStatus::Pass);
 
         let expiree = d
-            .statut_de("3.3/adequation-protocoles", "2026-12-17")
+            .statut_de("3.3/adequation-protocoles", "2026-12-17", Some(&cle))
             .expect("réponse 3.3 échue");
         assert!(expiree.expiree);
         assert!(!expiree.etabli, "une réponse échue ne s'établit pas");
+    }
+
+    #[test]
+    fn sans_cle_aucune_confirmation_ne_rend_etabli() {
+        let d = declaration_signee();
+        let confirme = d
+            .statut_de("1.3/referent-identifie", "2026-12-17", None)
+            .expect("réponse 1.3");
+        assert!(!confirme.etabli, "sans clé, pas de verdict établi");
+        assert_eq!(confirme.statut, CriterionStatus::Pass);
+    }
+
+    #[test]
+    fn une_confirmation_signe_une_autre_cle_ne_compte_pas() {
+        let d = declaration_signee();
+        let autre = ReviewSigningKey::new(b"autre-cle".to_vec());
+        let confirme = d
+            .statut_de("1.3/referent-identifie", "2026-12-17", Some(&autre))
+            .expect("réponse 1.3");
+        assert!(!confirme.etabli);
+    }
+
+    #[test]
+    fn une_reponse_modifiee_apres_signature_invalide_la_confirmation() {
+        let mut d = declaration_signee();
+        let cle = cle();
+        // L'équipe modifie sa réponse : la confirmation liée à l'ancienne
+        // version ne doit plus valoir.
+        d.reponses
+            .iter_mut()
+            .find(|r| r.exigence == "1.3/referent-identifie")
+            .expect("réponse")
+            .justification
+            .push_str(" (modifiée)");
+        let confirme = d
+            .statut_de("1.3/referent-identifie", "2026-12-17", Some(&cle))
+            .expect("réponse 1.3");
+        assert!(!confirme.etabli, "la réponse modifiée n'est plus confirmée");
     }
 
     #[test]

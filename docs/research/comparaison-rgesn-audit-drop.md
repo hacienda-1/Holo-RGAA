@@ -33,7 +33,7 @@ Un produit TypeScript/Node autonome (`rgesn-audit`), avec Chromium/Playwright, q
   exactes des fiches**, `nature: mesure | configuration | declaration`, `profils`, `maille: service | etape`,
   `seuils` (`cite` / `declare` / `interprete`) et `checks: "id@revision"` ;
 - **moteur de preuves** : `src/evidence/*` (identité par contenu, canonisation, masquage avant première écriture,
-  rejeu pur), `src/engine/*` (exigences, verdicts `établi` vs `proposé`, confirmation humaine avec expiration),
+  rejeu pur), `src/engine/*` (exigences, verdicts `établi` vs `proposé`, confirmation signée avec expiration),
   `src/declaration/yaml.ts` (fichier `ecoconception.yaml` rempli par l'équipe), `src/checks/*` (5 contrôles),
   `src/report/markdown.ts`, `src/journey/*` (parcours scriptés), `witness/` (application témoin à défauts connus).
 
@@ -80,7 +80,7 @@ contrôles. Remplacer notre `controles.toml` minimal (1 contrôle → 1 critère
 
 Un petit `rgaa-audit-rgesn-declaration` : lit un fichier d'équipe (équivalent `ecoconception.yaml` : `exigence`,
 `decision`, `justification`, `par`, `le`, `expire_le`), produit une preuve `declaration`, et transforme
-`NeedsReview` en « à confirmer (proposé: …) » puis en verdict **établi** après confirmation humaine (notre
+`NeedsReview` en « à confirmer (proposé: …) » puis en verdict **établi** après confirmation signée (notre
 `ReviewEvent` + `verified_status` fournit déjà la confirmation ; il manque l'entrée déclarative et la notion
 `proposé`). Bénéfice : 37 critères sortent de l'ornière « à revoir » sans inventer de mesure.
 

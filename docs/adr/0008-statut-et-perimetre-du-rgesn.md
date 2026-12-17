@@ -28,10 +28,13 @@ La table ci-dessous a été remplie le 2026-12-16 par recherche web outillée co
    « partielle » du RGAA). Une réponse de l'équipe ne **propose** un verdict que ; seule une
    confirmation humaine le rend **établi**, avec provenance `declaration` explicite — c'est
    l'équipe qui affirme, pas l'outil.
-3. **Périmètre v1** : le contrôle de performance structurelle (`rgesn.perf.structure`,
-   tickets #608/#611) sert le critère **rgesn:6.1** (« poids maximum et limite de requête par
-   écran ») en niveau **assisté** — verdict plafonné « à revoir » tant que les seuils de l'agence
-   ne sont pas fixés dans `seuils.toml`. Les 77 autres critères sortent « à revoir ».
+3. **Périmètre v1** : cinq contrôles mesurés sur la capture réseau — `rgesn:6.1` (poids/requêtes,
+   seuils de l'agence dans `seuils.toml`), `rgesn:6.3` (compression), `rgesn:4.8` (polices),
+   `rgesn:5.1` (formats d'image, motif à examiner), `rgesn:6.7` (ressources statiques sur un
+   même domaine). Les autres critères restent « à revoir » (découpage `a_decouper`, ou preuve
+   hors de portée). Aucun contrôle n'affirme une conformité au-delà de ce que sa fiche autorise :
+   un verdict **établi** exige une confirmation signée par la clé du relecteur, sinon la
+   déclaration ne fait que proposer.
 4. **Les obligations REEN adjacentes** (SNR des collectivités > 50 000 hab., indice de durabilité
    en commande publique) ne sont pas formulées dans les rapports clients tant qu'une relecture
    juridique qualifiée ne les a pas validées.

@@ -24,6 +24,13 @@ pub struct RgesnAuditInput {
     /// Date d'évaluation `AAAA-MM-JJ` (défaut : date du système).
     #[serde(default)]
     pub date: Option<String>,
+    /// TOML de seuils du contrôle de performance (voir `seuils.toml`). Absent : « à revoir ».
+    #[serde(default)]
+    pub seuils_toml: Option<String>,
+    /// Clé hexadécimale de signature des confirmations. Sans clé, aucune
+    /// confirmation n'établit de verdict.
+    #[serde(default)]
+    pub cle_signature_hex: Option<String>,
 }
 
 pub(crate) fn rgesn_audit(input: RgesnAuditInput) -> Result<serde_json::Value, McpFailure> {
@@ -35,10 +42,37 @@ pub(crate) fn rgesn_audit(input: RgesnAuditInput) -> Result<serde_json::Value, M
         .map(Declaration::from_yaml)
         .transpose()
         .map_err(|error| McpFailure::invalid(format!("déclaration invalide : {error}")))?;
+    let seuils = input
+        .seuils_toml
+        .as_deref()
+        .map(rgaa_audit_performance::Seuils::from_toml)
+        .transpose()
+        .map_err(|e| McpFailure::invalid(format!("seuils invalides : {e}")))?;
+    let cle_signature = input
+        .cle_signature_hex
+        .as_deref()
+        .map(|hex| {
+            let octets = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(hex.get(i..i + 2).unwrap_or(""), 16))
+                .collect::<Result<Vec<u8>, _>>()
+                .map_err(|_| McpFailure::invalid("cle_signature_hex : hexadécimal invalide"))?;
+            if octets.is_empty() {
+                return Err(McpFailure::invalid("cle_signature_hex vide"));
+            }
+            Ok(rgaa_core::ReviewSigningKey::new(octets))
+        })
+        .transpose()?;
     let date = input
         .date
         .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
-    let rapport = RapportRgesn::auditer_avec(Some(&capture), declaration.as_ref(), &date);
+    let rapport = RapportRgesn::auditer_avec(
+        Some(&capture),
+        declaration.as_ref(),
+        &date,
+        seuils.as_ref(),
+        cle_signature.as_ref(),
+    );
     let markdown = rendre(&rapport);
     let json = serde_json::to_value(&rapport)
         .map_err(|error| McpFailure::execution(format!("sérialisation du rapport : {error}")))?;
@@ -49,14 +83,19 @@ pub(crate) fn rgesn_audit(input: RgesnAuditInput) -> Result<serde_json::Value, M
 mod tests {
     use super::*;
 
-    #[test]
-    fn une_capture_vide_donne_78_statuts_sans_score() {
-        let value = rgesn_audit(RgesnAuditInput {
+    fn capture_vide() -> RgesnAuditInput {
+        RgesnAuditInput {
             capture_json: r#"{"requests":[],"cookies":null}"#.to_owned(),
             declaration_yaml: None,
             date: Some("2026-12-17".to_owned()),
-        })
-        .expect("audit valide");
+            seuils_toml: None,
+            cle_signature_hex: None,
+        }
+    }
+
+    #[test]
+    fn une_capture_vide_donne_78_statuts_sans_score() {
+        let value = rgesn_audit(capture_vide()).expect("audit valide");
         assert_eq!(
             value["rapport"]["criteres"].as_array().map(Vec::len),
             Some(78)
@@ -68,15 +107,27 @@ mod tests {
     }
 
     #[test]
+    fn une_cle_hexadecimale_invalide_est_refusee() {
+        let mut input = capture_vide();
+        input.cle_signature_hex = Some("zz".to_owned());
+        let erreur = rgesn_audit(input).expect_err("clé invalide");
+        assert!(format!("{erreur:?}").contains("hexadécimal"));
+    }
+
+    #[test]
+    fn des_seuils_toml_invalides_sont_refuses() {
+        let mut input = capture_vide();
+        input.seuils_toml = Some("ceci n'est pas du toml [[[".to_owned());
+        let erreur = rgesn_audit(input).expect_err("seuils invalides");
+        assert!(format!("{erreur:?}").contains("seuils"));
+    }
+
+    #[test]
     fn une_declaration_invalide_est_refusee() {
-        let erreur = rgesn_audit(RgesnAuditInput {
-            capture_json: r#"{"requests":[],"cookies":null}"#.to_owned(),
-            declaration_yaml: Some(
-                "version: 1\nreponses:\n  - exigence: '9.9/inventee'\n".to_owned(),
-            ),
-            date: None,
-        })
-        .expect_err("exigence inconnue");
+        let mut input = capture_vide();
+        input.declaration_yaml =
+            Some("version: 1\nreponses:\n  - exigence: '9.9/inventee'\n".to_owned());
+        let erreur = rgesn_audit(input).expect_err("exigence inconnue");
         assert!(format!("{erreur:?}").contains("déclaration invalide"));
     }
 }

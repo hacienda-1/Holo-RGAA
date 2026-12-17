@@ -144,20 +144,35 @@ mod tests {
     #[test]
     fn les_motifs_portent_leur_remédiation() {
         use rgaa_obscura::{NetworkCapture, NetworkRequest};
+        let mut document_headers = std::collections::HashMap::new();
+        document_headers.insert("content-type".to_owned(), "text/html".to_owned());
+        document_headers.insert("content-encoding".to_owned(), "gzip".to_owned());
         let capture = NetworkCapture {
-            requests: vec![NetworkRequest {
-                id: "css".to_owned(),
-                url: "https://exemple.test/a.css".to_owned(),
-                status: Some(200),
-                resource_type: Some("Stylesheet".to_owned()),
-                transferred_bytes: None,
-                decoded_bytes: Some(1000),
-                third_party: false,
-                response_headers: std::collections::HashMap::from([(
-                    "content-type".to_owned(),
-                    "text/css".to_owned(),
-                )]),
-            }],
+            requests: vec![
+                NetworkRequest {
+                    id: "doc".to_owned(),
+                    url: "https://exemple.test/".to_owned(),
+                    status: Some(200),
+                    resource_type: Some("Document".to_owned()),
+                    transferred_bytes: None,
+                    decoded_bytes: Some(2000),
+                    third_party: false,
+                    response_headers: document_headers,
+                },
+                NetworkRequest {
+                    id: "css".to_owned(),
+                    url: "https://exemple.test/a.css".to_owned(),
+                    status: Some(200),
+                    resource_type: Some("Stylesheet".to_owned()),
+                    transferred_bytes: None,
+                    decoded_bytes: Some(1000),
+                    third_party: false,
+                    response_headers: std::collections::HashMap::from([(
+                        "content-type".to_owned(),
+                        "text/css".to_owned(),
+                    )]),
+                },
+            ],
             cookies: None,
         };
         let markdown = rendre(&RapportRgesn::auditer(Some(&capture)));
