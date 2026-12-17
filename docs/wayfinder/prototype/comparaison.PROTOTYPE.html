@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comparaison SEO, AEO et GEO — Holo</title>
+<style>
+body{font:1rem/1.55 system-ui;background:#f4f5ef;color:#122f32;margin:auto;padding:2vw;max-width:58rem}
+main{background:white;padding:4%;border-top:6px solid #176655}
+h1,h2{line-height:1.2}h2{margin-top:2rem}
+table{border-collapse:collapse;width:100%;table-layout:fixed;overflow-wrap:anywhere}
+th,td{padding:.6em;text-align:left;border-bottom:1px solid #899}
+thead, p[role]{background:#ddf3e8}p[role],pre{padding:1rem}
+pre{white-space:pre-wrap;background:#122f32;color:white}
+summary,label{cursor:pointer}input{width:1.3rem;height:1.3rem;vertical-align:middle}
+</style>
+<main>
+<strong>HOLO / Prototype · données fictives</strong>
+<h1>Comparaison SEO, AEO et GEO</h1>
+<h2>Pages proposées</h2>
+<p>Les deux pages présentent les tarifs du service. La page de contact de B reste hors comparaison faute d’équivalent.</p>
+<label><input type="checkbox" id="match"> Confirmer la même fonction pour a.example/prix et b.example/offres</label>
+<h2>Classement</h2>
+<p role="status" id="rank">En attente de confirmation des pages.</p>
+<p>Couverture commune de 2 contrôles sur 3. Échantillon limité à une paire. Ces mesures ne permettent de conclure ni à la conformité des sites ni à leur visibilité dans les assistants IA.</p>
+<table>
+<caption>Preuves par contrôle · HTML public du 17 décembre 2026</caption>
+<thead><tr><th scope="col">Contrôle</th><th scope="col">Site A</th><th scope="col">Site B</th></tr></thead>
+<tbody>
+<tr><th scope="row">SEO · O01<br>Titre renseigné</th><td>Oui · « Tarifs »</td><td>Non · titre vide</td></tr>
+<tr><th scope="row">AEO · A06<br>Réponse directe</th><td>Oui · introduction de 42 mots</td><td>Oui · introduction de 51 mots</td></tr>
+<tr><th scope="row">GEO · G04<br>Lien sameAs</th><td>LinkedIn détecté</td><td>Inconnu · capture tronquée</td></tr>
+</tbody>
+</table>
+<details><summary>Comprendre le calcul</summary>
+<p>Un point par signal présent. G04 est exclu pour les deux sites. L’absence de preuve chez B ne vaut aucun verdict. Le classement porte sur les mêmes mesures pour chacun.</p></details>
+<h2>Aperçu du terminal</h2>
+<pre id="cli">1 paire à confirmer · classement suspendu</pre>
+</main>
+<script>
+const match = document.querySelector('#match')
+function afficher() {
+  document.querySelector('#rank').textContent = match.checked
+    ? '1. Site A · 2/2 signaux présents — 2. Site B · 1/2'
+    : 'En attente de confirmation des pages.'
+  document.querySelector('#cli').textContent = match.checked
+    ? 'Tarifs · 1 paire · couverture 2/3\n1  A  2/2  O01 +  A06 +\n2  B  1/2  O01 −  A06 +\nG04 exclu · capture B tronquée'
+    : '1 paire à confirmer · classement suspendu'
+}
+match.addEventListener('change', afficher)
+afficher()
+</script>
+</html>
