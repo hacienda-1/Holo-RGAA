@@ -8574,6 +8574,7 @@ dependencies = [
  "dotenvy",
  "hmac 0.12.1",
  "indexmap 2.14.2",
+ "lettre",
  "reqwest 0.13.5",
  "rgaa-audit-lisibilite-ia",
  "rgaa-catalogue",
