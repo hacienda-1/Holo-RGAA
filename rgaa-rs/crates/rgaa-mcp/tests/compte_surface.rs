@@ -31,6 +31,7 @@ fn compte_surface_has_no_human_approval_or_signature_operations() {
     let sources = [
         include_str!("../src/server.rs"),
         include_str!("../src/tools/compte.rs"),
+        include_str!("../src/tools/seo.rs"),
     ];
     for source in sources {
         for forbidden in ["SigningKey", "ApprovalKey", "signature_primitive"] {

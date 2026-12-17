@@ -36,6 +36,17 @@ pub enum SeoCommand {
         #[clap(long)]
         ecarts: bool,
     },
+    /// Sign a batch of explanatory texts with the reviewer's personal key.
+    /// Without ids: every text that is unsigned, altered or expired.
+    Signer {
+        /// The `controles.toml` to update.
+        #[clap(long)]
+        fichier: PathBuf,
+        /// Your personal reviewer account.
+        #[clap(long)]
+        reviewer: String,
+        ids: Vec<String>,
+    },
     /// Manage the agency Google API key (PageSpeed Insights + CrUX).
     Cle {
         #[command(subcommand)]
@@ -107,7 +118,8 @@ pub fn texte_rapport(rapport: &Rapport, ecarts: bool) -> String {
     s
 }
 
-pub async fn run(args: SeoArgs) -> Result<i32, CliError> {
+/// `key_file` is resolved before any project `.env` is loaded, as for `leviers`.
+pub async fn run(args: SeoArgs, key_file: Option<PathBuf>) -> Result<i32, CliError> {
     let mut sortie = std::io::stdout().lock();
     let ecrire = |sortie: &mut std::io::StdoutLock<'_>, texte: &str| {
         sortie
@@ -204,6 +216,34 @@ pub async fn run(args: SeoArgs) -> Result<i32, CliError> {
                     .map_err(|e| CliError::execution(format!("{}: {e}", f.display())))?,
                 None => ecrire(&mut sortie, &format!("{texte}\n"))?,
             }
+            Ok(0)
+        }
+        SeoCommand::Signer {
+            fichier,
+            reviewer,
+            ids,
+        } => {
+            let key_file = key_file.ok_or_else(|| {
+                CliError::execution(
+                    "no config directory: set RGAA_APPROVAL_KEY_FILE to a private file",
+                )
+            })?;
+            let cle = crate::commands::approve::load_or_create_key(&key_file)?;
+            let _verrou = crate::commands::leviers::Verrou::prendre(&fichier)?;
+            let source = crate::commands::leviers::lire_borne(&fichier, 4 << 20)?;
+            let source = String::from_utf8(source)
+                .map_err(|e| crate::commands::leviers::erreur(&fichier, e))?;
+            let (nouveau, signes) = rgaa_seo::signer_lot(
+                &source,
+                &ids,
+                &reviewer,
+                &cle,
+                chrono::Utc::now().date_naive(),
+            )
+            .map_err(CliError::invalid_input)?;
+            crate::commands::leviers::publier(&fichier, &nouveau)
+                .map_err(|e| crate::commands::leviers::erreur(&fichier, e))?;
+            ecrire(&mut sortie, &format!("signés : {}\n", signes.join(" ")))?;
             Ok(0)
         }
         SeoCommand::Verifier { url } => {
