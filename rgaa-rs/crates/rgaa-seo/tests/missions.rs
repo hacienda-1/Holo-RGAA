@@ -88,6 +88,7 @@ fn regrouper<'a>(r: &'a [Resultat], d: &[ReviewDecision]) -> Regroupement<'a> {
     MISSIONS
         .get_or_init(|| charger("commune", CONFIG).expect("configuration"))
         .regrouper(&referentiel(), r, d)
+        .expect("dates lisibles")
 }
 
 fn ids(r: &Regroupement) -> Vec<String> {
@@ -216,4 +217,18 @@ fn un_resultat_retenu_sans_mission_est_signale() {
     let g = regrouper(&r, &[retenir(&r[0])]);
     assert!(g.missions.is_empty());
     assert_eq!(g.non_rattaches, [&r[0]]);
+}
+
+#[test]
+fn une_date_illisible_refuse_le_regroupement() {
+    let r = [resultat("X01")];
+    let decisions = [retenir(&r[0]), decision(&r[0], Geste::Ecarter, "hier")];
+    let erreur = charger("date", CONFIG)
+        .expect("configuration")
+        .regrouper(&referentiel(), &r, &decisions)
+        .expect_err("refus");
+    assert!(
+        matches!(erreur, ErreurMissions::DateIllisible(_)),
+        "{erreur}"
+    );
 }

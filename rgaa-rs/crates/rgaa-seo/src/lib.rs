@@ -79,8 +79,8 @@ pub struct Resultat {
     pub sujet: String,
     /// Les valeurs observées qui justifient le verdict.
     pub valeurs: Value,
-    /// SHA-256 de la seule preuve (contrôle, version du contrôle, sujet, valeurs) : ni date,
-    /// ni autres pages, ni verdict. Absente (vide) des anciens rapports.
+    /// SHA-256 de la preuve et du verdict (contrôle, version du contrôle, sujet, valeurs,
+    /// verdict) : ni date, ni autres pages. Absente (vide) des anciens rapports.
     #[serde(default)]
     pub empreinte: String,
 }
@@ -423,7 +423,7 @@ impl Sortie {
             controle: controle.to_owned(),
             verdict,
             sujet: sujet.to_owned(),
-            empreinte: empreinte_preuve(controle, version, sujet, &valeurs),
+            empreinte: empreinte_preuve(controle, version, verdict, sujet, &valeurs),
             valeurs,
         });
     }
@@ -606,12 +606,21 @@ fn canonique(v: &Value, out: &mut String) {
     }
 }
 
-/// Empreinte d'un résultat sur sa seule preuve : une nouvelle version du contrôle la change.
-fn empreinte_preuve(controle: &str, version: u32, sujet: &str, valeurs: &Value) -> String {
+/// Empreinte d'un résultat : une nouvelle preuve, un nouveau verdict ou une nouvelle version du
+/// contrôle la change. Le verdict compte car des contrôles ne relèvent aucune valeur : sans lui,
+/// une décision de revue vaudrait encore après le passage de conforme à non conforme.
+fn empreinte_preuve(
+    controle: &str,
+    version: u32,
+    verdict: Verdict,
+    sujet: &str,
+    valeurs: &Value,
+) -> String {
     let mut preuve = format!(
-        "{{\"controle\":{},\"sujet\":{},\"version\":{version},\"valeurs\":",
+        "{{\"controle\":{},\"sujet\":{},\"verdict\":{},\"version\":{version},\"valeurs\":",
         Value::String(controle.to_owned()),
         Value::String(sujet.to_owned()),
+        serde_json::json!(verdict),
     );
     canonique(valeurs, &mut preuve);
     preuve.push('}');
@@ -717,8 +726,18 @@ mod tests_empreinte {
     fn la_version_du_controle_et_non_l_ordre_des_cles_change_l_empreinte() {
         let v1 = serde_json::json!({ "a": 1, "b": { "x": 1, "y": 2 } });
         let v2: Value = serde_json::from_str(r#"{ "b": { "y": 2, "x": 1 }, "a": 1 }"#).unwrap();
-        let e = empreinte_preuve("T01", 1, "https://ex.fr/", &v1);
-        assert_eq!(e, empreinte_preuve("T01", 1, "https://ex.fr/", &v2));
-        assert_ne!(e, empreinte_preuve("T01", 2, "https://ex.fr/", &v1));
+        let e = empreinte_preuve("T01", 1, Verdict::Conforme, "https://ex.fr/", &v1);
+        assert_eq!(
+            e,
+            empreinte_preuve("T01", 1, Verdict::Conforme, "https://ex.fr/", &v2)
+        );
+        assert_ne!(
+            e,
+            empreinte_preuve("T01", 2, Verdict::Conforme, "https://ex.fr/", &v1)
+        );
+        assert_ne!(
+            e,
+            empreinte_preuve("T01", 1, Verdict::NonConforme, "https://ex.fr/", &v1)
+        );
     }
 }

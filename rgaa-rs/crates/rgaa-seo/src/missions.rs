@@ -49,6 +49,8 @@ pub enum ErreurMissions {
     Absente,
     Illisible(std::io::Error),
     Invalide(String),
+    /// Une décision applicable à ce résultat ne peut pas être datée.
+    DateIllisible(String),
 }
 
 impl std::fmt::Display for ErreurMissions {
@@ -62,6 +64,9 @@ impl std::fmt::Display for ErreurMissions {
             Self::Illisible(e) => write!(f, "configuration des missions illisible : {e}"),
             Self::Invalide(raison) => {
                 write!(f, "configuration des missions invalide : {raison}")
+            }
+            Self::DateIllisible(resultat) => {
+                write!(f, "décision de revue à la date illisible sur {resultat}")
             }
         }
     }
@@ -155,20 +160,23 @@ impl Missions {
 
     /// Range par mission les résultats retenus. Un résultat écarté, non relu, ou dont la
     /// preuve ou la version du contrôle a changé depuis la décision n'apparaît nulle part.
-    #[must_use]
+    ///
+    /// # Errors
+    /// Une décision applicable dont la date n'est pas au format RFC 3339 : sans ordre sûr entre
+    /// « retenir » et « écarter », rien n'est regroupé.
     pub fn regrouper<'a>(
         &self,
         referentiel: &Referentiel,
         resultats: &'a [Resultat],
         decisions: &[ReviewDecision],
-    ) -> Regroupement<'a> {
+    ) -> Result<Regroupement<'a>, ErreurMissions> {
         let mut retenus: Vec<Vec<(&Resultat, Nature)>> = vec![Vec::new(); self.missions.len()];
         let mut non_rattaches = Vec::new();
         for r in resultats {
             let Some(controle) = referentiel.controles.iter().find(|c| c.id == r.controle) else {
                 continue;
             };
-            if !retenu(r, &controle.version.to_string(), decisions) {
+            if !retenu(r, &controle.version.to_string(), decisions)? {
                 continue;
             }
             let mission = self
@@ -207,29 +215,33 @@ impl Missions {
                 resultats: resultats.into_iter().map(|(r, _)| r).collect(),
             });
         }
-        regroupement
+        Ok(regroupement)
     }
 }
 
 /// La dernière décision qui vaut encore pour ce résultat le retient. À date égale, écarter
 /// l'emporte.
-fn retenu(resultat: &Resultat, version: &str, decisions: &[ReviewDecision]) -> bool {
-    !resultat.empreinte.is_empty()
-        && decisions
-            .iter()
-            .filter(|d| {
-                matches!(
-                    &d.target,
-                    ReviewTarget::Control { control_id, page: Some(page) }
-                        if *control_id == resultat.controle && *page == resultat.sujet
-                ) && d.geste.is_some()
-                    && d.carry_forward(&resultat.empreinte, version).is_some()
-            })
-            .max_by_key(|d| {
-                (
-                    DateTime::parse_from_rfc3339(&d.event.reviewed_at).ok(),
-                    d.geste == Some(Geste::Ecarter),
-                )
-            })
-            .is_some_and(|d| d.geste == Some(Geste::Retenir))
+fn retenu(
+    resultat: &Resultat,
+    version: &str,
+    decisions: &[ReviewDecision],
+) -> Result<bool, ErreurMissions> {
+    if resultat.empreinte.is_empty() {
+        return Ok(false);
+    }
+    let mut derniere = None;
+    for d in decisions.iter().filter(|d| {
+        matches!(
+            &d.target,
+            ReviewTarget::Control { control_id, page: Some(page) }
+                if *control_id == resultat.controle && *page == resultat.sujet
+        ) && d.geste.is_some()
+            && d.carry_forward(&resultat.empreinte, version).is_some()
+    }) {
+        let date = DateTime::parse_from_rfc3339(&d.event.reviewed_at).map_err(|_| {
+            ErreurMissions::DateIllisible(format!("{} ({})", resultat.controle, resultat.sujet))
+        })?;
+        derniere = derniere.max(Some((date, d.geste == Some(Geste::Ecarter))));
+    }
+    Ok(derniere.is_some_and(|(_, ecarte)| !ecarte))
 }

@@ -123,7 +123,7 @@ declencheurs = [{ nature = "recommandation", verdict = "a_revoir" }]
 - Une mission a au moins une famille ou un contrôle, et au moins un déclencheur. Une famille ou un contrôle ne se cite qu'une fois ; un champ inconnu est refusé.
 - `nature` vaut `exigence`, `recommandation` ou `repere` ; `verdict` est l'un des six ci-dessus.
 - Une famille ou un contrôle absent du référentiel est refusé.
-- Un résultat n'est retenu que si la dernière décision sur sa page, sa preuve et la version de son contrôle est « retenir ».
+- Un résultat n'est retenu que si la dernière décision sur sa page, sa preuve, son verdict et la version de son contrôle est « retenir ». Une décision à la date illisible fait refuser le regroupement.
 - `missions` contient toute mission qui a au moins un résultat retenu, avec tous ses résultats retenus ; les déclencheurs ne règlent que son drapeau `offre_proposee`. `non_rattaches` contient les résultats retenus sans mission.
 
 C'est une fonction pure : les résultats SEO et les décisions de revue ne sont pas encore enregistrés, et les signatures des décisions sont à vérifier par l'appelant.
