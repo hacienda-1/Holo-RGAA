@@ -1,0 +1,108 @@
+{
+  "requests": [
+    {
+      "id": "doc",
+      "url": "https://temoin.test/",
+      "status": 200,
+      "resource_type": "Document",
+      "transferred_bytes": null,
+      "decoded_bytes": 12000,
+      "third_party": false,
+      "response_headers": {
+        "content-type": "text/html; charset=utf-8",
+        "authorization": "Bearer secret-ne-doit-pas-apparaitre"
+      }
+    },
+    {
+      "id": "css-0",
+      "url": "https://temoin.test/style.css",
+      "status": 200,
+      "resource_type": "Stylesheet",
+      "transferred_bytes": null,
+      "decoded_bytes": 1000,
+      "third_party": false,
+      "response_headers": { "content-type": "text/css" }
+    },
+    {
+      "id": "css-1",
+      "url": "https://temoin.test/deux.css",
+      "status": 200,
+      "resource_type": "Stylesheet",
+      "transferred_bytes": null,
+      "decoded_bytes": 1000,
+      "third_party": false,
+      "response_headers": { "content-type": "text/css" }
+    },
+    {
+      "id": "font-0",
+      "url": "https://temoin.test/p0.woff2",
+      "status": 200,
+      "resource_type": "Font",
+      "transferred_bytes": null,
+      "decoded_bytes": 100000,
+      "third_party": false,
+      "response_headers": { "content-type": "font/woff2" }
+    },
+    {
+      "id": "font-1",
+      "url": "https://temoin.test/p1.woff2",
+      "status": 200,
+      "resource_type": "Font",
+      "transferred_bytes": null,
+      "decoded_bytes": 100000,
+      "third_party": false,
+      "response_headers": { "content-type": "font/woff2" }
+    },
+    {
+      "id": "font-2",
+      "url": "https://temoin.test/p2.woff2",
+      "status": 200,
+      "resource_type": "Font",
+      "transferred_bytes": null,
+      "decoded_bytes": 100000,
+      "third_party": false,
+      "response_headers": { "content-type": "font/woff2" }
+    },
+    {
+      "id": "font-3",
+      "url": "https://temoin.test/p3.woff2",
+      "status": 200,
+      "resource_type": "Font",
+      "transferred_bytes": null,
+      "decoded_bytes": 100000,
+      "third_party": false,
+      "response_headers": { "content-type": "font/woff2" }
+    },
+    {
+      "id": "font-4",
+      "url": "https://temoin.test/p4.woff2",
+      "status": 200,
+      "resource_type": "Font",
+      "transferred_bytes": null,
+      "decoded_bytes": 100000,
+      "third_party": false,
+      "response_headers": { "content-type": "font/woff2" }
+    },
+    {
+      "id": "logo",
+      "url": "https://temoin.test/logo.png",
+      "status": 200,
+      "resource_type": "Image",
+      "transferred_bytes": null,
+      "decoded_bytes": 500,
+      "third_party": false,
+      "response_headers": { "content-type": "image/png" }
+    },
+    {
+      "id": "static-autre",
+      "url": "https://static.autre.test/a.css",
+      "status": 200,
+      "resource_type": "Stylesheet",
+      "transferred_bytes": null,
+      "decoded_bytes": 300,
+      "third_party": false,
+      "response_headers": { "content-type": "text/css" }
+    }
+  ],
+  "cookies": null
+}

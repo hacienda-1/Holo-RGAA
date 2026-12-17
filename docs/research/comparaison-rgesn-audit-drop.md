@@ -5,11 +5,20 @@
 > 1 contrôle, 77 critères « à revoir », ADR 0008 accepté). Ce document est une analyse ; aucun code TypeScript
 > n'a été repris tel quel, seules les **données vérifiées** et les idées de modélisation ont été transposées.
 >
-> **État d'intégration (2026-12-17)** : P0 réalisé dans la PR #966 — fichiers `rgesn-2024.json` et
-> `rgesn-mapping.json` vendus avec empreintes SHA-256 vérifiées, types Rust `ReferentielOfficiel` /
-> `MappingRgesn` (rgaa-core), module `declaration.rs` (YAML `reponses` + `confirmations`, proposition →
-> établi, réponses échues), et `RapportRgesn` maintenant au niveau exigence (10 exigences du mapping,
-> 74 critères `a_decouper` honnêtes). **Aucun score n'a été ajouté.** Restent P1/P2 ci-dessous.
+> **État d'intégration (2026-12-17)** : P0, P1 et P2 réalisés dans la PR #966.
+> - P0 : fichiers `rgesn-2024.json` et `rgesn-mapping.json` vendus avec empreintes SHA-256 vérifiées,
+>   types Rust `ReferentielOfficiel` / `MappingRgesn`, module `declaration.rs` (YAML `reponses` +
+>   `confirmations`, proposition → établi, réponses échues), rapport au niveau exigence (10 exigences,
+>   74 critères `a_decouper` honnêtes).
+> - P1 : cinq contrôles (`perf.structure`, `compression-texte@1`, `polices-limitees@1`,
+>   `formats-images@1`, `ressources-statiques@1`) déclarés dans `controles.toml` avec `reads`, `motifs`
+>   stables et `etablit_conformite` ; `content-encoding` ajouté à la capture Obscura ; seuils 4.8 cités
+>   dans la fiche (2 polices / 4 variantes ou 400 Ko).
+> - P2 : `preuve.rs` (masquage avant empreinte, empreinte canonique + clé de comparaison),
+>   `rapport_markdown.rs` (78 critères, remédiation par motif), jeu témoin local `tests/witness/`
+>   (capture + attendus, sans réseau ni secret).
+>
+> **Aucun score n'a été ajouté** — les éléments « ne pas reprendre » ci-dessous restent écartés.
 
 ## 1. Ce qu'est le drop
 

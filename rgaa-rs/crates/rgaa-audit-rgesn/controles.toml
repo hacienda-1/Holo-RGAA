@@ -3,8 +3,12 @@
 # Chaque contrôle sert UN critère du référentiel (identifiant `rgesn:…`, vérifié
 # contre `RgesnCatalog`). `automatisation` suit les niveaux du plan #612 :
 # automatique (une preuve tranchée), assiste (mesure + jugement plafonné « à
-# revoir »), irreductible (humain par conception). Les 77 critères sans contrôle
-# déclarés ici sortent « à revoir » : rien ne s'affirme sans preuve.
+# revoir »), irreductible (humain par conception). `etablit_conformite` distingue
+# les contrôles dont le silence/positivity peut valider le critère de ceux qui ne
+# peuvent que lever un manquement (6.7 : le protocole n'est pas observable).
+# `check` renvoie vers `src/checks.rs` (identifiant `nom@revision`, stable).
+# Les critères sans contrôle déclaré ici sortent « à revoir » : rien ne s'affirme
+# sans preuve.
 
 schema_version = 1
 referentiel = "rgesn"
@@ -17,3 +21,47 @@ automatisation = "assiste"
 source = "rgaa_audit_performance::AuditeurPerformance"
 preuve = "capture réseau : poids décompressé, nombre de requêtes, formats d'image (tickets #608, #611)"
 limite = "verdict plafonné « à revoir » tant que les seuils de l'agence ne sont pas fixés dans seuils.toml ; le critère 6.1 porte sur un poids et une limite de requêtes PAR ÉCRAN, la capture actuelle en observe une page"
+
+[[controles]]
+id = "rgesn.compression.texte"
+critere = "rgesn:6.3"
+automatisation = "automatique"
+check = "compression-texte@1"
+etablit_conformite = true
+motifs = ["texte_non_compresse"]
+source = "capture réseau : content-type et content-encoding (#608)"
+preuve = "réponses texte servies par un hôte contrôlé, avec un corps non vide"
+limite = "une réponse sans corps ou lue dans le cache n'est pas jugée"
+
+[[controles]]
+id = "rgesn.polices.limitees"
+critere = "rgesn:4.8"
+automatisation = "automatique"
+check = "polices-limitees@1"
+etablit_conformite = true
+motifs = ["trop_de_polices"]
+source = "capture réseau : requêtes de polices et octets décodés"
+preuve = "seuils cités dans la fiche : 2 polices / 4 variantes au plus, ou 400 Ko au plus"
+limite = "au-delà, police et variante ne se distinguent pas depuis le réseau : la fiche est à revoir avec la page"
+
+[[controles]]
+id = "rgesn.formats.images"
+critere = "rgesn:5.1"
+automatisation = "assiste"
+check = "formats-images@1"
+etablit_conformite = false
+motifs = ["format_image_a_examiner"]
+source = "capture réseau : content-type des images"
+preuve = "formats matriciels déconseillés par la fiche (JPEG, PNG, GIF, BMP)"
+limite = "la fiche admet deux formats avec repli : seul un motif est émis, jamais un verdict"
+
+[[controles]]
+id = "rgesn.ressources.statiques"
+critere = "rgesn:6.7"
+automatisation = "assiste"
+check = "ressources-statiques@1"
+etablit_conformite = false
+motifs = ["ressources_statiques_multi_domaines", "protocole_non_observable"]
+source = "capture réseau : hôtes des ressources statiques"
+preuve = "la fiche exige un seul nom de domaine pour les ressources statiques hors services tiers"
+limite = "le protocole HTTP/2 ou HTTP/3 demandé par la fiche n'est pas observable dans la capture : un domaine unique ne valide pas le critère"

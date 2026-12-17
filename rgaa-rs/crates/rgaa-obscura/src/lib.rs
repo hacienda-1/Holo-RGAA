@@ -79,7 +79,9 @@ pub struct NetworkRequest {
     pub decoded_bytes: Option<u64>,
     /// Whether the URL host differs from the document host.
     pub third_party: bool,
-    /// Selected response headers (`content-type`, `content-length`, `cache-control`, `server`).
+    /// Selected response headers (`content-type`, `content-length`, `cache-control`,
+    /// `server`, `content-encoding`). `content-encoding` sert le contrôle RGESN
+    /// 6.3 (compression des ressources texte).
     pub response_headers: HashMap<String, String>,
 }
 
@@ -795,8 +797,13 @@ impl ObscuraBridge {
                             final_document_host = Some(response_host);
                         }
                         if let Some(headers) = response.get("headers").and_then(|v| v.as_object()) {
-                            for key in ["content-type", "content-length", "cache-control", "server"]
-                            {
+                            for key in [
+                                "content-type",
+                                "content-length",
+                                "cache-control",
+                                "server",
+                                "content-encoding",
+                            ] {
                                 if let Some((_, value)) = headers
                                     .iter()
                                     .find(|(name, _)| name.eq_ignore_ascii_case(key))

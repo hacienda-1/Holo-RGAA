@@ -13,7 +13,6 @@
 
 use rgaa_core::{CriterionStatus, MappingRgesn};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 /// Décision d'une réponse ou d'une confirmation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
@@ -152,14 +151,12 @@ impl Declaration {
     /// aux côtés du rapport (conformément au modèle de preuves du moteur).
     #[must_use]
     pub fn empreinte(&self) -> String {
-        let canonical = serde_json::to_vec(self).expect("déclaration sérialisable");
-        let digest = Sha256::digest(&canonical);
+        // Forme canonique (clés triées), la même que celle des preuves du
+        // moteur : l'ordre de sérialisation n'influe pas sur l'empreinte.
+        let valeur = serde_json::to_value(self).expect("déclaration sérialisable");
         format!(
             "sha256:{}",
-            digest
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
+            rgaa_core::domain_observation_detail_sha256(&valeur)
         )
     }
 

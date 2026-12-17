@@ -16,7 +16,10 @@
 //!   que lorsqu'une couverture réelle le porte. Publier un score RGESN sur un
 //!   seul contrôle serait une non-conformité inventée dans 77 branches.
 
+pub mod checks;
 pub mod declaration;
+pub mod preuve;
+pub mod rapport_markdown;
 
 use declaration::{Declaration, DeclarationStatut};
 use rgaa_audit_performance::AuditeurPerformance;
@@ -42,6 +45,16 @@ pub struct ControleRgesn {
     pub id: String,
     pub critere: QualifiedId,
     pub automatisation: Automatisation,
+    /// Identifiant `nom@revision` du contrôle mesurable (`src/checks.rs`).
+    #[serde(default)]
+    pub check: Option<String>,
+    /// Un contrôle qui ne peut pas établir la conformité ne lève que des
+    /// manquements ou des motifs : son silence ne vaut pas `Pass`.
+    #[serde(default)]
+    pub etablit_conformite: bool,
+    /// Codes de motif stables que ce contrôle peut émettre.
+    #[serde(default)]
+    pub motifs: Vec<String>,
     pub source: String,
     pub preuve: String,
     pub limite: String,
@@ -113,6 +126,9 @@ pub struct StatutExigence {
     /// Une réponse déclarative confirmée par une personne rend le verdict établi.
     pub etabli: bool,
     pub provenance: Option<String>,
+    /// Codes de motifs stables émis par le contrôle, avec leur sujet.
+    #[serde(default)]
+    pub motifs: Vec<checks::Motif>,
     pub justification: String,
 }
 
@@ -133,12 +149,19 @@ pub struct StatutCritere {
     /// direct ou reste « à revoir ».
     #[serde(default)]
     pub exigences: Vec<StatutExigence>,
+    /// Motifs de tous les contrôles ayant contribué au verdict du critère.
+    #[serde(default)]
+    pub motifs: Vec<checks::Motif>,
 }
 
 /// L'audit RGESN complet d'un service : un statut par critère du référentiel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RapportRgesn {
     pub version_referentiel: String,
+    /// Empreinte canonique de la capture **masquée** : la preuve de ce qui a
+    /// été mesuré, sans secret. `None` si aucune capture n'a été fournie.
+    #[serde(default)]
+    pub empreinte_capture: Option<String>,
     pub criteres: Vec<StatutCritere>,
 }
 
@@ -195,6 +218,23 @@ impl RapportRgesn {
                     )
                 } else {
                     match (controle, capture) {
+                        // Un contrôle mesurable déclaré dans controles.toml.
+                        (Some(controle), Some(capture)) if controle.check.is_some() => {
+                            let check = checks::run(controle.check.as_deref().unwrap(), capture)
+                                .unwrap_or_else(|| {
+                                    panic!("check inexistant : {:?}", controle.check)
+                                });
+                            let statut =
+                                statut_depuis_check(&check, controle.etablit_conformite);
+                            let justification = format!(
+                                "{} : {} observation(s), motifs {:?}. {}",
+                                controle.id,
+                                check.observations.len(),
+                                check.motifs.iter().map(|m| m.code).collect::<Vec<_>>(),
+                                controle.limite
+                            );
+                            (statut, justification)
+                        }
                         // Le contrôle de performance mesure ce que la capture a vu.
                         (Some(controle), Some(capture)) => {
                             let rapport = AuditeurPerformance::auditer(capture);
@@ -224,6 +264,18 @@ impl RapportRgesn {
                         ),
                     }
                 };
+                let motifs: Vec<checks::Motif> = if !exigences.is_empty() {
+                    exigences
+                        .iter()
+                        .flat_map(|exigence| exigence.motifs.iter().cloned())
+                        .collect()
+                } else {
+                    controle
+                        .and_then(|c| c.check.as_deref())
+                        .zip(capture)
+                        .and_then(|(id, capture)| checks::run(id, capture))
+                        .map_or_else(Vec::new, |resultat| resultat.motifs)
+                };
                 criteres.push(StatutCritere {
                     id,
                     priorite: critere.priorite.clone(),
@@ -231,13 +283,38 @@ impl RapportRgesn {
                     controle: controle.map(|c| c.id.clone()),
                     justification,
                     exigences,
+                    motifs,
                 });
             }
         }
+        let empreinte_capture = capture.and_then(|capture| {
+            serde_json::to_value(capture).ok().map(|mut valeur| {
+                preuve::masquer(&mut valeur);
+                preuve::empreinte_contenu(&valeur)
+            })
+        });
         Self {
             version_referentiel: RgesnCatalog::version().to_owned(),
+            empreinte_capture,
             criteres,
         }
+    }
+}
+
+/// Convertit l'issue d'un contrôle en statut. Un `SansObjet` qui porte des
+/// motifs n'est pas « non applicable » : il y a quelque chose à examiner, donc
+/// « à revoir ». Un contrôle qui ne peut pas établir la conformité ne produit
+/// jamais `Pass` sur son seul silence.
+fn statut_depuis_check(
+    resultat: &checks::ResultatCheck,
+    etablit_conformite: bool,
+) -> CriterionStatus {
+    match resultat.issue {
+        checks::Issue::Conforme if etablit_conformite => CriterionStatus::Pass,
+        checks::Issue::Conforme => CriterionStatus::NeedsReview,
+        checks::Issue::NonConforme => CriterionStatus::Fail,
+        checks::Issue::SansObjet if !resultat.motifs.is_empty() => CriterionStatus::NeedsReview,
+        checks::Issue::SansObjet => CriterionStatus::NotApplicable,
     }
 }
 
@@ -257,37 +334,52 @@ fn statut_exigence(
             proposition: None,
             etabli: false,
             provenance: provenance.map(str::to_owned),
+            motifs: Vec::new(),
             justification,
         };
 
     match exigence.nature {
         NaturePreuve::Mesure => {
-            // Un seul contrôle est implémenté en v1 : perf.structure. Les
-            // exigences de mesure du mapping (ex. compression-texte) n'ont pas
-            // encore de contrôle : on le dit, sans jamais conclure à leur place.
-            if let (Some(controle), Some(capture)) = (controle, capture) {
-                let rapport = AuditeurPerformance::auditer(capture);
-                let statut = rapport.statut;
-                let etabli = statut != CriterionStatus::NeedsReview;
-                let mut resultat = base(
-                    statut,
-                    format!("{} : {}", controle.id, rapport.libelle),
-                    Some("mesure"),
-                );
-                resultat.etabli = etabli;
-                resultat
-            } else {
-                let nom = exigence
-                    .controle()
-                    .map_or("aucun contrôle déclaré".to_owned(), |name| {
-                        format!("contrôle {name} non implémenté en version 1")
-                    });
-                base(
-                    CriterionStatus::NeedsReview,
-                    format!("à revoir : {nom} — aucune mesure ne tranche cette exigence"),
-                    None,
-                )
+            // Le mapping porte l'identifiant `nom@revision` du contrôle : on
+            // l'exécute, ou on dit explicitement qu'il n'existe pas encore.
+            let check_id = controle
+                .and_then(|c| c.check.as_deref())
+                .or_else(|| exigence.controle());
+            if let (Some(id), Some(capture)) = (check_id, capture) {
+                if let Some(resultat_check) = checks::run(id, capture) {
+                    let statut = statut_depuis_check(
+                        &resultat_check,
+                        controle.is_some_and(|c| c.etablit_conformite),
+                    );
+                    let mut resultat = base(
+                        statut,
+                        format!(
+                            "{} : {} observation(s), motifs {:?}",
+                            id,
+                            resultat_check.observations.len(),
+                            resultat_check
+                                .motifs
+                                .iter()
+                                .map(|motif| motif.code)
+                                .collect::<Vec<_>>()
+                        ),
+                        Some("mesure"),
+                    );
+                    resultat.etabli = resultat.statut == CriterionStatus::Pass
+                        || resultat.statut == CriterionStatus::Fail
+                        || resultat.statut == CriterionStatus::NotApplicable;
+                    resultat.motifs = resultat_check.motifs;
+                    return resultat;
+                }
             }
+            let nom = check_id.map_or("aucun contrôle déclaré".to_owned(), |name| {
+                format!("contrôle {name} non implémenté en version 1")
+            });
+            base(
+                CriterionStatus::NeedsReview,
+                format!("à revoir : {nom} — aucune mesure ne tranche cette exigence"),
+                None,
+            )
         }
         NaturePreuve::Declaration => {
             let Some(reponse) = declaration.and_then(|d| d.statut_de(&exigence.id, date)) else {
@@ -445,7 +537,11 @@ mod tests {
             .iter()
             .filter(|c| c.controle.is_none())
             .collect();
-        assert_eq!(sans_controle.len(), 77);
+        assert_eq!(
+            sans_controle.len(),
+            73,
+            "78 critères − 5 contrôles déclarés"
+        );
         for critere in &sans_controle {
             assert_eq!(
                 critere.statut,
@@ -508,6 +604,99 @@ mod tests {
         )
         .statut;
         assert_eq!(avec_seuils.statut, CriterionStatus::Fail);
+    }
+
+    /// Les contrôles P1 lèvent des manquements prouvés ou des motifs à revoir,
+    /// jamais un verdict non étayé, et le rapport les expose.
+    #[test]
+    fn les_controles_p1_sont_repris_dans_le_rapport_avec_leurs_motifs() {
+        use checks::DefinitionCheck;
+        let textes_non_compresses: Vec<_> = (0..6)
+            .map(|i| rgaa_obscura::NetworkRequest {
+                id: i.to_string(),
+                url: format!("https://exemple.test/f{i}.css"),
+                status: Some(200),
+                resource_type: Some("Stylesheet".to_owned()),
+                transferred_bytes: None,
+                decoded_bytes: Some(1000),
+                third_party: false,
+                response_headers: std::collections::HashMap::from([(
+                    "content-type".to_owned(),
+                    "text/css".to_owned(),
+                )]),
+            })
+            .collect();
+        let mut requetes = textes_non_compresses;
+        for i in 0..5 {
+            requetes.push(rgaa_obscura::NetworkRequest {
+                id: format!("police-{i}"),
+                url: format!("https://exemple.test/p{i}.woff2"),
+                status: Some(200),
+                resource_type: Some("Font".to_owned()),
+                transferred_bytes: None,
+                decoded_bytes: Some(100_000),
+                third_party: false,
+                response_headers: std::collections::HashMap::from([(
+                    "content-type".to_owned(),
+                    "font/woff2".to_owned(),
+                )]),
+            });
+        }
+        requetes.push(req(500, "Image", "image/png", Some(200)));
+        requetes.push(rgaa_obscura::NetworkRequest {
+            id: "autre-domaine".to_owned(),
+            url: "https://static.autre.test/a.css".to_owned(),
+            status: Some(200),
+            resource_type: Some("Stylesheet".to_owned()),
+            transferred_bytes: None,
+            decoded_bytes: Some(100),
+            third_party: false,
+            response_headers: std::collections::HashMap::from([(
+                "content-type".to_owned(),
+                "text/css".to_owned(),
+            )]),
+        });
+        let capture = capture(requetes);
+        let rapport = RapportRgesn::auditer(Some(&capture));
+
+        let etat = |id: &str| {
+            rapport
+                .criteres
+                .iter()
+                .find(|c| c.id == id)
+                .unwrap_or_else(|| panic!("{id} absent"))
+        };
+        assert_eq!(etat("rgesn:6.3").statut, CriterionStatus::Fail);
+        assert!(etat("rgesn:6.3")
+            .motifs
+            .iter()
+            .any(|m| m.code == "texte_non_compresse"));
+        assert_eq!(etat("rgesn:4.8").statut, CriterionStatus::Fail);
+        assert!(etat("rgesn:4.8")
+            .motifs
+            .iter()
+            .any(|m| m.code == "trop_de_polices"));
+        assert_eq!(
+            etat("rgesn:5.1").statut,
+            CriterionStatus::NeedsReview,
+            "le format seul ne tranche pas 5.1"
+        );
+        assert!(etat("rgesn:5.1")
+            .motifs
+            .iter()
+            .any(|m| m.code == "format_image_a_examiner"));
+        assert_eq!(etat("rgesn:6.7").statut, CriterionStatus::Fail);
+        assert!(etat("rgesn:6.7")
+            .motifs
+            .iter()
+            .any(|m| m.code == "ressources_statiques_multi_domaines"));
+
+        // Chaque identifiant de contrôle déclaré est exécutable (aucun check
+        // absent qui se tait silencieusement).
+        for definition in checks::DEFINITIONS {
+            let _: &DefinitionCheck = definition;
+            assert!(checks::run(definition.id, &capture).is_some());
+        }
     }
 
     /// La sortie ne contient jamais de libellé d'indicateur de rendu (R14).
@@ -603,8 +792,21 @@ mod tests {
     fn les_controles_sont_valides_contre_le_catalogue() {
         let parsed = controles().expect("controles.toml valide");
         assert_eq!(parsed.referentiel, "rgesn");
-        assert_eq!(parsed.controles.len(), 1, "un seul contrôle en v1");
+        assert_eq!(parsed.controles.len(), 5, "cinq contrôles en v1");
         assert_eq!(parsed.controles[0].critere.to_string(), "rgesn:6.1");
         assert_eq!(parsed.controles[0].automatisation, Automatisation::Assiste);
+        for controle in &parsed.controles {
+            if let Some(check) = &controle.check {
+                assert!(
+                    checks::run(check, &NetworkCapture::default()).is_some(),
+                    "check inconnu : {check}"
+                );
+            }
+        }
+        assert!(parsed
+            .controles
+            .iter()
+            .find(|c| c.critere.to_string() == "rgesn:6.7")
+            .is_some_and(|c| !c.etablit_conformite));
     }
 }
