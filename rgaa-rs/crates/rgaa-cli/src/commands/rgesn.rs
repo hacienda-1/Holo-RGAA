@@ -218,18 +218,14 @@ fn ecrire_resultats(
     let capture_path = jeu.join("capture.json");
     let evaluation_path = evaluations.join(format!("{date}-{empreinte}.json"));
     let rapport_path = rapports.join(format!("{date}-{empreinte}.md"));
-    std::fs::write(
-        &capture_path,
-        serde_json::to_string_pretty(capture).unwrap_or_default(),
-    )
-    .map_err(|error| {
+    let capture_json = serde_json::to_string_pretty(capture)
+        .map_err(|error| CliError::execution(format!("jeu non sérialisable : {error}")))?;
+    let evaluation_json = serde_json::to_string_pretty(rapport)
+        .map_err(|error| CliError::execution(format!("évaluation non sérialisable : {error}")))?;
+    std::fs::write(&capture_path, capture_json).map_err(|error| {
         CliError::execution(format!("jeu non écrit {}: {error}", capture_path.display()))
     })?;
-    std::fs::write(
-        &evaluation_path,
-        serde_json::to_string_pretty(rapport).unwrap_or_default(),
-    )
-    .map_err(|error| {
+    std::fs::write(&evaluation_path, evaluation_json).map_err(|error| {
         CliError::execution(format!(
             "évaluation non écrite {}: {error}",
             evaluation_path.display()
