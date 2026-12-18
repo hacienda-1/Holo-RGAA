@@ -576,7 +576,7 @@ pub fn https(capture: &NetworkCapture, hotes_supplementaires: &[String]) -> Resu
     let juges: Vec<_> = capture
         .requests
         .iter()
-        .filter(|r| succes(r) && hotes.contains(&host(&r.url)))
+        .filter(|r| hotes.contains(&host(&r.url)))
         .collect();
     let http: Vec<_> = juges
         .iter()
@@ -859,6 +859,28 @@ mod tests {
             1000,
         )]);
         assert_eq!(https(&tout_https, &[]).issue, Issue::Conforme);
+    }
+
+    #[test]
+    fn https_signale_une_requete_http_meme_si_elle_echoue() {
+        let mut capture_http = capture(vec![req(
+            "https://exemple.test/",
+            "Document",
+            "text/html",
+            None,
+            1000,
+        )]);
+        let mut ressource_http = req(
+            "http://exemple.test/introuvable.css",
+            "Stylesheet",
+            "text/css",
+            None,
+            0,
+        );
+        ressource_http.status = Some(404);
+        capture_http.requests.push(ressource_http);
+
+        assert_eq!(https(&capture_http, &[]).issue, Issue::NonConforme);
     }
 
     #[test]
