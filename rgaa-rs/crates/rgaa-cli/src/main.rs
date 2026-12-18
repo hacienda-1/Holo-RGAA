@@ -54,6 +54,12 @@ enum TopCommand {
     /// cannot disagree about what `--cors-origin` means (issue #93).
     #[command(name = "mcp-server", about = "Run the MCP tool server")]
     McpServer(rgaa_mcp_http::McpServerArgs),
+    /// Audit RGESN from a local network capture (no browser, no score).
+    #[command(
+        name = "rgesn",
+        about = "Eco-design audit (RGESN) from a local capture"
+    )]
+    Rgesn(rgaa_cli::commands::rgesn::RgesnArgs),
     /// Inspect analysis plugins and their local models.
     #[command(name = "plugins", about = "List analysis plugins")]
     Plugins(rgaa_cli::commands::plugins::PluginsArgs),
@@ -162,6 +168,8 @@ async fn run(delivery_key_file: Option<PathBuf>) {
         // Internal pilot metrics do not open an audit monitoring log.
         TopCommand::Metrics(_) => None,
         TopCommand::McpServer(_) => None,
+        // RGESN reads a local capture: no audit monitoring log.
+        TopCommand::Rgesn(_) => None,
         // Plugin/model inspection does not audit a page either.
         TopCommand::Plugins(_) | TopCommand::Models(_) => None,
     };
@@ -221,6 +229,9 @@ async fn run(delivery_key_file: Option<PathBuf>) {
                 rgaa_cli::commands::deliver::run(args, delivery_key_file)
             });
             exit_with(result);
+        }
+        TopCommand::Rgesn(args) => {
+            exit_with(rgaa_cli::commands::rgesn::run(args));
         }
         TopCommand::Metrics(args) => {
             let result = match args.command {

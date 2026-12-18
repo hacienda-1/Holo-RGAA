@@ -1,8 +1,7 @@
 //! `rgaa seo` : référentiel des contrôles, évaluation d'un instantané, clé d'API
 //! Google et diagnostic d'onboarding (`verifier`).
 //!
-//! L'évaluation est pure : le même instantané donne le même rapport. Seuls
-//! `collecter-perf` et `verifier --url` appellent Google.
+//! Seule la vérification des sources lit les citations publiques du registre.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -20,6 +19,11 @@ pub struct SeoArgs {
 
 #[derive(Debug, clap::Subcommand)]
 pub enum SeoCommand {
+    /// Compare public snapshots. Open the HTML output to confirm page matches in bulk.
+    Comparer {
+        #[clap(required = true, num_args = 2..)]
+        instantanes: Vec<PathBuf>,
+    },
     /// List the deterministic controls (ID, family, source, nature, engine).
     Controles {
         #[clap(long)]
@@ -35,6 +39,9 @@ pub enum SeoCommand {
         /// Only list findings that are not `conforme`.
         #[clap(long)]
         ecarts: bool,
+        /// Print the standalone HTML consultant report.
+        #[clap(long, conflicts_with_all = ["json", "ecarts"])]
+        html: bool,
     },
     /// Sign a batch of explanatory texts with the reviewer's personal key.
     /// Without ids: every text that is unsigned, altered or expired.
@@ -46,6 +53,14 @@ pub enum SeoCommand {
         #[clap(long)]
         reviewer: String,
         ids: Vec<String>,
+    },
+    /// Check public citations and report reviews expiring within 30 days.
+    VerifierSources {
+        #[clap(long, env = "RGAA_COMPTE_LEVIERS")]
+        registre: Option<PathBuf>,
+        /// Report review deadlines without any network request.
+        #[clap(long)]
+        echeances: bool,
     },
     /// Manage the agency Google API key (PageSpeed Insights + CrUX).
     Cle {
@@ -127,6 +142,28 @@ pub async fn run(args: SeoArgs, key_file: Option<PathBuf>) -> Result<i32, CliErr
             .map_err(|e| CliError::execution(e.to_string()))
     };
     match args.command {
+        SeoCommand::Comparer { instantanes } => {
+            let mut sites = Vec::new();
+            let mut origines = std::collections::BTreeSet::new();
+            let mut date = None;
+            for chemin in instantanes {
+                let i = lire_instantane(&chemin)?;
+                if date.replace(i.date).is_some_and(|d| d != i.date) {
+                    return Err(CliError::invalid_input(
+                        "Comparer des captures du même jour",
+                    ));
+                }
+                let site = rgaa_seo::comparaison::preparer(i).map_err(CliError::invalid_input)?;
+                if !origines.insert(site["site"].to_string()) {
+                    return Err(CliError::invalid_input(
+                        "Chaque origine doit être distincte",
+                    ));
+                }
+                sites.push(site);
+            }
+            ecrire(&mut sortie, &rgaa_seo::comparaison::tableau(&sites))?;
+            Ok(0)
+        }
         SeoCommand::Controles { famille, json } => {
             let controles: Vec<_> = rgaa_seo::referentiel()
                 .controles
@@ -154,9 +191,20 @@ pub async fn run(args: SeoArgs, key_file: Option<PathBuf>) -> Result<i32, CliErr
             instantane,
             json,
             ecarts,
+            html,
         } => {
             let rapport = rgaa_seo::evaluer(&lire_instantane(&instantane)?);
-            if json {
+            if html {
+                let cle = key_file
+                    .as_deref()
+                    .filter(|p| p.exists())
+                    .map(crate::commands::approve::load_key)
+                    .transpose()?;
+                ecrire(
+                    &mut sortie,
+                    &rgaa_seo::rapport_consultant(&rapport, cle.as_ref()),
+                )?;
+            } else if json {
                 let texte = serde_json::to_string_pretty(&rapport)
                     .map_err(|e| CliError::execution(e.to_string()))?;
                 ecrire(&mut sortie, &format!("{texte}\n"))?;
@@ -169,6 +217,10 @@ pub async fn run(args: SeoArgs, key_file: Option<PathBuf>) -> Result<i32, CliErr
                 .any(|c| c.verdict == Verdict::NonConforme);
             Ok(i32::from(non_conforme))
         }
+        SeoCommand::VerifierSources {
+            registre,
+            echeances,
+        } => verifier_sources(registre, echeances).await,
         SeoCommand::Cle {
             action: CleAction::Definir,
         } => {
@@ -338,4 +390,73 @@ fn client() -> Result<ClientCle, CliError> {
     let catalogue =
         Catalogue::charger(CATALOGUE).map_err(|e| CliError::execution(e.to_string()))?;
     ClientCle::new(&catalogue, cle).map_err(|e| CliError::execution(e.to_string()))
+}
+
+async fn verifier_sources(registre: Option<PathBuf>, echeances: bool) -> Result<i32, CliError> {
+    let leviers = if let Some(path) = registre {
+        let data = super::leviers::lire_borne(&path, rgaa_leviers::MAX_REGISTRE_BYTES)?;
+        rgaa_leviers::charger(
+            std::str::from_utf8(&data).map_err(|e| CliError::invalid_input(e.to_string()))?,
+        )
+    } else {
+        rgaa_leviers::registre_du_depot()
+    }
+    .map_err(|e| CliError::invalid_input(e.to_string()))?;
+    let mut sources = std::collections::BTreeMap::<&str, Vec<(&str, &str)>>::new();
+    let today = chrono::Utc::now().date_naive();
+    let mut alertes = 0;
+    let mut inscrire = |id: &str, date: Option<&str>, validite: i64| {
+        if let Some(date) = date.and_then(|d| d.parse::<chrono::NaiveDate>().ok()) {
+            let reste = validite - (today - date).num_days();
+            if reste <= 30 {
+                eprintln!("{id:?} — relecture à renouveler, jours restants : {reste}");
+                alertes += 1;
+            }
+        }
+    };
+    for l in &leviers.leviers {
+        inscrire(
+            &l.id,
+            l.date_revue_humaine.as_deref(),
+            rgaa_leviers::FRAICHEUR_MAX_REVUE_JOURS,
+        );
+        sources
+            .entry(&l.source)
+            .or_default()
+            .push((&l.id, l.source_phrase.as_deref().unwrap_or_default()));
+    }
+    for c in &rgaa_seo::referentiel().controles {
+        if let Some(e) = &c.explication {
+            inscrire(
+                &c.id,
+                e.date_relecture.as_deref(),
+                rgaa_seo::RELECTURE_MAX_JOURS,
+            );
+            sources
+                .entry(e.source_adresse.as_deref().unwrap_or_default())
+                .or_default()
+                .push((&c.id, e.source_phrase.as_deref().unwrap_or_default()));
+        }
+    }
+    if echeances {
+        return Ok(i32::from(alertes > 0));
+    }
+    for (url, entries) in sources {
+        let page = if entries.iter().any(|(_, p)| !p.trim().is_empty()) {
+            rgaa_spider::download_public_source(url).await.ok()
+        } else {
+            None
+        };
+        for (id, phrase) in entries {
+            let motif = match page.as_deref() {
+                _ if phrase.trim().is_empty() => "phrase à renseigner",
+                None => "source indisponible",
+                Some(html) if !rgaa_seo::contient_citation(html, phrase) => "phrase introuvable",
+                _ => continue,
+            };
+            eprintln!("{id:?} — {motif}");
+            alertes += 1;
+        }
+    }
+    Ok(i32::from(alertes > 0))
 }

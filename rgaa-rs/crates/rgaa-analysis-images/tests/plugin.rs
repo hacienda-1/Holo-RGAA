@@ -201,7 +201,9 @@ async fn un_captcha_n_est_jamais_ocrisé() {
         .await
         .expect("preuves");
     assert_eq!(appels.load(Ordering::SeqCst), 0);
-    assert!(preuves.iter().any(|p| p.tests.iter().any(|t| t == "1.4.1")));
+    assert!(preuves
+        .iter()
+        .any(|p| p.tests.iter().any(|t| t.id() == "1.4.1")));
     assert!(!preuves.iter().any(|p| p.mesures.get("ocr").is_some()));
 }
 
@@ -244,7 +246,7 @@ async fn ocr_texte_suspect_sur_une_image_texte() {
     assert_eq!(appels.load(Ordering::SeqCst), 1);
     // La preuve indique le moteur réellement utilisé (P-00 §5).
     assert_eq!(ocr_preuve.version_modele.as_deref(), Some("ocrs"));
-    assert!(ocr_preuve.tests.iter().any(|t| t == "1.8.1"));
+    assert!(ocr_preuve.tests.iter().any(|t| t.id() == "1.8.1"));
     assert!(matches!(
         ocr_preuve.indice,
         Some(rgaa_analysis::Indice::Suspect { .. })
@@ -281,7 +283,7 @@ async fn similarite_clip_under_chance_anchor_is_suspect() {
         .iter()
         .find(|p| p.mesures.get("clip").is_some())
         .expect("preuve CLIP");
-    assert!(clip_preuve.tests.iter().any(|t| t == "1.3.1"));
+    assert!(clip_preuve.tests.iter().any(|t| t.id() == "1.3.1"));
     assert!(matches!(
         clip_preuve.indice,
         Some(rgaa_analysis::Indice::Suspect { .. })

@@ -55,7 +55,7 @@ async fn step_a_767676_on_white_passes_the_webaim_4_54_oracle() {
     assert_eq!(proofs.len(), 1);
     let proof = &proofs[0];
     assert_eq!(proof.plugin, "contrast");
-    assert_eq!(proof.tests, vec!["3.2.1".to_owned()]);
+    assert_eq!(proof.tests, vec!["3.2.1".parse().unwrap()]);
     assert_eq!(proof.portee, Portee::Mesuree);
     assert!(
         proof.indice.is_none(),
@@ -108,7 +108,7 @@ async fn step_a_large_text_uses_the_3_to_1_threshold() {
     assert_eq!(proof.mesures["etape"], "A");
     assert_eq!(proof.mesures["seuil"], 3.0);
     assert_eq!(proof.mesures["texte_grand"], true);
-    assert_eq!(proof.tests, vec!["3.2.3".to_owned()]);
+    assert_eq!(proof.tests, vec!["3.2.3".parse().unwrap()]);
     let ratio = proof.mesures["ratio"].as_f64().expect("ratio");
     assert!(ratio >= 3.0, "WebAIM 4.48 ≥ 3, got {ratio}");
 }
@@ -256,7 +256,7 @@ async fn step_c_input_border_ccc_on_white_is_1_61() {
     let proof = &proofs[0];
     assert_eq!(proof.mesures["etape"], "C");
     assert_eq!(proof.portee, Portee::Estimee);
-    assert_eq!(proof.tests, vec!["3.3.1".to_owned()]);
+    assert_eq!(proof.tests, vec!["3.3.1".parse().unwrap()]);
     assert_eq!(proof.mesures["seuil"], 3.0);
     let ratio = proof.mesures["ratio"].as_f64().expect("ratio");
     assert!((ratio - 1.61).abs() < 0.011, "WebAIM 1.61, got {ratio}");

@@ -423,6 +423,7 @@ mod tests {
                 etat: "fixture".into(),
                 date: "2026-01-01".into(),
                 source: "fixture".into(),
+                source_phrase: None,
                 date_revue_humaine: revu.then(|| "2026-01-02".into()),
             }],
         }

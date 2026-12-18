@@ -1364,13 +1364,14 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 51] {
+    pub const fn tool_names() -> [&'static str; 52] {
         [
             "seo.list_controls",
             "seo.evaluate",
             "seo.collect_performance",
             "eaa.get_profile",
             "eaa.get_requirement",
+            "a11y.rgesn_audit",
             "a11y.analyze",
             "a11y.remediate",
             "a11y.igt",
@@ -1421,7 +1422,7 @@ impl ToolServer {
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 52] {
+    pub const fn tool_names() -> [&'static str; 53] {
         [
             "explore",
             "seo.list_controls",
@@ -1429,6 +1430,7 @@ impl ToolServer {
             "seo.collect_performance",
             "eaa.get_profile",
             "eaa.get_requirement",
+            "a11y.rgesn_audit",
             "a11y.analyze",
             "a11y.remediate",
             "a11y.igt",
@@ -1686,6 +1688,11 @@ macro_rules! tool_router_impl {
                 pub fn eaa_get_requirement(&self, request: rmcp::handler::server::wrapper::Parameters<GetEaaRequirementInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("eaa.get_requirement")?;
                     get_eaa_requirement(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "a11y.rgesn_audit", description = "Audit RGESN des 78 critères à partir d'une capture réseau JSON fournie, avec déclaration d'équipe facultative. Aucun réseau, aucun navigateur, aucun score ; la déclaration ne propose qu'un verdict et une confirmation humaine l'établit. Retourne le rapport JSON et Markdown.")]
+                pub fn a11y_rgesn_audit(&self, request: rmcp::handler::server::wrapper::Parameters<RgesnAuditInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("a11y.rgesn_audit")?;
+                    rgesn_audit(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.cartographier_compte_client", description = "Cartographier les actifs d'un compte client en lecture seule.")]
                 pub async fn cartographier_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<CompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
@@ -2465,8 +2472,8 @@ mod tests {
         fn version(&self) -> &'static str {
             "test"
         }
-        fn tests(&self) -> &'static [&'static str] {
-            &["1.1.1"]
+        fn tests(&self) -> Vec<rgaa_analysis::QualifiedId> {
+            rgaa_analysis::QualifiedId::rgaa_tests(&["1.1.1"])
         }
 
         async fn analyze(
@@ -2478,7 +2485,7 @@ mod tests {
                 plugin: self.id().to_owned(),
                 version_plugin: self.version().to_owned(),
                 version_modele: None,
-                tests: vec!["1.1.1".into()],
+                tests: vec!["1.1.1".parse().unwrap()],
                 sujet: rgaa_analysis::Subject::Page,
                 portee: rgaa_analysis::Portee::Mesuree,
                 mesures: serde_json::json!({

@@ -1,0 +1,13 @@
+{
+  "levier_id": "seo-audit-technique",
+  "source_url": "https://developers.google.com/search/docs/essentials/technical",
+  "consulte_le": "2026-12-16",
+  "avant": null,
+  "apres": {
+    "id": "seo-audit-technique",
+    "texte": "Une page que le robot d'un moteur ne peut pas lire, ou qui répond par une erreur, risque de ne pas être indexée.",
+    "etat": "exigences techniques publiées par Google ; ne constitue pas une obligation légale",
+    "date": "2025-12-18",
+    "source": "https://developers.google.com/search/docs/essentials/technical",
+    "date_revue_humaine": "2026-12-17"}
+}

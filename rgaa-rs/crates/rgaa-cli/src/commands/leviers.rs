@@ -368,6 +368,7 @@ mod tests {
                 etat: "levier-test".into(),
                 date: "2026-01-01".into(),
                 source: "https://example.invalid/texte".into(),
+                source_phrase: None,
             }),
             "https://example.invalid/veille",
             &aujourd_hui.to_string(),

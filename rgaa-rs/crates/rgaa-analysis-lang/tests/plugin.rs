@@ -57,7 +57,7 @@ fn page<'a>(
 fn proofs_for<'a>(proofs: &'a [Preuve], test: &str) -> Vec<&'a Preuve> {
     proofs
         .iter()
-        .filter(|proof| proof.tests.iter().any(|candidate| candidate == test))
+        .filter(|proof| proof.tests.iter().any(|candidate| candidate.id() == test))
         .collect()
 }
 

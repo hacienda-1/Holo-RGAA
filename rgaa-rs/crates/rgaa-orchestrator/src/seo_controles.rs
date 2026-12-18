@@ -34,12 +34,14 @@ pub(crate) fn fichier_lu(
         || debut.starts_with("<html");
     let accueil = |u: &str| url::Url::parse(u).is_ok_and(|u| u.path() == "/");
     let vers_accueil = url_finale.is_some_and(|f| accueil(f) && !accueil(url));
-    ((200..300).contains(&statut) && complet && !html && !vers_accueil).then(|| Fichier {
-        url: url.to_owned(),
-        statut,
-        contenu: contenu.to_owned(),
-        octets: None,
-    })
+    ((200..300).contains(&statut) && statut != 206 && complet && !html && !vers_accueil).then(
+        || Fichier {
+            url: url.to_owned(),
+            statut,
+            contenu: contenu.to_owned(),
+            octets: None,
+        },
+    )
 }
 
 /// Une observation par contrôle et par sujet, avec l'empreinte de l'instantané évalué.
@@ -318,6 +320,14 @@ mod tests {
         };
         let llms = "https://ex.fr/llms.txt";
         assert!(ok(llms, Some(llms), 200, Some("text/plain"), "# A", true));
+        assert!(!ok(
+            "https://ex.fr/sitemap.xml",
+            None,
+            206,
+            None,
+            "<urlset/>",
+            true
+        ));
         // Redirigé vers l'accueil, même servi en 200.
         assert!(!ok(
             llms,

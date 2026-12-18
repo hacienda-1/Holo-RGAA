@@ -3,7 +3,7 @@
 //! A [`Mesures`] object never carries a `status` or a `verdict`: the engine
 //! decides those from `portee` and `ratio` (R-P1).
 
-use rgaa_analysis::{Artefact, Indice, Portee};
+use rgaa_analysis::{Artefact, Indice, Portee, QualifiedId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -55,13 +55,13 @@ pub struct Measurement {
     pub mesures: Mesures,
     pub portee: Portee,
     pub indice: Option<Indice>,
-    pub tests: Vec<String>,
+    pub tests: Vec<QualifiedId>,
     pub artefacts: Vec<Artefact>,
 }
 
 impl Measurement {
     #[must_use]
-    pub fn new(mesures: Mesures, portee: Portee, tests: Vec<String>) -> Self {
+    pub fn new(mesures: Mesures, portee: Portee, tests: Vec<QualifiedId>) -> Self {
         Self {
             mesures,
             portee,
@@ -86,14 +86,14 @@ impl Measurement {
 
 /// Steps A/B: the RGAA 3.2 test selected by the computed size and weight.
 #[must_use]
-pub fn text_tests(size_px: f64, weight: u16) -> Vec<String> {
+pub fn text_tests(size_px: f64, weight: u16) -> Vec<QualifiedId> {
     let test = match (size_px >= 24.0, size_px >= 18.66 && weight >= 700) {
         (false, false) => "3.2.1",
         (false, true) => "3.2.2",
         (true, false) => "3.2.3",
         (true, true) => "3.2.4",
     };
-    vec![test.to_owned()]
+    QualifiedId::rgaa_tests(&[test])
 }
 
 #[must_use]

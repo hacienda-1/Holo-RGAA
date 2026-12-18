@@ -67,6 +67,26 @@ pub enum Geste {
 pub struct ReviewSigningKey(Vec<u8>);
 
 impl ReviewSigningKey {
+    /// Signe un message arbitraire avec la clé. La sortie tient sur une ligne,
+    /// en hexadécimal : `sign_message(msg) == sign_message(msg)` toujours.
+    #[must_use]
+    pub fn sign_message(&self, message: &[u8]) -> String {
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.0).expect("HMAC accepts any key length");
+        mac.update(message);
+        hex(mac.finalize().into_bytes())
+    }
+
+    /// Vérifie une signature produite par [`Self::sign_message`].
+    #[must_use]
+    pub fn verify_message(&self, message: &[u8], signature: &str) -> bool {
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.0).expect("HMAC accepts any key length");
+        mac.update(message);
+        hex(mac.finalize().into_bytes())
+            .as_bytes()
+            .ct_eq(signature.as_bytes())
+            .into()
+    }
+
     pub fn new(secret: impl Into<Vec<u8>>) -> Self {
         Self(secret.into())
     }

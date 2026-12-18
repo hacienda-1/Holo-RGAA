@@ -1,0 +1,57 @@
+name: OpenCodeReview with NIM
+
+on:
+  # GitHub blocks pull_request_target on public repositories by default.
+  pull_request:
+    types: [opened, synchronize]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to review
+        required: true
+        type: number
+
+concurrency:
+  group: nim-codex-review-${{ github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    # Fork PRs get no secrets, and must not spend the NIM quota.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ocr
+    steps:
+      # A manual run carries no PR in its payload: the action needs base and head too.
+      - name: Resolve PR refs
+        id: pr
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr_number }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '"base=" + .base.ref, "head=" + .head.sha' >> "$GITHUB_OUTPUT"
+      - name: Run OpenCodeReview with NIM
+        uses: alibaba/open-code-review@814bc27283301154d6cc056709fe1df8de157870 # v1.14.15
+        with:
+          llm_url: https://integrate.api.nvidia.com/v1
+          llm_auth_token: ${{ secrets.NVIDIA_NIM_API_KEY }}
+          llm_model: z-ai/glm-5.3-flash
+          llm_protocol: openai
+          llm_use_anthropic: 'false'
+          language: French
+          review_concurrency: '1'
+          effort: low
+          max_tokens_budget: '150000'
+          sticky_summary: 'true'
+          incremental: 'true'
+          incremental_overlap_mode: inclusive_iou
+          incremental_overlap_threshold: '0.5'
+          checkpoint_range: 'true'
+          pr_number: ${{ inputs.pr_number }}
+          base_ref: ${{ steps.pr.outputs.base }}
+          head_sha: ${{ steps.pr.outputs.head }}

@@ -38,6 +38,7 @@ fn page(tiers: &[&str]) -> NetworkCapture {
     let mut requests = vec![requete("http://127.0.0.1/", "Document", false)];
     requests.extend(tiers.iter().map(|url| requete(url, "Script", true)));
     NetworkCapture {
+        content_encoding_collecte: true,
         requests,
         cookies: Some(Vec::new()),
     }
@@ -49,6 +50,8 @@ fn clic(cmp: &str, tiers_apres: &[&str], cookies_apres: &[&str]) -> ActionCaptur
         avant: page(&[]),
         resultat: Some(json!({"fait": true, "cmp": cmp})),
         apres: Some(NetworkCapture {
+            content_encoding_collecte: true,
+
             requests: tiers_apres
                 .iter()
                 .map(|url| requete(url, "Script", true))

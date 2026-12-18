@@ -9,6 +9,8 @@ use crate::{models, sha256_hex};
 use async_trait::async_trait;
 use serde_json::json;
 
+use rgaa_core::QualifiedId;
+
 /// RGAA test served by the P-00 dummy plugin.
 pub const ECHO_TEST: &str = "1.1.1";
 /// Version shared by the native plugin and `examples/sidecar-echo/sidecar.toml`.
@@ -20,8 +22,10 @@ pub trait AnalysisPlugin: Send + Sync {
     /// Stable, kebab-case identifier.
     fn id(&self) -> &'static str;
     fn version(&self) -> &'static str;
-    /// RGAA tests served, as keys of the `rgaa-core` catalogue.
-    fn tests(&self) -> &'static [&'static str];
+    /// RGAA tests served, as keys of the `rgaa-core` catalogue. Identifiants
+    /// qualifiés par référentiel (#609) : un identifiant nu se lit `rgaa:`, un
+    /// préfixe inconnu est refusé explicitement.
+    fn tests(&self) -> Vec<QualifiedId>;
     /// Local models required; none are downloaded during an audit (R-P3).
     fn models(&self) -> &'static [crate::types::ModelSpec] {
         &[]
@@ -49,7 +53,13 @@ pub trait AnalysisPlugin: Send + Sync {
         PluginInfo {
             id: self.id().to_owned(),
             version: self.version().to_owned(),
-            tests: self.tests().iter().map(|test| (*test).to_owned()).collect(),
+            // Display keeps the legacy wire spelling: bare for RGAA, qualified
+            // otherwise (#609).
+            tests: self
+                .tests()
+                .iter()
+                .map(|test| test.finding_wire_id().into_owned())
+                .collect(),
             models: self
                 .models()
                 .iter()
@@ -79,7 +89,7 @@ pub fn echo_proof(url: &str, options: &PluginOptions) -> Preuve {
         plugin: "echo".to_owned(),
         version_plugin: ECHO_VERSION.to_owned(),
         version_modele: None,
-        tests: vec![ECHO_TEST.to_owned()],
+        tests: QualifiedId::rgaa_tests(&[ECHO_TEST]),
         sujet: Subject::Page,
         portee: Portee::Mesuree,
         mesures: json!({ "echo": { "url": url, "message": message } }),
@@ -115,8 +125,8 @@ impl AnalysisPlugin for EchoPlugin {
     fn version(&self) -> &'static str {
         ECHO_VERSION
     }
-    fn tests(&self) -> &'static [&'static str] {
-        &[ECHO_TEST]
+    fn tests(&self) -> Vec<QualifiedId> {
+        QualifiedId::rgaa_tests(&[ECHO_TEST])
     }
     async fn analyze(
         &self,

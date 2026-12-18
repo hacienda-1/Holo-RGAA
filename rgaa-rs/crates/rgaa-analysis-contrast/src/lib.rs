@@ -26,7 +26,8 @@ use async_trait::async_trait;
 use indexmap::IndexMap;
 use mesures::Measurement;
 use rgaa_analysis::{
-    analysis_error, AnalysisPlugin, PageCapture, PluginOptions, Preuve, Result, Subject,
+    analysis_error, AnalysisPlugin, PageCapture, PluginOptions, Preuve, QualifiedId, Result,
+    Subject,
 };
 use snapshot::{ComponentNode, Snapshot, TextNode};
 
@@ -126,8 +127,8 @@ impl AnalysisPlugin for ContrastPlugin {
         CONTRAST_VERSION
     }
 
-    fn tests(&self) -> &'static [&'static str] {
-        CONTRAST_TESTS
+    fn tests(&self) -> Vec<QualifiedId> {
+        QualifiedId::rgaa_tests(CONTRAST_TESTS)
     }
 
     async fn analyze(
@@ -170,7 +171,7 @@ mod tests {
     fn plugin_metadata_is_stable() {
         let plugin = ContrastPlugin;
         assert_eq!(plugin.id(), "contrast");
-        assert_eq!(plugin.tests(), CONTRAST_TESTS);
+        assert_eq!(plugin.tests(), QualifiedId::rgaa_tests(CONTRAST_TESTS));
         assert_eq!(plugin.version(), CONTRAST_VERSION);
     }
 

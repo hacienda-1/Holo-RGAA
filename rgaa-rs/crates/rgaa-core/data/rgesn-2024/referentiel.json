@@ -1,0 +1,984 @@
+{
+  "schema_version": 1,
+  "referentiel": "rgesn",
+  "version": "2024",
+  "source": "https://ecoresponsable.numerique.gouv.fr/publications/referentiel-general-ecoconception (RGESN version 2024, « Version 2 », dernière mise à jour 28 mai 2024 ; consulté le 2026-12-16 ; ADR 0008)",
+  "themes": [
+    {
+      "number": 1,
+      "topic": "Stratégie",
+      "criteria": [
+        {
+          "number": 1,
+          "title": "Le service numérique a-t-il été évalué favorablement en termes d’utilité en tenant compte de ses impacts environnementaux ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Fort",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Porteur de projet",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        },
+        {
+          "number": 2,
+          "title": "Le service numérique a-t-il défini ses cibles utilisatrices, les besoins métiers et les attentes réelles des utilisateurs-cibles ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Faible",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Porteur de projet",
+            "Chef de produit marketing"
+          ]
+        },
+        {
+          "number": 3,
+          "title": "Le service numérique a-t-il au moins un référent identifié en écoconception numérique ?",
+          "priorite": "Recommandé",
+          "difficulte": "Faible",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Porteur de projet",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        },
+        {
+          "number": 4,
+          "title": "Le service numérique réalise-t-il régulièrement des revues pour s’assurer du respect de sa démarche d’écoconception ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Responsable RSE/Numérique soutenable",
+            "Responsable IT",
+            "Développeur"
+          ]
+        },
+        {
+          "number": 5,
+          "title": "Le service numérique s’est-il fixé des objectifs en matière de réduction ou de limitation de ses propres impacts environnementaux ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Fort",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Responsable RSE/Numérique soutenable",
+            "Porteur de projet"
+          ]
+        },
+        {
+          "number": 6,
+          "title": "Le service numérique collecte-t-il la donnée de façon responsable et raisonnée ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Data Scientist",
+            "Responsable Juridique"
+          ]
+        },
+        {
+          "number": 7,
+          "title": "Le service numérique a-t-il recours à un niveau de chiffrement adapté à ses besoins ?",
+          "priorite": "Modéré",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service n’a pas recours à un mécanisme de chiffrement",
+          "metiers": [
+            "Expert en sécurité informatique",
+            "Responsable de la protection de données"
+          ]
+        },
+        {
+          "number": 8,
+          "title": "Le service numérique a-t-il mis en place des efforts d’open source ?",
+          "priorite": "Recommandé",
+          "difficulte": "Fort",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Porteur de projet",
+            "Responsable Développement",
+            "Responsable Juridique"
+          ]
+        },
+        {
+          "number": 9,
+          "title": "Le service numérique a-t-il été conçu avec des technologies standard interopérables plutôt que des technologies spécifiques et fermées ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Responsable IT",
+            "Développeur"
+          ]
+        },
+        {
+          "number": 10,
+          "title": "Le service numérique repose-t-il sur des API documentées et ouvertes pour interagir avec le matériel ?",
+          "priorite": "Recommandé",
+          "difficulte": "Fort",
+          "cible": "N/A si le service numérique ne repose pas sur un objet connecté ou un périphérique matériel",
+          "metiers": [
+            "Responsable IT",
+            "Développeur",
+            "Architecte Système"
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "topic": "Spécifications",
+      "criteria": [
+        {
+          "number": 1,
+          "title": "Le service numérique a-t-il défini la liste des profils de matériels que les utilisateurs vont pouvoir employer pour y accéder ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Responsable IT",
+            "Responsable RSE/Numérique soutenable",
+            "Développeur"
+          ]
+        },
+        {
+          "number": 2,
+          "title": "Le service numérique est-il utilisable sur d’anciens modèles de terminaux ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Responsable IT",
+            "Responsable RSE/Numérique soutenable",
+            "Développeur"
+          ]
+        },
+        {
+          "number": 3,
+          "title": "Le service numérique est-il utilisable via une connexion bas débit ou hors connexion ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Responsable IT",
+            "Responsable RSE/Numérique soutenable",
+            "Développeur"
+          ]
+        },
+        {
+          "number": 4,
+          "title": "Le service numérique est-il utilisable sur d’anciennes versions de système d’exploitation et de navigateurs web ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne repose pas sur un système d’exploitation ou un navigateur web",
+          "metiers": [
+            "Responsable IT",
+            "Responsable RSE/Numérique soutenable",
+            "Développeur"
+          ]
+        },
+        {
+          "number": 5,
+          "title": "Le service numérique s’adapte-t-il à différents types de terminaux d’affichage ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne propose pas d’interface utilisateur sur écran",
+          "metiers": [
+            "Développeur",
+            "Responsable IT",
+            "Designer"
+          ]
+        },
+        {
+          "number": 6,
+          "title": "Le service numérique a-t-il été conçu avec une revue de conception et une revue de code comprenant parmi ses objectifs la réduction des impacts environnementaux de chaque fonctionnalité ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Architecte Logiciel",
+            "Développeur",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        },
+        {
+          "number": 7,
+          "title": "Le service numérique a-t-il prévu une stratégie de maintenance et de décommissionnement ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Responsable IT",
+            "Architecte Logiciel"
+          ]
+        },
+        {
+          "number": 8,
+          "title": "Le service numérique impose-t-il à ses fournisseurs de garantir une démarche de réduction de leurs impacts environnementaux ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Fort",
+          "cible": "N/A si le service numérique ne repose pas sur l’appel à des fournisseurs extérieurs",
+          "metiers": [
+            "Responsable Partenariats",
+            "Responsable RSE/Numérique soutenable",
+            "Porteur de projet"
+          ]
+        },
+        {
+          "number": 9,
+          "title": "Le service numérique a-t-il pris en compte les impacts environnementaux des composants d’interface prêts à l’emploi utilisés ?",
+          "priorite": "Modéré",
+          "difficulte": "Fort",
+          "cible": "N/A si le service numérique ne repose pas sur des composants d’interface prêts à l’emploi",
+          "metiers": [
+            "Designer",
+            "Développeur",
+            "Responsable IT"
+          ]
+        },
+        {
+          "number": 10,
+          "title": "Le service numérique a-t-il pris en compte les impacts environnementaux des services tiers utilisés lors de leur sélection ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Fort",
+          "cible": "N/A si le service numérique ne repose pas sur des services tiers",
+          "metiers": [
+            "Responsable Partenariats",
+            "Architecte Logiciel",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "topic": "Architecture",
+      "criteria": [
+        {
+          "number": 1,
+          "title": "Le service numérique repose-t-il sur une architecture, des ressources ou des composants conçus pour réduire leurs propres impacts environnementaux ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Fort",
+          "cible": "N/A si le service ne repose pas sur des composants",
+          "metiers": [
+            "Architecte Système",
+            "Développeur",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        },
+        {
+          "number": 2,
+          "title": "Le service numérique fonctionne-t-il sur une architecture pouvant adapter la quantité de ressources utilisées à la consommation du service ?",
+          "priorite": "Recommandé",
+          "difficulte": "Fort",
+          "cible": "N/A si le service ne repose pas sur des ressources serveurs",
+          "metiers": [
+            "Architecte Système",
+            "Développeur",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        },
+        {
+          "number": 3,
+          "title": "Le service numérique est-il en mesure de supporter l’évolution technique des protocoles ?",
+          "priorite": "Modéré",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique n’utilise pas de connexion réseau internet",
+          "metiers": [
+            "Architecte Système",
+            "Développeur",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        },
+        {
+          "number": 4,
+          "title": "Le service numérique garantit-il la mise à disposition de mises à jour correctives pendant toute la durée de vie prévue des équipements et des logiciels liés au service ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "N/A pour les services numériques qui ne sont pas commercialisés avec un terminal associé",
+          "metiers": [
+            "Porteur de projet",
+            "Architecte Logiciel",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        },
+        {
+          "number": 5,
+          "title": "Le service numérique propose-t-il d’installer des mises à jour correctives indépendamment des mises à jour évolutives de façon transparente ?",
+          "priorite": "Modéré",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne propose pas de mises à jour évolutives (non essentielles)",
+          "metiers": [
+            "Architecte Logiciel",
+            "Porteur de projet",
+            "Responsable Qualité"
+          ]
+        },
+        {
+          "number": 6,
+          "title": "Le service numérique propose-t-il les mises à jour incrémentielles, afin de ne pas remplacer tout le code à chaque mise à jour ?",
+          "priorite": "Modéré",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne propose pas de mise à jour",
+          "metiers": [
+            "Architecte Logiciel",
+            "Porteur de projet",
+            "Responsable Qualité",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        },
+        {
+          "number": 7,
+          "title": "Le service numérique optimise-t-il la sollicitation des environnements de développement, de préproduction ou de test en fonction de ses besoins ?",
+          "priorite": "Modéré",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne repose pas sur l’utilisation de serveur",
+          "metiers": [
+            "Architecte Système",
+            "Architecte Logiciel",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "topic": "UX/UI",
+      "criteria": [
+        {
+          "number": 1,
+          "title": "Le service numérique comporte-t-il uniquement des animations, vidéos et sons dont la lecture automatique est désactivée ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Faible",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Développeur",
+            "Concepteur UX / UI",
+            "Responsable Qualité"
+          ]
+        },
+        {
+          "number": 2,
+          "title": "Le service numérique affiche-t-il uniquement des contenus sans défilement infini ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne comporte pas d’interaction homme-machine (IHM)",
+          "metiers": [
+            "Développeur",
+            "Designer",
+            "Concepteur UX / UI"
+          ]
+        },
+        {
+          "number": 3,
+          "title": "Le service numérique optimise-t-il le parcours de navigation pour chaque fonctionnalité principale ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service ne repose pas sur un parcours de navigation",
+          "metiers": [
+            "Développeur",
+            "Concepteur UX / UI",
+            "Responsable Qualité"
+          ]
+        },
+        {
+          "number": 4,
+          "title": "Le service numérique permet-il à l’utilisateur de décider de l’activation d’un service tiers ?",
+          "priorite": "Recommandé",
+          "difficulte": "Faible",
+          "cible": "N/A si le service ne repose pas sur un service tiers",
+          "metiers": [
+            "Développeur",
+            "Responsable Qualité",
+            "Responsable de la protection des données"
+          ]
+        },
+        {
+          "number": 5,
+          "title": "Le service numérique utilise-t-il majoritairement des composants fonctionnels natifs du système d’exploitation, du navigateur ou du langage utilisé ?",
+          "priorite": "Modéré",
+          "difficulte": "Moyen",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Développeur",
+            "Architecte Logiciel"
+          ]
+        },
+        {
+          "number": 6,
+          "title": "Le service numérique utilise-t-il uniquement du contenu vidéo, audio et animé porteur d’informations ?",
+          "priorite": "Recommandé",
+          "difficulte": "Faible",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Développeur",
+            "Designer"
+          ]
+        },
+        {
+          "number": 7,
+          "title": "Le service numérique opte-t-il pour les choix les plus sobres entre le texte, l’image, l’audio ou la vidéo, selon les besoins utilisateurs ?",
+          "priorite": "Modéré",
+          "difficulte": "Faible",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Développeur",
+            "Designer",
+            "Responsable Qualité"
+          ]
+        },
+        {
+          "number": 8,
+          "title": "Le service numérique limite-t-il le nombre des polices de caractères téléchargées ?",
+          "priorite": "Modéré",
+          "difficulte": "Faible",
+          "cible": "N/A si le service numérique ne comporte pas texte",
+          "metiers": [
+            "Développeur",
+            "Architecte Logiciel"
+          ]
+        },
+        {
+          "number": 9,
+          "title": "Le service numérique limite-t-il les requêtes serveur lors de la saisie utilisateur ?",
+          "priorite": "Modéré",
+          "difficulte": "Faible",
+          "cible": "N/A si le service numérique ne comporte pas d’IHM",
+          "metiers": [
+            "Développeur",
+            "Architecte Logiciel"
+          ]
+        },
+        {
+          "number": 10,
+          "title": "Le service numérique informe-t-il l’utilisateur du format de saisie attendu, en évitant les requêtes serveur inutiles pour la soumission d’un formulaire ?",
+          "priorite": "Modéré",
+          "difficulte": "Faible",
+          "cible": "N/A si le service numérique ne repose pas sur un formulaire",
+          "metiers": [
+            "Concepteur UX / UI",
+            "Développeur"
+          ]
+        },
+        {
+          "number": 11,
+          "title": "Le service numérique informe-t-il l’utilisateur, avant le transfert, des poids et formats de fichier attendus ?",
+          "priorite": "Modéré",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne repose pas sur un transfert de fichier client/serveur dans le cadre d’un formulaire",
+          "metiers": [
+            "Concepteur UX / UI",
+            "Développeur",
+            "Architecte Logiciel"
+          ]
+        },
+        {
+          "number": 12,
+          "title": "Le service numérique indique-t-il à l’utilisateur que l’utilisation d’une fonctionnalité a des impacts environnementaux importants ?",
+          "priorite": "Recommandé",
+          "difficulte": "Faible",
+          "cible": "N/A si le service numérique ne comporte pas d’IHM",
+          "metiers": [
+            "Concepteur UX / UI",
+            "Développeur",
+            "Architecte Logiciel",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        },
+        {
+          "number": 13,
+          "title": "Le service numérique limite-t-il le recours aux notifications, tout en laissant la possibilité à l’utilisateur de les désactiver ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne comporte pas d’IHM",
+          "metiers": [
+            "Concepteur UX / UI",
+            "Développeur"
+          ]
+        },
+        {
+          "number": 14,
+          "title": "Le service numérique évite-t-il le recours à des procédés manipulatoires dans son interface utilisateur ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne comporte pas d’IHM",
+          "metiers": [
+            "Concepteur UX / UI",
+            "Développeur",
+            "Responsable Marketing"
+          ]
+        },
+        {
+          "number": 15,
+          "title": "Le service numérique fournit-il à l’utilisateur un moyen de contrôle sur ses usages afin de suivre et de réduire les impacts environnementaux associés ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne comporte pas d’IHM",
+          "metiers": [
+            "Concepteur UX / UI",
+            "Développeur",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        }
+      ]
+    },
+    {
+      "number": 5,
+      "topic": "Contenus",
+      "criteria": [
+        {
+          "number": 1,
+          "title": "Le service numérique utilise-t-il un format de fichier adapté au contenu et au contexte de visualisation de chaque image ?",
+          "priorite": "Recommandé",
+          "difficulte": "Faible",
+          "cible": "N/A si le service numérique n’utilise pas d’image matricielle (ou images bitmap)",
+          "metiers": [
+            "Développeur",
+            "Architecte Logiciel"
+          ]
+        },
+        {
+          "number": 2,
+          "title": "Le service numérique propose-t-il des images dont le niveau de compression est adapté au contenu et au contexte de visualisation ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique n’utilise pas d’image matricielle (ou images bitmap)",
+          "metiers": [
+            "Développeur",
+            "Architecte Logiciel"
+          ]
+        },
+        {
+          "number": 3,
+          "title": "Le service numérique utilise-t-il, pour chaque vidéo, une définition adaptée au contenu et au contexte de visualisation ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Faible",
+          "cible": "N/A pour la diffusion de vidéos par multicast/broadcast",
+          "metiers": [
+            "Développeur",
+            "Architecte Logiciel",
+            "Porteur de projet"
+          ]
+        },
+        {
+          "number": 4,
+          "title": "Le service numérique propose-t-il des vidéos dont le mode de compression est efficace et adapté au contenu et au contexte de visualisation ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne propose pas de vidéos",
+          "metiers": [
+            "Développeur",
+            "Architecte Logiciel"
+          ]
+        },
+        {
+          "number": 5,
+          "title": "Le service numérique propose-t-il un mode « écoute seule » pour ses vidéos ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Fort",
+          "cible": "N/A si le service numérique ne propose pas de contenu vidéo avec piste audio",
+          "metiers": [
+            "Développeur",
+            "Responsable IT"
+          ]
+        },
+        {
+          "number": 6,
+          "title": "Le service numérique propose-t-il des contenus audios dont le mode de compression est adapté au contenu et au contexte d’écoute ?",
+          "priorite": "Modéré",
+          "difficulte": "Faible",
+          "cible": "N/A si le service numérique ne propose pas de contenu audio",
+          "metiers": [
+            "Développeur",
+            "Responsable IT"
+          ]
+        },
+        {
+          "number": 7,
+          "title": "Le service numérique utilise-t-il un format de fichier adapté au contenu et au contexte d’utilisation pour chaque document ?",
+          "priorite": "Modéré",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne repose pas sur l’utilisation de fichiers",
+          "metiers": [
+            "Développeur",
+            "Responsable IT"
+          ]
+        },
+        {
+          "number": 8,
+          "title": "Le service numérique a-t-il une stratégie d’archivage et de suppression, automatique ou manuelle, des contenus obsolètes ou périmés ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service ne gère pas de contenu",
+          "metiers": [
+            "Architecte Logiciel",
+            "Data Scientist",
+            "Responsable de la sécurité informatique",
+            "Responsable Juridique"
+          ]
+        }
+      ]
+    },
+    {
+      "number": 6,
+      "topic": "Frontend",
+      "criteria": [
+        {
+          "number": 1,
+          "title": "Le service numérique s’astreint-il à un poids maximum et une limite de requête par écran ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne repose pas sur l’utilisation d’un écran",
+          "metiers": [
+            "Développeur",
+            "Concepteur UX / UI",
+            "Responsable Produit"
+          ]
+        },
+        {
+          "number": 2,
+          "title": "Le service numérique utilise-t-il des mécanismes de mise en cache pour la totalité des contenus transférés dont il a le contrôle ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne repose pas sur l’utilisation d’un serveur",
+          "metiers": [
+            "Administrateur Système",
+            "Développeur",
+            "Architecte Logiciel"
+          ]
+        },
+        {
+          "number": 3,
+          "title": "Le service numérique a-t-il mis en place des techniques de compression pour les ressources transférées dont il a le contrôle ?",
+          "priorite": "Modéré",
+          "difficulte": "Faible",
+          "cible": "N/A si le service numérique n’utilise pas de connexion réseau internet",
+          "metiers": [
+            "Développeur",
+            "Administrateur Système",
+            "Architecte Logiciel"
+          ]
+        },
+        {
+          "number": 4,
+          "title": "Le service numérique affiche-t-il majoritairement des images dont les dimensions d’origine correspondent aux dimensions du contexte d’affichage ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique n’inclut pas de graphiques et/ou médias",
+          "metiers": [
+            "Développeur",
+            "Concepteur UX / UI"
+          ]
+        },
+        {
+          "number": 5,
+          "title": "Le service numérique évite-t-il de déclencher le chargement de ressources et de contenus inutilisés pour chaque fonctionnalité ?",
+          "priorite": "Recommandé",
+          "difficulte": "Fort",
+          "cible": "N/A si le service numérique n’utilise pas d’interface graphique",
+          "metiers": [
+            "Développeur",
+            "Concepteur UX / UI"
+          ]
+        },
+        {
+          "number": 6,
+          "title": "Le service numérique restreint-il l’usage des capteurs des terminaux utilisateurs au besoin du service ?",
+          "priorite": "Modéré",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique fonctionne sans l’usage de capteurs des terminaux des utilisateurs",
+          "metiers": [
+            "Développeur",
+            "Concepteur UX / UI"
+          ]
+        },
+        {
+          "number": 7,
+          "title": "Le service numérique héberge-t-il toutes les ressources statiques transférées dont il est l’émetteur sur un même domaine ?",
+          "priorite": "Modéré",
+          "difficulte": "Faible",
+          "cible": "N/A si le service numérique n’utilise pas le protocole HTTP",
+          "metiers": [
+            "Administrateur Système",
+            "Développeur",
+            "Architecte Logiciel"
+          ]
+        }
+      ]
+    },
+    {
+      "number": 7,
+      "topic": "Backend",
+      "criteria": [
+        {
+          "number": 1,
+          "title": "Le service numérique a-t-il recours à un système de cache serveur pour les données les plus utilisées ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service repose sur des requêtes ne pouvant être mises en cache ou s’il ne s’appuie pas sur la réponse d’un serveur",
+          "metiers": [
+            "Administrateur Système",
+            "Développeur",
+            "Architecte Logiciel"
+          ]
+        },
+        {
+          "number": 2,
+          "title": "Le service numérique met-il en place des durées de conservation sur les données et documents en vue de leur suppression ou archivage passé ce délai ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique ne repose pas sur l’utilisation d’un serveur",
+          "metiers": [
+            "Administrateur Système",
+            "Développeur",
+            "Responsable Produit",
+            "Architecte Logiciel"
+          ]
+        },
+        {
+          "number": 3,
+          "title": "Le service numérique informe-t-il l’utilisateur d’un traitement en cours en arrière-plan ?",
+          "priorite": "Modéré",
+          "difficulte": "Faible",
+          "cible": "N/A si le service numérique ne fait pas de traitement en arrière-plan",
+          "metiers": [
+            "Développeur",
+            "Responsable Produit"
+          ]
+        },
+        {
+          "number": 4,
+          "title": "Le service numérique s’appuie-t-il sur un mécanisme de consensus qui minimise sa consommation de ressources ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Fort",
+          "cible": "N/A si le service ne repose pas sur un mécanisme de consensus",
+          "metiers": [
+            "Développeur",
+            "Administrateur Système",
+            "Architecte Logiciel"
+          ]
+        }
+      ]
+    },
+    {
+      "number": 8,
+      "topic": "Hébergement",
+      "criteria": [
+        {
+          "number": 1,
+          "title": "Le service numérique utilise-t-il un hébergement ayant une démarche de réduction de son empreinte environnementale ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service ne repose pas sur l’activité d’un centre de données",
+          "metiers": [
+            "Responsable de l'hébergement",
+            "Responsable RSE/Numérique soutenable",
+            "Responsable des achats",
+            "Administrateur Système"
+          ]
+        },
+        {
+          "number": 2,
+          "title": "Le service numérique utilise-t-il un hébergement qui fournit une politique de gestion durable des équipements ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service n’utilise pas d’hébergement",
+          "metiers": [
+            "Responsable de l'hébergement",
+            "Responsable RSE/Numérique soutenable",
+            "Responsable des achats"
+          ]
+        },
+        {
+          "number": 3,
+          "title": "Le service numérique utilise-t-il un hébergement dont le PUE (Power Usage Effectiveness) est minimisé ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service n’utilise pas d’hébergement",
+          "metiers": [
+            "Responsable de l'hébergement",
+            "Responsable RSE/Numérique soutenable",
+            "Responsable des achats"
+          ]
+        },
+        {
+          "number": 4,
+          "title": "Le service numérique utilise-t-il un hébergement dont son WUE (Water Usage Effectiveness) est minimisé ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service n’utilise pas d’hébergement",
+          "metiers": [
+            "Responsable de l'hébergement",
+            "Responsable RSE/Numérique soutenable",
+            "Responsable des achats"
+          ]
+        },
+        {
+          "number": 5,
+          "title": "Le service numérique utilise-t-il un hébergement dont l’origine de consommation d’électricité est documentée et majoritairement d’origine renouvelable ?",
+          "priorite": "Recommandé",
+          "difficulte": "Faible",
+          "cible": "N/A si le service n’utilise pas d’hébergement",
+          "metiers": [
+            "Responsable de l'hébergement",
+            "Responsable RSE/Numérique soutenable",
+            "Responsable des achats"
+          ]
+        },
+        {
+          "number": 6,
+          "title": "Le service numérique utilise-t-il un hébergement dont la localisation géographique est cohérente avec ses activités et qui minimise son empreinte environnementale ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service n’utilise pas d’hébergement",
+          "metiers": [
+            "Responsable de l'hébergement",
+            "Responsable RSE/Numérique soutenable",
+            "Responsable Logistique"
+          ]
+        },
+        {
+          "number": 7,
+          "title": "Le service numérique utilise-t-il un hébergement qui traite efficacement la chaleur produite par les serveurs ?",
+          "priorite": "Recommandé",
+          "difficulte": "Fort",
+          "cible": "N/A si le service n’utilise pas d’hébergement",
+          "metiers": [
+            "Responsable de l'hébergement",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        },
+        {
+          "number": 8,
+          "title": "Le service numérique héberge-t-il de façon distincte les données « chaudes » et « froides » ?",
+          "priorite": "Modéré",
+          "difficulte": "Fort",
+          "cible": "N/A si le service numérique repose sur l’hébergement de moins de l’équivalent de 10 To de données",
+          "metiers": [
+            "Responsable de l'hébergement",
+            "Responsable RSE/Numérique soutenable",
+            "Architecte de bases de données"
+          ]
+        },
+        {
+          "number": 9,
+          "title": "Le service numérique duplique-t-il les données uniquement lorsque cela est nécessaire ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service n’utilise pas d’hébergement",
+          "metiers": [
+            "Responsable de l'hébergement",
+            "Ingénieur en stockage de données",
+            "Responsable de la sécurité informatique",
+            "Architecte/Ingénieur Systèmes"
+          ]
+        },
+        {
+          "number": 10,
+          "title": "Le service numérique tient-il compte des contraintes externes pour minimiser l’impact environnemental des calculs et transferts de données asynchrones ?",
+          "priorite": "Recommandé",
+          "difficulte": "Fort",
+          "cible": "N/A si le service numérique n’inclut pas de calculs ou transferts de données asynchrones",
+          "metiers": [
+            "Responsable de la programmation",
+            "Architecte Logiciel",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        }
+      ]
+    },
+    {
+      "number": 9,
+      "topic": "Algorithmie",
+      "criteria": [
+        {
+          "number": 1,
+          "title": "Le service numérique a-t-il interrogé la nécessité d’une phase d’entraînement pour éviter un usage non justifié et déraisonné ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Faible",
+          "cible": "Applicable à tous les services",
+          "metiers": [
+            "Porteur de projet",
+            "Responsable R&D",
+            "Responsable RSE/Numérique soutenable",
+            "Data Scientist"
+          ]
+        },
+        {
+          "number": 2,
+          "title": "Le service numérique utilise-t-il une phase d’apprentissage avec un niveau de complexité minimisé et proportionné à l’usage effectif du service ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique n'inclut pas de phase d’entraînement",
+          "metiers": [
+            "Porteur de projet",
+            "Data Scientist",
+            "Architecte Logiciel",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        },
+        {
+          "number": 3,
+          "title": "Le service numérique a-t-il mis en place des mécanismes visant à limiter la quantité d’entraînement nécessaire à son fonctionnement ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Fort",
+          "cible": "N/A si le service numérique n'inclut pas de phase d’entraînement",
+          "metiers": [
+            "Porteur de projet",
+            "Data Scientist",
+            "Architecte Logiciel",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        },
+        {
+          "number": 4,
+          "title": "Le service numérique limite-il la quantité de données utilisées pour la phase d’apprentissage au strict nécessaire ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Faible",
+          "cible": "N/A si le service numérique n'inclut pas de phase d’entraînement",
+          "metiers": [
+            "Data Scientist",
+            "Architecte Logiciel",
+            "Responsable RSE/Numérique soutenable",
+            "Responsable de la protection des données",
+            "Développeur"
+          ]
+        },
+        {
+          "number": 5,
+          "title": "Le service numérique optimise-t-il l’occurrence de mise à jour et de réentraînement des modèles en fonction de ses besoins et des cibles utilisatrices ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Faible",
+          "cible": "N/A si le service numérique n'inclut pas de phase d’entraînement",
+          "metiers": [
+            "Porteur de projet",
+            "Data Scientist",
+            "Chef de produit marketing"
+          ]
+        },
+        {
+          "number": 6,
+          "title": "Le service numérique utilise-t-il des techniques de compression pour les modèles utilisés lors de la phase d’entraînement ?",
+          "priorite": "Recommandé",
+          "difficulte": "Moyen",
+          "cible": "N/A si le service numérique n'inclut pas de phase d’entraînement",
+          "metiers": [
+            "Data Scientist",
+            "Architecte Logiciel",
+            "Responsable RSE/Numérique soutenable"
+          ]
+        },
+        {
+          "number": 7,
+          "title": "Le service numérique utilise-t-il une stratégie d’inférence optimisée en termes de consommation de ressources et des cibles utilisatrices ?",
+          "priorite": "Prioritaire",
+          "difficulte": "Faible",
+          "cible": "N/A si le service numérique n'inclut pas de phase d’inférence",
+          "metiers": [
+            "Porteur de projet",
+            "Data Scientist",
+            "Développeur"
+          ]
+        }
+      ]
+    }
+  ]
+}

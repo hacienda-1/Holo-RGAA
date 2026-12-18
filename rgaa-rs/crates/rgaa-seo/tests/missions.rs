@@ -21,7 +21,10 @@ declencheurs = [{ nature = "repere", verdict = "a_revoir" }]
 "#;
 
 fn charger(nom: &str, contenu: &str) -> Result<Missions, ErreurMissions> {
-    let chemin = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("missions-{nom}.toml"));
+    // Un fichier par processus : nextest lance les tests en parallèle dans des processus
+    // distincts, et un lecteur pouvait tomber sur le fichier qu'un autre réécrivait.
+    let chemin = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("missions-{nom}-{}.toml", std::process::id()));
     std::fs::write(&chemin, contenu).expect("écriture");
     Missions::charger(Some(&chemin), &referentiel())
 }

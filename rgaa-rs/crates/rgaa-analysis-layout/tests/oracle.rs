@@ -4,9 +4,17 @@
 
 use rgaa_analysis::{
     AnalysisPlugin, AxNode, AxTree, DomSnapshot, Indice, NoopResourceFetcher, PageCapture,
-    PluginOptions, Portee, Preuve,
+    PluginOptions, Portee, Preuve, QualifiedId,
 };
 use rgaa_analysis_layout::{LayoutPlugin, LAYOUT_TESTS};
+
+/// Les tests servis par une mesure, en identifiants qualifiés (#609).
+fn ids<const N: usize>(values: [&str; N]) -> Vec<QualifiedId> {
+    values
+        .iter()
+        .map(|value| value.parse().expect("identifiant de test"))
+        .collect()
+}
 
 async fn analyze(snapshot: &str, lang: Option<&str>, max_actions: usize) -> Vec<Preuve> {
     let dom = DomSnapshot::new(snapshot);
@@ -59,7 +67,7 @@ async fn case_1_a_bold_28px_div_is_a_visual_heading_not_exposed() {
     )
     .await;
     let headings = proof(&proofs, "headings");
-    assert_eq!(headings.tests, vec!["9.1.1".to_owned(), "9.1.3".to_owned()]);
+    assert_eq!(headings.tests, ids(["9.1.1", "9.1.3"]));
     assert_eq!(headings.portee, Portee::Mesuree);
     let visual = &headings.mesures["titres_visuels"];
     assert_eq!(visual[0]["texte"], "Nos offres");
@@ -134,7 +142,7 @@ async fn case_3_order_minus_one_making_the_footer_appear_first_gives_tau_below_0
     )
     .await;
     let order = proof(&proofs, "reading_order");
-    assert_eq!(order.tests, vec!["10.3.1".to_owned()]);
+    assert_eq!(order.tests, ids(["10.3.1"]));
     let tau = order.mesures["tau"].as_f64().expect("tau");
     assert!(tau < 0.8, "footer moved above everything: tau {tau}");
     assert!(!order.mesures["sauts_positionnes"]
@@ -164,10 +172,7 @@ async fn case_4_clickable_div_opening_a_menu_without_aria_expanded_is_suspect() 
     )
     .await;
     let widget = proof(&proofs, "widget");
-    assert_eq!(
-        widget.tests,
-        vec!["7.1.1".to_owned(), "7.1.2".to_owned(), "7.1.3".to_owned()]
-    );
+    assert_eq!(widget.tests, ids(["7.1.1", "7.1.2", "7.1.3"]));
     let observes = widget.mesures["observes"].as_array().expect("observes");
     assert_eq!(observes.len(), 1);
     assert_eq!(observes[0]["pixels_changed"], 0.1);
@@ -210,7 +215,7 @@ async fn case_5_a_status_message_without_aria_live_is_suspect() {
     )
     .await;
     let status = proof(&proofs, "status");
-    assert_eq!(status.tests, vec!["7.5.1".to_owned(), "7.5.2".to_owned()]);
+    assert_eq!(status.tests, ids(["7.5.1", "7.5.2"]));
     let messages = status.mesures["messages"].as_array().expect("messages");
     assert_eq!(messages[0]["texte"], "Ajoute au panier");
     assert!(messages[0]["region_live"].is_null());
@@ -312,10 +317,7 @@ async fn case_6_a_sentence_referring_to_a_green_button_on_the_right_is_a_candida
     )
     .await;
     let sensory = proof(&proofs, "sensory");
-    assert_eq!(
-        sensory.tests,
-        vec!["10.9.1".to_owned(), "10.10.1".to_owned()]
-    );
+    assert_eq!(sensory.tests, ids(["10.9.1", "10.10.1"]));
     let candidates = sensory.mesures["candidats"].as_array().expect("candidats");
     assert_eq!(
         candidates[0]["texte"],
@@ -352,7 +354,7 @@ async fn case_7_a_bold_td_on_a_grey_background_is_a_header_candidate() {
     )
     .await;
     let headers = proof(&proofs, "table_headers");
-    assert_eq!(headers.tests, vec!["5.6.1".to_owned(), "5.6.2".to_owned()]);
+    assert_eq!(headers.tests, ids(["5.6.1", "5.6.2"]));
     assert_eq!(
         headers.mesures["candidats"]
             .as_array()
@@ -413,7 +415,7 @@ async fn a_repeated_visual_zone_without_a_landmark_is_suspect() {
     )
     .await;
     let landmarks = proof(&proofs, "landmarks");
-    assert_eq!(landmarks.tests, vec!["9.2.1".to_owned()]);
+    assert_eq!(landmarks.tests, ids(["9.2.1"]));
     assert_eq!(
         landmarks.mesures["sans_repere"],
         serde_json::json!(["footer"])
@@ -440,7 +442,7 @@ async fn a_presentation_table_is_linearised_against_visual_order() {
     )
     .await;
     let linear = proof(&proofs, "linearisation");
-    assert_eq!(linear.tests, vec!["5.3.1".to_owned()]);
+    assert_eq!(linear.tests, ids(["5.3.1"]));
     let tau = linear.mesures["tau"].as_f64().expect("tau");
     assert!(
         (tau + 1.0).abs() < 1e-9,

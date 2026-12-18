@@ -26,6 +26,7 @@ fn page(tiers: &[&str]) -> NetworkCapture {
     ];
     requests.extend(tiers.iter().map(|url| requete(url, "Script", true)));
     NetworkCapture {
+        content_encoding_collecte: true,
         requests,
         cookies: Some(Vec::new()),
     }
