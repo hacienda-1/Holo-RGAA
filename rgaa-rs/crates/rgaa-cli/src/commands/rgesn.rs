@@ -14,6 +14,7 @@ use rgaa_audit_rgesn::rapport_markdown::rendre;
 use rgaa_audit_rgesn::{controles, RapportRgesn};
 use rgaa_core::CriterionStatus;
 use rgaa_obscura::{NetworkCapture, ObscuraBridge};
+use rgaa_rgesn_agent::{appliquer_propositions, AgentConfig, PropositionIa, RgesnAgent};
 use std::path::{Path, PathBuf};
 
 use crate::CliError;
@@ -59,6 +60,13 @@ pub enum RgesnCommand {
         capture: Option<PathBuf>,
         #[command(flatten)]
         options: AuditOptions,
+        /// Lance l'évaluateur agentique (Rig) pour proposer des verdicts sur les
+        /// exigences sans preuve. Les propositions ne sont jamais établies.
+        #[arg(long, default_value_t = false)]
+        agentique: bool,
+        /// Nombre maximal de propositions agentiques (budget, défaut 20).
+        #[arg(long, value_name = "N", default_value_t = 20)]
+        agentique_max: usize,
         /// Format de sortie en mode `--capture` : `md` (défaut) ou `json`.
         #[arg(
             long,
@@ -178,6 +186,43 @@ fn exiger_etape_critique(capture: &NetworkCapture) -> Result<(), CliError> {
             "aucune étape critique mesurée : l'audit n'a pas eu lieu",
         ))
     }
+}
+
+/// Évalue un nombre borné d'exigences sans verdict établi avec l'agent Rig.
+/// Sans configuration LLM active, l'option est refusée explicitement.
+async fn proposer_agentique(
+    rapport: &rgaa_audit_rgesn::RapportRgesn,
+    capture: &NetworkCapture,
+    maximum: usize,
+) -> Result<Vec<PropositionIa>, CliError> {
+    let config = AgentConfig::from_env()
+        .map_err(|error| CliError::execution(format!("configuration agent : {error}")))?;
+    let agent = RgesnAgent::new(&config, capture.clone())
+        .await
+        .map_err(|error| CliError::execution(error.to_string()))?;
+    let mut propositions = Vec::new();
+    for critere in &rapport.criteres {
+        let cid = critere.id.strip_prefix("rgesn:").unwrap_or(&critere.id);
+        let exigences = rgaa_core::MappingRgesn::pour_criterion(cid);
+        for statut in &critere.exigences {
+            if propositions.len() >= maximum {
+                return Ok(propositions);
+            }
+            if statut.etabli || statut.proposition.is_some() {
+                continue;
+            }
+            let Some(exigence) = exigences.iter().find(|ex| ex.id == statut.id) else {
+                continue;
+            };
+            match agent.evaluer(cid, exigence).await {
+                Ok(proposition) => propositions.push(proposition),
+                Err(error) => {
+                    tracing::warn!(exigence = %exigence.id, %error, "proposition agentique ignorée");
+                }
+            }
+        }
+    }
+    Ok(propositions)
 }
 
 fn etat(statut: &CriterionStatus) -> &'static str {
@@ -317,6 +362,8 @@ pub async fn run(args: RgesnArgs) -> Result<i32, CliError> {
             url,
             capture,
             options,
+            agentique,
+            agentique_max,
             format,
             out,
             out_dir,
@@ -343,13 +390,20 @@ pub async fn run(args: RgesnArgs) -> Result<i32, CliError> {
                     })?
                 }
             };
-            let rapport = RapportRgesn::auditer_avec(
+            let mut rapport = RapportRgesn::auditer_avec(
                 Some(&capture),
                 declaration.as_ref(),
                 &date,
                 seuils.as_ref(),
                 cle.as_ref(),
             );
+
+            if agentique {
+                let propositions = proposer_agentique(&rapport, &capture, agentique_max).await?;
+                let nombre = propositions.len();
+                appliquer_propositions(&mut rapport, &propositions);
+                eprintln!("propositions agentiques : {nombre} (à confirmer, non signées)");
+            }
 
             if url_mode {
                 // Vérifier avant toute écriture : sinon les artefacts
@@ -470,6 +524,31 @@ mod tests {
         let replay =
             TestCli::try_parse_from(["rgesn", "replay", "--set", "jeu"]).expect("replay valide");
         assert!(matches!(replay.command, RgesnCommand::Replay { .. }));
+    }
+
+    #[test]
+    fn le_mode_agentique_est_analysable() {
+        let parsed = TestCli::try_parse_from([
+            "rgesn",
+            "audit",
+            "--url",
+            "https://exemple.test/",
+            "--agentique",
+            "--agentique-max",
+            "5",
+        ])
+        .expect("arguments valides");
+        match parsed.command {
+            RgesnCommand::Audit {
+                agentique,
+                agentique_max,
+                ..
+            } => {
+                assert!(agentique);
+                assert_eq!(agentique_max, 5);
+            }
+            _ => panic!("sous-commande inattendue"),
+        }
     }
 
     #[test]
