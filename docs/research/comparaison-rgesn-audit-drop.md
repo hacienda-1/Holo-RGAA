@@ -26,6 +26,20 @@
 > `service: <domaine>` (une déclaration posée pour un autre service est sans effet) ; les contrôles
 > 6.3/4.8 concluent sur mesure complète, les autres n'établissent rien seuls ; la parité tool_names/dispatch côté HTTP est garantie par un test de contrat (every_advertised_tool_has_a_dispatch_arm).
 >
+> **Audit complet côté CLI (2026-12-18)** : `rgaa rgesn audit --url <adresse>` ouvre la page
+> avec Obscura (au lieu de Playwright), garde un jeu de preuves, une évaluation JSON et un
+> rapport Markdown dans `.rgesn-audit/`, puis affiche une ligne par critère jugé (inspiré des
+> trois commandes `audit` / `replay` / `web` du drop). `rgaa rgesn replay --set <jeu>` rejoue le
+> jeu hors ligne ; `--capture` reste disponible pour une capture déjà collectée. La commande
+> `web` du drop (serveur local) n'est pas reprise : le CLI et le MCP couvrent déjà les usages.
+>
+> **Complément 2026-12-18 (plan de complétude)** : les 4 contrôles déjà déclarés dans le
+> mapping (`ipv6@1`, `https@1`, `tls-1-3@1`, `cache-nouvel-acces@1`) sont implémentés. Leur
+> observabilité est honnête : HTTPS conclut sur le scheme, IPv6 et TLS 1.3 ne concluent que sur
+> une preuve collectée, la réutilisation du cache n'est pas observable sous Obscura 0.2.4.
+> `controles.toml` passe donc à 7 contrôles (7 critères servis, 71 « à revoir »). Le drop reste
+> plus large sur la couverture, nous restons plus stricts sur la véracité des verdicts.
+>
 > **Aucun score n'a été ajouté** — les éléments « ne pas reprendre » ci-dessous restent écartés.
 
 ## 1. Ce qu'est le drop

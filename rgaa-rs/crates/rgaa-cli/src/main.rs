@@ -231,7 +231,7 @@ async fn run(delivery_key_file: Option<PathBuf>) {
             exit_with(result);
         }
         TopCommand::Rgesn(args) => {
-            exit_with(rgaa_cli::commands::rgesn::run(args));
+            exit_with(rgaa_cli::commands::rgesn::run(args).await);
         }
         TopCommand::Metrics(args) => {
             let result = match args.command {

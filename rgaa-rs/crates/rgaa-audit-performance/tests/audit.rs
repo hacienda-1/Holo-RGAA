@@ -19,6 +19,8 @@ fn req(bytes: u64, kind: &str, content_type: &str, status: Option<u16>) -> Netwo
         transferred_bytes: None,
         decoded_bytes: Some(bytes),
         third_party: false,
+        remote_ip: None,
+        tls_protocol: None,
         response_headers: HashMap::from([(String::from("Content-Type"), content_type.into())]),
     }
 }
