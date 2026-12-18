@@ -123,7 +123,7 @@ async fn lire(
     };
     let statut = reponse.status().as_u16();
     let mut octets = Vec::new();
-    let mut tronque = false;
+    let mut tronque = statut == 206;
     if reponse.status().is_success() {
         // Le client ne décompresse pas et n'annonce aucun encodage : en recevoir un
         // donnerait un fichier illisible, qui passerait pour un fichier sans règle.
@@ -234,6 +234,12 @@ mod tests {
             let reponses = vec![page(ligne, "", "<html>")];
             assert_eq!(lire_local(reponses).await, lue(statut, "", false));
         }
+    }
+
+    #[tokio::test]
+    async fn fragment_http_signale_comme_tronque() {
+        let lu = lire_local(vec![page("206 Partial Content", "", "abc")]).await;
+        assert_eq!(lu, lue(206, "abc", true));
     }
 
     #[tokio::test]
