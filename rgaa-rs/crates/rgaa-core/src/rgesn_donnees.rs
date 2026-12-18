@@ -7,7 +7,7 @@
 //!   métiers), avec la liste des sources et leur SHA-256 — la forme de données
 //!   de référence, plus riche que le catalogue normalisé `RgesnCatalog` ;
 //! - `rgesn-mapping.json` : le découpage en **exigences** des critères déjà
-//!   analysés (rév. 2, 10 exigences), avec citations exactes des fiches,
+//!   analysés (rév. 3, 9 exigences), avec citations exactes des fiches,
 //!   nature de la preuve (`mesure`/`configuration`/`declaration`), seuils
 //!   typés (`cite`/`declare`/`interprete`) et identifiants de contrôles
 //!   versionnés (`id@revision`). Les 74 autres critères restent dans
@@ -311,7 +311,7 @@ impl MappingRgesn {
             .map_or(&[][..], Vec::as_slice)
     }
 
-    /// Nombre total d'exigences découpées (10 en rév. 2).
+    /// Nombre total d'exigences découpées (9 en rév. 3).
     #[must_use]
     pub fn total_exigences() -> usize {
         Self::builtin().map_or(0, |mapping| mapping.exigences.values().map(Vec::len).sum())
@@ -366,8 +366,8 @@ mod tests {
     #[test]
     fn le_mapping_est_valide_et_ne_suraffirme_pas_sa_couverture() {
         let mapping = MappingRgesn::builtin().expect("mapping valide");
-        assert_eq!(mapping.mapping_rev, 2);
-        assert_eq!(MappingRgesn::total_exigences(), 10);
+        assert_eq!(mapping.mapping_rev, 3);
+        assert_eq!(MappingRgesn::total_exigences(), 9);
         assert_eq!(
             mapping.a_decouper.len(),
             74,

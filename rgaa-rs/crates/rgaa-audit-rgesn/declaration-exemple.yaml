@@ -8,12 +8,6 @@ version: 1
 # confirmation ne peut pas établir un verdict. Les valeurs ci-dessous sont
 # illustratives : remplacez-les par celles du processus de votre équipe.
 reponses:
-  - exigence: "1.3/referent-identifie"
-    decision: conforme
-    justification: "Une référente écoconception est nommée dans l'équipe produit."
-    par: "équipe produit"
-    le: 2026-11-20
-    expire_le: 2027-11-20
   - exigence: "1.3/contact-publie"
     decision: conforme
     justification: "Le contact figure dans la déclaration d'écoconception."
@@ -28,12 +22,6 @@ reponses:
     le: 2025-06-30
     expire_le: 2026-06-30
 confirmations:
-  - exigence: "1.3/referent-identifie"
-    decision: conforme
-    par: "responsable RSE"
-    le: 2026-12-17
-    empreinte_reponse: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-    signature: "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
   - exigence: "1.3/contact-publie"
     decision: conforme
     par: "responsable RSE"

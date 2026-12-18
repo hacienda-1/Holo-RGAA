@@ -1364,13 +1364,14 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 51] {
+    pub const fn tool_names() -> [&'static str; 53] {
         [
             "seo.list_controls",
             "seo.evaluate",
             "seo.collect_performance",
             "eaa.get_profile",
             "eaa.get_requirement",
+            "a11y.rgesn_audit",
             "a11y.analyze",
             "a11y.remediate",
             "a11y.igt",
@@ -1421,7 +1422,7 @@ impl ToolServer {
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 52] {
+    pub const fn tool_names() -> [&'static str; 53] {
         [
             "explore",
             "seo.list_controls",
@@ -1429,6 +1430,7 @@ impl ToolServer {
             "seo.collect_performance",
             "eaa.get_profile",
             "eaa.get_requirement",
+            "a11y.rgesn_audit",
             "a11y.analyze",
             "a11y.remediate",
             "a11y.igt",

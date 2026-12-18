@@ -6,7 +6,7 @@
 //! confirmé par une personne.
 
 use clap::{Args, Subcommand};
-use rgaa_audit_rgesn::declaration::Declaration;
+use rgaa_audit_rgesn::declaration::{date_valide, Declaration};
 use rgaa_audit_rgesn::rapport_markdown::rendre;
 use rgaa_audit_rgesn::RapportRgesn;
 use rgaa_obscura::NetworkCapture;
@@ -150,6 +150,11 @@ pub fn run(args: RgesnArgs) -> Result<i32, CliError> {
                 Some(date) => date,
                 None => chrono::Utc::now().format("%Y-%m-%d").to_string(),
             };
+            if !date_valide(&date) {
+                return Err(CliError::invalid_input(format!(
+                    "date d'évaluation invalide {date:?} : attendu AAAA-MM-JJ (date du calendrier)"
+                )));
+            }
             let rapport = RapportRgesn::auditer_avec(
                 Some(&capture),
                 declaration.as_ref(),

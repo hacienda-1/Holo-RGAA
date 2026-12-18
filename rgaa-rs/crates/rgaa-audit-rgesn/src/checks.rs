@@ -107,8 +107,10 @@ pub const DEFINITIONS: &[DefinitionCheck] = &[
 ];
 
 /// Seuils de 4.8, cités textuellement dans la fiche officielle (pas inventés).
+/// Majorant observable des deux polices de la fiche : la capture réseau ne
+/// distingue pas les familles ni les graisses, le nombre de fichiers la borne.
 const MAX_POLICES: usize = 2;
-const MAX_VARIANTES: usize = 4;
+/// Variante de la fiche : 400 Ko au total par page.
 const MAX_OCTETS_POLICES: u64 = 400_000;
 
 fn succes(request: &NetworkRequest) -> bool {
@@ -372,10 +374,21 @@ pub fn polices_limitees(
         .collect();
     let tailles_inconnues = polices.iter().filter(|r| r.decoded_bytes.is_none()).count();
     let octets: u64 = polices.iter().filter_map(|r| r.decoded_bytes).sum();
-    let trop_de_variantes = polices.len() > MAX_VARIANTES;
-    let depasse_octets =
-        polices.len() > MAX_POLICES && tailles_inconnues == 0 && octets > MAX_OCTETS_POLICES;
-    let (motifs, issue) = if trop_de_variantes || depasse_octets {
+    // La fiche valide « au moins l'une » des deux conditions :
+    // (a) au plus deux polices — la famille n'est pas observable dans la
+    //     capture, le nombre de fichiers la borne par le haut ;
+    // (b) au plus 400 Ko téléchargés.
+    let condition_nombre = polices.len() <= MAX_POLICES;
+    let condition_octets = tailles_inconnues == 0 && octets <= MAX_OCTETS_POLICES;
+    let (motifs, issue) = if condition_nombre || condition_octets {
+        (vec![], Issue::Conforme)
+    } else if tailles_inconnues > 0 {
+        // Ni le nombre ni les octets ne peuvent trancher : on ne conclut pas.
+        (
+            vec![Motif::simple("taille_police_inconnue")],
+            Issue::SansObjet,
+        )
+    } else {
         (
             vec![Motif::sur(
                 "trop_de_polices",
@@ -383,13 +396,6 @@ pub fn polices_limitees(
             )],
             Issue::NonConforme,
         )
-    } else if polices.len() > MAX_POLICES && tailles_inconnues > 0 {
-        (
-            vec![Motif::simple("taille_police_inconnue")],
-            Issue::SansObjet,
-        )
-    } else {
-        (vec![], Issue::Conforme)
     };
     ResultatCheck {
         id: POLICES_LIMITEES.id,
@@ -664,7 +670,7 @@ mod tests {
     }
 
     #[test]
-    fn cinq_variantes_au_dessus_de_400_ko_sont_a_revoir() {
+    fn cinq_variantes_au_dessus_de_400_ko_sont_non_conformes() {
         let polices = (1..=5)
             .map(|i| {
                 req(
@@ -679,6 +685,50 @@ mod tests {
         let rapport = polices_limitees(&capture(polices), &[]);
         assert_eq!(rapport.issue, Issue::NonConforme);
         assert_eq!(rapport.motifs[0].code, "trop_de_polices");
+    }
+
+    #[test]
+    fn cinq_variantes_sous_400_ko_sont_conformes() {
+        // La fiche valide « au moins l'une » des conditions : le seuil de
+        // 400 Ko suffit seul, même au-delà de deux polices.
+        let polices = (1..=5)
+            .map(|i| {
+                req(
+                    &format!("https://exemple.test/p{i}.woff2"),
+                    "Font",
+                    "font/woff2",
+                    None,
+                    50_000,
+                )
+            })
+            .collect();
+        let rapport = polices_limitees(&capture(polices), &[]);
+        assert_eq!(rapport.issue, Issue::Conforme);
+    }
+
+    #[test]
+    fn polices_sans_mesure_restent_a_revoir() {
+        let polices: Vec<NetworkRequest> = (1..=3)
+            .map(|i| NetworkRequest {
+                id: format!("p{i}"),
+                url: format!("https://exemple.test/q{i}.woff2"),
+                status: Some(200),
+                resource_type: Some("Font".to_owned()),
+                transferred_bytes: None,
+                decoded_bytes: None,
+                third_party: false,
+                response_headers: std::collections::HashMap::from([(
+                    "content-type".to_owned(),
+                    "font/woff2".to_owned(),
+                )]),
+            })
+            .collect();
+        let rapport = polices_limitees(&capture(polices), &[]);
+        assert_eq!(rapport.issue, Issue::SansObjet);
+        assert!(rapport
+            .motifs
+            .iter()
+            .any(|m| m.code == "taille_police_inconnue"));
     }
 
     #[test]

@@ -2682,14 +2682,12 @@
           {
             "type": "tableau",
             "lignes": [
-              "Mode Mode Mode",
-              "« sobriété énergétique » « qualité standard » « haute qualité »",
-              "Smartphone 480p maximum 720p maximum Pas de contrainte",
-              "Tablette 720p maximum 1080p maximum Pas de contrainte",
-              "PC 720p maximum 1080p maximum Pas de contrainte",
-              "TV 1080p maximum 1440p maximum Pas de contrainte",
-              "Type d’écran 720p maximum 1080p maximum Pas de contrainte",
-              "inconnu"
+              "Mode | « sobriété énergétique » | « qualité standard » | « haute qualité »",
+              "Smartphone | 480p maximum | 720p maximum | Pas de contrainte",
+              "Tablette | 720p maximum | 1080p maximum | Pas de contrainte",
+              "PC | 720p maximum | 1080p maximum | Pas de contrainte",
+              "TV | 1080p maximum | 1440p maximum | Pas de contrainte",
+              "Type d’écran inconnu | 720p maximum | 1080p maximum | Pas de contrainte"
             ]
           },
           {
@@ -2838,26 +2836,14 @@
           {
             "type": "tableau",
             "lignes": [
-              "Codec et année H.264 (AVC) VP9 HEVC (H.265) AV1",
-              "d’introduction de",
-              "l’accélération GPU* GPU 2006 à 2014 GPU 2015 à 2017 GPU 2014 à 2017 GPU 2020 à 2024",
-              "Oui (toutes les",
-              "Google Chrome Oui (depuis 2013) Support partiel Oui (depuis 2018)",
-              "versions)",
-              "Support partiel (Soc A17",
-              "Safari sur iOS Oui (depuis 2010) Oui (depuis 2024) Oui (depuis 2017)",
-              "Pro et + récents)",
-              "Support partiel (Soc",
-              "Safari sur macOS Oui (depuis 2008) Oui (depuis 2020) Oui (depuis 2017)",
-              "Apple M3 et + récents)",
-              "Oui (toutes les Non (extension",
-              "Microsoft Edge Oui (depuis 2018) Oui (depuis 2024)",
-              "versions) nécessaire)",
-              "Mozilla Firefox Oui (depuis 2015) Oui (depuis 2014) Non Oui (depuis 2019)",
-              "Oui (toutes les",
-              "Samsung Internet Oui (depuis 2016) Support partiel Oui (depuis 2020)",
-              "versions)",
-              "Opera Oui (depuis 2014) Oui (depuis 2013) Support partiel Oui (depuis 2018)"
+              "Codec et année d’introduction de l’accélération GPU* | H.264 (AVC), GPU 2006 à 2014 | VP9, GPU 2015 à 2017 | HEVC (H.265), GPU 2014 à 2017 | AV1, GPU 2020 à 2024",
+              "Google Chrome | Oui (toutes les versions) | Oui (depuis 2013) | Support partiel | Oui (depuis 2018)",
+              "Safari sur iOS | Oui (depuis 2010) | Oui (depuis 2024) | Oui (depuis 2017) | Support partiel (Soc A17 Pro et + récents)",
+              "Safari sur macOS | Oui (depuis 2008) | Oui (depuis 2020) | Oui (depuis 2017) | Support partiel (Soc Apple M3 et + récents)",
+              "Microsoft Edge | Oui (toutes les versions) | Oui (depuis 2018) | Non (extension nécessaire) | Oui (depuis 2024)",
+              "Mozilla Firefox | Oui (depuis 2015) | Oui (depuis 2014) | Non | Oui (depuis 2019)",
+              "Samsung Internet | Oui (toutes les versions) | Oui (depuis 2016) | Support partiel | Oui (depuis 2020)",
+              "Opera | Oui (depuis 2014) | Oui (depuis 2013) | Support partiel | Oui (depuis 2018)"
             ]
           },
           {

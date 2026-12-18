@@ -65,3 +65,25 @@ La table ci-dessous a été remplie le 2026-12-16 par recherche web outillée co
   source citée ci-dessus.
 - L'outillage d'évaluation du référentiel (NumEcoDiag, outils ODS/XLSX officiels) n'est pas
   intégré : la déclaration d'écoconception reste un document humain.
+
+
+## Amendement du 2026-12-18 (après relecture)
+
+La décision n'est pas modifiée ; cet amendement lève une ambiguïté apparue à l'usage.
+
+- **Verdicts établis par mesure.** Deux contrôles mesurent une règle que leur
+  fiche énonce comme vérifiable depuis la capture (`rgesn:6.3` compression,
+  `rgesn:4.8` polices — seuils cités mot pour mot dans la fiche). Pour ces
+  deux-là, et eux seuls, une mesure complète peut rendre un verdict établi
+  (`Conforme`/`NonConforme`) sans confirmation déclarative : la fiche ne
+  demande aucun jugement humain pour trancher une fois la mesure complète.
+  Les autres contrôles (`5.1`, `6.7`, `6.1`) ne concluent jamais seuls :
+  5.1 et 6.7 ne lèvent au plus qu'un manquement ou un motif ; 6.1 reste plafonné
+  « à revoir » tant que l'agence ne fixe pas ses seuils dans `seuils.toml`
+  (`#611`). Ceci n'ouvre **aucun** droit à un taux de conformité : cinq
+  contrôles sur 78 ne portent pas une assertion de conformité globale.
+- **Le silence reste sans effet.** Une capture absente, vide, ou sans mesure
+  exploitable rend « non évalué », jamais « sans objet » ni « conforme ».
+- Le mapping des exigences est en rév. 3 : `1.3` se prononce sur la seule
+  exigence validée par la fiche (le contact public), la vérification du nom du
+  référent restant une citation du moyen de test.

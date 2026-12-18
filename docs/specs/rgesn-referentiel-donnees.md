@@ -17,8 +17,10 @@
   - `data/rgesn-2024/referentiel.json` : catalogue normalisé (78 critères) utilisé par `RgesnCatalog` ;
   - `data/rgesn-2024/rgesn-2024.json` : 78 **fiches officielles** (sections, pages, métiers,
     SHA-256 du PDF et du XLSX) — source de vérité vérifiée ;
-  - `data/rgesn-2024/rgesn-mapping.json` : mapping rév. 2 (10 exigences citées dans les fiches,
-    74 critères dans `a_decouper`), chargé par `MappingRgesn` avec validation des identifiants.
+  - `data/rgesn-2024/rgesn-mapping.json` : mapping rév. 3 (9 exigences citées dans les fiches,
+    74 critères dans `a_decouper` ; la rév. 3 rattache 1.3 à sa seule validation officielle — le
+    contact public — le nom du référent restant une citation du moyen de test),
+    chargé par `MappingRgesn` avec validation des identifiants.
   - `rgaa-core/src/rgesn_donnees.rs` porte les types et un test de cohérence entre les deux jeux.
 - `rgaa-audit-rgesn/src/declaration.rs` : déclaration d'équipe (YAML `reponses` / `confirmations`,
   même vocabulaire que `rgesn-audit`), proposition « à confirmer » puis verdict établi après
@@ -28,28 +30,31 @@
   `Preuve.portee` (`Mesuree`/`Estimee`) couvrent Automatique / Assisté ; Irréductible est le
   fallback humain, comme pour le RGAA (R-P1 : une preuve ne porte jamais de verdict).
 
-## Dépôt à l'acceptation de #610 (opération mécanique)
+## État des étapes (acceptation de #610, 2026-12-17)
 
-1. **Données** : `rgaa-rs/crates/rgaa-core/data/rgesn-2024/referentiel.json`
-   — schéma `FichierReferentiel` (`referentiel: "rgesn"`, `version` = version citée dans
-   l'ADR, thèmes, critères avec `priorite`/`difficulte`/`cible`/`tests`). Chaque valeur est
-   copiée de la source citée dans l'ADR (URL + date de consultation), jamais de mémoire.
-2. **Chargeur** : embarquer le fichier (`include_str!`) dans un `RgesnCatalog` frère de
-   `RgaaCatalog` (`OnceLock`, `by_id`, `count`), testé : compte de critères = 78 *si et
-   seulement si* l'ADR le confirme, ids canoniques `rgesn:<theme>.<critere>` uniques,
-   `prefix_est_connu() == true`.
-3. **Contrôles** : un `controles.toml` par contrôle, champ `automatisation ∈
-   {automatique, assiste, irreductible}` (pattern `rgaa-audit-performance`), chaque contrôle
-   classé à partir du « Moyen de test ou de contrôle » du critère :
-   - observable navigateur/capture réseau → automatique ;
+1. ✅ **Données** — livrées : `data/rgesn-2024/referentiel.json` (catalogue),
+   `rgesn-2024.json` (fiches officielles, SHA-256 des sources) et `rgesn-mapping.json`
+   (mapping des exigences, rév. 3 — 1.3 couvert par une seule exigence, le contact
+   publié, la fiche validant le critère sur ce seul fondement ; la vérification du nom
+   du référent reste une citation du moyen de test, pas un second verdict).
+2. ✅ **Chargeur** — livré : `RgesnCatalog` (`OnceLock`, `by_id`, `count`), testé
+   (78 critères, ids canoniques uniques, `prefix_est_connu() == true`).
+3. ✅ **Contrôles** — livrés : les contrôles vivent dans
+   `rgaa-rs/crates/rgaa-audit-rgesn/controles.toml`, **un fichier unique** embarqué par
+   `include_str!` dans le crate d'audit (`src/lib.rs`). Un nouveau contrôle s'ajoute en
+   `[[controles]]` dans ce fichier (pas dans un fichier par contrôle), avec `check =
+   "nom@revision"` pointant vers `src/checks.rs`, champ `automatisation ∈
+   {automatique, assiste, irreductible}` classé depuis le « Moyen de test ou de
+   contrôle » du critère :
+   - observable navigateur/capture réseau → automatique/assisté ;
    - judgment assumé (pertinence, documents) → assisté, verdict plafonné « à revoir » ;
    - preuve hors de portée (déclaration d'écoconception, contrat d'hébergement) →
      irréductible, sort « à revoir », jamais conforme affirmée.
-4. **Fixtures** : `rgaa-test-corpus` — une par contrôle et par cas (passe / échoue / non
-   applicable), invariants `registry.rs` respectés (aucun `Pass` depuis une couverture
-   partielle, un outil absent n'est jamais un succès).
-5. **CI** : un audit RGESN complet sur le corpus local, sans secret ni réseau externe ; le
-   rapport n'affirme que ce qui est prouvé.
+4. **Fixtures** : `rgaa-audit-rgesn/tests/witness/` — capture locale sans réseau ni
+   secret, empreintes et motifs attendus. Tant qu'un corpus `rgaa-test-corpus` n'existe
+   pas, la couverture reste celle des tests unitaires et du témoin.
+5. ✅ **CI** : `rgaa-audit-rgesn` s'exécute en CI (tests + clippy) ; le témoin tourne
+   sans réseau.
 
 ## Surface utilisateur
 

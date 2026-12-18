@@ -66,6 +66,11 @@ pub(crate) fn rgesn_audit(input: RgesnAuditInput) -> Result<serde_json::Value, M
     let date = input
         .date
         .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
+    if !rgaa_audit_rgesn::declaration::date_valide(&date) {
+        return Err(McpFailure::invalid(format!(
+            "date invalide {date:?} : attendu AAAA-MM-JJ (date du calendrier)"
+        )));
+    }
     let rapport = RapportRgesn::auditer_avec(
         Some(&capture),
         declaration.as_ref(),

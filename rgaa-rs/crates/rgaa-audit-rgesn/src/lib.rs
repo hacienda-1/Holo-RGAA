@@ -3,18 +3,22 @@
 //! s'affirme sans preuve**.
 //!
 //! État honnête de la version 1 :
-//! - un seul contrôle automatisable existe (`rgesn.perf.structure`, mesure de la
-//!   capture réseau, critère 6.1 « poids maximum et limite de requête par
-//!   écran ») — assisté : ses mesures sont des preuves, son verdict reste
-//!   plafonné « à revoir » tant que les seuils de l'agence ne sont pas fixés
-//!   (même mécanique que #611) ;
-//! - les 77 autres critères sortent « à revoir » : leur preuve est hors de
-//!   portée d'un audit automatisé v1 (déclaration d'écoconception, contrat
-//!   d'hébergement, jugement éditorial) ou le contrôle n'existe pas encore ;
+//! - cinq contrôles déclarés dans `controles.toml`, portés par la capture réseau :
+//!   `rgesn:6.1` (poids/requêtes, seuils de l'agence — assisté, plafonné « à
+//!   revoir » tant qu'ils ne sont pas fixés), `rgesn:6.3` (compression — peut
+//!   conclure non-conforme), `rgesn:4.8` (polices — peut conclure sur les deux
+//!   seuils cités par la fiche), `rgesn:5.1` (formats d'image, motif à examiner,
+//!   ne conclut jamais seul) et `rgesn:6.7` (ressources statiques, manquement
+//!   prouvable, mais le silence ne vaut pas conformité) ;
+//! - 6.3 et 4.8 sont les seuls contrôles dont la fiche autorise une conclusion
+//!   de conformité, et elle n'est rendue que sur mesure complète (voir
+//!   `checks.rs`) ; les 73 autres critères sortent « à revoir » : leur preuve
+//!   est hors de portée d'un audit automatisé v1 (déclaration
+//!   d'écoconception, contrat d'hébergement, jugement éditorial) ;
 //! - **aucun taux de conformité n'est calculé.** Un taux est une affirmation :
 //!   comme pour le RGAA (cap « partielle », `coverage_percent`), il n'apparaît
-//!   que lorsqu'une couverture réelle le porte. Publier un score RGESN sur un
-//!   seul contrôle serait une non-conformité inventée dans 77 branches.
+//!   que lorsqu'une couverture réelle le porte. Publier un score RGESN sur
+//!   cinq contrôles serait une non-conformité inventée dans 73 branches.
 
 pub mod checks;
 pub mod declaration;
@@ -274,6 +278,8 @@ impl RapportRgesn {
                             (statut, justification)
                         }
                         // Le contrôle de performance mesure ce que la capture a vu.
+                        // Même règle qu'un contrôle mesuré : sans le drapeau
+                        // `etablit_conformite`, un `Pass` devient « à revoir ».
                         (Some(controle), Some(capture)) => {
                             let rapport = match seuils {
                                 Some(seuils) => {
@@ -281,11 +287,18 @@ impl RapportRgesn {
                                 }
                                 None => AuditeurPerformance::auditer(capture),
                             };
+                            let statut = if rapport.statut == CriterionStatus::Pass
+                                && !controle.etablit_conformite
+                            {
+                                CriterionStatus::NeedsReview
+                            } else {
+                                rapport.statut
+                            };
                             let justification = format!(
                                 "{} : {}. {}",
                                 controle.id, rapport.libelle, controle.limite
                             );
-                            (rapport.statut, justification)
+                            (statut, justification)
                         }
                         // Le contrôle est déclaré mais aucune capture : pas une
                         // observation d'absence, la mesure n'a pas tourné.
@@ -404,14 +417,21 @@ fn statut_exigence(
         NaturePreuve::Mesure => {
             // Le mapping porte l'identifiant `nom@revision` du contrôle : on
             // l'exécute, ou on dit explicitement qu'il n'existe pas encore.
-            let check_id = controle
-                .and_then(|c| c.check.as_deref())
-                .or_else(|| exigence.controle());
+            // Ce que l'exigence déclare prime : le TOML ne fait que fournir le
+            // drapeau de conformité, et seulement si son identifiant de
+            // contrôle est le même que celui de l'exigence.
+            let exigence_check = exigence.controle();
+            let toml_check = controle.and_then(|c| c.check.as_deref());
+            let (check_id, politique_toml) = match (exigence_check, toml_check) {
+                (Some(ex), Some(toml)) if ex == toml => (Some(ex), true),
+                (Some(ex), _) => (Some(ex), false),
+                (None, toml) => (toml, true),
+            };
             if let (Some(id), Some(capture)) = (check_id, capture) {
                 if let Some(resultat_check) = checks::run(id, capture, hotes) {
                     let statut = statut_depuis_check(
                         &resultat_check,
-                        controle.is_some_and(|c| c.etablit_conformite),
+                        controle.is_some_and(|c| c.etablit_conformite) && politique_toml,
                     );
                     let mut resultat = base(
                         statut,
@@ -879,7 +899,7 @@ mod tests {
             CriterionStatus::Pass,
             "confirmation établie"
         );
-        assert_eq!(premiere.exigences.len(), 2);
+        assert_eq!(premiere.exigences.len(), 1);
         assert!(premiere
             .exigences
             .iter()
@@ -922,7 +942,7 @@ mod tests {
                 .filter(|c| !c.exigences.is_empty())
                 .count(),
             4,
-            "seuls 1.3, 3.3, 6.2 et 6.3 sont découpés dans le mapping rév. 2"
+            "seuls 1.3, 3.3, 6.2 et 6.3 sont découpés dans le mapping rév. 3"
         );
     }
 

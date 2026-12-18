@@ -135,15 +135,41 @@ pub enum ErreurDeclaration {
     ServiceInvalide(String),
 }
 
-fn date_valide(value: &str) -> bool {
+/// Valide une date `AAAA-MM-JJ` au sens du calendrier grégorien proleptique
+/// (année bissextile comprise) — `2026-99-99` n'est pas une date.
+#[must_use]
+pub fn date_valide(value: &str) -> bool {
     let bytes = value.as_bytes();
-    bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes
             .iter()
             .enumerate()
-            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+            .any(|(i, b)| i != 4 && i != 7 && !b.is_ascii_digit())
+    {
+        return false;
+    }
+    let annee: u32 = value[0..4].parse().unwrap_or(0);
+    let mois: u32 = value[5..7].parse().unwrap_or(0);
+    let jour: u32 = value[8..10].parse().unwrap_or(0);
+    if annee == 0 || !(1..=12).contains(&mois) {
+        return false;
+    }
+    let bissextile = (annee % 4 == 0 && annee % 100 != 0) || annee % 400 == 0;
+    let fin_de_mois = match mois {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if bissextile {
+                29
+            } else {
+                28
+            }
+        }
+        _ => unreachable!(),
+    };
+    (1..=fin_de_mois).contains(&jour)
 }
 
 impl Declaration {
@@ -300,6 +326,35 @@ impl Declaration {
         cle: Option<&ReviewSigningKey>,
     ) -> Option<DeclarationStatut> {
         let reponse = self.reponses.iter().find(|r| r.exigence == exigence)?;
+        // Une date d'évaluation invalide n'établit jamais rien : la chaîne
+        // complète comparaison d'expiration repose sur elle.
+        if !date_valide(date) {
+            return Some(DeclarationStatut {
+                statut: reponse.decision.into(),
+                etabli: false,
+                expiree: false,
+                auteur: reponse.par.clone(),
+                justification: format!(
+                    "date d'évaluation invalide ({date:?}) — aucune réponse n'est établie"
+                ),
+                publication: None,
+            });
+        }
+        // Une réponse postérieure à la date d'évaluation n'a pas encore
+        // d'effet : elle ne propose rien et n'établit rien.
+        if reponse.le.as_str() > date {
+            return Some(DeclarationStatut {
+                statut: reponse.decision.into(),
+                etabli: false,
+                expiree: false,
+                auteur: reponse.par.clone(),
+                justification: format!(
+                    "réponse postérieure à la date d'évaluation ({} > {date}) — sans effet",
+                    reponse.le
+                ),
+                publication: None,
+            });
+        }
         let expiree = reponse.expire_le.as_str() < date;
         // Une confirmation n'établit le verdict que si elle est datée après la
         // réponse et pas après la date d'évaluation : une confirmation posée
@@ -352,8 +407,8 @@ mod tests {
     fn lit_le_fichier_dexemple_et_valide_les_exigences_du_mapping() {
         let d = Declaration::from_yaml(EXEMPLE).expect("déclaration valide");
         assert_eq!(d.version, 1);
-        assert_eq!(d.reponses.len(), 3);
-        assert_eq!(d.confirmations.len(), 2);
+        assert_eq!(d.reponses.len(), 2);
+        assert_eq!(d.confirmations.len(), 1);
         assert!(d.empreinte().starts_with("sha256:"));
     }
 
@@ -386,7 +441,7 @@ mod tests {
         let d = declaration_signee();
         let cle = cle();
         let confirme = d
-            .statut_de("1.3/referent-identifie", "2026-12-17", Some(&cle))
+            .statut_de("1.3/contact-publie", "2026-12-17", Some(&cle))
             .expect("réponse 1.3");
         assert!(confirme.etabli);
         assert_eq!(confirme.statut, CriterionStatus::Pass);
@@ -402,7 +457,7 @@ mod tests {
     fn sans_cle_aucune_confirmation_ne_rend_etabli() {
         let d = declaration_signee();
         let confirme = d
-            .statut_de("1.3/referent-identifie", "2026-12-17", None)
+            .statut_de("1.3/contact-publie", "2026-12-17", None)
             .expect("réponse 1.3");
         assert!(!confirme.etabli, "sans clé, pas de verdict établi");
         assert_eq!(confirme.statut, CriterionStatus::Pass);
@@ -413,7 +468,7 @@ mod tests {
         let d = declaration_signee();
         let autre = ReviewSigningKey::new(b"autre-cle".to_vec());
         let confirme = d
-            .statut_de("1.3/referent-identifie", "2026-12-17", Some(&autre))
+            .statut_de("1.3/contact-publie", "2026-12-17", Some(&autre))
             .expect("réponse 1.3");
         assert!(!confirme.etabli);
     }
@@ -426,11 +481,11 @@ mod tests {
         let mut avant = d.clone();
         avant.confirmations[0].le = "2026-11-19".parse().unwrap();
         let avant_acquit = avant
-            .statut_de("1.3/referent-identifie", "2026-10-01", Some(&cle))
+            .statut_de("1.3/contact-publie", "2026-10-01", Some(&cle))
             .expect("réponse 1.3");
         assert!(!avant_acquit.etabli);
         let apres = d
-            .statut_de("1.3/referent-identifie", "2026-11-19", Some(&cle))
+            .statut_de("1.3/contact-publie", "2026-11-19", Some(&cle))
             .expect("réponse 1.3");
         assert!(
             !apres.etabli,
@@ -446,12 +501,12 @@ mod tests {
         // version ne doit plus valoir.
         d.reponses
             .iter_mut()
-            .find(|r| r.exigence == "1.3/referent-identifie")
+            .find(|r| r.exigence == "1.3/contact-publie")
             .expect("réponse")
             .justification
             .push_str(" (modifiée)");
         let confirme = d
-            .statut_de("1.3/referent-identifie", "2026-12-17", Some(&cle))
+            .statut_de("1.3/contact-publie", "2026-12-17", Some(&cle))
             .expect("réponse 1.3");
         assert!(!confirme.etabli, "la réponse modifiée n'est plus confirmée");
     }
@@ -465,7 +520,7 @@ mod tests {
 
     #[test]
     fn une_exigence_inconnue_est_refusee() {
-        let yaml = EXEMPLE.replace("1.3/referent-identifie", "9.9/inventee");
+        let yaml = EXEMPLE.replace("1.3/contact-publie", "9.9/inventee");
         let erreur = Declaration::from_yaml(&yaml).expect_err("exigence inconnue");
         assert!(matches!(erreur, ErreurDeclaration::ExigenceInconnue(id) if id == "9.9/inventee"));
     }
@@ -474,7 +529,7 @@ mod tests {
     fn une_confirmation_sans_reponse_est_refusee() {
         // La confirmation porte une exigence qui n'a pas de réponse : refusée.
         let yaml = EXEMPLE.replace(
-            "exigence: \"1.3/referent-identifie\"\n    decision: conforme\n    par: \"responsable RSE\"",
+            "exigence: \"1.3/contact-publie\"\n    decision: conforme\n    par: \"responsable RSE\"",
             "exigence: \"6.2/strategie-cache-documentee\"\n    decision: conforme\n    par: \"responsable RSE\"",
         );
         let erreur = Declaration::from_yaml(&yaml).expect_err("confirmation orpheline");

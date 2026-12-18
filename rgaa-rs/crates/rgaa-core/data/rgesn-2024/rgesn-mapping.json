@@ -1,6 +1,6 @@
 {
   "rgesn": "rgesn@2024",
-  "mapping_rev": 2,
+  "mapping_rev": 3,
   "retires": [],
   "a_decouper": [
     "1.1",
@@ -81,26 +81,15 @@
   "exigences": {
     "1.3": [
       {
-        "id": "1.3/referent-identifie",
-        "citations": [
-          {
-            "section": "moyen_de_test",
-            "texte": "Vérifier les noms du ou des référents et les certifications ou qualifications obtenues."
-          }
-        ],
-        "portee": [],
-        "nature": "declaration",
-        "maille": "service",
-        "publication": false,
-        "seuils": [],
-        "checks": []
-      },
-      {
         "id": "1.3/contact-publie",
         "citations": [
           {
             "section": "moyen_de_test",
             "texte": "Le critère est validé si un contact (nominal ou générique) est précisé dans la déclaration d’écoconception du service ou tout autre document public aisément accessible."
+          },
+          {
+            "section": "moyen_de_test",
+            "texte": "Vérifier les noms du ou des référents et les certifications ou qualifications obtenues."
           }
         ],
         "portee": [],
