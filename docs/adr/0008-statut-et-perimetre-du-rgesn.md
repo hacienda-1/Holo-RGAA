@@ -84,7 +84,7 @@ La décision n'est pas modifiée ; cet amendement lève une ambiguïté apparue 
   contrôles sur 78 ne portent pas une assertion de conformité globale.
 - **Le silence reste sans effet.** Une capture absente, vide, ou sans mesure
   exploitable rend « non évalué », jamais « sans objet » ni « conforme ».
-- Le mapping des exigences est en rév. 3 : `1.3` se prononce sur la seule
+- Le mapping des exigences est en rév. 4 : 78 critères découpés, 84 exigences (`a_decouper` vide) ; `1.3` se prononce sur la seule
   exigence validée par la fiche (le contact public), la vérification du nom du
   référent restant une citation du moyen de test.
 
@@ -99,3 +99,11 @@ collectée dans la capture (adresse distante, protocole négocié) ; la
 réutilisation du cache n'est pas observable dans Obscura 0.2.4 et sort
 toujours « à revoir » avec un motif explicite. Aucun de ces contrôles
 n'invente de seuil ni de verdict.
+
+### Complément du 2026-12-18 (mapping complet)
+
+Le mapping couvre désormais les 78 critères : 84 exigences, chacune citant mot pour mot une
+section de la fiche officielle, réparties selon le tri du drop (`page` → mesure, `projet` →
+configuration, `déclaration` → déclaration). `a_decouper` est vide. Cela ne change pas la décision :
+les critères sans contrôle ni déclaration restent « à revoir », et une mesure sans capture rend
+« non évalué ». Le budget de 6.1 est modélisé en deux exigences (déclaration **et** mesure).

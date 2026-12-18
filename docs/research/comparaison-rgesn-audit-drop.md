@@ -8,8 +8,8 @@
 > **État d'intégration (2026-12-17)** : P0, P1 et P2 réalisés dans la PR #966.
 > - P0 : fichiers `rgesn-2024.json` et `rgesn-mapping.json` vendus avec empreintes SHA-256 vérifiées,
 >   types Rust `ReferentielOfficiel` / `MappingRgesn`, module `declaration.rs` (YAML `reponses` +
->   `confirmations`, proposition → établi, réponses échues), rapport au niveau exigence (9 exigences, rév. 3,
->   74 critères `a_decouper` honnêtes).
+>   `confirmations`, proposition → établi, réponses échues), rapport au niveau exigence (84 exigences, rév. 4,
+>   78 critères couverts, `a_decouper` vide).
 > - P1 : cinq contrôles (`perf.structure`, `compression-texte@1`, `polices-limitees@1`,
 >   `formats-images@1`, `ressources-statiques@1`) déclarés dans `controles.toml` avec `reads`, `motifs`
 >   stables et `etablit_conformite` ; `content-encoding` ajouté à la capture Obscura ; seuils 4.8 cités
@@ -18,7 +18,7 @@
 >   `rapport_markdown.rs` (78 critères, remédiation par motif), jeu témoin local `tests/witness/`
 >   (capture + attendus, sans réseau ni secret).
 >
-> **Mise à jour 2026-12-18 (après relecture)** : mapping passé en rév. 3 (9 exigences —
+> **Mise à jour 2026-12-18 (après relecture)** : mapping passé en rév. 4 (84 exigences, 78 critères —
 > 1.3 ne porte plus qu'une exigence, le contact public, seule validation prévue par la fiche ; le
 > nom du référent est conservé comme citation du moyen de test) ; tables 5.3 et 5.4 du JSON fiché
 > réalignées cellule par cellule sur le PDF officiel (SHA-256 vérifié) ; la déclaration porte

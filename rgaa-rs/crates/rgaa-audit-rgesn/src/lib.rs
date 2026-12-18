@@ -154,9 +154,9 @@ pub struct StatutCritere {
     /// Le contrôle qui a produit le verdict, s'il existe.
     pub controle: Option<String>,
     pub justification: String,
-    /// Exigences découvertes dans le mapping. Vide pour les 74 critères non
-    /// encore découpés (`a_decouper`) : le statut vient alors du contrôle
-    /// direct ou reste « à revoir ».
+    /// Exigences découvertes dans le mapping : les 78 critères sont découpés
+    /// en rév. 4. Une liste vide signifierait un mapping non chargé, pas un
+    /// critère sans preuve.
     #[serde(default)]
     pub exigences: Vec<StatutExigence>,
     /// Motifs de tous les contrôles ayant contribué au verdict du critère.
@@ -237,6 +237,7 @@ impl RapportRgesn {
                         hotes: &domaines_controles,
                         cle_signature,
                         declaration_hors_perimetre: declaration_hors_perimetre.as_deref(),
+                        seuils,
                     };
                     exigences.push(statut_exigence(
                         exigence,
@@ -387,6 +388,7 @@ struct ContexteAudit<'a> {
     hotes: &'a [String],
     cle_signature: Option<&'a rgaa_core::ReviewSigningKey>,
     declaration_hors_perimetre: Option<&'a str>,
+    seuils: Option<&'a rgaa_audit_performance::Seuils>,
 }
 
 /// Verdict d'une exigence : mesure, déclaration ou configuration projet.
@@ -402,6 +404,7 @@ fn statut_exigence(
         hotes,
         cle_signature,
         declaration_hors_perimetre,
+        seuils,
     } = *contexte;
     let base =
         |statut: CriterionStatus, justification: String, provenance: Option<&str>| StatutExigence {
@@ -417,6 +420,15 @@ fn statut_exigence(
 
     match exigence.nature {
         NaturePreuve::Mesure => {
+            // Sans capture, aucune mesure n'a tourné : « non évalué », jamais
+            // une absence d'observation présentée comme conforme ou sans objet.
+            if capture.is_none() {
+                return base(
+                    CriterionStatus::NotTested,
+                    "aucune capture réseau fournie — mesure non exécutée".to_owned(),
+                    None,
+                );
+            }
             // Le mapping porte l'identifiant `nom@revision` du contrôle : on
             // l'exécute, ou on dit explicitement qu'il n'existe pas encore.
             // Ce que l'exigence déclare prime : le TOML ne fait que fournir le
@@ -454,6 +466,38 @@ fn statut_exigence(
                         CriterionStatus::Pass | CriterionStatus::Fail
                     );
                     resultat.motifs = resultat_check.motifs;
+                    return resultat;
+                }
+            }
+            // Un contrôle de performance déclaré sans `check` (6.1) est
+            // servi par l'auditeur de performance, avec les seuils de l'agence.
+            if check_id.is_none() {
+                if let Some(controle) = controle {
+                    let capture = capture.expect("capture vérifiée plus haut");
+                    let rapport = match seuils {
+                        Some(seuils) => {
+                            rgaa_audit_performance::AuditeurPerformance::auditer_avec_seuils(
+                                capture, seuils,
+                            )
+                        }
+                        None => rgaa_audit_performance::AuditeurPerformance::auditer(capture),
+                    };
+                    let statut = if rapport.statut == CriterionStatus::Pass
+                        && !controle.etablit_conformite
+                    {
+                        CriterionStatus::NeedsReview
+                    } else {
+                        rapport.statut
+                    };
+                    let mut resultat = base(
+                        statut,
+                        format!("{} : {}", controle.id, rapport.libelle),
+                        Some("mesure"),
+                    );
+                    resultat.etabli = matches!(
+                        resultat.statut,
+                        CriterionStatus::Pass | CriterionStatus::Fail
+                    );
                     return resultat;
                 }
             }
@@ -650,7 +694,11 @@ mod tests {
             .expect("6.1 présent");
         assert_eq!(six_un.statut, CriterionStatus::NotTested);
         assert_eq!(six_un.controle.as_deref(), Some("rgesn.perf.structure"));
-        assert!(six_un.justification.contains("aucune capture"));
+        assert!(six_un
+            .exigences
+            .iter()
+            .filter(|ex| ex.nature == Some(rgaa_core::NaturePreuve::Mesure))
+            .all(|ex| ex.justification.contains("aucune capture")));
     }
 
     /// Les 77 critères sans contrôle v1 sortent « à revoir » : jamais Pass.
@@ -721,10 +769,11 @@ mod tests {
             .find(|c| c.id == "rgesn:6.1")
             .unwrap();
         assert_eq!(six_un.statut, CriterionStatus::NeedsReview);
-        assert!(
-            six_un.justification.contains("à revoir"),
-            "sans seuil fixé dans la configuration par défaut, la mesure reste à revoir"
-        );
+        assert!(six_un
+            .exigences
+            .iter()
+            .filter(|ex| ex.nature == Some(rgaa_core::NaturePreuve::Mesure))
+            .all(|ex| ex.statut == CriterionStatus::NeedsReview));
 
         // Avec les seuils de l'agence, la même page échoue franchement —
         // vérifié à travers l'API publique, pas en réimplémentant la mesure.
@@ -922,7 +971,9 @@ mod tests {
             .iter()
             .find(|c| c.id == "rgesn:3.3")
             .expect("3.3 présent");
-        assert_eq!(protocoles.statut, CriterionStatus::NeedsReview, "échue");
+        // Les trois exigences mesurées de 3.3 ne peuvent pas tourner sans
+        // capture : le critère est « non évalué », pas « à revoir » encore.
+        assert_eq!(protocoles.statut, CriterionStatus::NotTested);
         assert!(protocoles
             .exigences
             .iter()
@@ -935,17 +986,17 @@ mod tests {
             .expect("6.3 présent");
         assert_eq!(compression.exigences.len(), 1);
         assert_eq!(compression.exigences[0].nature, Some(NaturePreuve::Mesure));
-        assert_eq!(compression.statut, CriterionStatus::NeedsReview);
+        assert_eq!(compression.statut, CriterionStatus::NotTested);
 
         sans_libelles_de_rendu(&serde_json::to_string(&rapport).unwrap());
         let json = serde_json::to_value(&rapport).unwrap();
         assert!(json.get("score").is_none());
     }
 
-    /// Les 74 critères non découpés restent « à revoir » et ne portent pas
-    /// d'exigence inventée.
+    /// Les 78 critères portent des exigences citées dans leur fiche (rév. 4) ;
+    /// sans déclaration ni contrôle, ils restent « à revoir ».
     #[test]
-    fn les_criteres_non_decoupes_ne_portent_aucune_exigence_inventee() {
+    fn les_78_criteres_portent_des_exigences_citees() {
         let rapport = RapportRgesn::auditer(None);
         assert_eq!(
             rapport
@@ -953,9 +1004,34 @@ mod tests {
                 .iter()
                 .filter(|c| !c.exigences.is_empty())
                 .count(),
-            4,
-            "seuls 1.3, 3.3, 6.2 et 6.3 sont découpés dans le mapping rév. 3"
+            78,
+            "mapping rév. 4 : les 78 critères sont découpés"
         );
+    }
+
+    /// Règle du drop (mapping-rules.ts, rule 13) : tout contrôle cité dans le
+    /// mapping est enregistré dans `checks.rs` — un identifiant orphelin ne
+    /// doit jamais se taire silencieusement.
+    #[test]
+    fn les_checks_du_mapping_sont_enregistres() {
+        let mapping = MappingRgesn::builtin().expect("mapping valide");
+        let enregistres: std::collections::HashSet<_> = checks::DEFINITIONS
+            .iter()
+            .map(|definition| definition.id)
+            .collect();
+        for (criterion, exigences) in &mapping.exigences {
+            for exigence in exigences {
+                for check in &exigence.checks {
+                    assert!(
+                        enregistres.contains(check.as_str()),
+                        "{} : check {} non enregistré",
+                        exigence.id,
+                        check
+                    );
+                }
+            }
+            let _ = criterion;
+        }
     }
 
     /// Le référentiel des contrôles est validé : un critère absent du catalogue

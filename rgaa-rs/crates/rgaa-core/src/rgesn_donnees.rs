@@ -7,7 +7,7 @@
 //!   métiers), avec la liste des sources et leur SHA-256 — la forme de données
 //!   de référence, plus riche que le catalogue normalisé `RgesnCatalog` ;
 //! - `rgesn-mapping.json` : le découpage en **exigences** des critères déjà
-//!   analysés (rév. 3, 9 exigences), avec citations exactes des fiches,
+//!   analysés (rév. 4, 84 exigences sur 78 critères), avec citations exactes des fiches,
 //!   nature de la preuve (`mesure`/`configuration`/`declaration`), seuils
 //!   typés (`cite`/`declare`/`interprete`) et identifiants de contrôles
 //!   versionnés (`id@revision`). Les 74 autres critères restent dans
@@ -311,7 +311,7 @@ impl MappingRgesn {
             .map_or(&[][..], Vec::as_slice)
     }
 
-    /// Nombre total d'exigences découpées (9 en rév. 3).
+    /// Nombre total d'exigences découpées (84 en rév. 4).
     #[must_use]
     pub fn total_exigences() -> usize {
         Self::builtin().map_or(0, |mapping| mapping.exigences.values().map(Vec::len).sum())
@@ -366,13 +366,67 @@ mod tests {
     #[test]
     fn le_mapping_est_valide_et_ne_suraffirme_pas_sa_couverture() {
         let mapping = MappingRgesn::builtin().expect("mapping valide");
-        assert_eq!(mapping.mapping_rev, 3);
-        assert_eq!(MappingRgesn::total_exigences(), 9);
-        assert_eq!(
-            mapping.a_decouper.len(),
-            74,
-            "74 critères restent à découper"
+        assert_eq!(mapping.mapping_rev, 4);
+        assert_eq!(MappingRgesn::total_exigences(), 84);
+        assert!(
+            mapping.a_decouper.is_empty(),
+            "couverture complète : les 78 critères sont découpés"
         );
+        assert_eq!(mapping.exigences.len(), 78);
+    }
+
+    /// Règles du drop `rgesn-audit` (mapping-rules.ts) : chaque extrait est
+    /// trouvé mot pour mot dans la section citée, les identifiants sont uniques
+    /// et les critères de la note 7 portent une publication.
+    #[test]
+    fn les_citations_sont_exactes_et_les_ids_uniques() {
+        let mapping = MappingRgesn::builtin().expect("mapping valide");
+        let mut ids = std::collections::HashSet::new();
+        for (criterion, exigences) in &mapping.exigences {
+            let fiche = ReferentielOfficiel::fiche(&format!("rgesn:{criterion}"))
+                .unwrap_or_else(|| panic!("fiche absente : {criterion}"));
+            for exigence in exigences {
+                assert!(
+                    ids.insert(exigence.id.as_str()),
+                    "id dupliqué : {}",
+                    exigence.id
+                );
+                assert!(exigence.id.starts_with(&format!("{criterion}/")));
+                assert!(!exigence.citations.is_empty(), "{}", exigence.id);
+                for citation in exigence.citations.iter().chain(&exigence.portee) {
+                    let source = match citation.section.as_str() {
+                        "intitule" => fiche.intitule.clone(),
+                        section => fiche
+                            .sections
+                            .get(section)
+                            .map_or_else(String::new, |blocs| {
+                                blocs
+                                    .iter()
+                                    .map(|bloc| match bloc {
+                                        BlocFiche::Paragraphe { texte } => texte.clone(),
+                                        BlocFiche::Liste { elements } => elements.join(" "),
+                                        BlocFiche::Tableau { lignes } => lignes.join(" "),
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                            }),
+                    };
+                    assert!(
+                        source.contains(&citation.texte),
+                        "{} : extrait absent de {} — {:?}",
+                        exigence.id,
+                        citation.section,
+                        &citation.texte[..citation.texte.len().min(80)]
+                    );
+                }
+            }
+            if fiche.note_7 && criterion != "3.5" {
+                assert!(
+                    exigences.iter().any(|exigence| exigence.publication),
+                    "{criterion} : note 7 sans publication"
+                );
+            }
+        }
     }
 
     #[test]
