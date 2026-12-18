@@ -613,7 +613,8 @@ fn canonique(v: &Value, out: &mut String) {
 /// Empreinte d'un résultat : une nouvelle preuve, un nouveau verdict ou une nouvelle version du
 /// contrôle la change. Le verdict compte car des contrôles ne relèvent aucune valeur : sans lui,
 /// une décision de revue vaudrait encore après le passage de conforme à non conforme.
-fn empreinte_preuve(
+#[must_use]
+pub fn empreinte_preuve(
     controle: &str,
     version: u32,
     verdict: Verdict,

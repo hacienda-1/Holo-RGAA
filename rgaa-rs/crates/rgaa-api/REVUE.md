@@ -18,3 +18,11 @@ Exemple de structure de la liste de comptes, avec des valeurs fictives.
 Ouvrir `/review`, demander le lien et confirmer son ouverture dans le navigateur. Le lien expire après 15 minutes et ne fonctionne qu’une fois. La session dure une heure au maximum. Une nouvelle connexion ferme la session précédente du même compte. Pour retirer immédiatement un accès, retirer le compte puis redémarrer le service.
 
 Les requêtes de revue avec en-tête Authorization sont refusées, y compris pour les livrables. Les anciennes décisions et leurs signatures sont conservées en base.
+
+## Relire les résultats SEO
+
+Dans la section Revue SEO, charger l’identifiant d’un audit de l’agence enregistré avec la version de chaque contrôle. Les anciens audits sans version restent consultables dans le rapport et demandent une nouvelle collecte avant cette revue. Les preuves incomplètes ne peuvent pas être validées.
+
+Déplier un contrôle et cocher les pages à retenir ou écarter. Le motif est obligatoire pour écarter une non-conformité. Le serveur relit les preuves de l’agence et signe les décisions au nom de la personne connectée. Un lot est enregistré dans une seule transaction PostgreSQL.
+
+La reprise nécessite la même page, le même contrôle, la même version et les mêmes valeurs. Le nom et la date de la décision précédente sont affichés si la signature est encore vérifiable avec les clés configurées de cette agence. Une ancienne signature dont la clé n’est plus disponible reste en base et la décision doit être revue.

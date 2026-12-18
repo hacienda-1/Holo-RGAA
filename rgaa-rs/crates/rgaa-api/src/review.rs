@@ -115,7 +115,7 @@ pub(crate) async fn submit(
         .into_response())
 }
 
-fn review_key(key_id: Uuid) -> Option<ReviewSigningKey> {
+pub(crate) fn review_key(key_id: Uuid) -> Option<ReviewSigningKey> {
     std::env::var(format!("RGAA_REVIEW_SIGNING_KEY_{key_id}"))
         .ok()
         .filter(|key| !key.is_empty())
@@ -123,7 +123,6 @@ fn review_key(key_id: Uuid) -> Option<ReviewSigningKey> {
 }
 
 /// Renders the review surface for an authenticated personal account.
-// shortcut: target entry stays manual until storage exposes a pending-review query.
 pub(crate) async fn page(Extension(_auth): Extension<Reviewer>) -> Html<String> {
     Html(
         r##"<!doctype html>
@@ -141,12 +140,17 @@ pub(crate) async fn page(Extension(_auth): Extension<Reviewer>) -> Html<String> 
     input,textarea,select,button { display:block; width:100%; max-width:40rem; border:1px solid var(--line); border-radius:.35rem; padding:.55rem; font:inherit; background:var(--surface) }
     button { margin-top:1rem; width:auto } button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible { outline:3px solid var(--focus); outline-offset:2px }
     .hint { color:var(--muted) } [aria-live] { min-height:1.5rem; margin-top:.75rem }
+    summary{cursor:pointer;font-weight:bold;padding:.6rem}fieldset{min-width:0;margin:.8rem 0;border:1px solid #52606d}legend,summary,pre{overflow-wrap:anywhere}pre{white-space:pre-wrap}input[type=checkbox]{display:inline;width:1.3rem;height:1.3rem}button{margin-top:.6rem}
   </style>
 </head>
 <body><main>
   <header><p>Compte agence · relecture humaine</p><h1>Nouvelle décision de revue</h1></header>
   <form action="/review/logout" method="post"><button>Se déconnecter</button></form>
-  <p class="hint">La file de revue n'est pas encore reliée au stockage. Saisissez l'identifiant de la cible et l'empreinte exacte de la preuve ou du livrable à examiner.</p>
+  <section aria-labelledby="seo-title"><h2 id="seo-title">Revue SEO</h2>
+  <form id="audit"><label for="audit-id">Identifiant de l’audit enregistré</label><input required id="audit-id"><button>Charger les contrôles</button></form>
+  <p role="status" id="pending"></p><div id="queue"></div></section>
+  <h2>Autre décision</h2>
+  <p class="hint">Saisissez l'identifiant de la cible et l'empreinte exacte de la preuve ou du livrable à examiner.</p>
   <form id="review-form" action="/review/decisions" method="post">
     <label for="target-kind">Type de cible</label><select id="target-kind" name="target_kind"><option value="rgaa_test">Test RGAA</option><option value="control">Contrôle</option><option value="deliverable">Livrable</option></select>
     <label for="target-id">Identifiant de la cible</label><input id="target-id" name="target_id" required>
@@ -166,7 +170,7 @@ function updateRequirements(){fingerprint.required=true;reason.required=['refuse
 kind.addEventListener('change',updateRequirements);decision.addEventListener('change',updateRequirements);updateRequirements();
 form.addEventListener('submit',async event=>{event.preventDefault();const saved=document.getElementById('saved'),error=document.getElementById('reason-error');saved.textContent='';error.textContent='';try{const response=await fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(new FormData(form))});if(!response.ok){saved.textContent=`Échec de l'enregistrement (${response.status}).`;return;}const result=await response.json();saved.textContent=`Décision enregistrée : ${result.id}`;}catch{saved.textContent='Échec de connexion. La décision n’a pas été confirmée.';}});
 </script></body></html>"##
-            .to_owned(),
+            .replace("</body>",concat!("<script>",include_str!("review_seo.js"),"</script></body>")),
     )
 }
 
