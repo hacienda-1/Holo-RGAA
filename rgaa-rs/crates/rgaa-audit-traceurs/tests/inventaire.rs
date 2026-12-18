@@ -15,6 +15,8 @@ fn requete(url: &str, resource_type: &str, third_party: bool) -> NetworkRequest 
         transferred_bytes: None,
         decoded_bytes: Some(10),
         third_party,
+        remote_ip: None,
+        tls_protocol: None,
         response_headers: HashMap::new(),
     }
 }

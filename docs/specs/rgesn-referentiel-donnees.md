@@ -58,12 +58,20 @@
 
 ## Surface utilisateur
 
-- **CLI** : `rgaa rgesn referentiel` (78 critères + provenance) et
-  `rgaa rgesn audit --capture <capture.json> [--declaration <ecoconception.yaml>]
-  [--date AAAA-MM-JJ] [--format md|json] [--out <fichier>]
-  [--seuils <seuils.toml>] [--cle-signature <fichier-hex>]`.
-  Aucun navigateur, aucun réseau, aucun score ; la déclaration ne propose qu'un verdict,
-  la confirmation signée l'établit.
+- **CLI** : `rgaa rgesn referentiel` (78 critères + provenance).
+  - **Audit complet** : `rgaa rgesn audit --url <adresse> [--out-dir .rgesn-audit]
+    [--declaration <ecoconception.yaml>] [--seuils <seuils.toml>]
+    [--cle-signature <fichier-hex>] [--date AAAA-MM-JJ]`. Ouvre la page avec Obscura
+    (navigateur épinglé), garde le **jeu de preuves** (`jeux/<empreinte>/capture.json`),
+    l'**évaluation** (`evaluations/<date>-<empreinte>.json`) et le **rapport**
+    (`rapports/<date>-<empreinte>.md`) ; affiche une ligne par critère jugé puis les
+    trois chemins. Échoue si aucun document n'a pu être chargé (aucune mesure).
+  - **Rejeu hors ligne** : `rgaa rgesn replay --set <jeu> [--date …] [--out-dir …]`
+    relit `capture.json` du jeu et réécrit évaluation + rapport, sans navigateur.
+  - **Mode capture existante** : `rgaa rgesn audit --capture <capture.json>
+    [--format md|json] [--out <fichier>] [mêmes options déclaration/seuils/clé/date]`.
+  Aucun score dans tous les cas ; la déclaration ne propose qu'un verdict, la
+  confirmation signée l'établit.
 - **MCP** : outil `a11y.rgesn_audit` (`capture_json`, `declaration_yaml?`, `date?`,
   `seuils_toml?`, `cle_signature_hex?`) — même moteur, classé `FullAudit` dans la licence,
   retourne `{rapport, markdown}`.
@@ -71,6 +79,12 @@
 ## Triage des preuves
 
 - **Mesure** : le document doit être chargé (succès 2xx) — sinon `Non évalué`, jamais « sans objet ».
+- **Protocoles (3.3)** : HTTPS déduit du scheme des URL contrôlées ; IPv6 uniquement sur une
+  adresse distante littérale observée ; TLS 1.3 uniquement sur un protocole négocié observé.
+  Absence de preuve ⇒ motif explicite et « à revoir », pas « conforme ». `NetworkRequest` porte
+  désormais `remote_ip` et `tls_protocol` (champs optionnels, `serde(default)`).
+- **Cache (6.2)** : Obscura 0.2.4 n'expose pas `Network.requestServedFromCache` ; un motif
+  `cache_reutilisation_non_observable` l'explicite et le critère reste « à revoir ».
 - **Hôtes contrôlés** : domaine enregistrable du document, union des `domaines_controles` de
   `controles.toml` (un CDN tiers se déclare explicitement).
 - **Déclaration** : une réponse propose, seule une confirmation **signée** (clés du relecteur,

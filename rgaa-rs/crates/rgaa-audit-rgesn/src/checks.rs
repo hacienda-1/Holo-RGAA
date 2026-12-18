@@ -99,11 +99,44 @@ pub const RESSOURCES_STATIQUES: DefinitionCheck = DefinitionCheck {
     ],
 };
 
+/// 3.3 : HTTPS, IPv6 et TLS 1.3. Seul HTTPS est directement observable dans
+/// une capture ; IPv6 et TLS ne rendent `Pass` que s'ils sont réellement vus.
+pub const HTTPS: DefinitionCheck = DefinitionCheck {
+    id: "https@1",
+    reads: &["reseau.requete.url"],
+    motifs: &["protocole_http_observe"],
+};
+
+pub const IPV6: DefinitionCheck = DefinitionCheck {
+    id: "ipv6@1",
+    reads: &["reseau.requete.ip_distante"],
+    motifs: &["ipv6_non_observe"],
+};
+
+pub const TLS_1_3: DefinitionCheck = DefinitionCheck {
+    id: "tls-1-3@1",
+    reads: &["reseau.requete.tls_protocol"],
+    motifs: &["tls_1_3_non_observe", "tls_version_anteriorisee"],
+};
+
+/// 6.2 : la fiche demande un accès répété (réutilisation effective du cache).
+/// Obscura 0.2.4 n'émet pas `Network.requestServedFromCache` : aucun verdict
+/// ne peut être établi sur une seule capture.
+pub const CACHE_NOUVEL_ACCES: DefinitionCheck = DefinitionCheck {
+    id: "cache-nouvel-acces@1",
+    reads: &["reseau.requete.reponse_headers.cache-control"],
+    motifs: &["cache_reutilisation_non_observable", "cache_control_absent"],
+};
+
 pub const DEFINITIONS: &[DefinitionCheck] = &[
     COMPRESSION_TEXTE,
     POLICES_LIMITEES,
     FORMATS_IMAGES,
     RESSOURCES_STATIQUES,
+    HTTPS,
+    IPV6,
+    TLS_1_3,
+    CACHE_NOUVEL_ACCES,
 ];
 
 /// Seuils de 4.8, cités textuellement dans la fiche officielle (pas inventés).
@@ -131,7 +164,7 @@ fn document_charge(capture: &NetworkCapture) -> bool {
 /// Domaine enregistrable simplifié (dernier label unique + suffixe) : suffisant
 /// pour distinguer « même site » d'un service tiers, avec `controles` comme
 /// liste blanche explicite pour les hébergeurs multi-domaines.
-pub(crate) fn domaine_enregistrable(host: &str) -> &str {
+pub fn domaine_enregistrable(host: &str) -> &str {
     let labels: Vec<&str> = host.rsplit('.').collect();
     match labels.len() {
         0..=2 => host,
@@ -527,6 +560,189 @@ pub fn ressources_statiques(
     }
 }
 
+/// 3.3 : toutes les requêtes servies par un hôte contrôlé doivent être en
+/// HTTPS. Une URL `http://` observée est un manquement prouvé (fiche 3.3 :
+/// « En HTTPS et non en HTTP »), même si la page finale est en HTTPS.
+pub fn https(capture: &NetworkCapture, hotes_supplementaires: &[String]) -> ResultatCheck {
+    let hotes = hotes_controles(capture, hotes_supplementaires);
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: HTTPS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["capture échouée ou vide : rien n'a pu être jugé".to_owned()],
+        };
+    }
+    let juges: Vec<_> = capture
+        .requests
+        .iter()
+        .filter(|r| hotes.contains(&host(&r.url)))
+        .collect();
+    let http: Vec<_> = juges
+        .iter()
+        .filter(|r| url::Url::parse(&r.url).is_ok_and(|u| u.scheme() == "http"))
+        .collect();
+    let motifs: Vec<Motif> = http
+        .iter()
+        .map(|r| Motif::sur("protocole_http_observe", url_publique(&r.url)))
+        .collect();
+    ResultatCheck {
+        id: HTTPS.id,
+        issue: if !http.is_empty() {
+            Issue::NonConforme
+        } else if juges.is_empty() {
+            // Aucune requête jugable (hôte du document non analysable) : le
+            // silence ne peut pas valider « En HTTPS et non en HTTP ».
+            Issue::SansObjet
+        } else {
+            Issue::Conforme
+        },
+        motifs,
+        observations: vec![format!("{} requête(s) contrôlées en HTTPS", juges.len())],
+    }
+}
+
+/// 3.3 : une adresse IPv6 littérale sur la requête du document prouve que le
+/// service est joignable en IPv6 depuis ce client. Une adresse IPv4, ou une
+/// adresse non collectée, ne prouve pas le contraire : l'absence de preuve
+/// reste « à revoir » avec un motif explicite.
+pub fn ipv6(capture: &NetworkCapture, _hotes_supplementaires: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: IPV6.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["capture échouée ou vide : rien n'a pu être jugé".to_owned()],
+        };
+    }
+    let document = capture
+        .requests
+        .iter()
+        .find(|r| r.resource_type.as_deref() == Some("Document") && succes(r));
+    let ip = document
+        .and_then(|r| r.remote_ip.as_deref())
+        .map(str::trim)
+        .filter(|ip| !ip.is_empty());
+    // Une adresse IPv4-mappée en IPv6 (`::ffff:203.0.113.5`) est une
+    // connexion IPv4 : elle ne prouve pas l'accessibilité IPv6.
+    let est_ipv6 = |ip: &str| {
+        ip.parse::<std::net::IpAddr>().is_ok_and(
+            |adresse| matches!(adresse, std::net::IpAddr::V6(v6) if v6.to_ipv4_mapped().is_none()),
+        )
+    };
+    let (issue, motifs, observation) = match ip {
+        // L'adresse elle-même n'est pas publiée dans le rapport.
+        Some(ip) if est_ipv6(ip) => (
+            Issue::Conforme,
+            vec![],
+            "document servi depuis une adresse IPv6 (adresse non publiée)".to_owned(),
+        ),
+        Some(_) => (
+            Issue::SansObjet,
+            vec![Motif::simple("ipv6_non_observe")],
+            "adresse IPv4 observée : la disponibilité IPv6 n'est pas prouvée".to_owned(),
+        ),
+        None => (
+            Issue::SansObjet,
+            vec![Motif::simple("ipv6_non_observe")],
+            "adresse distante non collectée par la capture".to_owned(),
+        ),
+    };
+    ResultatCheck {
+        id: IPV6.id,
+        issue,
+        motifs,
+        observations: vec![observation],
+    }
+}
+
+/// 3.3 : TLS 1.3 négocié sur toutes les requêtes contrôlées observées prouve
+/// la prise en charge. Une version antérieure, ou une absence de donnée, ne
+/// démontre pas qu'un serveur ne prend pas en charge TLS 1.3 : « à revoir ».
+pub fn tls_1_3(capture: &NetworkCapture, hotes_supplementaires: &[String]) -> ResultatCheck {
+    let hotes = hotes_controles(capture, hotes_supplementaires);
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: TLS_1_3.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["capture échouée ou vide : rien n'a pu être jugé".to_owned()],
+        };
+    }
+    let protocoles: Vec<String> = capture
+        .requests
+        .iter()
+        .filter(|r| succes(r) && hotes.contains(&host(&r.url)))
+        .filter_map(|r| r.tls_protocol.as_deref())
+        .map(|p| p.trim().to_ascii_lowercase())
+        .filter(|p| !p.is_empty())
+        .collect();
+    let mut uniques = protocoles.clone();
+    uniques.sort_unstable();
+    uniques.dedup();
+    let (issue, motifs) = if protocoles.is_empty() {
+        (Issue::SansObjet, vec![Motif::simple("tls_1_3_non_observe")])
+    } else if protocoles.iter().all(|p| p.contains("1.3")) {
+        (Issue::Conforme, vec![])
+    } else {
+        (
+            Issue::SansObjet,
+            vec![Motif::simple("tls_version_anteriorisee")],
+        )
+    };
+    ResultatCheck {
+        id: TLS_1_3.id,
+        issue,
+        motifs,
+        observations: vec![if uniques.is_empty() {
+            "protocole TLS non collecté par la capture".to_owned()
+        } else {
+            format!("protocoles observés : {}", uniques.join(", "))
+        }],
+    }
+}
+
+/// 6.2 : une seule capture ne peut pas observer une réutilisation du cache.
+/// Le motif l'explicite ; l'en-tête `cache-control` est une configuration
+/// observable, pas une preuve de réutilisation. Aucun verdict n'est établi.
+pub fn cache_nouvel_acces(
+    capture: &NetworkCapture,
+    hotes_supplementaires: &[String],
+) -> ResultatCheck {
+    let hotes = hotes_controles(capture, hotes_supplementaires);
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: CACHE_NOUVEL_ACCES.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["capture échouée ou vide : rien n'a pu être jugé".to_owned()],
+        };
+    }
+    let statiques: Vec<_> = capture
+        .requests
+        .iter()
+        .filter(|r| succes(r) && est_statique(r) && hotes.contains(&host(&r.url)))
+        .collect();
+    let avec_cache_control = statiques
+        .iter()
+        .filter(|r| header(r, "cache-control").is_some_and(|v| !v.trim().is_empty()))
+        .count();
+    let mut motifs = vec![Motif::simple("cache_reutilisation_non_observable")];
+    if avec_cache_control == 0 {
+        motifs.push(Motif::simple("cache_control_absent"));
+    }
+    ResultatCheck {
+        id: CACHE_NOUVEL_ACCES.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations: vec![format!(
+            "{}/{} ressource(s) statique(s) contrôlée(s) déclarent cache-control",
+            avec_cache_control,
+            statiques.len()
+        )],
+    }
+}
+
 /// Exécute un contrôle par identifiant stable `nom@revision`. `None` pour un
 /// identifiant inconnu : un contrôle non déclaré n'est jamais un contrôle qui
 /// se tait (un outil absent n'est pas un succès).
@@ -541,6 +757,10 @@ pub fn run(id: &str, capture: &NetworkCapture, hotes: &[String]) -> Option<Resul
         "polices-limitees" => Some(polices_limitees(capture, hotes)),
         "formats-images" => Some(formats_images(capture, hotes)),
         "ressources-statiques" => Some(ressources_statiques(capture, hotes)),
+        "https" => Some(https(capture, hotes)),
+        "ipv6" => Some(ipv6(capture, hotes)),
+        "tls-1-3" => Some(tls_1_3(capture, hotes)),
+        "cache-nouvel-acces" => Some(cache_nouvel_acces(capture, hotes)),
         _ => None,
     }
 }
@@ -569,6 +789,8 @@ mod tests {
             transferred_bytes: None,
             decoded_bytes: Some(bytes),
             third_party: false,
+            remote_ip: None,
+            tls_protocol: None,
             response_headers: headers,
         }
     }
@@ -614,6 +836,161 @@ mod tests {
             .motifs
             .iter()
             .any(|m| m.code == "enregistrement_content_encoding_absent"));
+    }
+
+    #[test]
+    fn https_sans_requete_jugeable_ne_valide_rien() {
+        let mut capture = capture(vec![]);
+        // Document chargé mais URL non analysable : hotes_controles l'exclut.
+        capture.requests[0].url = String::new();
+        let rapport = https(&capture, &[]);
+        assert_eq!(rapport.issue, Issue::SansObjet);
+        assert!(rapport.motifs.is_empty());
+    }
+
+    #[test]
+    fn ipv4_mappee_en_ipv6_n_etablit_pas_ipv6() {
+        let mut capture = capture(vec![]);
+        capture.requests[0].remote_ip = Some("::ffff:203.0.113.5".to_owned());
+        let rapport = ipv6(&capture, &[]);
+        assert_eq!(rapport.issue, Issue::SansObjet);
+        assert_eq!(rapport.motifs[0].code, "ipv6_non_observe");
+    }
+
+    #[test]
+    fn https_detecte_une_ressource_servie_en_http() {
+        let mut capture_http = capture(vec![req(
+            "https://exemple.test/",
+            "Document",
+            "text/html",
+            None,
+            1000,
+        )]);
+        capture_http.requests.push(req(
+            "http://exemple.test/a.css",
+            "Stylesheet",
+            "text/css",
+            None,
+            100,
+        ));
+        let rapport = https(&capture_http, &[]);
+        assert_eq!(rapport.issue, Issue::NonConforme);
+        assert_eq!(rapport.motifs[0].code, "protocole_http_observe");
+        assert_eq!(
+            rapport.motifs[0].sujet.as_deref(),
+            Some("http://exemple.test/a.css")
+        );
+
+        let tout_https = capture(vec![req(
+            "https://exemple.test/",
+            "Document",
+            "text/html",
+            None,
+            1000,
+        )]);
+        assert_eq!(https(&tout_https, &[]).issue, Issue::Conforme);
+    }
+
+    #[test]
+    fn https_signale_une_requete_http_meme_si_elle_echoue() {
+        let mut capture_http = capture(vec![req(
+            "https://exemple.test/",
+            "Document",
+            "text/html",
+            None,
+            1000,
+        )]);
+        let mut ressource_http = req(
+            "http://exemple.test/introuvable.css",
+            "Stylesheet",
+            "text/css",
+            None,
+            0,
+        );
+        ressource_http.status = Some(404);
+        capture_http.requests.push(ressource_http);
+
+        assert_eq!(https(&capture_http, &[]).issue, Issue::NonConforme);
+    }
+
+    #[test]
+    fn ipv6_ne_conclut_que_sur_une_adresse_v6_observee() {
+        // `capture` insère déjà le document : c'est lui qu'il faut détailler.
+        let mut capture_v6 = capture(vec![]);
+        capture_v6.requests[0].remote_ip = Some("2001:db8::1".to_owned());
+        let rapport_v6 = ipv6(&capture_v6, &[]);
+        assert_eq!(rapport_v6.issue, Issue::Conforme);
+        assert!(!format!("{rapport_v6:?}").contains("2001:db8"));
+
+        let mut capture_v4 = capture(vec![]);
+        capture_v4.requests[0].remote_ip = Some("192.0.2.1".to_owned());
+        let rapport = ipv6(&capture_v4, &[]);
+        assert_eq!(rapport.issue, Issue::SansObjet);
+        assert_eq!(rapport.motifs[0].code, "ipv6_non_observe");
+    }
+
+    #[test]
+    fn tls_1_3_ne_conclut_que_sur_une_version_observee() {
+        let mut v13 = capture(vec![]);
+        v13.requests[0].tls_protocol = Some("TLS 1.3".to_owned());
+        assert_eq!(tls_1_3(&v13, &[]).issue, Issue::Conforme);
+
+        let mut v12 = capture(vec![]);
+        v12.requests[0].tls_protocol = Some("TLS 1.2".to_owned());
+        let rapport = tls_1_3(&v12, &[]);
+        assert_eq!(rapport.issue, Issue::SansObjet);
+        assert_eq!(rapport.motifs[0].code, "tls_version_anteriorisee");
+
+        let rapport = tls_1_3(&capture(vec![]), &[]);
+        assert_eq!(rapport.issue, Issue::SansObjet);
+        assert_eq!(rapport.motifs[0].code, "tls_1_3_non_observe");
+    }
+
+    #[test]
+    fn cache_sans_reutilisation_observable_reste_a_revoir() {
+        let mut css = req(
+            "https://exemple.test/a.css",
+            "Stylesheet",
+            "text/css",
+            None,
+            100,
+        );
+        css.response_headers.insert(
+            "cache-control".to_owned(),
+            "public, max-age=3600".to_owned(),
+        );
+        let rapport = cache_nouvel_acces(
+            &capture(vec![
+                req("https://exemple.test/", "Document", "text/html", None, 1000),
+                css,
+            ]),
+            &[],
+        );
+        assert_eq!(rapport.issue, Issue::SansObjet);
+        assert_eq!(rapport.motifs[0].code, "cache_reutilisation_non_observable");
+        assert!(rapport
+            .motifs
+            .iter()
+            .all(|m| m.code != "cache_control_absent"));
+    }
+
+    #[test]
+    fn cache_sans_en_tete_ajoute_un_motif_supplementaire() {
+        let rapport = cache_nouvel_acces(
+            &capture(vec![req(
+                "https://exemple.test/",
+                "Document",
+                "text/html",
+                None,
+                1000,
+            )]),
+            &[],
+        );
+        assert_eq!(rapport.issue, Issue::SansObjet);
+        assert!(rapport
+            .motifs
+            .iter()
+            .any(|m| m.code == "cache_control_absent"));
     }
 
     #[test]
@@ -717,6 +1094,8 @@ mod tests {
                 transferred_bytes: None,
                 decoded_bytes: None,
                 third_party: false,
+                remote_ip: None,
+                tls_protocol: None,
                 response_headers: std::collections::HashMap::from([(
                     "content-type".to_owned(),
                     "font/woff2".to_owned(),

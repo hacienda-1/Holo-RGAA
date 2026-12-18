@@ -87,3 +87,15 @@ La décision n'est pas modifiée ; cet amendement lève une ambiguïté apparue 
 - Le mapping des exigences est en rév. 3 : `1.3` se prononce sur la seule
   exigence validée par la fiche (le contact public), la vérification du nom du
   référent restant une citation du moyen de test.
+
+
+### Complément du 2026-12-18 (contrôles 3.3 et 6.2)
+
+Deux exigences supplémentaires du mapping (`ipv6@1`, `https@1`, `tls-1-3@1`,
+`cache-nouvel-acces@1`) sont désormais servies par des contrôles déclarés.
+La discipline d'honnêteté reste la même : HTTPS est conclu sur les URL
+observées ; IPv6 et TLS 1.3 ne concluent que sur une preuve effectivement
+collectée dans la capture (adresse distante, protocole négocié) ; la
+réutilisation du cache n'est pas observable dans Obscura 0.2.4 et sort
+toujours « à revoir » avec un motif explicite. Aucun de ces contrôles
+n'invente de seuil ni de verdict.

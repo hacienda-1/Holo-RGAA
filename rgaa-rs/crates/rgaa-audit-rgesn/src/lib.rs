@@ -3,22 +3,24 @@
 //! s'affirme sans preuve**.
 //!
 //! État honnête de la version 1 :
-//! - cinq contrôles déclarés dans `controles.toml`, portés par la capture réseau :
+//! - sept contrôles déclarés dans `controles.toml`, portés par la capture réseau :
 //!   `rgesn:6.1` (poids/requêtes, seuils de l'agence — assisté, plafonné « à
 //!   revoir » tant qu'ils ne sont pas fixés), `rgesn:6.3` (compression — peut
 //!   conclure non-conforme), `rgesn:4.8` (polices — peut conclure sur les deux
 //!   seuils cités par la fiche), `rgesn:5.1` (formats d'image, motif à examiner,
 //!   ne conclut jamais seul) et `rgesn:6.7` (ressources statiques, manquement
-//!   prouvable, mais le silence ne vaut pas conformité) ;
-//! - 6.3 et 4.8 sont les seuls contrôles dont la fiche autorise une conclusion
-//!   de conformité, et elle n'est rendue que sur mesure complète (voir
-//!   `checks.rs`) ; les 73 autres critères sortent « à revoir » : leur preuve
+//!   prouvable, mais le silence ne vaut pas conformité), `rgesn:3.3` (HTTPS
+//!   observable ; IPv6/TLS 1.3 seulement s'ils sont vus dans la capture) et
+//!   `rgesn:6.2` (réutilisation du cache non observable dans Obscura 0.2.4) ;
+//! - 6.3, 4.8 et HTTPS sont les seuls contrôles dont la fiche autorise une
+//!   conclusion de conformité, et elle n'est rendue que sur mesure complète
+//!   (voir `checks.rs`) ; les 71 autres critères sortent « à revoir » : leur preuve
 //!   est hors de portée d'un audit automatisé v1 (déclaration
 //!   d'écoconception, contrat d'hébergement, jugement éditorial) ;
 //! - **aucun taux de conformité n'est calculé.** Un taux est une affirmation :
 //!   comme pour le RGAA (cap « partielle », `coverage_percent`), il n'apparaît
 //!   que lorsqu'une couverture réelle le porte. Publier un score RGESN sur
-//!   cinq contrôles serait une non-conformité inventée dans 73 branches.
+//!   sept contrôles serait une non-conformité inventée dans 71 branches.
 
 pub mod checks;
 pub mod declaration;
@@ -602,6 +604,8 @@ mod tests {
             transferred_bytes: None,
             decoded_bytes: Some(bytes),
             third_party: false,
+            remote_ip: None,
+            tls_protocol: None,
             response_headers: std::collections::HashMap::from([(
                 String::from("Content-Type"),
                 content_type.into(),
@@ -665,8 +669,8 @@ mod tests {
             .collect();
         assert_eq!(
             sans_controle.len(),
-            73,
-            "78 critères − 5 contrôles déclarés"
+            71,
+            "78 critères − 7 contrôles déclarés"
         );
         for critere in &sans_controle {
             assert_eq!(
@@ -753,6 +757,8 @@ mod tests {
                 transferred_bytes: None,
                 decoded_bytes: Some(1000),
                 third_party: false,
+                remote_ip: None,
+                tls_protocol: None,
                 response_headers: std::collections::HashMap::from([(
                     "content-type".to_owned(),
                     "text/css".to_owned(),
@@ -767,6 +773,8 @@ mod tests {
             transferred_bytes: None,
             decoded_bytes: Some(2000),
             third_party: false,
+            remote_ip: None,
+            tls_protocol: None,
             response_headers: std::collections::HashMap::from([(
                 "content-type".to_owned(),
                 "text/html".to_owned(),
@@ -782,6 +790,8 @@ mod tests {
                 transferred_bytes: None,
                 decoded_bytes: Some(100_000),
                 third_party: false,
+                remote_ip: None,
+                tls_protocol: None,
                 response_headers: std::collections::HashMap::from([(
                     "content-type".to_owned(),
                     "font/woff2".to_owned(),
@@ -797,6 +807,8 @@ mod tests {
             transferred_bytes: None,
             decoded_bytes: Some(100),
             third_party: false,
+            remote_ip: None,
+            tls_protocol: None,
             response_headers: std::collections::HashMap::from([(
                 "content-type".to_owned(),
                 "text/css".to_owned(),
@@ -952,7 +964,7 @@ mod tests {
     fn les_controles_sont_valides_contre_le_catalogue() {
         let parsed = controles().expect("controles.toml valide");
         assert_eq!(parsed.referentiel, "rgesn");
-        assert_eq!(parsed.controles.len(), 5, "cinq contrôles en v1");
+        assert_eq!(parsed.controles.len(), 7, "sept contrôles en v1");
         assert_eq!(parsed.controles[0].critere.to_string(), "rgesn:6.1");
         assert_eq!(parsed.controles[0].automatisation, Automatisation::Assiste);
         for controle in &parsed.controles {
@@ -981,6 +993,8 @@ mod tests {
                 transferred_bytes: None,
                 decoded_bytes: Some(1_000),
                 third_party: false,
+                remote_ip: None,
+                tls_protocol: None,
                 response_headers: std::collections::HashMap::new(),
             }],
             cookies: None,

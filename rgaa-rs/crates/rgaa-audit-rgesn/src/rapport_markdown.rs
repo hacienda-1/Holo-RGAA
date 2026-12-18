@@ -39,6 +39,24 @@ fn remediation(code: &str) -> &'static str {
         "protocole_non_observable" => {
             "vérifier manuellement que le service prend en charge HTTP/2 ou HTTP/3 (fiche 6.7)"
         }
+        "protocole_http_observe" => {
+            "servir la ressource en HTTPS : la fiche 3.3 demande HTTPS et non HTTP"
+        }
+        "ipv6_non_observe" => {
+            "vérifier l'accessibilité IPv6 depuis un équipement IPv4 désactivé : la capture ne la prouve pas (fiche 3.3)"
+        }
+        "tls_1_3_non_observe" => {
+            "vérifier la prise en charge de TLS 1.3 côté serveur : la capture ne la montre pas (fiche 3.3)"
+        }
+        "tls_version_anteriorisee" => {
+            "activer TLS 1.3 et désactiver TLS 1.0/1.1 côté serveur (fiche 3.3)"
+        }
+        "cache_reutilisation_non_observable" => {
+            "accéder plusieurs fois au service et vérifier la réutilisation effective du cache (fiche 6.2)"
+        }
+        "cache_control_absent" => {
+            "déclarer une stratégie de cache frontend et documenter les en-têtes cache-control (fiche 6.2)"
+        }
         _ => "consulter la fiche du critère et documenter la preuve manquante",
     }
 }
@@ -164,6 +182,8 @@ mod tests {
                     transferred_bytes: None,
                     decoded_bytes: Some(2000),
                     third_party: false,
+                    remote_ip: None,
+                    tls_protocol: None,
                     response_headers: document_headers,
                 },
                 NetworkRequest {
@@ -174,6 +194,8 @@ mod tests {
                     transferred_bytes: None,
                     decoded_bytes: Some(1000),
                     third_party: false,
+                    remote_ip: None,
+                    tls_protocol: None,
                     response_headers: std::collections::HashMap::from([(
                         "content-type".to_owned(),
                         "text/css".to_owned(),

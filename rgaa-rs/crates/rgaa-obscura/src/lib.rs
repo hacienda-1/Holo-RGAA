@@ -83,6 +83,14 @@ pub struct NetworkRequest {
     /// `server`, `content-encoding`). `content-encoding` sert le contrôle RGESN
     /// 6.3 (compression des ressources texte).
     pub response_headers: HashMap<String, String>,
+    /// CDP `response.remoteIPAddress`, when the bridge exposes it. A literal
+    /// IPv6 address is positive evidence of IPv6 reachability for RGESN 3.3.
+    #[serde(default)]
+    pub remote_ip: Option<String>,
+    /// CDP `response.securityDetails.protocol` (e.g. `TLS 1.3`), when exposed.
+    /// Used by the RGESN 3.3 TLS check; absent is not a verdict.
+    #[serde(default)]
+    pub tls_protocol: Option<String>,
 }
 
 /// One cookie present after a page load. Values are deliberately never read.
@@ -758,6 +766,8 @@ impl ObscuraBridge {
                                 decoded_bytes: None,
                                 third_party: false,
                                 response_headers: HashMap::new(),
+                                remote_ip: None,
+                                tls_protocol: None,
                             });
                         pending.insert(id.to_owned());
                         quiet_until =
@@ -799,6 +809,15 @@ impl ObscuraBridge {
                             .map(|n| n as u16);
                         request.resource_type = params
                             .get("type")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned);
+                        request.remote_ip = response
+                            .get("remoteIPAddress")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned);
+                        request.tls_protocol = response
+                            .get("securityDetails")
+                            .and_then(|s| s.get("protocol"))
                             .and_then(|v| v.as_str())
                             .map(str::to_owned);
                         if request.resource_type.as_deref() == Some("Document") {
@@ -869,6 +888,8 @@ impl ObscuraBridge {
                             decoded_bytes: None,
                             third_party: false,
                             response_headers: HashMap::new(),
+                            remote_ip: None,
+                            tls_protocol: None,
                         },
                     );
                 }
