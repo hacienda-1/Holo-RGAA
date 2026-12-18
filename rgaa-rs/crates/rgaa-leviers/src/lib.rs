@@ -265,9 +265,14 @@ date_revue_humaine = "2026-01-02"
     #[test]
     fn registre_du_depot_contient_les_leviers_prd_sans_revue_humaine() {
         let registre = registre_du_depot().expect("registre livré valide");
-        assert_eq!(registre.leviers.len(), 7);
-        assert!(registre
+        // Les leviers `seo-*` sont ajoutés à l'approbation humaine, donc déjà relus.
+        let reglementaires: Vec<_> = registre
             .leviers
+            .iter()
+            .filter(|levier| !levier.id.starts_with("seo-"))
+            .collect();
+        assert_eq!(reglementaires.len(), 7);
+        assert!(reglementaires
             .iter()
             .all(|levier| levier.date_revue_humaine.is_none()));
         assert!(registre.leviers.iter().any(|levier| {
@@ -278,8 +283,7 @@ date_revue_humaine = "2026-01-02"
                 && levier.source.contains("LEGIARTI000048050213")
         }));
         assert!(usable_levers(&registre, Utc::now().date_naive())
-            .next()
-            .is_none());
+            .all(|levier| levier.id.starts_with("seo-")));
         assert!(validate(&registre).is_ok());
     }
 }

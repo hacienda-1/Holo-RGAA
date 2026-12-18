@@ -345,11 +345,12 @@ moteur = "seo"
     }
 
     #[test]
-    fn le_referentiel_livre_n_a_aucun_texte_et_ne_serialise_pas_les_brouillons() {
+    fn les_textes_livres_citent_leur_source_et_les_brouillons_ne_sont_pas_serialises() {
         assert!(crate::referentiel()
             .controles
             .iter()
-            .all(|c| c.explication.is_none()));
+            .filter_map(|c| c.explication.as_ref())
+            .all(|e| e.source_adresse.is_some() && e.source_phrase.is_some()));
         let r = lire(LOT);
         let json = serde_json::to_string(&r.controles[0]).unwrap();
         assert!(!json.contains("fictif de mesure") && !json.contains("explication"));

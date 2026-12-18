@@ -1,0 +1,13 @@
+{
+  "levier_id": "seo-donnees-structurees",
+  "source_url": "https://developers.google.com/search/docs/appearance/structured-data/sd-policies",
+  "consulte_le": "2026-12-16",
+  "avant": null,
+  "apres": {
+    "id": "seo-donnees-structurees",
+    "texte": "Une page dont les données structurées n'ont pas les propriétés requises n'est pas éligible aux résultats enrichis.",
+    "etat": "règles publiées par Google, susceptibles d'évoluer ; l'éligibilité ne garantit pas l'affichage",
+    "date": "2026-07-10",
+    "source": "https://developers.google.com/search/docs/appearance/structured-data/sd-policies",
+    "date_revue_humaine": "2026-12-17"}
+}

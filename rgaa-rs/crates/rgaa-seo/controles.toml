@@ -30,6 +30,14 @@ intitule = "robots.txt déclare au moins une directive Sitemap:"
 source = "html"
 nature = "repere"
 moteur = "seo"
+[controle.explication]
+mesure = "Le fichier robots.txt contient au moins une ligne « Sitemap: »."
+utilite = "Cette ligne indique aux moteurs où se trouve la liste des pages du site."
+correction = "Ajouter dans robots.txt une ligne « Sitemap: » suivie de l'adresse complète du sitemap."
+reserves = "La ligne est facultative. Un sitemap peut aussi être déclaré dans Search Console, ce que ce contrôle ne voit pas."
+source_adresse = "https://developers.google.com/crawling/docs/robots-txt/create-robots-txt"
+source_date = "2025-11-21"
+source_phrase = "sitemap: [Optional, zero or more per file] The location of a sitemap for this site."
 
 [[controle]]
 id = "T04"
@@ -39,6 +47,14 @@ intitule = "robots.txt ≤ 500 Kio (au-delà Google ignore la suite)"
 source = "html"
 nature = "exigence"
 moteur = "seo"
+[controle.explication]
+mesure = "La taille du fichier robots.txt ne dépasse pas 500 Kio."
+utilite = "Google ignore tout ce qui se trouve après cette limite : des règles peuvent ne pas être appliquées."
+correction = "Raccourcir le fichier, par exemple en regroupant les règles par dossier."
+reserves = "La limite citée est celle de Google. D'autres robots peuvent avoir une autre limite."
+source_adresse = "https://developers.google.com/crawling/docs/robots-txt/robots-txt-spec"
+source_date = "2026-12-04"
+source_phrase = "Google enforces a robots.txt file size limit of 500 kibibytes (KiB). Content which is after the maximum file size is ignored."
 
 [[controle]]
 id = "T05"
@@ -138,6 +154,14 @@ intitule = "Une seule variante d'hôte (www ou sans www) ; l'autre redirige"
 source = "html"
 nature = "recommandation"
 moteur = "seo"
+[controle.explication]
+mesure = "Les variantes d'adresse testées, avec et sans « www », aboutissent au même nom d'hôte."
+utilite = "Une seule adresse évite que la même page existe en double."
+correction = "Choisir une variante et rediriger l'autre vers elle, de façon permanente."
+reserves = "Seules les variantes testées pendant l'audit sont comparées."
+source_adresse = "https://developers.google.com/search/docs/crawling-indexing/consolidate-duplicate-urls"
+source_date = "2026-07-10"
+source_phrase = "Pick one of those URLs as your canonical URL, and use redirects to send traffic from the other URLs to your preferred URL."
 
 [[controle]]
 id = "T16"
@@ -210,6 +234,14 @@ intitule = "Liens internes en 4xx ou 5xx (au-delà du sitemap)"
 source = "html"
 nature = "recommandation"
 moteur = "seo"
+[controle.explication]
+mesure = "Les pages du site vers lesquelles le site fait un lien répondent sans erreur."
+utilite = "Un lien cassé arrête le visiteur et le robot."
+correction = "Corriger l'adresse du lien, le retirer, ou rediriger vers la bonne page."
+reserves = "Seules les pages parcourues pendant l'audit sont vérifiées."
+source_adresse = "https://support.google.com/webmasters/answer/7440203?hl=en"
+source_date = "2026-12-16"
+source_phrase = "In general, we recommend fixing only 404 errors that you link to yourself or list in a sitemap."
 
 [[controle]]
 id = "T24"
@@ -273,6 +305,14 @@ intitule = "hreflang réciproque : la page cible renvoie vers la page source"
 source = "html"
 nature = "exigence"
 moteur = "seo"
+[controle.explication]
+mesure = "Quand une page désigne une autre version de langue, celle-ci la désigne en retour."
+utilite = "Sans ce lien dans les deux sens, Google ignore ces indications de langue."
+correction = "Ajouter sur la page cible la balise hreflang qui renvoie vers la page de départ."
+reserves = "Seules les pages parcourues pendant l'audit sont vérifiées."
+source_adresse = "https://developers.google.com/search/docs/specialty/international/localized-versions"
+source_date = "2026-09-21"
+source_phrase = "If two pages don't both point to each other, the tags will be ignored."
 
 [[controle]]
 id = "T31"
@@ -309,6 +349,14 @@ intitule = "<title> présent et non vide"
 source = "html"
 nature = "exigence"
 moteur = "seo"
+[controle.explication]
+mesure = "Chaque page a un titre (balise <title>) qui n'est pas vide."
+utilite = "Le titre nomme la page dans l'onglet du navigateur et peut servir de titre dans les résultats de recherche."
+correction = "Écrire pour chaque page un titre qui dit ce qu'elle contient."
+reserves = "Google peut afficher un autre titre que celui de la page."
+source_adresse = "https://developers.google.com/search/docs/appearance/title-link"
+source_date = "2025-12-10"
+source_phrase = "Make sure every page on your site has a title specified in the <title> element."
 
 [[controle]]
 id = "O02"
@@ -363,6 +411,14 @@ intitule = "Meta description unique sur le périmètre"
 source = "html"
 nature = "recommandation"
 moteur = "seo"
+[controle.explication]
+mesure = "Deux pages indexables ne portent pas la même meta description."
+utilite = "Une description propre à chaque page aide à la distinguer dans les résultats."
+correction = "Écrire une description différente pour chaque page, en commençant par les plus consultées."
+reserves = "Google peut composer son propre extrait à la place de la description."
+source_adresse = "https://developers.google.com/search/docs/appearance/snippet"
+source_date = "2026-04-20"
+source_phrase = "Identical or similar descriptions on every page of a site aren't helpful when individual pages appear in search results."
 
 [[controle]]
 id = "O08"
@@ -390,6 +446,14 @@ intitule = "Un seul canonical, placé dans <head>"
 source = "html"
 nature = "exigence"
 moteur = "seo"
+[controle.explication]
+mesure = "Quand une page déclare une adresse canonique, elle n'en déclare qu'une, dans l'en-tête <head>."
+utilite = "Google n'accepte cette balise que dans l'en-tête. Plusieurs balises peuvent donner un résultat inattendu."
+correction = "Garder une seule balise rel=\"canonical\", placée dans <head>."
+reserves = "Google traite l'adresse canonique comme un signal et peut en retenir une autre."
+source_adresse = "https://developers.google.com/search/docs/crawling-indexing/consolidate-duplicate-urls"
+source_date = "2026-07-10"
+source_phrase = "The rel=\"canonical\" link element is only accepted if it appears in the <head> section of the HTML"
 
 [[controle]]
 id = "O12"
@@ -714,6 +778,14 @@ intitule = "Product : name et au moins offers, review ou aggregateRating"
 source = "html"
 nature = "exigence"
 moteur = "seo"
+[controle.explication]
+mesure = "Chaque produit décrit en données structurées a un nom et au moins une des propriétés offers (offre), review (avis) ou aggregateRating (note moyenne)."
+utilite = "Sans l'une de ces informations, la page n'est pas éligible à la présentation enrichie des produits."
+correction = "Compléter la description du produit avec des informations visibles sur la page."
+reserves = "L'éligibilité ne garantit pas l'affichage. Les fiches de marchand ont des exigences de plus, non vérifiées ici. Le contenu de ces propriétés n'est pas vérifié."
+source_adresse = "https://developers.google.com/search/docs/appearance/structured-data/product-snippet"
+source_date = "2026-09-08"
+source_phrase = "Product snippets require either review or aggregateRating or offers"
 
 [[controle]]
 id = "S11"
@@ -840,6 +912,14 @@ intitule = "Google-Extended bloqué alors que Googlebot est autorisé : sans eff
 source = "html"
 nature = "repere"
 moteur = "seo"
+[controle.explication]
+mesure = "robots.txt bloque Google-Extended alors qu'il autorise Googlebot."
+utilite = "Ce blocage limite certains usages des contenus par les IA de Google. Il ne change rien à la présence du site dans la recherche."
+correction = "Rien à corriger si le choix est voulu. Sinon, retirer la règle qui bloque Google-Extended."
+reserves = "C'est un choix de l'éditeur, pas un défaut."
+source_adresse = "https://developers.google.com/crawling/docs/google-extended"
+source_date = "2026-11-24"
+source_phrase = "Google-Extended doesn't impact a site's inclusion in Google Search nor is it used as a ranking signal in Google Search."
 
 [[controle]]
 id = "A03"
