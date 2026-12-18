@@ -8,7 +8,6 @@
 //! `replay --set <jeu>` rejoue un jeu existant sans navigateur ni réseau.
 
 use clap::{Args, Subcommand};
-use rgaa_audit_rgesn::checks::domaine_enregistrable;
 use rgaa_audit_rgesn::declaration::{date_valide, Declaration};
 use rgaa_audit_rgesn::preuve::empreinte_contenu;
 use rgaa_audit_rgesn::rapport_markdown::rendre;
@@ -61,7 +60,12 @@ pub enum RgesnCommand {
         #[command(flatten)]
         options: AuditOptions,
         /// Format de sortie en mode `--capture` : `md` (défaut) ou `json`.
-        #[arg(long, default_value = "md", value_parser = ["md", "json"])]
+        #[arg(
+            long,
+            default_value = "md",
+            value_parser = ["md", "json"],
+            conflicts_with = "url"
+        )]
         format: String,
         /// Écrire la sortie dans un fichier au lieu de stdout (mode `--capture`).
         #[arg(long, value_name = "FICHIER", conflicts_with = "url")]
@@ -161,6 +165,21 @@ fn date_evaluation(date: Option<String>) -> Result<String, CliError> {
     Ok(date)
 }
 
+/// Un audit sans document chargé (2xx) n'a rien mesuré : aucun artefact ne
+/// doit être écrit et aucun verdict ne doit être présenté comme établi.
+fn exiger_etape_critique(capture: &NetworkCapture) -> Result<(), CliError> {
+    if capture.requests.iter().any(|r| {
+        r.resource_type.as_deref() == Some("Document")
+            && r.status.is_some_and(|status| (200..300).contains(&status))
+    }) {
+        Ok(())
+    } else {
+        Err(CliError::execution(
+            "aucune étape critique mesurée : l'audit n'a pas eu lieu",
+        ))
+    }
+}
+
 fn etat(statut: &CriterionStatus) -> &'static str {
     match statut {
         CriterionStatus::Pass => "conforme",
@@ -254,14 +273,17 @@ async fn capture_depuis_url(url: &str) -> Result<NetworkCapture, CliError> {
     let Some(hote) = parsed.host_str().map(str::to_owned) else {
         return Err(CliError::invalid_input("--url : hôte absent"));
     };
-    let racine = domaine_enregistrable(&hote).to_owned();
     let domaines: Vec<String> = controles()
         .map(|controles| controles.domaines_controles.clone())
         .unwrap_or_default();
-    // Même règle que les contrôles : domaine enregistrable du document, plus
-    // la liste blanche explicite. Un CDN tiers non déclaré n'est pas collecté.
+    // Filtre au plus près de la page : l'hôte servi et ses sous-domaines
+    // réels, plus la liste blanche explicite. L'approximation « deux derniers
+    // labels » de `domaine_enregistrable` élargirait la collecte à des tiers
+    // (`www.service.gouv.fr` → `gouv.fr`, pareil pour co.uk / com.au).
     let autoriser = move |candidat: &str| -> bool {
-        domaine_enregistrable(candidat) == racine || domaines.iter().any(|d| d == candidat)
+        candidat == hote
+            || candidat.ends_with(&format!(".{hote}"))
+            || domaines.iter().any(|d| d == candidat)
     };
 
     let mut bridge = ObscuraBridge::from_env()
@@ -330,6 +352,9 @@ pub async fn run(args: RgesnArgs) -> Result<i32, CliError> {
             );
 
             if url_mode {
+                // Vérifier avant toute écriture : sinon les artefacts
+                // affirment des verdicts que l'erreur désavoue.
+                exiger_etape_critique(&capture)?;
                 let (jeu, evaluation, rapport_md) =
                     ecrire_resultats(&out_dir, &capture, &rapport, &date)?;
                 for ligne in lignes_criteres(&rapport) {
@@ -338,16 +363,6 @@ pub async fn run(args: RgesnArgs) -> Result<i32, CliError> {
                 println!("{}", jeu.display());
                 println!("{}", evaluation.display());
                 println!("{}", rapport_md.display());
-                // Un audit sans Document chargé n'a rien mesuré : ne pas
-                // laisser croire qu'un verdict repose sur une preuve.
-                if !capture.requests.iter().any(|r| {
-                    r.resource_type.as_deref() == Some("Document")
-                        && r.status.is_some_and(|status| (200..300).contains(&status))
-                }) {
-                    return Err(CliError::execution(
-                        "aucune étape critique mesurée : l'audit n'a pas eu lieu",
-                    ));
-                }
                 Ok(0)
             } else {
                 let sortie = if format == "json" {
@@ -396,6 +411,7 @@ pub async fn run(args: RgesnArgs) -> Result<i32, CliError> {
                 seuils.as_ref(),
                 cle.as_ref(),
             );
+            exiger_etape_critique(&capture)?;
             let dossier = out_dir.unwrap_or_else(|| set.clone());
             let (jeu, evaluation, rapport_md) =
                 ecrire_resultats(&dossier, &capture, &rapport, &date)?;
@@ -480,6 +496,26 @@ mod tests {
             "pdf"
         ])
         .is_err());
+    }
+
+    #[test]
+    fn une_capture_sans_document_charge_est_refusee() {
+        let capture = NetworkCapture::default();
+        assert!(exiger_etape_critique(&capture).is_err());
+        let mut capture = NetworkCapture::default();
+        capture.requests.push(rgaa_obscura::NetworkRequest {
+            id: "doc".to_owned(),
+            url: "https://exemple.test/".to_owned(),
+            status: Some(200),
+            resource_type: Some("Document".to_owned()),
+            transferred_bytes: None,
+            decoded_bytes: None,
+            third_party: false,
+            response_headers: Default::default(),
+            remote_ip: None,
+            tls_protocol: None,
+        });
+        assert!(exiger_etape_critique(&capture).is_ok());
     }
 
     #[test]

@@ -590,6 +590,10 @@ pub fn https(capture: &NetworkCapture, hotes_supplementaires: &[String]) -> Resu
         id: HTTPS.id,
         issue: if !http.is_empty() {
             Issue::NonConforme
+        } else if juges.is_empty() {
+            // Aucune requête jugable (hôte du document non analysable) : le
+            // silence ne peut pas valider « En HTTPS et non en HTTP ».
+            Issue::SansObjet
         } else {
             Issue::Conforme
         },
@@ -619,9 +623,16 @@ pub fn ipv6(capture: &NetworkCapture, _hotes_supplementaires: &[String]) -> Resu
         .and_then(|r| r.remote_ip.as_deref())
         .map(str::trim)
         .filter(|ip| !ip.is_empty());
+    // Une adresse IPv4-mappée en IPv6 (`::ffff:203.0.113.5`) est une
+    // connexion IPv4 : elle ne prouve pas l'accessibilité IPv6.
+    let est_ipv6 = |ip: &str| {
+        ip.parse::<std::net::IpAddr>().is_ok_and(
+            |adresse| matches!(adresse, std::net::IpAddr::V6(v6) if v6.to_ipv4_mapped().is_none()),
+        )
+    };
     let (issue, motifs, observation) = match ip {
         // L'adresse elle-même n'est pas publiée dans le rapport.
-        Some(ip) if ip.contains(':') => (
+        Some(ip) if est_ipv6(ip) => (
             Issue::Conforme,
             vec![],
             "document servi depuis une adresse IPv6 (adresse non publiée)".to_owned(),
@@ -825,6 +836,25 @@ mod tests {
             .motifs
             .iter()
             .any(|m| m.code == "enregistrement_content_encoding_absent"));
+    }
+
+    #[test]
+    fn https_sans_requete_jugeable_ne_valide_rien() {
+        let mut capture = capture(vec![]);
+        // Document chargé mais URL non analysable : hotes_controles l'exclut.
+        capture.requests[0].url = String::new();
+        let rapport = https(&capture, &[]);
+        assert_eq!(rapport.issue, Issue::SansObjet);
+        assert!(rapport.motifs.is_empty());
+    }
+
+    #[test]
+    fn ipv4_mappee_en_ipv6_n_etablit_pas_ipv6() {
+        let mut capture = capture(vec![]);
+        capture.requests[0].remote_ip = Some("::ffff:203.0.113.5".to_owned());
+        let rapport = ipv6(&capture, &[]);
+        assert_eq!(rapport.issue, Issue::SansObjet);
+        assert_eq!(rapport.motifs[0].code, "ipv6_non_observe");
     }
 
     #[test]

@@ -79,6 +79,9 @@ critere = "rgesn:3.3"
 automatisation = "assiste"
 check = "https@1"
 etablit_conformite = true
+# Motifs de l'ensemble du critère 3.3 : `protocole_http_observe` vient de
+# https@1 (check ci-dessus) ; les motifs IPv6/TLS viennent des exigences
+# `3.3/ipv6` (ipv6@1) et `3.3/tls-1-3` (tls-1-3@1) du mapping, pas de ce contrôle.
 motifs = ["protocole_http_observe", "ipv6_non_observe", "tls_1_3_non_observe", "tls_version_anteriorisee"]
 source = "capture réseau : URL (scheme), adresse IP distante, protocole TLS (#608)"
 preuve = "fiche 3.3 : HTTPS et non HTTP ; IPv6 ; TLS 1.3 lorsque la capture les observe"
