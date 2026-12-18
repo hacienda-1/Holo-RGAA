@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Comparaison SEO, AEO et GEO · Holo</title>
+<style>
+body{font:1rem/1.5 system-ui;margin:auto;padding:3vw;max-width:70rem;color:#153438;background:#f4f6f3;overflow-wrap:anywhere}
+h1,h2{line-height:1.2}fieldset,details{background:white;padding:1rem;margin:1rem 0;border:1px solid #64837d;min-width:0}
+legend,summary,label{font-weight:bold}select,button{font:inherit;padding:.65rem;max-width:100%;display:block;margin:.4rem 0}
+button{background:#07564f;color:white;border:none;cursor:pointer}button:disabled{background:#565f60}
+summary{cursor:pointer}select{width:100%}button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #953a00;outline-offset:3px}
+#rang{padding:1rem;background:#d7eee6}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+@media print{button,select{display:none}fieldset{break-inside:avoid}}
+</style>
+<main>
+<strong>HOLO / Analyse comparative</strong>
+<h1>Comparaison SEO, AEO et GEO</h1>
+<div id="sites"></div>
+<h2>Pages à rapprocher</h2>
+<p>Vérifiez que les pages répondent au même besoin. Les suggestions utilisent le titre, le premier H1 et le chemin. Sélectionnez une page par site ou laissez la ligne incomplète pour l’exclure. Chaque page ne peut compter qu’une fois.</p>
+<div id="choix"></div>
+<button id="confirmer" type="button">Confirmer les paires en lot</button>
+<h2>Classement</h2>
+<div role="status" id="rang"></div>
+<p>Chaque signal présent compte pour un point. Seuls les contrôles mesurables sur tous les sites pour une même paire comptent. Ces résultats décrivent l’échantillon, sans attester de conformité ni de visibilité dans les moteurs IA.</p>
+<div id="preuves"></div>
+<noscript>Activez JavaScript pour sélectionner les pages et calculer les résultats localement.</noscript>
+</main>
+<script type="application/json" id="donnees">DONNEES_ICI</script>
+<script>
+const sites = JSON.parse(document.querySelector('#donnees').textContent)
+const base = sites[0], autres = sites.slice(1)
+const controles = {O01:'SEO · titre renseigné', O02:'SEO · titre unique', A06:'AEO · réponse directe', G04:'GEO · lien sameAs de référence'}
+const rang = document.querySelector('#rang'), bouton = document.querySelector('#confirmer')
+const preuves = document.querySelector('#preuves')
+function ajouter(parent, balise, texte) {
+  const element = document.createElement(balise)
+  element.textContent = texte
+  parent.append(element)
+  return element
+}
+function langue(p) { return (p.lang || '').toLowerCase().split('-')[0] }
+function compatible(a,b) { return !langue(a) || !langue(b) || langue(a) === langue(b) }
+function fonctionPage(p) {
+  const texte = [p.h1,p.titre,new URL(p.url).pathname].join(' ').toLowerCase()
+  for (const [fonction,mots] of Object.entries({
+    tarifs:/\b(tarifs?|prix|pricing|prices?)\b/,contact:/\b(contact|contacter|contacts)\b/,
+    assistance:/\b(faq|aide|help)\b/,actualites:/\b(blog|news|actualités)/
+  })) if (mots.test(texte)) return fonction
+  return new URL(p.url).pathname === '/' ? 'accueil' : ''
+}
+function suggestion(a,b) {
+  if (!compatible(a,b)) return false
+  const f = fonctionPage(a), g = fonctionPage(b)
+  if (f && g) return f === g
+  return ['h1','titre'].some(k=>a[k]?.trim() && a[k].toLowerCase() === b[k]?.toLowerCase())
+    || new URL(a.url).pathname === new URL(b.url).pathname
+}
+function description(p) { return [p.url,p.h1,p.titre,p.lang].filter(Boolean).join(' · ') }
+for (const s of sites) {
+  ajouter(document.querySelector('#sites'),'p',s.site+' · '+s.date+' · pages disponibles : '+s.pages.length+' · écartées : '+s.exclues)
+}
+const lignes = base.pages.map(a=>{
+  const cadre = ajouter(document.querySelector('#choix'),'fieldset','')
+  ajouter(cadre,'legend',description(a))
+  return autres.map(s=>{
+    const label = ajouter(cadre,'label',s.site)
+    const liste = ajouter(label,'select','')
+    const candidates = s.pages.filter(b=>suggestion(a,b))
+    liste.add(new Option(candidates.length>1?'Plusieurs suggestions · choisir':'Sans équivalent',''))
+    for (const [i,b] of s.pages.entries()) {
+      if (!compatible(a,b)) continue
+      const proposee = candidates.includes(b)
+      liste.add(new Option((proposee?'Suggestion · ':'')+description(b),String(i),false,proposee && candidates.length===1))
+    }
+    const detail = ajouter(cadre,'p','')
+    return {liste,detail}
+  })
+})
+function actualiser(confirme) {
+  preuves.replaceChildren()
+  rang.replaceChildren()
+  const paires = lignes.map((ligne,i)=>[base.pages[i],...ligne.map(({liste,detail},j)=>{
+    const b = autres[j].pages[liste.value]
+    detail.textContent = b ? description(b) : 'Page non sélectionnée'
+    return b
+  })]).filter(g=>g.every(Boolean))
+  const doublon = sites.some((_,i)=>new Set(paires.map(g=>g[i])).size!==paires.length)
+  const langues = paires.some(g=>new Set(g.map(langue).filter(Boolean)).size>1)
+  bouton.disabled = doublon || langues || !paires.length
+  rang.textContent = doublon ? 'Une page est utilisée plusieurs fois. Corrigez la sélection.'
+    : langues ? 'Les langues des pages diffèrent.'
+    : !paires.length ? 'Aucune paire complète.'
+    : paires.length+' paire(s) à confirmer. Classement suspendu.'
+  if (!confirme || bouton.disabled) return
+  let communs = 0
+  const scores = sites.map(()=>0)
+  for (const groupe of paires) {
+    const bloc = ajouter(preuves,'details','')
+    ajouter(bloc,'summary','Preuves · '+groupe[0].url)
+    for (const [id,nom] of Object.entries(controles)) {
+      const commun = groupe.every(p=>p.preuves[id])
+      if (commun) communs++
+      ajouter(bloc,'h3',id+' · '+nom+(commun?'':' · exclu pour tous'))
+      groupe.forEach((p,i)=>{
+        const r = p.preuves[id]
+        if (commun && r.present) scores[i]++
+        ajouter(bloc,'p',p.url+' — '+(!r?'Indisponible, ambigu ou non applicable':r.present?'Signal présent':'Signal absent'))
+        if (r) ajouter(bloc,'pre',r.sujet+' '+JSON.stringify(r.valeurs,null,2))
+      })
+    }
+  }
+  const total = paires.length*Object.keys(controles).length
+  rang.textContent = 'Paires confirmées : '+paires.length+' · couverture commune : '+communs+'/'+total
+  if (!communs) { ajouter(rang,'p','Aucun signal commun mesurable. Classement impossible.'); return }
+  if (communs<total || paires.length===1) ajouter(rang,'p','Échantillon limité ou couverture partielle.')
+  const ordre = sites.map((s,i)=>({site:s.site,score:scores[i]})).sort((a,b)=>b.score-a.score)
+  for (const r of ordre) ajouter(rang,'p',(1+ordre.findIndex(x=>x.score===r.score))+'. '+r.site+' · '+r.score+'/'+communs)
+}
+document.querySelector('#choix').addEventListener('change',()=>actualiser(false))
+bouton.addEventListener('click',()=>actualiser(true))
+actualiser(false)
+</script>
+</html>

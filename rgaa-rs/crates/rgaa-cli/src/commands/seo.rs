@@ -20,6 +20,11 @@ pub struct SeoArgs {
 
 #[derive(Debug, clap::Subcommand)]
 pub enum SeoCommand {
+    /// Compare public snapshots. Open the HTML output to confirm page matches in bulk.
+    Comparer {
+        #[clap(required = true, num_args = 2..)]
+        instantanes: Vec<PathBuf>,
+    },
     /// List the deterministic controls (ID, family, source, nature, engine).
     Controles {
         #[clap(long)]
@@ -127,6 +132,28 @@ pub async fn run(args: SeoArgs, key_file: Option<PathBuf>) -> Result<i32, CliErr
             .map_err(|e| CliError::execution(e.to_string()))
     };
     match args.command {
+        SeoCommand::Comparer { instantanes } => {
+            let mut sites = Vec::new();
+            let mut origines = std::collections::BTreeSet::new();
+            let mut date = None;
+            for chemin in instantanes {
+                let i = lire_instantane(&chemin)?;
+                if date.replace(i.date).is_some_and(|d| d != i.date) {
+                    return Err(CliError::invalid_input(
+                        "Comparer des captures du même jour",
+                    ));
+                }
+                let site = rgaa_seo::comparaison::preparer(i).map_err(CliError::invalid_input)?;
+                if !origines.insert(site["site"].to_string()) {
+                    return Err(CliError::invalid_input(
+                        "Chaque origine doit être distincte",
+                    ));
+                }
+                sites.push(site);
+            }
+            ecrire(&mut sortie, &rgaa_seo::comparaison::tableau(&sites))?;
+            Ok(0)
+        }
         SeoCommand::Controles { famille, json } => {
             let controles: Vec<_> = rgaa_seo::referentiel()
                 .controles
