@@ -55,7 +55,7 @@ pub enum RgesnCommand {
 
 fn hex_decode(texte: &str) -> Option<Vec<u8>> {
     let nettoye: String = texte.chars().filter(|c| !c.is_whitespace()).collect();
-    if nettoye.len() % 2 != 0 || nettoye.is_empty() {
+    if nettoye.is_empty() || !nettoye.len().is_multiple_of(2) {
         return None;
     }
     (0..nettoye.len())
