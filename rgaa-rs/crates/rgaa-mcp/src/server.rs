@@ -1364,7 +1364,7 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 53] {
+    pub const fn tool_names() -> [&'static str; 52] {
         [
             "seo.list_controls",
             "seo.evaluate",
