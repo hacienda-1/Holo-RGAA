@@ -8,7 +8,7 @@
 > **État d'intégration (2026-12-17)** : P0, P1 et P2 réalisés dans la PR #966.
 > - P0 : fichiers `rgesn-2024.json` et `rgesn-mapping.json` vendus avec empreintes SHA-256 vérifiées,
 >   types Rust `ReferentielOfficiel` / `MappingRgesn`, module `declaration.rs` (YAML `reponses` +
->   `confirmations`, proposition → établi, réponses échues), rapport au niveau exigence (10 exigences,
+>   `confirmations`, proposition → établi, réponses échues), rapport au niveau exigence (9 exigences, rév. 3,
 >   74 critères `a_decouper` honnêtes).
 > - P1 : cinq contrôles (`perf.structure`, `compression-texte@1`, `polices-limitees@1`,
 >   `formats-images@1`, `ressources-statiques@1`) déclarés dans `controles.toml` avec `reads`, `motifs`
@@ -17,6 +17,14 @@
 > - P2 : `preuve.rs` (masquage avant empreinte, empreinte canonique + clé de comparaison),
 >   `rapport_markdown.rs` (78 critères, remédiation par motif), jeu témoin local `tests/witness/`
 >   (capture + attendus, sans réseau ni secret).
+>
+> **Mise à jour 2026-12-18 (après relecture)** : mapping passé en rév. 3 (9 exigences —
+> 1.3 ne porte plus qu'une exigence, le contact public, seule validation prévue par la fiche ; le
+> nom du référent est conservé comme citation du moyen de test) ; tables 5.3 et 5.4 du JSON fiché
+> réalignées cellule par cellule sur le PDF officiel (SHA-256 vérifié) ; la déclaration porte
+> l'empreinte canonique reprise dans le rapport avec la date d'évaluation, et peut être scopée
+> `service: <domaine>` (une déclaration posée pour un autre service est sans effet) ; les contrôles
+> 6.3/4.8 concluent sur mesure complète, les autres n'établissent rien seuls ; la parité tool_names/dispatch côté HTTP est garantie par un test de contrat (every_advertised_tool_has_a_dispatch_arm).
 >
 > **Aucun score n'a été ajouté** — les éléments « ne pas reprendre » ci-dessous restent écartés.
 
