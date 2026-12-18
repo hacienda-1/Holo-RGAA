@@ -649,7 +649,7 @@ async fn call_tool(
                 )
             })?
         }
-        "a11y.rgesn_audit" => {
+        "rgesn_audit" | "a11y.rgesn_audit" => {
             let req: rgaa_mcp::RgesnAuditInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.a11y_rgesn_audit(Parameters(req))?;
             resp
