@@ -649,6 +649,11 @@ async fn call_tool(
                 )
             })?
         }
+        "a11y.rgesn_audit" => {
+            let req: rgaa_mcp::RgesnAuditInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.a11y_rgesn_audit(Parameters(req))?;
+            resp
+        }
         "list_comptes_clients" | "compte_list" => {
             let req: rgaa_mcp::CompteListInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.compte_list(Parameters(req)).await?;
