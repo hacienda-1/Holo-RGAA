@@ -40,6 +40,9 @@ pub enum SeoCommand {
         /// Only list findings that are not `conforme`.
         #[clap(long)]
         ecarts: bool,
+        /// Print the standalone HTML consultant report.
+        #[clap(long, conflicts_with_all = ["json", "ecarts"])]
+        html: bool,
     },
     /// Sign a batch of explanatory texts with the reviewer's personal key.
     /// Without ids: every text that is unsigned, altered or expired.
@@ -181,9 +184,20 @@ pub async fn run(args: SeoArgs, key_file: Option<PathBuf>) -> Result<i32, CliErr
             instantane,
             json,
             ecarts,
+            html,
         } => {
             let rapport = rgaa_seo::evaluer(&lire_instantane(&instantane)?);
-            if json {
+            if html {
+                let cle = key_file
+                    .as_deref()
+                    .filter(|p| p.exists())
+                    .map(crate::commands::approve::load_key)
+                    .transpose()?;
+                ecrire(
+                    &mut sortie,
+                    &rgaa_seo::rapport_consultant(&rapport, cle.as_ref()),
+                )?;
+            } else if json {
                 let texte = serde_json::to_string_pretty(&rapport)
                     .map_err(|e| CliError::execution(e.to_string()))?;
                 ecrire(&mut sortie, &format!("{texte}\n"))?;
