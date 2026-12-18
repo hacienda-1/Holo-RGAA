@@ -1,83 +1,8 @@
 {
   "rgesn": "rgesn@2024",
-  "mapping_rev": 3,
+  "mapping_rev": 4,
   "retires": [],
-  "a_decouper": [
-    "1.1",
-    "1.2",
-    "1.4",
-    "1.5",
-    "1.6",
-    "1.7",
-    "1.8",
-    "1.9",
-    "1.10",
-    "2.1",
-    "2.2",
-    "2.3",
-    "2.4",
-    "2.5",
-    "2.6",
-    "2.7",
-    "2.8",
-    "2.9",
-    "2.10",
-    "3.1",
-    "3.2",
-    "3.4",
-    "3.5",
-    "3.6",
-    "3.7",
-    "4.1",
-    "4.2",
-    "4.3",
-    "4.4",
-    "4.5",
-    "4.6",
-    "4.7",
-    "4.8",
-    "4.9",
-    "4.10",
-    "4.11",
-    "4.12",
-    "4.13",
-    "4.14",
-    "4.15",
-    "5.1",
-    "5.2",
-    "5.3",
-    "5.4",
-    "5.5",
-    "5.6",
-    "5.7",
-    "5.8",
-    "6.1",
-    "6.4",
-    "6.5",
-    "6.6",
-    "6.7",
-    "7.1",
-    "7.2",
-    "7.3",
-    "7.4",
-    "8.1",
-    "8.2",
-    "8.3",
-    "8.4",
-    "8.5",
-    "8.6",
-    "8.7",
-    "8.8",
-    "8.9",
-    "8.10",
-    "9.1",
-    "9.2",
-    "9.3",
-    "9.4",
-    "9.5",
-    "9.6",
-    "9.7"
-  ],
+  "a_decouper": [],
   "exigences": {
     "1.3": [
       {
@@ -279,6 +204,1291 @@
         "checks": [
           "compression-texte@1"
         ]
+      }
+    ],
+    "1.1": [
+      {
+        "id": "1.1/etude-impact",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Un service numérique valide ce critère s’il fait l’objet d’une étude visant à évaluer et justifier les impacts environnementaux et sociaux."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "1.2": [
+      {
+        "id": "1.2/etude-impact",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Donner accès à ces documents de référence de la phase de recherche : entretiens utilisateurs, étude UX, benchmark, personas, étude marketing, etc., permettant de définir précisément les utilisateurs-cibles. Sur la base de ces éléments, des recherches, observations, sondages ou autres devraient également être accessibles, permettant de définir précisément l’expression de besoins métiers ou les attentes réelles des utilisateurs ciblés."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "1.4": [
+      {
+        "id": "1.4/declaration",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Pour valider ce critère, il convient de mettre en œuvre une revue ou autoévaluation régulière appliquant ce référentiel et d’en rendre compte dans la déclaration d’écoconception du service. Des audits de performance et des tests de charge réguliers devront également être effectués."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "1.5": [
+      {
+        "id": "1.5/etude-impact",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Des indicateurs ont été identifiés pour renseigner l’empreinte environnementale du service numérique. Si la disponibilité des données le permet, ces indicateurs devront s’appuyer sur la méthodologie ACV. Lors de la revue du document, les questions suivantes requièrent une attention particulière :"
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "1.6": [
+      {
+        "id": "1.6/donnees",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Contrôler le type et la quantité de données collectées, traitées et stockées par le service."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "1.7": [
+      {
+        "id": "1.7/profils",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Si le service repose sur des mécanismes de chiffrement, documenter dans la déclaration d’écoconception du service la pertinence du choix de mise en œuvre des mécanismes cryptographiques en fonction des risques de sécurité informatique du service et de la minimisation de l’empreinte environnementale associée."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "1.8": [
+      {
+        "id": "1.8/declaration",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si le code du service est publié en licence libre ou si les choix et efforts effectués en la matière sont justifiés dans la déclaration d’écoconception du service numérique."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "1.9": [
+      {
+        "id": "1.9/standards",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Vérifier que le service numérique est utilisable par une même interface sur l’ensemble des terminaux pertinents (par exemple : une Web App). Si le service numérique est une application native, évaluer la nécessité d’avoir choisi de développer une application native : contraintes techniques, matériel cible maîtrisé ?"
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "1.10": [
+      {
+        "id": "1.10/api",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Si le service numérique repose sur l’utilisation d’un terminal, équipement, appareil, le fournisseur doit rendre disponibles les API nécessaires à l’exploitation de l’objet connecté. Les API du périphérique doivent être documentées et d’usage libre, afin qu’un programme ou pilote alternatif puisse être créé pour prolonger la durée de vie de l’objet ou du périphérique."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "2.1": [
+      {
+        "id": "2.1/profils",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si le profil des matériels supportés par le service est établi de façon à privilégier les équipements aussi anciens que possible et le profil minimum matériel est affiché dans la déclaration d’écoconception du service."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "2.2": [
+      {
+        "id": "2.2/exigence",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Contrôler la mise en œuvre selon la nature du service en vérifiant les points suivants :"
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "2.3": [
+      {
+        "id": "2.3/connexion",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "L’utilisabilité du service devra être testée avec des connexions bas débit (3G en mobilité et 512 Kbit/s en fixe) ou hors connexion. Le critère est validé si le service numérique est utilisable sans connexion au réseau ou avec une connexion bas débit. Le débit minimum sera présenté dans la déclaration d’écoconception."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "2.4": [
+      {
+        "id": "2.4/navigateur",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Vérifier la mise en œuvre selon la nature du service en vérifiant les points suivants :"
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "2.5": [
+      {
+        "id": "2.5/exigence",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Tester les fonctionnalités critiques du service numérique sur différentes tailles d’affichage (ordinateur de bureau, tablette et mobile) :"
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "2.6": [
+      {
+        "id": "2.6/etude-impact",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Une revue de code visant à minimiser le coût environnemental du service a été produite en aval de la conception pour les services reposant sur du code informatique."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "2.7": [
+      {
+        "id": "2.7/maintenance",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Lister les fonctionnalités, les composants et les environnements actifs, en précisant leur état d'utilisation. Le critère est validé si une stratégie de maintenance et de décommissionnement est définie pour le service incluant des dates de rappel pour les éléments non utilisés et les actions prévues pour optimiser la seconde vie ou fin de vie des ressources libérées en cas de décommissionnement. Les résultats doivent être documentés dans la déclaration d’écoconception. En cas de fin de vie de tout ou partie du service, la gestion des données non personnelles et des équipements utilisés pour leur service devra être planifiée, de manière à diminuer les impacts environnementaux associés."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "2.8": [
+      {
+        "id": "2.8/etude-impact",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si les caractéristiques environnementales des fournisseurs pour la conception du service numérique sont prises en compte dans la politique d’achat ou de partenariat du service, en vue des impacts environnementaux associés et documentés dans la déclaration d’écoconception."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "2.9": [
+      {
+        "id": "2.9/etude-impact",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Vérifier si les composants d'interface utilisés sont conçus de manière à réduire leurs impacts environnementaux."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "2.10": [
+      {
+        "id": "2.10/etude-impact",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Contrôler la mise en œuvre. Plus spécifiquement, il pourra être vérifié si les services tiers sur lesquels le service numérique repose valident les critères suivants :"
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "3.1": [
+      {
+        "id": "3.1/etude-impact",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Vérification de la mise en œuvre en analysant et optimisant l'empreinte environnementale pour évaluer la performance énergétique des composants et des frameworks. S’assurer notamment que le service ne s’appuie pas sur des briques technologiques particulièrement énergivores et consommatrices en ressources (apprentissage automatique, minage, métavers en particulier). En cas de recours à ce type de technologie, la solution la plus sobre en termes de consommation en ressources doit être utilisée par défaut, et le choix doit être documenté dans la déclaration d’écoconception du service numérique."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "3.2": [
+      {
+        "id": "3.2/exigence",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le service numérique fonctionne sur une architecture qui peut adapter les ressources allouées à la demande."
+          }
+        ],
+        "portee": [],
+        "nature": "configuration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "3.4": [
+      {
+        "id": "3.4/declaration",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Pour valider ce critère, indiquer la durée de maintenance du service dans la déclaration d’écoconception et vérifier que les mises à jour sont effectivement disponibles tout au long de la durée de vie des équipements associés."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "3.5": [
+      {
+        "id": "3.5/exigence",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Pour valider ce critère :"
+          }
+        ],
+        "portee": [],
+        "nature": "configuration",
+        "maille": "service",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "3.6": [
+      {
+        "id": "3.6/exigence",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Il faut utiliser, lorsque cela est possible, un mécanisme de mise à jour qui ne nécessite pas de remplacer tout le code du programme à chaque mise à jour. Le cas échéant, il est possible de proposer une mise à jour complète du code du programme pour les fonctionnalités de « réinitialisation » ou « d’autoréparation »."
+          }
+        ],
+        "portee": [],
+        "nature": "configuration",
+        "maille": "service",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "3.7": [
+      {
+        "id": "3.7/profils",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si le service s’appuie sur des environnements de développement / préproduction / tests mutualisés, ou bien si ces environnements sont désactivés sur les plages horaires où ils sont inutilisés."
+          }
+        ],
+        "portee": [],
+        "nature": "configuration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.1": [
+      {
+        "id": "4.1/objectifs",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Vérifier que le service n’inclut pas de lecture automatique de contenu par défaut. Si ce n’est pas possible, s’assurer que le service numérique donne la possibilité à l’utilisateur de supprimer facilement le chargement ou le lancement automatique de vidéos ou contenus audios. Les possibilités de suppression doivent être mises en évidence dans le service numérique (par exemple, avec un bouton de désactivation apparent dans l’interface utilisateur)."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.2": [
+      {
+        "id": "4.2/exigence",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si le design du service numérique repose sur un chargement à la demande du contenu proportionné au contexte d’utilisation (notamment la mise en place d’un bouton « Voir plus » pour continuer la navigation ou une pagination), ou peut s’afficher en entier sur un écran."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.3": [
+      {
+        "id": "4.3/donnees",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Vérifier la mise en place d’outils UX de conception, d’optimisation et de contrôle continu : tri de carte, sondage, interviews, enquêtes utilisateurs, tests-U, etc."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.4": [
+      {
+        "id": "4.4/tiers",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si l’activation des services tiers intégrés au service numérique est conditionnée au consentement clair et explicite de l’utilisateur, du point de vue de la protection des données lorsque applicable, avec également une information spécifique sur le possible coût environnemental."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.5": [
+      {
+        "id": "4.5/navigateur",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si le service favorise le recours à des composants fonctionnels natifs lorsque cela est possible."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.6": [
+      {
+        "id": "4.6/sensibilisation",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Evaluer la pertinence du choix d’afficher une animation ou une vidéo ou encore un contenu audio."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.7": [
+      {
+        "id": "4.7/profils",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Évaluer la pertinence du choix d’affichage d’une vidéo, d’une animation ou d’un enregistrement audio."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.8": [
+      {
+        "id": "4.8/polices",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le nombre et le poids des polices de caractères utilisées sont à évaluer. Le critère est validé si les polices téléchargées pour le service respectent au moins l’une de ces conditions :"
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.9": [
+      {
+        "id": "4.9/performance",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Pour valider le critère, s’assurer que le service ne propose pas d’autocomplétion ; dans le cas contraire, vérifier que l’autocomplétion est justifiée du point de vue de l’utilisateur et contrôler périodiquement que l’autocomplétion attend un délai d’au moins 500 ms avant de s’activer et au moins 3 caractères saisis."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.10": [
+      {
+        "id": "4.10/images",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "La mise en œuvre est à contrôler en testant le parcours d’utilisation du service ou en effectuant à la conception une revue de son code source afin d’examiner que les indications de format attendu sont correctement spécifiées du côté du terminal de l’utilisateur. Tester le service en remplissant le formulaire avec des données incorrectes ou manquantes et en vérifiant que des messages d'erreur appropriés sont affichés pour indiquer les erreurs de saisie."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.11": [
+      {
+        "id": "4.11/images",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Contrôler la mise en œuvre en vérifiant que les limites de poids et de formats de fichiers sont spécifiées puis correctement appliquées lors de la soumission du formulaire."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.12": [
+      {
+        "id": "4.12/etude-impact",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Contrôler la mise en œuvre en vérifiant que les fonctionnalités avec un impact environnemental significatif sont identifiées et signalées à l’utilisateur. Cet examen doit être documenté et pouvoir être audité par un tiers : en rendre compte, si possible, dans la déclaration d’écoconception."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.13": [
+      {
+        "id": "4.13/objectifs",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Suivre la fréquence et la quantité des notifications, en se fixant des objectifs chiffrés en la matière."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.14": [
+      {
+        "id": "4.14/exigence",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si l'interface utilisateur ne contient pas de dark patterns."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "4.15": [
+      {
+        "id": "4.15/etude-impact",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si le service numérique respecte les conditions cumulatives suivantes :"
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "5.1": [
+      {
+        "id": "5.1/images",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Vérifier périodiquement que les images matricielles ne sont plus dans les formats JPEG, PNG ou GIF. Utiliser WebP, AVIF, JPEG XL ou un format d’image plus performant pour les images matricielles. Le critère est validé si plus de 75 % des images matricielles utilisées pour le service numérique sont dans un format efficace (WebP, AVIF, JPEG XL ou un format d’image plus performant)."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "5.2": [
+      {
+        "id": "5.2/declaration",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Pour le mode de compression avec perte, documenter dans la déclaration d’écoconception la politique de paramétrage de la qualité lors de la génération ou conversion des images."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "5.3": [
+      {
+        "id": "5.3/declaration",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Tester, y compris périodiquement, la lecture des vidéos sur différents terminaux afin de vérifier que ces vidéos en mode « qualité standard » et « sobriété énergétique » ont un format adapté à ces terminaux."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "5.4": [
+      {
+        "id": "5.4/images",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si le service remplit les conditions suivantes :"
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "5.5": [
+      {
+        "id": "5.5/images",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si :"
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "5.6": [
+      {
+        "id": "5.6/images",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si le service remplit les conditions suivantes :"
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "5.7": [
+      {
+        "id": "5.7/revue",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Évaluer le poids du document en fonction de son contenu. Le critère est validé si les documents utilisés pour l’opération du service numérique sont compressés de façon à réduire leur poids et à s’adapter au contexte de visualisation, d’utilisation, et à leur contenu. La stratégie de compression des documents doit être documentée et auditable par un tiers, par exemple en étant détaillée dans la déclaration d’écoconception du service numérique."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "5.8": [
+      {
+        "id": "5.8/strategie",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Pour valider ce critère, vérifier l’existence d’une stratégie d’archivage et de suppression clairement définie, l’existence de mécanismes automatiques et de processus manuels pour les contenus dont le traitement requiert une intervention humaine. Le suivi de cette stratégie pourra être réalisé en évaluant régulièrement le taux d’occupation des bases de données et des serveurs physiques."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "6.1": [
+      {
+        "id": "6.1/budget-affiche",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Afficher dans la déclaration d’écoconception :"
+          },
+          {
+            "section": "moyen_de_test",
+            "texte": "Le poids maximum par écran défini et proportionné, et respecter cette limite ;"
+          },
+          {
+            "section": "moyen_de_test",
+            "texte": "Le nombre de requêtes maximum par écran défini, en précisant si la limitation du nombre de requêtes porte sur le seul chargement de la page web ou également sur son fonctionnement (par exemple : pour une page web comportant un formulaire de saisie ; est-ce que le nombre de requêtes intègre les requêtes de contrôle de champs ?)."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      },
+      {
+        "id": "6.1/poids-et-requetes",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le poids maximum par écran défini et proportionné, et respecter cette limite ;"
+          },
+          {
+            "section": "moyen_de_test",
+            "texte": "Le nombre de requêtes maximum par écran défini, en précisant si la limitation du nombre de requêtes porte sur le seul chargement de la page web ou également sur son fonctionnement (par exemple : pour une page web comportant un formulaire de saisie ; est-ce que le nombre de requêtes intègre les requêtes de contrôle de champs ?)."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "6.4": [
+      {
+        "id": "6.4/images",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Pour être valider ce critère, les images du service numérique doivent entrer dans une des trois catégories suivantes :"
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "6.5": [
+      {
+        "id": "6.5/exigence",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Vérifier le contenu des ressources chargées et leur utilisation effective en s'assurant qu'elles correspondent aux fonctionnalités effectivement utilisées : pour valider ce critère, il ne doit pas y avoir de ressources chargées inutilement."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "6.6": [
+      {
+        "id": "6.6/profils",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si un mécanisme d’alerte et de consentement s’enclenche pour tout déclenchement de capteur du terminal."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "6.7": [
+      {
+        "id": "6.7/tiers",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si (conditions cumulatives) :"
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "7.1": [
+      {
+        "id": "7.1/donnees",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Pour valider ce critère :"
+          }
+        ],
+        "portee": [],
+        "nature": "configuration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "7.2": [
+      {
+        "id": "7.2/donnees",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Pour valider ce critère, définir des dates d’expiration pour les informations obsolètes et mettre en place un mécanisme d’archivage ou de suppression des données dépassant la durée de conservation définie. Un suivi de l’évolution du poids des fichiers stockés et des bases de données."
+          }
+        ],
+        "portee": [],
+        "nature": "configuration",
+        "maille": "service",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "7.3": [
+      {
+        "id": "7.3/exigence",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Réaliser des tests fonctionnels permettant de vérifier que lorsqu'une action est en cours de traitement, le bouton ou l'élément déclencheur est désactivé et qu'un indicateur visuel ou un message d'attente est présent pour informer l'utilisateur."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "7.4": [
+      {
+        "id": "7.4/exigence",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Vérifier la consommation d’énergie et en ressources matérielles du mécanisme de consensus utilisé par le service numérique : l’algorithme doit être testé ou reconnu comme pauvre en consommation d’énergie et de ressources. Selon les fonctionnalités du service, choisir l’algorithme de consensus de la blockchain permettant de minimiser la consommation énergétique requise. Il faudra s’assurer que les paramètres de la blockchain minimisent son impact environnemental."
+          }
+        ],
+        "portee": [],
+        "nature": "configuration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "8.1": [
+      {
+        "id": "8.1/declaration",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Documenter dans la déclaration d’écoconception du service l’empreinte environnementale de l’hébergement et la mise en place d’engagements environnementaux pour la minimiser."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "8.2": [
+      {
+        "id": "8.2/materiels",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Vérifier la mise en place d’un plan de gestion durable des équipements informatiques par l’hébergeur. Le plan devra couvrir des informations sur la durée de vie des équipements, la politique d’achat durable et les actions mises en place pour minimiser l’empreinte environnementale du cycle de vie du matériel utilisé par l’hébergeur. Pour valider le critère, ce plan devra être référencé dans la déclaration d’écoconception du service numérique."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "8.3": [
+      {
+        "id": "8.3/objectifs",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Quel est le PUE de l’hébergeur du service numérique ? Vérifier la publication de cet indicateur de performance énergétique par l’hébergeur du service numérique. Pour valider le critère, il faut choisir un hébergeur avec un PUE inférieur à 1,5 en réel (ou un PUE by design inférieur ou égal à 1,3 si les installations de l’hébergeur sont entrées en activité depuis moins de deux ans – en conséquence, le critère devra être réévalué passé ce délai de deux ans d’activité des installations)."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "8.4": [
+      {
+        "id": "8.4/objectifs",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si l’hébergeur du service numérique démontre une démarche de minimisation de sa consommation d’eau en suivant les indicateurs pertinents, en particulier son WUE. L’objectif d’un WUE inférieur ou égal à 0,4 L/kWh peut être visé (calculer en réel si possible et sinon, considérer le WUE by design, en particulier pour les centres de données qui sont en activité depuis moins de deux ans – le critère est donc à réévaluer passé ce délai de deux ans d’activité des installations)."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "8.5": [
+      {
+        "id": "8.5/fournisseurs",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Demander des justificatifs sur la provenance de l’électricité consommée par l’hébergeur (PPA en priorité, sinon certificat d’origine de l’électricité)."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "8.6": [
+      {
+        "id": "8.6/exigence",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Identifier la localisation des utilisateurs et celle des serveurs de l’hébergement."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "8.7": [
+      {
+        "id": "8.7/fournisseurs",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si l’hébergeur a mis en place des initiatives assurant la récupération et la réutilisation de la chaleur fatale générée par son installation, et que celles-ci sont documentées dans la déclaration d’écoconception du service numérique. Il est nécessaire que le bilan environnemental global de la réutilisation de la chaleur produite soit positif, en tenant compte de l’investissement initial pour la construction ou de l’adaptation des installations pour la validation du critère."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "8.8": [
+      {
+        "id": "8.8/donnees",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Vérifier la séparation des données « chaudes » et « froides » dans l'architecture du service numérique, par exemple en examinant la configuration des systèmes, en s'assurant qu'ils sont distincts pour les deux types de données."
+          }
+        ],
+        "portee": [],
+        "nature": "configuration",
+        "maille": "service",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "8.9": [
+      {
+        "id": "8.9/profils",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Pour valider ce critère, vérifier la présence d’un SLA (Service Level Agreement) ajusté selon les besoins."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "8.10": [
+      {
+        "id": "8.10/etude-impact",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le service numérique justifie dans la déclaration d’écoconception de la mise en œuvre de méthodes pour décaler les calculs et transferts de données asynchrones en fonction de la disponibilité de l’énergie électrique (éviter les pics quotidiens de consommation électrique qui impliquent une électricité plus carbonée), de la charge des infrastructures internet, et éventuellement en fonction de la disponibilité des ressources de calcul quand cela est pertinent."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "9.1": [
+      {
+        "id": "9.1/declaration",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Ne pas inclure une phase d’entraînement tant que le besoin n’est pas démontré et le cas échéant, préférer les méthodes de recherches classiques, ou des solutions existantes déjà entraînées."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "9.2": [
+      {
+        "id": "9.2/exigence",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Vérifier la consommation énergétique et en ressources matérielles de la méthode d’entraînement utilisée par le service numérique : cette dernière doit être testée ou reconnue comme pauvre en consommation d’énergie et de ressources."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "9.3": [
+      {
+        "id": "9.3/objectifs",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Avant la conception du service, faire un état de l’art des modèles existants pouvant s’apparenter à la fonctionnalité visée. Utiliser un modèle pré-entraîné, si nécessaire en ajoutant des composants complémentaires (fine-tuning). Si le service n’utilise pas un modèle préexistant (déjà entraîné ou pré-entraîné), justifier dans la déclaration d’écoconception en quoi le cas d’usage est différent de ce qui existe dans l’état de l’art."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "9.4": [
+      {
+        "id": "9.4/donnees",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Utiliser des bases de données existantes pour l’entraînement de son service numérique. Vérifier que la collecte de données est minimisée et mentionner les méthodes mises en œuvre dans la déclaration d’écoconception du service numérique."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "9.5": [
+      {
+        "id": "9.5/profils",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Fixer les conditions de déclenchement du réentraînement ou de la mise à jour des modèles algorithmiques du service en se basant sur les besoins réels des utilisateurs ou sur d’éventuelles contraintes légales."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "9.6": [
+      {
+        "id": "9.6/declaration",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si le service numérique justifie de la mise en œuvre de méthodes de compression de modèles, en indiquant les gains réalisés dans la déclaration d’écoconception du service numérique."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "9.7": [
+      {
+        "id": "9.7/profils",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si le service numérique démontre dans sa déclaration d’écoconception la mise en place de principes d’écoconception dans sa phase d’inférence, adaptée aux besoins des utilisateurs."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
       }
     ]
   }

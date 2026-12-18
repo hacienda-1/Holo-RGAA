@@ -17,10 +17,11 @@
   - `data/rgesn-2024/referentiel.json` : catalogue normalisé (78 critères) utilisé par `RgesnCatalog` ;
   - `data/rgesn-2024/rgesn-2024.json` : 78 **fiches officielles** (sections, pages, métiers,
     SHA-256 du PDF et du XLSX) — source de vérité vérifiée ;
-  - `data/rgesn-2024/rgesn-mapping.json` : mapping rév. 3 (9 exigences citées dans les fiches,
-    74 critères dans `a_decouper` ; la rév. 3 rattache 1.3 à sa seule validation officielle — le
-    contact public — le nom du référent restant une citation du moyen de test),
-    chargé par `MappingRgesn` avec validation des identifiants.
+  - `data/rgesn-2024/rgesn-mapping.json` : mapping rév. **4** — **84 exigences citées mot pour mot
+    dans les fiches, 78/78 critères couverts, `a_decouper` vide**. Les natures suivent le tri du
+    drop `rgesn-audit-main` (`docs/tri-des-criteres.md`) : mesure / configuration / déclaration.
+    1.3 ne porte que la validation officielle (contact public) ; 6.1 porte deux exigences (budget
+    déclaré **et** respect mesuré) ; les contrôles cités sont enregistrés dans `checks.rs`.
   - `rgaa-core/src/rgesn_donnees.rs` porte les types et un test de cohérence entre les deux jeux.
 - `rgaa-audit-rgesn/src/declaration.rs` : déclaration d'équipe (YAML `reponses` / `confirmations`,
   même vocabulaire que `rgesn-audit`), proposition « à confirmer » puis verdict établi après
@@ -34,7 +35,7 @@
 
 1. ✅ **Données** — livrées : `data/rgesn-2024/referentiel.json` (catalogue),
    `rgesn-2024.json` (fiches officielles, SHA-256 des sources) et `rgesn-mapping.json`
-   (mapping des exigences, rév. 3 — 1.3 couvert par une seule exigence, le contact
+   (mapping des exigences rév. 4 — 78 critères / 84 exigences, 1.3 couvert par une seule exigence, le contact
    publié, la fiche validant le critère sur ce seul fondement ; la vérification du nom
    du référent reste une citation du moyen de test, pas un second verdict).
 2. ✅ **Chargeur** — livré : `RgesnCatalog` (`OnceLock`, `by_id`, `count`), testé
@@ -79,6 +80,7 @@
 ## Triage des preuves
 
 - **Mesure** : le document doit être chargé (succès 2xx) — sinon `Non évalué`, jamais « sans objet ».
+  Une exigence de mesure sans capture rend `NotTested`, même si un contrôle est déclaré.
 - **Protocoles (3.3)** : HTTPS déduit du scheme des URL contrôlées ; IPv6 uniquement sur une
   adresse distante littérale observée ; TLS 1.3 uniquement sur un protocole négocié observé.
   Absence de preuve ⇒ motif explicite et « à revoir », pas « conforme ». `NetworkRequest` porte
