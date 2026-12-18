@@ -17,8 +17,11 @@ pub mod non_conformity;
 pub mod parcours;
 pub mod provider;
 pub mod qualified_id;
+pub mod referentiel;
 pub mod registry;
 pub mod review_decision;
+pub mod rgesn;
+pub mod rgesn_donnees;
 pub mod test_plan;
 pub mod types;
 
@@ -53,8 +56,16 @@ pub use provider::{
     ModeStatus, Provider, FORBIDDEN_AGENT_HOSTS, PROVIDERS,
 };
 pub use qualified_id::{QualifiedId, QualifiedIdError, KNOWN_REFERENTIALS};
+pub use referentiel::{
+    CritereReferentiel, ErreurReferentiel, FichierReferentiel, ReferentielCharge, ThemeReferentiel,
+};
 pub use registry::{Mechanism, MechanismKind, MechanismRegistry, Outcome};
 pub use review_decision::{BusinessImpact, Geste, ReviewDecision, ReviewSigningKey, ReviewTarget};
+pub use rgesn::RgesnCatalog;
+pub use rgesn_donnees::{
+    BlocFiche, ErreurMapping, Exigence, Extrait, FamilleOfficielle, FicheCritere, MappingRgesn,
+    NaturePreuve, NatureSeuil, ReferentielOfficiel, Seuil, SourceOfficielle,
+};
 pub use test_plan::{CoverageLevel, TestRoute, TestRoutePlan};
 pub use types::{
     is_deterministic_source, is_site_level_criterion, pages_with_site_criteria,

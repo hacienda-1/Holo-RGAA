@@ -8701,6 +8701,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-audit-rgesn"
+version = "0.1.0"
+dependencies = [
+ "rgaa-audit-performance",
+ "rgaa-core",
+ "rgaa-obscura",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror 2.0.21",
+ "toml",
+ "url",
+]
+
+[[package]]
 name = "rgaa-audit-securite"
 version = "0.1.0"
 dependencies = [
@@ -8805,6 +8820,8 @@ dependencies = [
  "reqwest 0.12.28",
  "rgaa-agent",
  "rgaa-analysis",
+ "rgaa-audit-performance",
+ "rgaa-audit-rgesn",
  "rgaa-connecteurs",
  "rgaa-core",
  "rgaa-explore",
@@ -9052,6 +9069,8 @@ dependencies = [
  "libc",
  "reqwest 0.12.28",
  "rgaa-analysis",
+ "rgaa-audit-performance",
+ "rgaa-audit-rgesn",
  "rgaa-brief",
  "rgaa-catalogue",
  "rgaa-connecteurs",

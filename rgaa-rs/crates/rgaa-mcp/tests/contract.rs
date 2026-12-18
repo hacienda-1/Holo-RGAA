@@ -57,6 +57,7 @@ fn exposes_every_registered_agent_tool() {
         "seo.collect_performance",
         "eaa.get_profile",
         "eaa.get_requirement",
+        "a11y.rgesn_audit",
         "a11y.analyze",
         "a11y.remediate",
         "a11y.igt",

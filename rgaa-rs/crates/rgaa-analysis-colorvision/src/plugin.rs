@@ -7,7 +7,7 @@ use rgaa_analysis::capture::{PageCapture, RgbaImage as CaptureImage};
 use rgaa_analysis::color::{delta_e_improved_2000, Color};
 use rgaa_analysis::error::{analysis_error, Result};
 use rgaa_analysis::types::{Artefact, Indice, PluginOptions, Portee, Preuve, Rect, Subject};
-use rgaa_analysis::{sha256_hex, AnalysisPlugin};
+use rgaa_analysis::{sha256_hex, AnalysisPlugin, QualifiedId};
 use schemars::JsonSchema;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -121,8 +121,8 @@ impl AnalysisPlugin for ColorVisionPlugin {
         env!("CARGO_PKG_VERSION")
     }
 
-    fn tests(&self) -> &'static [&'static str] {
-        TESTS
+    fn tests(&self) -> Vec<QualifiedId> {
+        QualifiedId::rgaa_tests(TESTS)
     }
 
     async fn analyze(
@@ -177,7 +177,7 @@ fn measured_proof(candidate: &DomCandidate, fingerprint: &str) -> Preuve {
         plugin: "colorvision".to_owned(),
         version_plugin: env!("CARGO_PKG_VERSION").to_owned(),
         version_modele: None,
-        tests: vec![candidate.test.to_owned()],
+        tests: QualifiedId::rgaa_tests(&[candidate.test]),
         sujet: Subject::Element {
             selecteur: candidate.selecteur.clone(),
             xpath: candidate.xpath.clone(),
@@ -241,7 +241,7 @@ impl ColorVisionPlugin {
             plugin: "colorvision".to_owned(),
             version_plugin: env!("CARGO_PKG_VERSION").to_owned(),
             version_modele: None,
-            tests: vec![candidate.test.to_owned()],
+            tests: QualifiedId::rgaa_tests(&[candidate.test]),
             sujet: Subject::Element {
                 selecteur: candidate.selecteur.clone(),
                 xpath: candidate.xpath.clone(),

@@ -4,6 +4,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rgaa_analysis::capture::{NoopResourceFetcher, PageCapture, RgbaImage};
 use rgaa_analysis::types::{PluginOptions, Portee};
 use rgaa_analysis::AnalysisPlugin;
+use rgaa_analysis::QualifiedId;
 use rgaa_analysis_colorvision::plugin::{
     images_for_model, ColorVisionOptions, ColorVisionPlugin, TESTS,
 };
@@ -85,7 +86,7 @@ fn assert_no_status(value: &Value) {
 async fn the_plugin_serves_31_and_produces_only_proofs() {
     let plugin = ColorVisionPlugin::default();
     assert!(TESTS.iter().all(|test| test.starts_with("3.1.")));
-    assert_eq!(plugin.tests(), TESTS);
+    assert_eq!(plugin.tests(), QualifiedId::rgaa_tests(TESTS));
     assert!(plugin.models().is_empty());
 
     let dom = link_dom();
@@ -102,7 +103,7 @@ async fn the_plugin_serves_31_and_produces_only_proofs() {
     );
     assert_eq!(proofs[0].portee, Portee::Mesuree);
     assert_eq!(proofs[1].portee, Portee::Estimee);
-    assert_eq!(proofs[1].tests, vec!["3.1.1"]);
+    assert_eq!(proofs[1].tests, vec!["3.1.1".parse().unwrap()]);
     assert_eq!(proofs[1].plugin, "colorvision");
     assert_eq!(proofs[1].version_plugin, "0.1.0");
     assert!(!proofs[1].empreinte_entree.is_empty());

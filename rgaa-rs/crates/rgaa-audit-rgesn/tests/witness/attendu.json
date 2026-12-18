@@ -1,0 +1,13 @@
+{
+  "commentaire": "Jeu témoin local, sans réseau ni secret : les défauts sont connus et attendus.",
+  "criteres": {
+    "rgesn:6.3": { "statut": "fail", "motifs": ["texte_non_compresse"] },
+    "rgesn:4.8": { "statut": "fail", "motifs": ["trop_de_polices"] },
+    "rgesn:5.1": { "statut": "needs_review", "motifs": ["format_image_a_examiner"] },
+    "rgesn:6.7": {
+      "statut": "fail",
+      "motifs": ["ressources_statiques_multi_domaines", "protocole_non_observable"]
+    },
+    "rgesn:6.1": { "statut": "needs_review", "motifs": [] }
+  }
+}

@@ -90,7 +90,7 @@ async fn le_binaire_livree_la_preuve_71_avant_apres_via_le_client_sidecar() {
     let preuve = &preuves[0];
     assert_eq!(preuve.plugin, "screenreader-nvda");
     assert_eq!(preuve.portee, Portee::Mesuree);
-    assert!(preuve.tests.contains(&"7.1.1".to_owned()));
+    assert!(preuve.tests.iter().any(|test| test.id() == "7.1.1"));
     assert!(matches!(
         &preuve.sujet,
         Subject::Element { selecteur, .. } if selecteur == "#menu-button"

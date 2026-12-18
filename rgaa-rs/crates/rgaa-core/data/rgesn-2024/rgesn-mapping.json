@@ -1,0 +1,285 @@
+{
+  "rgesn": "rgesn@2024",
+  "mapping_rev": 3,
+  "retires": [],
+  "a_decouper": [
+    "1.1",
+    "1.2",
+    "1.4",
+    "1.5",
+    "1.6",
+    "1.7",
+    "1.8",
+    "1.9",
+    "1.10",
+    "2.1",
+    "2.2",
+    "2.3",
+    "2.4",
+    "2.5",
+    "2.6",
+    "2.7",
+    "2.8",
+    "2.9",
+    "2.10",
+    "3.1",
+    "3.2",
+    "3.4",
+    "3.5",
+    "3.6",
+    "3.7",
+    "4.1",
+    "4.2",
+    "4.3",
+    "4.4",
+    "4.5",
+    "4.6",
+    "4.7",
+    "4.8",
+    "4.9",
+    "4.10",
+    "4.11",
+    "4.12",
+    "4.13",
+    "4.14",
+    "4.15",
+    "5.1",
+    "5.2",
+    "5.3",
+    "5.4",
+    "5.5",
+    "5.6",
+    "5.7",
+    "5.8",
+    "6.1",
+    "6.4",
+    "6.5",
+    "6.6",
+    "6.7",
+    "7.1",
+    "7.2",
+    "7.3",
+    "7.4",
+    "8.1",
+    "8.2",
+    "8.3",
+    "8.4",
+    "8.5",
+    "8.6",
+    "8.7",
+    "8.8",
+    "8.9",
+    "8.10",
+    "9.1",
+    "9.2",
+    "9.3",
+    "9.4",
+    "9.5",
+    "9.6",
+    "9.7"
+  ],
+  "exigences": {
+    "1.3": [
+      {
+        "id": "1.3/contact-publie",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si un contact (nominal ou générique) est précisé dans la déclaration d’écoconception du service ou tout autre document public aisément accessible."
+          },
+          {
+            "section": "moyen_de_test",
+            "texte": "Vérifier les noms du ou des référents et les certifications ou qualifications obtenues."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "3.3": [
+      {
+        "id": "3.3/ipv6",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "En IPv6 et ne font appel à aucun service tiers IPv4-only."
+          },
+          {
+            "section": "mise_en_oeuvre",
+            "texte": "définir une stratégie de test IPv6 incluant des tests depuis un équipement où la connectivité IPv4 est désactivée"
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": [
+          "ipv6@1"
+        ]
+      },
+      {
+        "id": "3.3/https",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "En HTTPS et non en HTTP."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": [
+          "https@1"
+        ]
+      },
+      {
+        "id": "3.3/tls-1-3",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Que la dernière version de TLS (au moment de la rédaction de ce référentiel : TLS v1.3) est bien supportée."
+          }
+        ],
+        "portee": [],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [],
+        "checks": [
+          "tls-1-3@1"
+        ]
+      },
+      {
+        "id": "3.3/adequation-protocoles",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "De l’adéquation du protocole utilisé par rapport au contenu transféré en tenant compte de son empreinte environnementale"
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": false,
+        "seuils": [],
+        "checks": []
+      },
+      {
+        "id": "3.3/protocoles-documentes",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Documenter les protocoles utilisés dans la déclaration d’écoconception."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "6.2": [
+      {
+        "id": "6.2/cache-navigateur",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Pour valider ce critère, un mécanisme de cache côté utilisateur est mis en place, quand la solution est pertinente."
+          },
+          {
+            "section": "moyen_de_test",
+            "texte": "accéder à plusieurs reprises au service et vérifier si les contenus sont récupérés à partir du cache plutôt que du serveur."
+          }
+        ],
+        "portee": [
+          {
+            "section": "intitule",
+            "texte": "dont il a le contrôle"
+          },
+          {
+            "section": "mise_en_oeuvre",
+            "texte": "Le critère 6.2 traite du cache côté client."
+          }
+        ],
+        "nature": "mesure",
+        "profils": [
+          "chromium-chaud"
+        ],
+        "maille": "etape",
+        "publication": false,
+        "seuils": [
+          {
+            "nom": "contenus-juges",
+            "nature": "interprete",
+            "justification": "La fiche demande un cache « quand la solution est pertinente », sans dire pour quels contenus. rgesn-audit juge les feuilles de style, les scripts, les images et les polices servis par un hôte sous contrôle du service : lors d'un nouvel accès, ils doivent venir du cache du navigateur, au besoin après revalidation. Les documents HTML et les réponses d'API ne sont pas jugés."
+          }
+        ],
+        "checks": [
+          "cache-nouvel-acces@1"
+        ]
+      },
+      {
+        "id": "6.2/strategie-cache-documentee",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Expliciter dans la déclaration d’écoconception du service la stratégie de cache frontend, y compris son optimisation au regard du type de contenu, du contexte d’application et des scénarios d’usage."
+          },
+          {
+            "section": "mise_en_oeuvre",
+            "texte": "La stratégie de cache doit être adaptée au contexte d’application, au type de contenus (images, fichiers CSS, JavaScript, etc.) qui sont transférés fréquemment depuis le serveur vers le client et au scénario d’usage."
+          }
+        ],
+        "portee": [],
+        "nature": "declaration",
+        "maille": "service",
+        "publication": true,
+        "seuils": [],
+        "checks": []
+      }
+    ],
+    "6.3": [
+      {
+        "id": "6.3/compression-texte",
+        "citations": [
+          {
+            "section": "moyen_de_test",
+            "texte": "Le critère est validé si les requêtes du service numérique utilisent un mécanisme de compression des données au niveau du frontend."
+          }
+        ],
+        "portee": [
+          {
+            "section": "intitule",
+            "texte": "dont il a le contrôle"
+          },
+          {
+            "section": "mise_en_oeuvre",
+            "texte": "Ce critère s’applique uniquement aux fichiers texte (HTML, CSS, JavaScript par exemple)."
+          }
+        ],
+        "nature": "mesure",
+        "maille": "etape",
+        "publication": false,
+        "seuils": [
+          {
+            "nom": "fichiers-texte",
+            "nature": "interprete",
+            "justification": "La fiche cite « HTML, CSS, JavaScript par exemple », sans liste fermée. rgesn-audit juge toute réponse textuelle servie par un hôte sous contrôle du service : types MIME text/*, JavaScript, JSON, XML et SVG. Une réponse sans corps, ou lue dans le cache, n'est pas jugée."
+          }
+        ],
+        "checks": [
+          "compression-texte@1"
+        ]
+      }
+    ]
+  }
+}

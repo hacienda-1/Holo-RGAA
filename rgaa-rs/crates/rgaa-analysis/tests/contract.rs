@@ -35,8 +35,8 @@ impl rgaa_analysis::AnalysisPlugin for SecondEcho {
     fn version(&self) -> &'static str {
         "0.1.0"
     }
-    fn tests(&self) -> &'static [&'static str] {
-        &["1.1.1"]
+    fn tests(&self) -> Vec<rgaa_analysis::QualifiedId> {
+        rgaa_analysis::QualifiedId::rgaa_tests(&["1.1.1"])
     }
     async fn analyze(
         &self,
@@ -81,7 +81,7 @@ async fn native_echo_produces_the_canonical_proof() {
     assert_eq!(proofs.len(), 1);
     let proof = &proofs[0];
     assert_eq!(proof.plugin, "echo");
-    assert_eq!(proof.tests, vec!["1.1.1".to_string()]);
+    assert_eq!(proof.tests, vec!["1.1.1".parse().unwrap()]);
     assert_eq!(proof.portee, Portee::Mesuree);
     assert_eq!(proof.artefacts.len(), 1);
     assert_eq!(proof.artefacts[0].nom, "echo.txt");

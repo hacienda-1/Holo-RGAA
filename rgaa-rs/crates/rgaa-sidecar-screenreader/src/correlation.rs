@@ -118,7 +118,7 @@ pub fn preuves(correlation: &Correlation<'_>) -> Vec<Preuve> {
             plugin: "screenreader-nvda".into(),
             version_plugin: "0.1.0".into(),
             version_modele: None,
-            tests: vec!["7.1.1".into(), "7.5.1".into()],
+            tests: vec!["7.1.1".parse().unwrap(), "7.5.1".parse().unwrap()],
             sujet: sujet_pour(action, correlation.sujets),
             portee: Portee::Mesuree,
             mesures,
@@ -241,7 +241,10 @@ mod tests {
         let preuve = &resultats[0];
         assert_eq!(preuve.plugin, "screenreader-nvda");
         assert_eq!(preuve.version_plugin, "0.1.0");
-        assert_eq!(preuve.tests, vec!["7.1.1", "7.5.1"]);
+        assert_eq!(
+            preuve.tests,
+            vec!["7.1.1".parse().unwrap(), "7.5.1".parse().unwrap()]
+        );
         assert_eq!(preuve.portee, Portee::Mesuree);
         assert!(matches!(
             preuve.sujet,

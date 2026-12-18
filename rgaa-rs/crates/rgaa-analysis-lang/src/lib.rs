@@ -12,8 +12,8 @@ pub mod mesures;
 use async_trait::async_trait;
 use mesures::{BlocDivergent, LangMesures};
 use rgaa_analysis::{
-    analysis_error, sha256_hex, Indice, PageCapture, PluginOptions, Portee, Preuve, Rect, Result,
-    Subject,
+    analysis_error, sha256_hex, Indice, PageCapture, PluginOptions, Portee, Preuve, QualifiedId,
+    Rect, Result, Subject,
 };
 
 pub use detection::{detecte, exclusions_par_defaut, normaliser_lang, page_suspecte};
@@ -72,7 +72,7 @@ fn preuve_page(mesures: &LangMesures, indice: Option<Indice>, hash: &str) -> Res
         plugin: "lang".to_owned(),
         version_plugin: env!("CARGO_PKG_VERSION").to_owned(),
         version_modele: Some(VERSION_MODELE.to_owned()),
-        tests: vec!["8.4.1".to_owned()],
+        tests: QualifiedId::rgaa_tests(&["8.4.1"]),
         sujet: Subject::Page,
         portee: Portee::Estimee,
         mesures: serde_json::to_value(mesures)
@@ -94,7 +94,12 @@ fn preuve_bloc(
         plugin: "lang".to_owned(),
         version_plugin: env!("CARGO_PKG_VERSION").to_owned(),
         version_modele: Some(VERSION_MODELE.to_owned()),
-        tests: vec![test.to_owned()],
+        tests: vec![test.parse().map_err(|error| {
+            analysis_error(
+                "lang",
+                format!("identifiant de test invalide {test:?} : {error:?}"),
+            )
+        })?],
         sujet: Subject::Element {
             selecteur: bloc.selecteur.clone(),
             xpath: xpath.to_owned(),
@@ -119,8 +124,8 @@ impl rgaa_analysis::AnalysisPlugin for LangPlugin {
         env!("CARGO_PKG_VERSION")
     }
 
-    fn tests(&self) -> &'static [&'static str] {
-        &["8.3.1", "8.4.1", "8.7.1", "8.8.1"]
+    fn tests(&self) -> Vec<QualifiedId> {
+        QualifiedId::rgaa_tests(&["8.3.1", "8.4.1", "8.7.1", "8.8.1"])
     }
 
     async fn analyze(

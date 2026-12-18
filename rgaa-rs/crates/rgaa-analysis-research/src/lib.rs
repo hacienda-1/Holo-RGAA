@@ -1,7 +1,9 @@
 //! Auto Research analysis plugin (F-AR) — clusters GSC queries, detects SEO opportunities,
 //! integrates content audit obsolescence/doublons, and produces opportunities for rgaa_opportunites.
 
-use rgaa_analysis::{analysis_error, types::Portee, PageCapture, PluginOptions, Preuve, Result};
+use rgaa_analysis::{
+    analysis_error, types::Portee, PageCapture, PluginOptions, Preuve, QualifiedId, Result,
+};
 use rgaa_audit_contenu::Page;
 use rgaa_audit_lisibilite_ia::{Acces, LisibiliteIaAuditor, Verdict};
 use rgaa_collecteur_domaine::CollecteRobots;
@@ -40,8 +42,8 @@ impl rgaa_analysis::AnalysisPlugin for ResearchPlugin {
         "0.1.0"
     }
 
-    fn tests(&self) -> &'static [&'static str] {
-        RESEARCH_TESTS
+    fn tests(&self) -> Vec<QualifiedId> {
+        QualifiedId::rgaa_tests(RESEARCH_TESTS)
     }
 
     fn models(&self) -> &'static [rgaa_analysis::types::ModelSpec] {
@@ -230,11 +232,25 @@ fn convert_constat_to_preuve(constat: Constat, page_url: &str) -> Result<Preuve>
         ),
     };
 
+    // L'identifiant vient de données (`Constat::controle_rgaa`) : un préfixe
+    // inconnu est une erreur explicite, pas un id ignoré (#609).
+    let test_id: Option<QualifiedId> = constat
+        .controle_rgaa
+        .as_deref()
+        .map(str::parse)
+        .transpose()
+        .map_err(|error| {
+            analysis_error(
+                "research",
+                format!("identifiant de test invalide : {error:?}"),
+            )
+        })?;
+
     Ok(rgaa_analysis::Preuve {
         plugin: "research".to_owned(),
         version_plugin: "0.1.0".to_owned(),
         version_modele: None,
-        tests: constat.controle_rgaa.into_iter().collect(),
+        tests: test_id.into_iter().collect(),
         sujet: rgaa_analysis::types::Subject::Page,
         portee,
         mesures,

@@ -36,7 +36,7 @@ use mesures::{
 };
 use rgaa_analysis::{
     analysis_error, sha256_hex, AnalysisPlugin, Indice, PageCapture, PluginKind, PluginOptions,
-    Portee, Preuve, Result, Subject,
+    Portee, Preuve, QualifiedId, Result, Subject,
 };
 use serde_json::Value;
 
@@ -78,8 +78,8 @@ impl AnalysisPlugin for MediaPlugin {
         PLUGIN_VERSION
     }
 
-    fn tests(&self) -> &'static [&'static str] {
-        TESTS
+    fn tests(&self) -> Vec<QualifiedId> {
+        QualifiedId::rgaa_tests(TESTS)
     }
 
     /// Declares Silero VAD (ONNX, via the shared `ort`) and Whisper small
@@ -362,7 +362,7 @@ fn mesures_audiodescription(media: &MediaItem) -> AudiodescriptionMesure {
 
 fn new_preuve(
     url: &str,
-    tests: &[&str],
+    tests: &[&'static str],
     mesures: Value,
     indice: Option<Indice>,
     empreinte: &str,
@@ -371,7 +371,7 @@ fn new_preuve(
         plugin: PLUGIN_ID.to_owned(),
         version_plugin: PLUGIN_VERSION.to_owned(),
         version_modele: None,
-        tests: tests.iter().map(|test| (*test).to_owned()).collect(),
+        tests: QualifiedId::rgaa_tests(tests),
         sujet: Subject::Media {
             url: url.to_owned(),
         },
@@ -388,8 +388,8 @@ fn to_value<T: serde::Serialize>(value: &T) -> Result<Value> {
         .map_err(|error| analysis_error(PLUGIN_ID, format!("mesures non sérialisables : {error}")))
 }
 
-fn test_ids() -> Vec<String> {
-    TESTS.iter().map(|test| (*test).to_owned()).collect()
+fn test_ids() -> Vec<QualifiedId> {
+    QualifiedId::rgaa_tests(TESTS)
 }
 
 fn extension_from_url(url: &str) -> Option<&str> {
@@ -673,7 +673,7 @@ mod tests {
             .is_some_and(|note| note.contains("preuve manquante")));
         let proof = proofs
             .iter()
-            .find(|proof| proof.tests == vec!["4.10".to_owned()])
+            .find(|proof| proof.tests == vec!["4.10".parse().unwrap()])
             .expect("4.10 proof");
         let son_auto: SonAutoMesure =
             serde_json::from_value(proof.mesures.clone()).expect("son auto");

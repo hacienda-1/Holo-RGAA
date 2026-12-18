@@ -44,6 +44,8 @@ rgaa-opportunites = { path = "../rgaa-opportunites" }
 rgaa-license = { path = "../rgaa-license", default-features = false }
 rgaa-mcp-http = { path = "../rgaa-mcp-http", default-features = false }
 rgaa-obscura = { path = "../rgaa-obscura" }
+rgaa-audit-rgesn = { path = "../rgaa-audit-rgesn" }
+rgaa-audit-performance = { path = "../rgaa-audit-performance" }
 rgaa-orchestrator = { path = "../rgaa-orchestrator" }
 rgaa-remediation = { path = "../rgaa-remediation" }
 rgaa-report = { path = "../rgaa-report" }

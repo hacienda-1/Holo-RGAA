@@ -79,7 +79,9 @@ pub struct NetworkRequest {
     pub decoded_bytes: Option<u64>,
     /// Whether the URL host differs from the document host.
     pub third_party: bool,
-    /// Selected response headers (`content-type`, `content-length`, `cache-control`, `server`).
+    /// Selected response headers (`content-type`, `content-length`, `cache-control`,
+    /// `server`, `content-encoding`). `content-encoding` sert le contrôle RGESN
+    /// 6.3 (compression des ressources texte).
     pub response_headers: HashMap<String, String>,
 }
 
@@ -96,11 +98,19 @@ pub struct CapturedCookie {
 }
 
 /// Requests and cookies of one page loaded in a fresh browser context.
+///
+/// `content_encoding_collecte` distinguishes the two cases an auditor can
+/// meet: `false` (the capture predates the collector recording
+/// `content-encoding`) and `true`. Absence of the header is a valid answer
+/// only when collection was enabled. Defaults to `false` for backward
+/// compatibility with legacy captures.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NetworkCapture {
     pub requests: Vec<NetworkRequest>,
     /// `None` when the browser did not return its cookie jar.
     pub cookies: Option<Vec<CapturedCookie>>,
+    #[serde(default)]
+    pub content_encoding_collecte: bool,
 }
 
 /// One page load observed before and after a single script-driven action.
@@ -795,8 +805,13 @@ impl ObscuraBridge {
                             final_document_host = Some(response_host);
                         }
                         if let Some(headers) = response.get("headers").and_then(|v| v.as_object()) {
-                            for key in ["content-type", "content-length", "cache-control", "server"]
-                            {
+                            for key in [
+                                "content-type",
+                                "content-length",
+                                "cache-control",
+                                "server",
+                                "content-encoding",
+                            ] {
                                 if let Some((_, value)) = headers
                                     .iter()
                                     .find(|(name, _)| name.eq_ignore_ascii_case(key))
@@ -889,16 +904,27 @@ impl ObscuraBridge {
                     .partition(|request| ids_before.contains(&request.id));
                 (
                     NetworkCapture {
+                        content_encoding_collecte: true,
+
                         requests: before,
                         cookies: jar_before,
                     },
                     Some(NetworkCapture {
+                        content_encoding_collecte: true,
+
                         requests: after,
                         cookies,
                     }),
                 )
             } else {
-                (NetworkCapture { requests, cookies }, None)
+                (
+                    NetworkCapture {
+                        content_encoding_collecte: true,
+                        requests,
+                        cookies,
+                    },
+                    None,
+                )
             };
             Ok::<_, String>(ActionCapture {
                 avant,
@@ -4593,8 +4619,16 @@ mod tests {
     }
 
     #[test]
+    fn legacy_capture_without_encoding_flag_defaults_to_false() {
+        let legacy = r#"{"requests":[],"cookies":null}"#;
+        let capture: NetworkCapture = serde_json::from_str(legacy).expect("legacy capture loads");
+        assert!(!capture.content_encoding_collecte);
+    }
+
+    #[test]
     fn network_capture_serializes_requests_and_cookie_metadata() {
         let capture = NetworkCapture {
+            content_encoding_collecte: true,
             requests: Vec::new(),
             cookies: Some(vec![CapturedCookie {
                 name: "sid".to_owned(),
@@ -4605,7 +4639,9 @@ mod tests {
                 session: false,
             }]),
         };
+        assert!(capture.content_encoding_collecte);
         let json = serde_json::to_value(&capture).expect("capture sérialisable");
+        assert_eq!(json["content_encoding_collecte"], serde_json::json!(true));
         assert_eq!(json["requests"], serde_json::json!([]));
         assert_eq!(json["cookies"][0]["name"], "sid");
     }

@@ -25,7 +25,8 @@ pub use snapshot::{Action, AxInfo, Node, Snapshot, Table, TableCell};
 
 use async_trait::async_trait;
 use rgaa_analysis::{
-    analysis_error, sha256_hex, AnalysisPlugin, PageCapture, PluginOptions, Preuve, Result, Subject,
+    analysis_error, sha256_hex, AnalysisPlugin, PageCapture, PluginOptions, Preuve, QualifiedId,
+    Result, Subject,
 };
 
 /// RGAA test identifiers served by this plugin (catalogue `rgaa-core`).
@@ -67,7 +68,14 @@ fn to_proof(measurement: Measurement, page: &PageCapture<'_>) -> Result<Preuve> 
     let fingerprint = format!(
         "layout\0{}\0{}\0{}",
         page.url,
-        measurement.tests.join(","),
+        // Identifiants nus, comme avant la qualification (#609) : l'empreinte
+        // des preuves persistées ne change pas.
+        measurement
+            .tests
+            .iter()
+            .map(|test| test.id())
+            .collect::<Vec<_>>()
+            .join(","),
         input
     );
     Ok(Preuve {
@@ -95,8 +103,8 @@ impl AnalysisPlugin for LayoutPlugin {
         LAYOUT_VERSION
     }
 
-    fn tests(&self) -> &'static [&'static str] {
-        LAYOUT_TESTS
+    fn tests(&self) -> Vec<QualifiedId> {
+        QualifiedId::rgaa_tests(LAYOUT_TESTS)
     }
 
     async fn analyze(
@@ -154,7 +162,7 @@ mod tests {
     fn plugin_metadata_is_stable() {
         let plugin = LayoutPlugin::default();
         assert_eq!(plugin.id(), "layout");
-        assert_eq!(plugin.tests(), LAYOUT_TESTS);
+        assert_eq!(plugin.tests(), QualifiedId::rgaa_tests(LAYOUT_TESTS));
         assert_eq!(plugin.version(), LAYOUT_VERSION);
     }
 
@@ -262,7 +270,7 @@ mod tests {
         let proofs = analyze_snapshot(&snapshot).await.unwrap();
         let proof = proofs
             .iter()
-            .find(|proof| proof.tests == ["5.3.1"])
+            .find(|proof| proof.tests == ["5.3.1".parse().unwrap()])
             .unwrap();
         assert_eq!(
             proof.mesures["ordre_dom"],

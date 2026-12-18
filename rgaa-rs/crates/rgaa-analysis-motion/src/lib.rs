@@ -26,7 +26,8 @@ use limites::{detecte_limites, LimiteTemps};
 use mesures::Mesures;
 use mouvement::{analyse_mouvement, Mouvement};
 use rgaa_analysis::{
-    sha256_hex, Indice, PageCapture, PluginKind, PluginOptions, Portee, Preuve, Subject,
+    sha256_hex, Indice, PageCapture, PluginKind, PluginOptions, Portee, Preuve, QualifiedId,
+    Subject,
 };
 use serde_json::{json, Value};
 
@@ -74,8 +75,8 @@ impl AnalysisPlugin for MotionPlugin {
         PLUGIN_VERSION
     }
 
-    fn tests(&self) -> &'static [&'static str] {
-        TESTS
+    fn tests(&self) -> Vec<QualifiedId> {
+        QualifiedId::rgaa_tests(TESTS)
     }
 
     fn kind(&self) -> PluginKind {
@@ -270,7 +271,7 @@ fn preuve_limite(url: &str, limite: &LimiteTemps) -> Preuve {
 }
 
 fn nouvelle_preuve(
-    tests: &[&str],
+    tests: &[&'static str],
     sujet: Subject,
     portee: Portee,
     mesures: Value,
@@ -281,7 +282,7 @@ fn nouvelle_preuve(
         plugin: PLUGIN_ID.to_owned(),
         version_plugin: PLUGIN_VERSION.to_owned(),
         version_modele: None,
-        tests: tests.iter().map(|test| (*test).to_owned()).collect(),
+        tests: QualifiedId::rgaa_tests(tests),
         sujet,
         portee,
         mesures,

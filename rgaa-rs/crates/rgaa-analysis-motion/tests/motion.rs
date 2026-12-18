@@ -304,7 +304,10 @@ async fn le_plugin_rend_une_preuve_estimee_pour_un_gif_sans_controle() {
         .expect("analyse GIF");
     assert_eq!(preuves.len(), 1, "{preuves:?}");
     let preuve = &preuves[0];
-    assert_eq!(preuve.tests, vec!["13.7".to_owned(), "13.8".to_owned()]);
+    assert_eq!(
+        preuve.tests,
+        vec!["13.7".parse().unwrap(), "13.8".parse().unwrap()]
+    );
     assert_eq!(preuve.portee, rgaa_analysis::Portee::Estimee);
     assert_eq!(
         preuve.sujet,
