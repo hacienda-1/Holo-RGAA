@@ -15,7 +15,7 @@ use rgaa_core::{
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::routes::AuthContext;
+use crate::reviewer::Reviewer;
 use crate::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -39,12 +39,12 @@ fn default_target_kind() -> String {
 
 /// Records an authenticated, HMAC-signed review decision. The signing key is
 /// read only by the API process and is never placed in a response or tool DTO.
-pub async fn submit(
+pub(crate) async fn submit(
     State(state): State<AppState>,
-    Extension(auth): Extension<AuthContext>,
+    Extension(auth): Extension<Reviewer>,
     Form(input): Form<ReviewSubmission>,
 ) -> Result<Response, StatusCode> {
-    // ADR 0010: this route authenticates an API key, which must not decide on an SEO page.
+    // ADR 0010: page decisions require the stored SEO evidence, never a free-form target.
     if input.page.is_some_and(|page| !page.trim().is_empty()) {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -54,7 +54,9 @@ pub async fn submit(
         "non_applicable" => CriterionStatus::NotApplicable,
         _ => return Err(StatusCode::BAD_REQUEST),
     };
-    if input.decision == "refuse" && input.reason.trim().is_empty() {
+    if matches!(input.decision.as_str(), "refuse" | "non_conforme")
+        && input.reason.trim().is_empty()
+    {
         return Err(StatusCode::BAD_REQUEST);
     }
     let target = match input.target_kind.as_str() {
@@ -76,11 +78,11 @@ pub async fn submit(
     }
     let evidence_digest = input.fingerprint.filter(|v| !v.trim().is_empty());
     // An approval binds one fingerprint (see `carry_forward`): without it the signature vouches for nothing.
-    if matches!(target, ReviewTarget::Deliverable { .. }) && evidence_digest.is_none() {
+    if evidence_digest.is_none() {
         return Err(StatusCode::BAD_REQUEST);
     }
     let is_control = matches!(target, ReviewTarget::Control { .. });
-    let account = auth.key_id.to_string();
+    let account = auth.email.clone();
     let decision = ReviewDecision {
         target,
         account: Some(account.clone()),
@@ -99,7 +101,7 @@ pub async fn submit(
             evidence: Vec::new(),
         },
     };
-    let key = review_key(auth.key_id).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    let key = review_key(auth.id).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
     let decision = decision.sign(&key);
     let id = state
         .storage
@@ -122,7 +124,7 @@ fn review_key(key_id: Uuid) -> Option<ReviewSigningKey> {
 
 /// Renders the review surface for an authenticated personal account.
 // shortcut: target entry stays manual until storage exposes a pending-review query.
-pub async fn page(Extension(_auth): Extension<AuthContext>) -> Html<String> {
+pub(crate) async fn page(Extension(_auth): Extension<Reviewer>) -> Html<String> {
     Html(
         r##"<!doctype html>
 <html lang="fr">
@@ -143,16 +145,15 @@ pub async fn page(Extension(_auth): Extension<AuthContext>) -> Html<String> {
 </head>
 <body><main>
   <header><p>Compte agence · relecture humaine</p><h1>Nouvelle décision de revue</h1></header>
+  <form action="/review/logout" method="post"><button>Se déconnecter</button></form>
   <p class="hint">La file de revue n'est pas encore reliée au stockage. Saisissez l'identifiant de la cible et l'empreinte exacte de la preuve ou du livrable à examiner.</p>
   <form id="review-form" action="/review/decisions" method="post">
-    <label for="api-key">Clé API Bearer</label><input id="api-key" type="password" autocomplete="off" required>
-    <p class="hint">La clé sert uniquement à cette soumission. Elle n'est pas enregistrée ni incluse dans la décision.</p>
     <label for="target-kind">Type de cible</label><select id="target-kind" name="target_kind"><option value="rgaa_test">Test RGAA</option><option value="control">Contrôle</option><option value="deliverable">Livrable</option></select>
     <label for="target-id">Identifiant de la cible</label><input id="target-id" name="target_id" required>
     <label for="test-key">Clé du test RGAA (facultatif)</label><input id="test-key" name="test_key">
     <label for="decision">Décision</label><select id="decision" name="decision"><option value="conforme">Conforme</option><option value="non_conforme">Non conforme</option><option value="non_applicable">Non applicable</option><option value="approuve">Approuvé</option><option value="refuse">Refusé</option></select>
     <label for="impact">Impact métier (contrôles uniquement)</label><select id="impact" name="impact"><option value="mineur">Mineur</option><option value="majeur">Majeur</option><option value="bloquant">Bloquant</option></select>
-    <label for="reason">Motif <span class="hint">(obligatoire pour un refus)</span></label><textarea id="reason" name="reason" aria-describedby="reason-error"></textarea><p id="reason-error" role="alert" aria-live="assertive"></p>
+    <label for="reason">Motif <span class="hint">(obligatoire pour un refus ou une non-conformité)</span></label><textarea id="reason" name="reason" aria-describedby="reason-error"></textarea><p id="reason-error" role="alert" aria-live="assertive"></p>
     <label for="fingerprint">Empreinte de la preuve ou du livrable</label><input id="fingerprint" name="fingerprint">
     <label for="control-version">Version du contrôle (facultatif)</label><input id="control-version" name="control_version">
     <button type="submit">Enregistrer la revue</button><p aria-live="polite" id="saved"></p>
@@ -161,9 +162,9 @@ pub async fn page(Extension(_auth): Extension<AuthContext>) -> Html<String> {
 </main>
 <script>
 const form=document.getElementById('review-form'),kind=document.getElementById('target-kind'),decision=document.getElementById('decision'),fingerprint=document.getElementById('fingerprint'),reason=document.getElementById('reason');
-function updateRequirements(){fingerprint.required=kind.value==='deliverable';reason.required=decision.value==='refuse';}
+function updateRequirements(){fingerprint.required=true;reason.required=['refuse','non_conforme'].includes(decision.value);}
 kind.addEventListener('change',updateRequirements);decision.addEventListener('change',updateRequirements);updateRequirements();
-form.addEventListener('submit',async event=>{event.preventDefault();const key=document.getElementById('api-key'),saved=document.getElementById('saved'),error=document.getElementById('reason-error');saved.textContent='';error.textContent='';try{const response=await fetch(form.action,{method:'POST',credentials:'omit',headers:{Authorization:`Bearer ${key.value}`,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(new FormData(form))});key.value='';if(!response.ok){saved.textContent=`Échec de l'enregistrement (${response.status}).`;return;}const result=await response.json();saved.textContent=`Décision enregistrée : ${result.id}`;}catch{key.value='';saved.textContent='Échec de connexion. La décision n’a pas été confirmée.';}});
+form.addEventListener('submit',async event=>{event.preventDefault();const saved=document.getElementById('saved'),error=document.getElementById('reason-error');saved.textContent='';error.textContent='';try{const response=await fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(new FormData(form))});if(!response.ok){saved.textContent=`Échec de l'enregistrement (${response.status}).`;return;}const result=await response.json();saved.textContent=`Décision enregistrée : ${result.id}`;}catch{saved.textContent='Échec de connexion. La décision n’a pas été confirmée.';}});
 </script></body></html>"##
             .to_owned(),
     )
@@ -172,16 +173,16 @@ form.addEventListener('submit',async event=>{event.preventDefault();const key=do
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::routes::AuthContext;
+    use crate::reviewer::Reviewer;
     use axum::extract::Extension;
     use uuid::Uuid;
 
     #[tokio::test]
     async fn page_wires_accessible_form_to_signed_decision_endpoint() {
-        let html = page(Extension(AuthContext {
+        let html = page(Extension(Reviewer {
             org_id: Uuid::nil(),
-            key_id: Uuid::nil(),
-            scopes: vec![],
+            id: Uuid::nil(),
+            email: "reviewer@example.test".into(),
         }))
         .await
         .0;
@@ -192,12 +193,12 @@ mod tests {
             "name=\"target_id\"",
             "aria-live",
             "role=\"alert\"",
-            "Authorization:`Bearer ${key.value}`",
+            "credentials:'same-origin'",
             "empreinte exacte",
         ] {
             assert!(html.contains(marker), "missing {marker}");
         }
-        assert!(!html.contains("<fieldset disabled>"));
+        assert!(!html.contains("Bearer"));
         assert!(!html.contains("sha256:exemple-a-remplacer"));
         assert!(!html.contains("ApprovalKey") && !html.contains("ReviewSigningKey"));
     }

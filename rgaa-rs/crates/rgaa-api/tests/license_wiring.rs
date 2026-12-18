@@ -696,3 +696,28 @@ async fn an_api_key_cannot_decide_on_a_page() {
     let response = app.oneshot(request).await.expect("response");
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn browser_review_rejects_api_keys_even_without_a_page() {
+    let app = app(gate(Licence::Tier(Tier::Professional, None)));
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/review/decisions")
+        .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(
+            "target_id=rapport&decision=approuve&fingerprint=abc&reason=",
+        ))
+        .expect("request");
+    assert_eq!(
+        app.clone().oneshot(request).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let request = Request::builder()
+        .uri("/review")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[header::LOCATION], "/review/login");
+}
