@@ -46,7 +46,7 @@ jobs:
           language: French
           review_concurrency: '1'
           effort: low
-          max_tokens_budget: '150000'
+          max_tokens_budget: '0'
           sticky_summary: 'true'
           incremental: 'true'
           incremental_overlap_mode: inclusive_iou
