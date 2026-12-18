@@ -496,6 +496,18 @@ fn validate_and_record_with_registry(
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| CliError::invalid_input("deliverable name must be valid UTF-8"))?;
+    if let Some(period) = id
+        .strip_prefix("rapport-seo-")
+        .and_then(|s| s.strip_suffix(".pdf"))
+    {
+        if chrono::NaiveDate::parse_from_str(&format!("{period}-01"), "%Y-%m-%d").is_ok()
+            && period != chrono::Utc::now().format("%Y-%m").to_string()
+        {
+            return Err(CliError::execution(
+                "Rapport SEO hors période. Une nouvelle revue est requise.",
+            ));
+        }
+    }
     if approval.deliverable_id != id {
         return Err(CliError::execution(format!(
             "approval for a different deliverable (expected {id:?}): no delivery performed"
@@ -724,6 +736,21 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("no delivery performed"));
         assert_eq!(trace_count(&dir.path().join("traces")), 0);
+    }
+
+    #[test]
+    fn an_approved_seo_report_cannot_be_sent_in_another_month() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = ApprovalKey::new(vec![7; 32]);
+        let name = "rapport-seo-2001-01.pdf";
+        let file = dir.path().join(name);
+        let approval = dir.path().join("approval.json");
+        std::fs::write(&file, b"%PDF-test").unwrap();
+        std::fs::write(&approval, signed(name, b"%PDF-test", &key)).unwrap();
+        let traces = dir.path().join("traces");
+        let error = validate_and_record(&file, &approval, &key, &traces).unwrap_err();
+        assert!(error.to_string().contains("hors période"));
+        assert_eq!(trace_count(&traces), 0);
     }
 
     #[test]

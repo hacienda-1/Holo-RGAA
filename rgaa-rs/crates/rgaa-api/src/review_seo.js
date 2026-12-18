@@ -8,6 +8,52 @@
     parent.append(element)
     return element
   }
+  function pdfControls(url) {
+    const panel = add(queue,'section','')
+    add(panel,'h3','Rapport client')
+    const preview = add(panel,'button','Préparer le PDF pour relecture')
+    const status = add(panel,'p','')
+    status.setAttribute('role','status')
+    const actions = add(panel,'div','')
+    const download = (data,name) => {
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(data)
+      a.download = name
+      a.click()
+      setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+    }
+    preview.onclick = async () => {
+      actions.replaceChildren()
+      preview.disabled = true
+      status.textContent = 'Préparation du rapport…'
+      try {
+        const pdf = await fetch(url+'/pdf',{method:'POST',redirect:'error'})
+        if (!pdf.ok) { status.textContent = await pdf.text() || 'Rapport indisponible.'; return }
+        const hash = pdf.headers.get('x-pdf-hash')
+        const file = pdf.headers.get('x-pdf-name')
+        const bytes = await pdf.blob()
+        if (!hash || !file || bytes.type!=='application/pdf') throw Error()
+        status.textContent = 'Points « à revoir » non relus et exclus : '+pdf.headers.get('x-unreviewed')+'.'
+        add(actions,'p','Empreinte du PDF : '+hash)
+        const read = add(actions,'button','Télécharger le PDF à relire')
+        const approve = add(actions,'button','Approuver ce PDF pour un seul envoi')
+        approve.disabled = true
+        read.onclick = () => { download(bytes,file); approve.disabled = false }
+        approve.onclick = async () => {
+          approve.disabled = true
+          preview.disabled = true
+          try {
+            const result = await fetch(url+'/approve',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(hash)})
+            if (!result.ok) {status.textContent = await result.text() || 'Approbation refusée.'; return}
+            download(await result.blob(),file+'.json')
+            status.textContent = 'Approbation téléchargée. Aucun envoi effectué.'
+          } catch {status.textContent = 'Approbation non confirmée. Préparez un nouvel aperçu.'}
+          finally {preview.disabled = false}
+        }
+      } catch {status.textContent = 'Rapport indisponible. Vérifiez votre session.'}
+      finally {preview.disabled = false}
+    }
+  }
   async function load(url, notice = '') {
     audit.querySelector('button').disabled = true
     queue.replaceChildren()
@@ -80,6 +126,7 @@
           }
         }
       }
+      if (groupes.size) pdfControls(url)
     } catch {
       pending.textContent = 'Impossible de charger cet audit. Vérifiez son identifiant et votre session.'
     } finally {

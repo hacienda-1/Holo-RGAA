@@ -140,7 +140,7 @@ pub(crate) async fn page(Extension(_auth): Extension<Reviewer>) -> Html<String> 
     input,textarea,select,button { display:block; width:100%; max-width:40rem; border:1px solid var(--line); border-radius:.35rem; padding:.55rem; font:inherit; background:var(--surface) }
     button { margin-top:1rem; width:auto } button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible { outline:3px solid var(--focus); outline-offset:2px }
     .hint { color:var(--muted) } [aria-live] { min-height:1.5rem; margin-top:.75rem }
-    summary{cursor:pointer;font-weight:bold;padding:.6rem}fieldset{min-width:0;margin:.8rem 0;border:1px solid #52606d}legend,summary,pre{overflow-wrap:anywhere}pre{white-space:pre-wrap}input[type=checkbox]{display:inline;width:1.3rem;height:1.3rem}button{margin-top:.6rem}
+    summary{cursor:pointer;font-weight:bold;padding:.6rem}fieldset{min-width:0;margin:.8rem 0;border:1px solid #52606d}legend,summary,pre,#queue p{overflow-wrap:anywhere}pre{white-space:pre-wrap}input[type=checkbox]{display:inline;width:1.3rem;height:1.3rem}button{margin-top:.6rem}
   </style>
 </head>
 <body><main>
