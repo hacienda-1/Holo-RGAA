@@ -1031,7 +1031,7 @@ moteur = "seo"
 
 [[controle]]
 id = "G04"
-version = 1
+version = 2
 famille = "geo"
 intitule = "Organization.sameAs vers Wikidata, Wikipedia ou LinkedIn"
 source = "html"
