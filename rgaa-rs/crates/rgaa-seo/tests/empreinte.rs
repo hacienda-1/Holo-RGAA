@@ -67,3 +67,23 @@ fn meme_preuve_meme_empreinte_quelle_que_soit_la_date() {
     assert_eq!(e(&a), e(&b));
     assert!(e(&a).iter().all(|h| h.len() == 64));
 }
+
+/// Un contrôle qui ne relève aucune valeur (O05) doit quand même changer d'empreinte avec son
+/// verdict, sinon une décision de revue lui survivrait.
+#[test]
+fn un_nouveau_verdict_change_l_empreinte() {
+    let url = "https://ex.fr/a";
+    let avec_description = json!({ "url": url, "statut": 200, "html":
+        r#"<html lang="fr"><head><title>A</title><meta name="description" content="Texte"></head><body></body></html>"# });
+    let o05 = |p: Value| {
+        rapport("2026-12-10", vec![p])
+            .resultats
+            .into_iter()
+            .find(|x| x.controle == "O05" && x.sujet == url)
+            .expect("O05 évalué")
+    };
+    let (sans, avec) = (o05(page(url, "A")), o05(avec_description));
+    assert_eq!(sans.valeurs, avec.valeurs);
+    assert_ne!(sans.verdict, avec.verdict);
+    assert_ne!(sans.empreinte, avec.empreinte);
+}
