@@ -151,7 +151,7 @@ pub fn confirmer_gaps(
                 EtatPageCandidate::Http {
                     statut,
                     url_finale: Some(url_finale),
-                } if est_redirection_http(*statut) && est_url_http_valide(url_finale) => {
+                } if est_redirection_http(*statut) && destination_distincte(page, url_finale) => {
                     (Some(*statut), Some(url_finale.clone()))
                 }
                 EtatPageCandidate::Http { .. } => continue,
@@ -180,9 +180,15 @@ fn est_redirection_http(statut: u16) -> bool {
     matches!(statut, 300 | 301 | 302 | 303 | 307 | 308)
 }
 
-fn est_url_http_valide(value: &str) -> bool {
-    url::Url::parse(value)
-        .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
+fn destination_distincte(page: &str, destination: &str) -> bool {
+    let (Ok(mut source), Ok(mut cible)) = (url::Url::parse(page), url::Url::parse(destination))
+    else {
+        return false;
+    };
+    // Un fragment ne change pas la ressource demandée au serveur.
+    source.set_fragment(None);
+    cible.set_fragment(None);
+    matches!(cible.scheme(), "http" | "https") && cible.host().is_some() && source != cible
 }
 
 impl ExportGsc {
@@ -571,6 +577,15 @@ mod tests {
         )
         .unwrap()
         .is_empty());
+
+        let mut boucle = candidat.clone();
+        boucle.etat_page = EtatPageCandidate::Http {
+            statut: 301,
+            url_finale: Some("https://EXAMPLE.test:443/candidate#section".into()),
+        };
+        assert!(confirmer_gaps(&export, &[boucle], &Seuils::default())
+            .unwrap()
+            .is_empty());
 
         let mut redirection = candidat.clone();
         redirection.etat_page = EtatPageCandidate::Http {
