@@ -40,6 +40,8 @@ pub struct Levier {
     pub etat: String,
     pub date: String,
     pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_phrase: Option<String>,
     pub date_revue_humaine: Option<String>,
 }
 
@@ -85,6 +87,16 @@ pub fn validate(registre: &Registre) -> Result<(), Vec<Violation>> {
             violations.push(Violation {
                 levier_id: id.clone(),
                 message: "identifiant dupliqué",
+            });
+        }
+        if levier
+            .source_phrase
+            .as_deref()
+            .is_some_and(|s| s.trim().is_empty())
+        {
+            violations.push(Violation {
+                levier_id: id.clone(),
+                message: "phrase source vide",
             });
         }
         if levier.source.trim().is_empty() {
@@ -164,6 +176,7 @@ mod tests {
             etat: "levier-test".into(),
             date: "2026-01-01".into(),
             source: "https://example.invalid/levier-test".into(),
+            source_phrase: None,
             date_revue_humaine: Some("2026-01-02".into()),
         }
     }

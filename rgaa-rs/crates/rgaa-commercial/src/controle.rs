@@ -25,6 +25,8 @@ pub enum Blocage {
     PreuveInconnue { controle: String, empreinte: String },
     #[error("levier absent de F-LEV-1 ou non revu : {0}")]
     LevierHorsRegistre(String),
+    #[error("levier à relire avant envoi, revue expirée : {0}")]
+    LevierExpire(String),
     #[error("offre non citable : {0}")]
     OffreNonCitable(String),
     #[error("prix absent du catalogue : {0}")]
@@ -65,6 +67,7 @@ pub struct Sortie {
 #[derive(Debug)]
 pub struct SortieControlee {
     sortie: Sortie,
+    sources: std::collections::BTreeMap<String, String>,
 }
 
 impl SortieControlee {
@@ -100,8 +103,9 @@ impl SortieControlee {
             }
             if let Some(levier) = &affirmation.levier_id {
                 out.push_str(&format!(
-                    "  - Levier : {}\n",
-                    rgaa_brief::markdown_text(levier)
+                    "  - Levier : {}\n  - Source : {}\n",
+                    rgaa_brief::markdown_text(levier),
+                    rgaa_brief::markdown_text(&self.sources[levier])
                 ));
             }
             if let Some(offre) = &affirmation.offre {
@@ -143,6 +147,7 @@ impl ControleurSortie {
         catalogue: &Catalogue,
     ) -> Result<SortieControlee, Vec<Blocage>> {
         let mut blocages = Vec::new();
+        let mut sources = std::collections::BTreeMap::new();
         if rgaa_leviers::validate(leviers).is_err() {
             blocages.push(Blocage::RegistreInvalide);
         }
@@ -169,7 +174,20 @@ impl ControleurSortie {
                 }
             }
             if let Some(levier) = &affirmation.levier_id {
-                if !usable_levers(leviers, sortie.date).any(|l| l.id == *levier) {
+                if let Some(l) = usable_levers(leviers, sortie.date).find(|l| l.id == *levier) {
+                    sources.insert(levier.clone(), l.source.clone());
+                } else if leviers.leviers.iter().any(|l| {
+                    l.id == *levier
+                        && l.date_revue_humaine
+                            .as_deref()
+                            .and_then(|d| d.parse::<NaiveDate>().ok())
+                            .is_some_and(|d| {
+                                (sortie.date - d).num_days()
+                                    > rgaa_leviers::FRAICHEUR_MAX_REVUE_JOURS
+                            })
+                }) {
+                    blocages.push(Blocage::LevierExpire(levier.clone()));
+                } else {
                     blocages.push(Blocage::LevierHorsRegistre(levier.clone()));
                 }
             }
@@ -188,7 +206,7 @@ impl ControleurSortie {
             }
         }
         if blocages.is_empty() {
-            Ok(SortieControlee { sortie })
+            Ok(SortieControlee { sortie, sources })
         } else {
             Err(blocages)
         }

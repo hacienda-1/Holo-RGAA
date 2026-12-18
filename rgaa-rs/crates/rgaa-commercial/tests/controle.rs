@@ -45,6 +45,7 @@ fn levier(id: &str, revu: bool) -> Levier {
         etat: "en vigueur".into(),
         date: "2026-01-01".into(),
         source: "https://example.invalid/levier".into(),
+        source_phrase: None,
         date_revue_humaine: revu.then(|| "2026-01-02".to_owned()),
     }
 }
@@ -243,4 +244,21 @@ fn l_identifiant_de_sortie_est_echappe_dans_le_rendu() {
     .expect("sortie conforme")
     .to_markdown();
     assert!(!rendu.contains("\n# Faux titre"), "{rendu}");
+}
+
+#[test]
+fn la_source_reste_dans_le_rendu_et_une_revue_expiree_bloque_la_suite() {
+    let mut r = registre(vec![levier("levier-fixture", true)]);
+    let rendu =
+        ControleurSortie::controler(sortie(), &preuves(), &r, &catalogue(true, true)).unwrap();
+    r.leviers[0].date_revue_humaine = Some("2024-01-02".into());
+    r.leviers[0].date = "2024-01-01".into();
+    let erreurs =
+        ControleurSortie::controler(sortie(), &preuves(), &r, &catalogue(true, true)).unwrap_err();
+    assert!(erreurs.contains(&Blocage::LevierExpire("levier-fixture".into())));
+    r.leviers.clear();
+    let texte = rendu.to_markdown();
+    assert!(texte.contains("example.invalid/levier"));
+    assert!(texte.contains("levier-fixture"));
+    assert!(texte.contains(&date().to_string()));
 }

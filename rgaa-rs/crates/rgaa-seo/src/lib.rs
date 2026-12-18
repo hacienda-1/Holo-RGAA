@@ -27,6 +27,7 @@ pub use consultant::rapport_consultant;
 pub use explication::{
     signer_lot, Affichage, Explication, Statut, EN_COURS_DE_RELECTURE, RELECTURE_MAX_JOURS,
 };
+pub use html::contient_citation;
 pub use referentiel::{referentiel, Controle, Moteur, Nature, Referentiel};
 
 use serde::{Deserialize, Serialize};

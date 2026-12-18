@@ -1,0 +1,13 @@
+[Unit]
+Description=Rappel des échéances de relecture Holo
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/holo/instances/AGENCY_ID.env
+ExecStart=/usr/local/bin/rgaa seo verifier-sources --echeances
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

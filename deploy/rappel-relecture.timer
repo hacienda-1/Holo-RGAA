@@ -1,0 +1,10 @@
+[Unit]
+Description=Rappel quotidien des échéances de relecture
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

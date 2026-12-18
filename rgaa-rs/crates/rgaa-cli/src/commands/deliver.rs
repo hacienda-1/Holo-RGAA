@@ -309,7 +309,7 @@ fn send_email_with_registry(
             config.host,
             config.port
         );
-        record_send_status(paths.trace_dir, "simulation", to, &args.file)?;
+        record_send_status(paths.trace_dir, "simulation", to, &approval)?;
         return Ok(0);
     }
 
@@ -330,13 +330,13 @@ fn send_email_with_registry(
     })?;
 
     if mailer.send(config, to, id, &bytes).is_err() {
-        record_send_status(paths.trace_dir, "échec", to, &args.file)?;
+        record_send_status(paths.trace_dir, "échec", to, &approval)?;
         return Err(CliError::execution(
             "SMTP delivery failed; approval was not consumed",
         ));
     }
     reservation.commit();
-    record_send_status(paths.trace_dir, "envoyé", to, &args.file)?;
+    record_send_status(paths.trace_dir, "envoyé", to, &approval)?;
     Ok(0)
 }
 
@@ -396,7 +396,7 @@ fn record_send_status(
     trace_dir: &Path,
     status: &str,
     to: &str,
-    file: &Path,
+    approval: &DeliverableApproval,
 ) -> Result<(), CliError> {
     let recipient_ref = deliverable_hash(to.as_bytes());
     let trace = serde_json::json!({
@@ -404,7 +404,8 @@ fn record_send_status(
         "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
         "status": status,
         "recipient_ref": recipient_ref,
-        "deliverable": file.file_name().and_then(|name| name.to_str()).unwrap_or("unknown"),
+        "deliverable": approval.deliverable_id,
+        "deliverable_hash": approval.deliverable_hash,
     });
     let line = serde_json::to_vec(&trace)
         .map_err(|_| CliError::execution("failed to serialize delivery trace"))?;
@@ -1064,6 +1065,18 @@ mod tests {
         }
     }
 
+    fn email_status(traces: &Path) -> serde_json::Value {
+        std::fs::read_dir(traces)
+            .unwrap()
+            .flatten()
+            .find_map(|entry| {
+                let bytes = std::fs::read(entry.path()).ok()?;
+                let trace: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+                (trace["event"] == "email_delivery").then_some(trace)
+            })
+            .unwrap()
+    }
+
     #[test]
     fn simulation_does_not_send_or_consume_the_approval() {
         let dir = tempfile::tempdir().unwrap();
@@ -1089,15 +1102,7 @@ mod tests {
         assert_eq!(mailer.calls.get(), 0);
         assert!(mailer.sent.borrow().is_empty());
         assert!(validate_and_record(&file, &approval, &key, &traces).is_ok());
-        let status = std::fs::read_dir(&traces)
-            .unwrap()
-            .flatten()
-            .find_map(|entry| {
-                let bytes = std::fs::read(entry.path()).ok()?;
-                let trace: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-                (trace["event"] == "email_delivery").then_some(trace)
-            })
-            .unwrap();
+        let status = email_status(&traces);
         assert_eq!(status["status"], "simulation");
         assert!(status["recipient_ref"].as_str().is_some());
         assert!(!status.to_string().contains("client@example.test"));
@@ -1110,7 +1115,7 @@ mod tests {
         let file = dir.path().join("rapport.html");
         let approval = dir.path().join("approval.json");
         let traces = dir.path().join("traces");
-        let bytes = b"rapport approuve";
+        let bytes = b"Levier : test-1\nSource : https://example.test/source";
         std::fs::write(&file, bytes).unwrap();
         std::fs::write(&approval, signed("rapport.html", bytes, &key)).unwrap();
         let mailer = fake_mailer(false);
@@ -1127,6 +1132,12 @@ mod tests {
 
         assert_eq!(mailer.calls.get(), 1);
         assert_eq!(&*mailer.sent.borrow(), bytes);
+        let status = email_status(&traces);
+        assert_eq!(status["status"], "envoyé");
+        assert_eq!(status["deliverable_hash"], deliverable_hash(bytes));
+        assert!(
+            chrono::DateTime::parse_from_rfc3339(status["timestamp"].as_str().unwrap()).is_ok()
+        );
         assert!(validate_and_record(&file, &approval, &key, &traces)
             .unwrap_err()
             .to_string()

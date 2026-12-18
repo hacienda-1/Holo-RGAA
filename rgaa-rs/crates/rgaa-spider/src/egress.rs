@@ -32,6 +32,28 @@ pub async fn download_public_pdf_accounting(
     max_bytes: usize,
     downloaded_bytes: &mut usize,
 ) -> Result<(Vec<u8>, String), crate::SpiderError> {
+    let (bytes, url) = download_public_bytes(raw, max_bytes, downloaded_bytes).await?;
+    let header = &bytes[..bytes.len().min(1024)];
+    if !header.windows(5).any(|window| window == b"%PDF-") {
+        return Err(crate::SpiderError::PageFetchFailed(
+            "linked resource is not a PDF".into(),
+        ));
+    }
+    Ok((bytes, url))
+}
+
+/// Reads a public source page with the crawler's redirect and DNS checks.
+pub async fn download_public_source(raw: &str) -> Result<String, crate::SpiderError> {
+    let (bytes, _) = download_public_bytes(raw, 2 * 1024 * 1024, &mut 0).await?;
+    String::from_utf8(bytes)
+        .map_err(|_| crate::SpiderError::PageFetchFailed("source is not UTF-8".into()))
+}
+
+async fn download_public_bytes(
+    raw: &str,
+    max_bytes: usize,
+    downloaded_bytes: &mut usize,
+) -> Result<(Vec<u8>, String), crate::SpiderError> {
     // `cache_mem` fait de `spider::client::Client` un client à middleware, sans `builder()` :
     // on prend le reqwest que spider embarque, pour garder le même résolveur DNS.
     use spider::client::request_client::reqwest::{redirect::Policy, Client};
@@ -113,12 +135,6 @@ pub async fn download_public_pdf_accounting(
                 ));
             }
             bytes.extend_from_slice(&chunk);
-        }
-        let header = &bytes[..bytes.len().min(1024)];
-        if !header.windows(5).any(|window| window == b"%PDF-") {
-            return Err(crate::SpiderError::PageFetchFailed(
-                "linked resource is not a PDF".into(),
-            ));
         }
         return Ok((bytes, url.to_string()));
     }
