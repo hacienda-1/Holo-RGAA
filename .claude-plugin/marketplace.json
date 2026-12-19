@@ -20,7 +20,7 @@
     {
       "name": "holo-prospection",
       "source": "./rgaa-rs/plugins/holo-prospection",
-      "description": "Prospection des agences, brouillons, entretiens et suivi du classeur Holo avec Claude.",
+      "description": "DÉPRÉCIÉ — ancienne expérimentation de prospection. Utiliser holo-agency pour le nouveau parcours agence.",
       "version": "0.3.0",
       "category": "productivity",
       "keywords": [
@@ -32,7 +32,7 @@
     {
       "name": "rgaa-deliv",
       "source": "./rgaa-rs/plugins/rgaa-deliv",
-      "description": "Audit ponctuel de délivrabilité via le groupe MCP deliv.",
+      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
       "version": "0.1.0",
       "category": "domain",
       "keywords": ["deliv", "audit", "mcp"]
@@ -40,7 +40,7 @@
     {
       "name": "rgaa-secu",
       "source": "./rgaa-rs/plugins/rgaa-secu",
-      "description": "Audit ponctuel de sécurité passive via le groupe MCP secu.",
+      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
       "version": "0.1.0",
       "category": "domain",
       "keywords": ["secu", "audit", "mcp"]
@@ -48,7 +48,7 @@
     {
       "name": "rgaa-obso",
       "source": "./rgaa-rs/plugins/rgaa-obso",
-      "description": "Audit ponctuel d'obsolescence via le groupe MCP obso.",
+      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
       "version": "0.1.0",
       "category": "domain",
       "keywords": ["obso", "audit", "mcp"]
@@ -56,7 +56,7 @@
     {
       "name": "rgaa-ia",
       "source": "./rgaa-rs/plugins/rgaa-ia",
-      "description": "Audit ponctuel des assistants IA via le groupe MCP ia.",
+      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
       "version": "0.1.0",
       "category": "domain",
       "keywords": ["ia", "audit", "mcp"]
@@ -64,7 +64,7 @@
     {
       "name": "rgaa-moteurs-ia",
       "source": "./rgaa-rs/plugins/rgaa-moteurs-ia",
-      "description": "Audit ponctuel de lisibilité pour moteurs IA via le groupe MCP moteurs_ia.",
+      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
       "version": "0.1.0",
       "category": "domain",
       "keywords": ["moteurs-ia", "audit", "mcp"]
@@ -72,7 +72,7 @@
     {
       "name": "rgaa-traceurs",
       "source": "./rgaa-rs/plugins/rgaa-traceurs",
-      "description": "Audit ponctuel des traceurs et du consentement via le groupe MCP traceurs.",
+      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
       "version": "0.1.0",
       "category": "domain",
       "keywords": ["traceurs", "audit", "mcp"]
@@ -80,7 +80,7 @@
     {
       "name": "rgaa-perf",
       "source": "./rgaa-rs/plugins/rgaa-perf",
-      "description": "Audit ponctuel de performance via le groupe MCP perf.",
+      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
       "version": "0.1.0",
       "category": "domain",
       "keywords": ["perf", "audit", "mcp"]
@@ -88,7 +88,7 @@
     {
       "name": "rgaa-design",
       "source": "./rgaa-rs/plugins/rgaa-design",
-      "description": "Audit ponctuel de design system via le groupe MCP design.",
+      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
       "version": "0.1.0",
       "category": "domain",
       "keywords": ["design", "audit", "mcp"]
@@ -96,7 +96,7 @@
     {
       "name": "rgaa-video",
       "source": "./rgaa-rs/plugins/rgaa-video",
-      "description": "Audit ponctuel vidéo via le groupe MCP video.",
+      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
       "version": "0.1.0",
       "category": "domain",
       "keywords": ["video", "audit", "mcp"]
@@ -104,7 +104,7 @@
     {
       "name": "rgaa-depot",
       "source": "./rgaa-rs/plugins/rgaa-depot",
-      "description": "Audit ponctuel de dépôt et SBOM via le groupe MCP depot.",
+      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
       "version": "0.1.0",
       "category": "domain",
       "keywords": ["depot", "audit", "mcp"]
@@ -112,7 +112,7 @@
     {
       "name": "rgaa-compte",
       "source": "./rgaa-rs/plugins/rgaa-compte",
-      "description": "Portefeuille de l'agence, import et brief de compte sur le moteur MCP partagé ; mandat et clôture restent humains.",
+      "description": "Dépendance interne de holo-agency. Installation autonome dépréciée; mandat et clôture restent humains.",
       "version": "0.1.0",
       "category": "business",
       "keywords": ["compte", "agence", "brief", "mcp"]
@@ -120,7 +120,7 @@
     {
       "name": "rgaa-accessibility",
       "source": "./rgaa-rs/plugins/rgaa-consultant",
-      "description": "RGAA 4.1.2 accessibility auditing for French compliance: audits, triage, approval-gated remediation, keyboard IGT, fix verification and compliance reports over all 106 criteria.",
+      "description": "Dépendance moteur de holo-agency. Installation autonome dépréciée; audits RGAA 4.1.2 sur 106 critères.",
       "version": "2.0.0",
       "category": "accessibility",
       "keywords": ["accessibility", "rgaa", "wcag", "audit"]
@@ -128,7 +128,7 @@
     {
       "name": "acces-accessibility",
       "source": "./rgaa-rs/plugins/acces-accessibility",
-      "description": "RGAA tooling discipline for coding agents: drives rgaa-mcp through the analyze -> source_map -> remediate -> approve -> verify loop, teaches the field mappings and trap fields, and reports what automated instruments cannot decide instead of implying conformity. Complements rgaa-accessibility, which owns the 106-criteria domain.",
+      "description": "DÉPRÉCIÉ — ancien plugin autonome pour agents de code; le parcours agence cible holo-agency.",
       "version": "1.0.0",
       "category": "accessibility",
       "keywords": ["accessibility", "rgaa", "a11y", "wcag", "mcp", "remediation"]
