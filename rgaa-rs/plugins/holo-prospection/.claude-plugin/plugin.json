@@ -1,0 +1,12 @@
+{
+  "name": "holo-prospection",
+  "description": "Prospection des agences, brouillons, entretiens et suivi du classeur Holo avec Claude.",
+  "version": "0.2.0",
+  "author": { "name": "Holo RGAA" },
+  "license": "MIT",
+  "keywords": [
+    "agences",
+    "prospection",
+    "cowork"
+  ]
+}

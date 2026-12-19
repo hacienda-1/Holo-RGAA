@@ -10,6 +10,18 @@
   },
   "plugins": [
     {
+      "name": "holo-prospection",
+      "source": "./rgaa-rs/plugins/holo-prospection",
+      "description": "Prospection des agences, brouillons, entretiens et suivi du classeur Holo avec Claude.",
+      "version": "0.2.0",
+      "category": "productivity",
+      "keywords": [
+        "agences",
+        "prospection",
+        "cowork"
+      ]
+    },
+    {
       "name": "rgaa-deliv",
       "source": "./rgaa-rs/plugins/rgaa-deliv",
       "description": "Audit ponctuel de délivrabilité via le groupe MCP deliv.",

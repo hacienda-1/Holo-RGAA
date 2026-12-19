@@ -45,3 +45,7 @@ rgaa-rs/logs/
 # Generated live code map (scripts/codemap.sh), refreshed fleet-wide by the
 # Orca automation. Per-checkout runtime state: committing it guarantees drift.
 docs/CODEMAP.md
+
+# Holo Prospection works on local copies containing contact details.
+prospects.xlsx
+prospects.xlsx.bak

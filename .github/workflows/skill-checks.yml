@@ -33,6 +33,7 @@ jobs:
         rgaa-rs/plugins/acces-accessibility/skills
         rgaa-rs/plugins/rgaa-codex/skills
         rgaa-rs/plugins/rgaa-compte/skills
+        rgaa-rs/plugins/holo-prospection/skills
         rgaa-rs/plugins/rgaa-deliv/skills
         rgaa-rs/plugins/rgaa-secu/skills
         rgaa-rs/plugins/rgaa-obso/skills
@@ -53,3 +54,15 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y jq
       - run: bash rgaa-rs/plugins/tests/domain-plugin-contract.sh
+  prospection:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Simuler la campagne et les appels MCP sur des données fictives
+        working-directory: rgaa-rs/plugins/holo-prospection
+        run: |
+          python3 -m venv "$RUNNER_TEMP/prospection"
+          source "$RUNNER_TEMP/prospection/bin/activate"
+          python -m pip install uv==0.13.9 openpyxl==3.1.5 mcp==1.30.0
+          python tests/test_campagne.py
+          python tests/test_serveur.py
