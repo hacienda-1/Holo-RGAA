@@ -172,7 +172,9 @@ pub(crate) async fn auditer_compte_client(
 pub struct CompteDemanderValidationInput {
     pub compte_id: String,
     pub cible: String,
-    pub empreinte: String,
+    pub audit_id: String,
+    pub rapport: String,
+    pub empreinte_attendue: String,
     pub motif: String,
 }
 
@@ -181,18 +183,8 @@ pub struct CompteDemanderValidationInput {
 pub struct CompteVerifierRapportInput {
     pub rapport: String,
     pub empreinte_attendue: String,
-    pub evidence_bundles: Vec<EvidenceBundleFingerprint>,
     pub compte_id: String,
-    pub compte_verifie: String,
-    pub versions_sources: Vec<String>,
-    pub versions_actuelles: Vec<String>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EvidenceBundleFingerprint {
-    pub bundle: serde_json::Value,
-    pub empreinte_attendue: String,
+    pub audit_id: String,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -201,48 +193,77 @@ pub struct CompteVerifierRapportResponse {
     pub integrity_verified: bool,
 }
 
-pub(crate) fn compte_verifier_rapport(
+pub(crate) async fn compte_verifier_rapport(
     input: CompteVerifierRapportInput,
 ) -> Result<CompteVerifierRapportResponse, McpFailure> {
     validate_account_id(&input.compte_id)?;
-    validate_account_id(&input.compte_verifie)?;
-    let fingerprint = rgaa_remediation::deliverable_hash(input.rapport.as_bytes());
-    if input.rapport.is_empty()
-        || input.empreinte_attendue != fingerprint
-        || input.compte_id != input.compte_verifie
-        || input.evidence_bundles.is_empty()
-        || input.evidence_bundles.iter().any(|evidence| {
-            match serde_json::from_value::<rgaa_core::AuditBundle>(evidence.bundle.clone()) {
-                Ok(bundle) => match serde_json::to_vec(&bundle) {
-                    Ok(bytes) => {
-                        bundle.url.trim().is_empty()
-                            || evidence.empreinte_attendue
-                                != rgaa_remediation::deliverable_hash(&bytes)
-                    }
-                    Err(_) => true,
-                },
-                Err(_) => true,
-            }
-        })
-        || input
-            .versions_sources
-            .iter()
-            .any(|version| version.trim().is_empty())
-        || input
-            .versions_actuelles
-            .iter()
-            .any(|version| version.trim().is_empty())
-        || input.versions_sources.is_empty()
-        || input.versions_sources != input.versions_actuelles
-    {
-        return Err(McpFailure::invalid(
-            "rapport modifié, preuve absente, compte étranger ou version source périmée",
-        ));
-    }
+    let (base, key) = compte_configuration()?;
+    compte_verifier_rapport_to(input, &base, &key).await
+}
+
+async fn compte_verifier_rapport_to(
+    input: CompteVerifierRapportInput,
+    base: &str,
+    key: &str,
+) -> Result<CompteVerifierRapportResponse, McpFailure> {
+    validate_account_id(&input.compte_id)?;
+    let fingerprint = verify_report_bytes(&input.rapport, &input.empreinte_attendue)?;
+    let value = compte_request_to(
+        base,
+        key,
+        reqwest::Method::GET,
+        &format!("/v1/comptes/{}/audits/{}", input.compte_id, input.audit_id),
+        None,
+    )
+    .await?;
+    verify_report_bundle(&value, &input.audit_id, &input.rapport)?;
     Ok(CompteVerifierRapportResponse {
         report_fingerprint: fingerprint,
         integrity_verified: true,
     })
+}
+
+fn verify_report_bundle(
+    value: &serde_json::Value,
+    audit_id: &str,
+    report: &str,
+) -> Result<(), McpFailure> {
+    let bundle: rgaa_core::AuditBundle = serde_json::from_value(value.clone())
+        .map_err(|_| McpFailure::execution("Compte API returned an invalid evidence bundle"))?;
+    let bytes = serde_json::to_vec(&bundle)
+        .map_err(|_| McpFailure::execution("cannot fingerprint evidence bundle"))?;
+    let has_evidence = bundle
+        .findings
+        .iter()
+        .flat_map(|finding| &finding.evidence)
+        .chain(
+            bundle
+                .checkpoints
+                .iter()
+                .flat_map(|checkpoint| &checkpoint.evidence),
+        )
+        .any(|evidence| !evidence.hash.is_empty());
+    let bundle_fingerprint = rgaa_remediation::deliverable_hash(&bytes);
+    if bundle.audit_id != audit_id || !has_evidence || !report.contains(&bundle_fingerprint) {
+        return Err(McpFailure::invalid(
+            "rapport périmé, preuve absente ou empreinte du bundle incohérente",
+        ));
+    }
+    Ok(())
+}
+
+fn verify_report_bytes(rapport: &str, expected: &str) -> Result<String, McpFailure> {
+    if rapport.len() > MAX_IMPORT_BYTES {
+        return Err(McpFailure::invalid("rapport dépasse la taille maximale"));
+    }
+    let (body, declared) = rapport
+        .rsplit_once("\nEmpreinte du rapport : ")
+        .ok_or_else(|| McpFailure::invalid("rapport sans empreinte intégrée"))?;
+    let actual = rgaa_remediation::deliverable_hash(body.as_bytes());
+    if body.is_empty() || declared != expected || expected != actual {
+        return Err(McpFailure::invalid("rapport modifié ou empreinte invalide"));
+    }
+    Ok(actual)
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -257,7 +278,7 @@ pub(crate) async fn compte_demander_validation(
 ) -> Result<CompteDemanderValidationResponse, McpFailure> {
     validate_account_id(&input.compte_id)?;
     if input.cible.trim().is_empty()
-        || !input.empreinte.starts_with("rgaa-deliverable-v1-")
+        || input.audit_id.trim().is_empty()
         || input.motif.trim().is_empty()
     {
         return Err(McpFailure::invalid(
@@ -272,6 +293,17 @@ pub(crate) async fn compte_demander_validation(
                 "no validation request spool configured; set RGAA_COMPTE_VALIDATIONS",
             )
         })?;
+    let verified = compte_verifier_rapport(CompteVerifierRapportInput {
+        compte_id: input.compte_id.clone(),
+        audit_id: input.audit_id.clone(),
+        rapport: input.rapport.clone(),
+        empreinte_attendue: input.empreinte_attendue.clone(),
+    })
+    .await?;
+    let input = CompteDemanderValidationInput {
+        empreinte_attendue: verified.report_fingerprint,
+        ..input
+    };
     deposer_validation(input, &path).await
 }
 
@@ -281,14 +313,14 @@ async fn deposer_validation(
 ) -> Result<CompteDemanderValidationResponse, McpFailure> {
     // The id covers target and fingerprint: two targets sharing one fingerprint
     // must not overwrite each other's pending request.
-    let key = format!("{}\0{}", input.cible, input.empreinte);
+    let key = format!("{}\0{}", input.cible, input.empreinte_attendue);
     let id = format!(
         "{}-{}",
         input.compte_id,
         rgaa_remediation::deliverable_hash(key.as_bytes())
             .trim_start_matches("rgaa-deliverable-v1-")
     );
-    let request = serde_json::json!({"demande_id": id, "compte_id": input.compte_id, "cible": input.cible, "empreinte": input.empreinte, "motif": input.motif, "statut": "en_attente"});
+    let request = serde_json::json!({"demande_id": id, "compte_id": input.compte_id, "cible": input.cible, "audit_id": input.audit_id, "rapport": input.rapport, "empreinte": input.empreinte_attendue, "motif": input.motif, "statut": "en_attente"});
     tokio::fs::create_dir_all(path)
         .await
         .map_err(|_| McpFailure::execution("cannot create validation request spool"))?;
@@ -594,6 +626,7 @@ async fn compte_brief_to(
         .map_err(|_| McpFailure::execution("Compte API returned an invalid account"))?;
     let date = parse_brief_date(&input.date)?;
     let catalogue_paths = CataloguePaths::from_env()?;
+    let mut bundle_fingerprints = Vec::with_capacity(input.opportunites.len());
     if !input.actifs.is_empty() || !input.opportunites.is_empty() || catalogue_paths.is_some() {
         let assets = compte_request_to(
             base,
@@ -620,6 +653,10 @@ async fn compte_brief_to(
             let bundle: rgaa_core::AuditBundle = serde_json::from_value(bundle).map_err(|_| {
                 McpFailure::execution("Compte API returned an invalid evidence bundle")
             })?;
+            let bundle_fingerprint = rgaa_remediation::deliverable_hash(
+                &serde_json::to_vec(&bundle)
+                    .map_err(|_| McpFailure::execution("cannot fingerprint evidence bundle"))?,
+            );
             let known: HashSet<&str> = bundle
                 .findings
                 .iter()
@@ -644,6 +681,7 @@ async fn compte_brief_to(
             {
                 return Err(McpFailure::invalid("evidence bundle or proof does not match this account asset; verify the audit_id, asset, and proof hashes"));
             }
+            bundle_fingerprints.push(bundle_fingerprint);
         }
     }
     let opportunites = match catalogue_paths.as_ref() {
@@ -654,7 +692,15 @@ async fn compte_brief_to(
         compte_request_to(base, key, reqwest::Method::GET, "/v1/agence/memoire", None).await?;
     let memoire: MemoireAgence = serde_json::from_value(memoire_value)
         .map_err(|_| McpFailure::execution("Compte API returned invalid agency memory"))?;
-    build_compte_brief(input, account, date, opportunites, memoire)
+    let mut report = build_compte_brief(input, account, date, opportunites, memoire)?;
+    for fingerprint in bundle_fingerprints {
+        report.push_str("\n- Empreinte du bundle de preuves : ");
+        report.push_str(&fingerprint);
+    }
+    let fingerprint = rgaa_remediation::deliverable_hash(report.as_bytes());
+    report.push_str("\nEmpreinte du rapport : ");
+    report.push_str(&fingerprint);
+    Ok(report)
 }
 
 fn validate_brief_assets(
@@ -1160,7 +1206,9 @@ mod tests {
         let demande = |cible: &str| CompteDemanderValidationInput {
             compte_id: "00000000-0000-0000-0000-000000000001".into(),
             cible: cible.into(),
-            empreinte: "sha256:aa".into(),
+            audit_id: "audit-fixture".into(),
+            rapport: "report".into(),
+            empreinte_attendue: rgaa_remediation::deliverable_hash(b"report"),
             motif: format!("motif {cible}"),
         };
         let a = deposer_validation(demande("critere:1.1"), chemin)
@@ -1311,49 +1359,44 @@ mod tests {
     }
 
     #[test]
-    fn rapport_integrity_binds_bytes_evidence_scope_and_source_versions() {
-        let rapport = "rapport client";
-        let fingerprint = rgaa_remediation::deliverable_hash(rapport.as_bytes());
-        let input = || CompteVerifierRapportInput {
-            rapport: rapport.into(),
-            empreinte_attendue: fingerprint.clone(),
-            evidence_bundles: {
-                let bundle = rgaa_core::AuditBundle::new(
-                    "audit-1",
-                    "https://client.test/",
-                    Default::default(),
-                );
-                vec![EvidenceBundleFingerprint {
-                    bundle: serde_json::to_value(&bundle).expect("bundle"),
-                    empreinte_attendue: rgaa_remediation::deliverable_hash(
-                        &serde_json::to_vec(&bundle).expect("bundle JSON"),
-                    ),
-                }]
-            },
-            compte_id: "00000000-0000-0000-0000-000000000001".into(),
-            compte_verifie: "00000000-0000-0000-0000-000000000001".into(),
-            versions_sources: vec!["axe-core:1".into()],
-            versions_actuelles: vec!["axe-core:1".into()],
-        };
-        let verified = compte_verifier_rapport(input()).expect("valid report");
-        assert!(verified.integrity_verified);
-        assert_eq!(verified.report_fingerprint, fingerprint);
+    fn rapport_integrity_rejects_changed_bytes_and_mismatched_fingerprint() {
+        let body = "rapport client";
+        let fingerprint = rgaa_remediation::deliverable_hash(body.as_bytes());
+        let rapport = format!("{body}\nEmpreinte du rapport : {fingerprint}");
+        assert_eq!(
+            verify_report_bytes(&rapport, &fingerprint).unwrap(),
+            fingerprint
+        );
+        assert!(verify_report_bytes(&format!("{rapport} modifié"), &fingerprint).is_err());
+        assert!(verify_report_bytes(&rapport, "rgaa-deliverable-v1-foreign").is_err());
+        assert!(verify_report_bytes(&"x".repeat(MAX_IMPORT_BYTES + 1), &fingerprint).is_err());
+    }
 
-        let mut changed = input();
-        changed.rapport.push_str(" modifié");
-        assert!(compte_verifier_rapport(changed).is_err());
-
-        let mut foreign = input();
-        foreign.compte_verifie = "00000000-0000-0000-0000-000000000002".into();
-        assert!(compte_verifier_rapport(foreign).is_err());
-
-        let mut missing = input();
-        missing.evidence_bundles.clear();
-        assert!(compte_verifier_rapport(missing).is_err());
-
-        let mut stale = input();
-        stale.versions_actuelles = vec!["axe-core:2".into()];
-        assert!(compte_verifier_rapport(stale).is_err());
+    #[test]
+    fn rapport_refuse_un_bundle_absent_modifie_ou_d_un_autre_audit() {
+        let mut bundle =
+            rgaa_core::AuditBundle::new("audit-1", "https://client.test/", Default::default());
+        bundle.checkpoints.push(rgaa_core::CheckpointResult {
+            checkpoint_id: "cp-1".into(),
+            criterion_id: "1.1".into(),
+            status: rgaa_core::CriterionStatus::Failed,
+            evidence: vec![rgaa_core::EvidenceRef::new(
+                "capture",
+                format!("sha256:{}", "a".repeat(64)),
+            )],
+            summary: String::new(),
+        });
+        let value = serde_json::to_value(&bundle).unwrap();
+        let hash = rgaa_remediation::deliverable_hash(&serde_json::to_vec(&bundle).unwrap());
+        let report = format!("Bundle : {hash}");
+        assert!(verify_report_bundle(&value, "audit-1", &report).is_ok());
+        assert!(verify_report_bundle(&value, "audit-2", &report).is_err());
+        assert!(verify_report_bundle(&value, "audit-1", "aucun hash").is_err());
+        bundle.url = "https://edited.test/".into();
+        assert!(
+            verify_report_bundle(&serde_json::to_value(bundle).unwrap(), "audit-1", &report)
+                .is_err()
+        );
     }
 
     #[test]
