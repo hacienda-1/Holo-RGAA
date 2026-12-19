@@ -332,7 +332,7 @@ async fn foreign_account_is_hidden_as_not_found() {
     let id: Uuid = sqlx::Row::try_get(&row, "id").expect("account id");
     sqlx::query("INSERT INTO actifs (org_id, compte_id, type, valeur) VALUES ($1, $2, 'domaine', 'fixture.invalid')")
         .bind(ORG_A).bind(id).execute(storage.pool()).await.expect("test account asset");
-    let app = app_with_storage(storage);
+    let app = app_with_storage(storage.clone());
     assert_eq!(
         send(
             &app,
