@@ -62,7 +62,8 @@ pub enum RgesnCommand {
         options: AuditOptions,
         /// Lance l'évaluateur agentique (Rig) pour proposer des verdicts sur les
         /// exigences sans preuve. Les propositions ne sont jamais établies.
-        #[arg(long, default_value_t = false)]
+        /// Alias : `--ia`.
+        #[arg(long, visible_alias = "ia", default_value_t = false)]
         agentique: bool,
         /// Nombre maximal de propositions agentiques (budget, défaut 20).
         #[arg(long, value_name = "N", default_value_t = 20)]
@@ -547,6 +548,17 @@ mod tests {
                 assert!(agentique);
                 assert_eq!(agentique_max, 5);
             }
+            _ => panic!("sous-commande inattendue"),
+        }
+    }
+
+    #[test]
+    fn l_alias_ia_active_le_mode_agentique() {
+        let parsed =
+            TestCli::try_parse_from(["rgesn", "audit", "--capture", "capture.json", "--ia"])
+                .expect("alias --ia accepté");
+        match parsed.command {
+            RgesnCommand::Audit { agentique, .. } => assert!(agentique),
             _ => panic!("sous-commande inattendue"),
         }
     }

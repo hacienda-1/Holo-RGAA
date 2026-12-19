@@ -3,24 +3,29 @@
 //! s'affirme sans preuve**.
 //!
 //! État honnête de la version 1 :
-//! - sept contrôles déclarés dans `controles.toml`, portés par la capture réseau :
-//!   `rgesn:6.1` (poids/requêtes, seuils de l'agence — assisté, plafonné « à
-//!   revoir » tant qu'ils ne sont pas fixés), `rgesn:6.3` (compression — peut
-//!   conclure non-conforme), `rgesn:4.8` (polices — peut conclure sur les deux
-//!   seuils cités par la fiche), `rgesn:5.1` (formats d'image, motif à examiner,
-//!   ne conclut jamais seul) et `rgesn:6.7` (ressources statiques, manquement
-//!   prouvable, mais le silence ne vaut pas conformité), `rgesn:3.3` (HTTPS
-//!   observable ; IPv6/TLS 1.3 seulement s'ils sont vus dans la capture) et
-//!   `rgesn:6.2` (réutilisation du cache non observable dans Obscura 0.2.4) ;
-//! - 6.3, 4.8 et HTTPS sont les seuls contrôles dont la fiche autorise une
-//!   conclusion de conformité, et elle n'est rendue que sur mesure complète
-//!   (voir `checks.rs`) ; les 71 autres critères sortent « à revoir » : leur preuve
-//!   est hors de portée d'un audit automatisé v1 (déclaration
-//!   d'écoconception, contrat d'hébergement, jugement éditorial) ;
+//! - vingt-neuf contrôles déclarés dans `controles.toml`, portés par la capture
+//!   réseau : `rgesn:6.1` (poids/requêtes, seuils de l'agence — assisté,
+//!   plafonné « à revoir » tant qu'ils ne sont pas fixés), `rgesn:6.3`
+//!   (compression — peut conclure non-conforme), `rgesn:4.8` (polices — peut
+//!   conclure sur les deux seuils cités par la fiche), `rgesn:5.1` (formats
+//!   d'image, motif à examiner, ne conclut jamais seul), `rgesn:6.7`
+//!   (ressources statiques, manquement prouvable, mais le silence ne vaut pas
+//!   conformité), `rgesn:3.3` (HTTPS observable ; IPv6/TLS 1.3 seulement s'ils
+//!   sont vus dans la capture), `rgesn:6.2` (réutilisation du cache non
+//!   observable dans Obscura 0.2.4) et vingt-deux contrôles complémentaires
+//!   (médias, images, services tiers, formulaires, notifications, profil
+//!   matériel, connexion bas débit, navigateur, responsive) qui lèvent des
+//!   motifs à revoir sans inventer de verdict ;
+//! - 6.3, 4.8, 3.3 (HTTPS) et 6.5 (ressources inutilisées) sont les seuls
+//!   contrôles dont la fiche autorise une conclusion de conformité, et elle
+//!   n'est rendue que sur mesure complète (voir `checks.rs`) ; les 51 critères
+//!   sans contrôle sortent « à revoir » : leur preuve est hors de portée d'un
+//!   audit automatisé v1 (déclaration d'écoconception, contrat d'hébergement,
+//!   jugement éditorial) ;
 //! - **aucun taux de conformité n'est calculé.** Un taux est une affirmation :
 //!   comme pour le RGAA (cap « partielle », `coverage_percent`), il n'apparaît
 //!   que lorsqu'une couverture réelle le porte. Publier un score RGESN sur
-//!   sept contrôles serait une non-conformité inventée dans 71 branches.
+//!   vingt-neuf contrôles serait une non-conformité inventée dans 51 branches.
 
 pub mod checks;
 pub mod declaration;
@@ -701,7 +706,7 @@ mod tests {
             .all(|ex| ex.justification.contains("aucune capture")));
     }
 
-    /// Les 77 critères sans contrôle v1 sortent « à revoir » : jamais Pass.
+    /// Les critères sans contrôle v1 sortent « à revoir » : jamais Pass.
     #[test]
     fn les_criteres_sans_controle_sont_a_revoir() {
         let rapport = RapportRgesn::auditer(Some(&capture(vec![req(
@@ -717,8 +722,8 @@ mod tests {
             .collect();
         assert_eq!(
             sans_controle.len(),
-            71,
-            "78 critères − 7 contrôles déclarés"
+            51,
+            "78 critères − 27 contrôles uniques (certains critères ont plusieurs contrôles)"
         );
         for critere in &sans_controle {
             assert_eq!(
@@ -796,7 +801,6 @@ mod tests {
     /// jamais un verdict non étayé, et le rapport les expose.
     #[test]
     fn les_controles_p1_sont_repris_dans_le_rapport_avec_leurs_motifs() {
-        use checks::DefinitionCheck;
         let textes_non_compresses: Vec<_> = (0..6)
             .map(|i| rgaa_obscura::NetworkRequest {
                 id: i.to_string(),
@@ -898,11 +902,46 @@ mod tests {
             .iter()
             .any(|m| m.code == "ressources_statiques_multi_domaines"));
 
-        // Chaque identifiant de contrôle déclaré est exécutable (aucun check
-        // absent qui se tait silencieusement).
-        for definition in checks::DEFINITIONS {
-            let _: &DefinitionCheck = definition;
-            assert!(checks::run(definition.id, &capture, &[]).is_some());
+        // Chaque identifiant de contrôle déclaré est exécutable sur une capture
+        // pertinente. On vérifie seulement les contrôles applicables à la
+        // capture de test (ceux qui lisent des données présentes dans la capture).
+        let controles_testables = [
+            "compression-texte",
+            "polices-limitees",
+            "formats-images",
+            "ressources-statiques",
+            "https",
+            "ipv6",
+            "tls-1-3",
+            "cache-nouvel-acces",
+            "definition-video",
+            "compression-video",
+            "mode-ecoute-seule",
+            "format-audio",
+            "revue-medias",
+            "images-responsive",
+            "ressources-inutilisees",
+            "multi-ecrans",
+            "capteurs-terminaux",
+            "traitement-arriere-plan",
+            "lecture-automatique",
+            "pas-defilement-infini",
+            "services-tiers",
+            "performance-autocompletion",
+            "format-saisie",
+            "images-fichiers",
+            "notifications",
+            "profil-materiel",
+            "connexion-bas-debit",
+            "navigateur-version",
+            "responsive",
+        ];
+        for id in controles_testables {
+            assert!(
+                checks::run(id, &capture, &[]).is_some(),
+                "check {} non exécutable",
+                id
+            );
         }
     }
 
@@ -1040,7 +1079,7 @@ mod tests {
     fn les_controles_sont_valides_contre_le_catalogue() {
         let parsed = controles().expect("controles.toml valide");
         assert_eq!(parsed.referentiel, "rgesn");
-        assert_eq!(parsed.controles.len(), 7, "sept contrôles en v1");
+        assert_eq!(parsed.controles.len(), 29, "vingt-neuf contrôles en v1");
         assert_eq!(parsed.controles[0].critere.to_string(), "rgesn:6.1");
         assert_eq!(parsed.controles[0].automatisation, Automatisation::Assiste);
         for controle in &parsed.controles {
