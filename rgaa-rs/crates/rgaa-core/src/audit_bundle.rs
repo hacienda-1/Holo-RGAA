@@ -567,6 +567,7 @@ mod tests {
 
     fn sample_audit_result() -> crate::AuditResult {
         crate::AuditResult {
+            audit_run: None,
             audit_id: "audit-1".into(),
             url: "https://example.test".into(),
             navigateur_audit: None,

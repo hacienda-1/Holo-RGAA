@@ -46,6 +46,9 @@ fn default_audit_page_size() -> usize {
 pub struct AuditResultDto {
     pub audit_id: String,
     pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    pub audit_run: Option<rgaa_core::AuditRun>,
     pub taux_global: f64,
     pub etat_conformite: String,
     pub passed: usize,
@@ -62,6 +65,7 @@ impl From<AuditResult> for AuditResultDto {
         Self {
             audit_id: result.audit_id,
             url: result.url,
+            audit_run: result.audit_run,
             taux_global: result.taux_global,
             etat_conformite: result.etat_conformite,
             passed: result.passed,
@@ -328,6 +332,7 @@ mod tests {
     #[test]
     fn audit_result_dto_exposes_domain_observations_and_keeps_rgaa_summary() {
         let result = AuditResult {
+            audit_run: None,
             audit_id: "seo-audit".into(),
             url: "https://example.test".into(),
             navigateur_audit: None,
@@ -358,10 +363,17 @@ mod tests {
                 evidence_sha256: Some("b".repeat(64)),
             }],
         };
+        let mut result = result;
+        result.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(
+            &result,
+            "org-test",
+            "account-test",
+        ));
         let value = serde_json::to_value(AuditResultDto::from(result)).unwrap();
         assert_eq!(value["taux_global"], 0.0);
         assert_eq!(value["passed"], 0);
         assert_eq!(value["domain_observations"][0]["source"], "llms.txt");
+        assert_eq!(value["audit_run"]["account_id"], "account-test");
         assert_eq!(
             value["domain_observations"][0]["detail"]["http_status"],
             200
