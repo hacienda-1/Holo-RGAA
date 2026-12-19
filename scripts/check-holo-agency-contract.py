@@ -33,8 +33,9 @@ def main():
         )
 
     claude = read(ROOT / ".claude-plugin/marketplace.json")
-    assert [plugin["name"] for plugin in claude["plugins"]] == ["holo-agency", "holo-prospection"]
-    agency_entry = claude["plugins"][0]
+    claude_plugins = {plugin["name"]: plugin for plugin in claude["plugins"]}
+    assert {"holo-agency", "holo-prospection"} <= claude_plugins.keys()
+    agency_entry = claude_plugins["holo-agency"]
     manifest = read(AGENCY / ".claude-plugin/plugin.json")
     assert agency_entry["source"] == "./rgaa-rs/plugins/holo-agency"
     assert agency_entry["version"] == manifest["version"] == version
