@@ -102,7 +102,7 @@ pub async fn connect(input: ConnectorConnectInput) -> Result<Value, String> {
             let consent = connectors
                 .demander_consentement(Autorisation {
                     compte,
-                    connecteur: input.fournisseur,
+                    connecteur: input.fournisseur.clone(),
                     signataire: input.signataire,
                     reference_document: input.reference_document,
                     date,
