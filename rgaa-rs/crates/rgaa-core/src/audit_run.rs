@@ -31,12 +31,24 @@ pub enum AuditRunLifecycle {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AuditRunRecord {
     pub domain: String,
+    /// Emitting tool (for example, `"chrome"`), distinct from the run trigger [`AuditRunSource`].
     pub source: String,
     pub completeness: String,
     pub provenance: String,
     pub canonical_hash: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_payload",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub payload: Option<Value>,
+}
+
+fn deserialize_payload<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
 }
 
 /// Account and asset scoped envelope shared by all Holo audit domains.
@@ -69,9 +81,19 @@ pub struct AuditRun {
 pub enum AuditRunError {
     #[error("audit run account or asset binding does not match")]
     ForeignBinding,
+    #[error("unsupported audit run schema version: {0}")]
+    UnsupportedSchemaVersion(u16),
 }
 
 impl AuditRun {
+    /// Rejects runs whose schema version differs from the supported one.
+    pub fn validate_schema(&self) -> Result<(), AuditRunError> {
+        if self.schema_version != AUDIT_RUN_SCHEMA_VERSION {
+            return Err(AuditRunError::UnsupportedSchemaVersion(self.schema_version));
+        }
+        Ok(())
+    }
+
     /// Rejects a run or handoff whose account or asset differs from the run binding.
     pub fn validate_binding(
         &self,
@@ -92,22 +114,7 @@ impl AuditRun {
     #[must_use]
     pub fn canonical_json(&self) -> String {
         let value = serde_json::to_value(self).expect("AuditRun is serializable");
-        serde_json::to_string(&canonical_value(value)).expect("JSON value is serializable")
-    }
-}
-
-fn canonical_value(value: Value) -> Value {
-    match value {
-        Value::Object(object) => {
-            let mut keys: Vec<_> = object.keys().collect();
-            keys.sort_unstable();
-            let mut canonical = serde_json::Map::new();
-            for key in keys {
-                canonical.insert(key.clone(), canonical_value(object[key].clone()));
-            }
-            Value::Object(canonical)
-        }
-        Value::Array(values) => Value::Array(values.into_iter().map(canonical_value).collect()),
-        other => other,
+        serde_json::to_string(&crate::domain_observation::canonical_value(value))
+            .expect("JSON value is serializable")
     }
 }
