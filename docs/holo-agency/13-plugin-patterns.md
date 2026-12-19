@@ -9,7 +9,7 @@ La [comparaison sourcée des quatre dépôts](../wayfinder/research/hc-plugins-s
 | Règles détaillées chargées au besoin et limites explicites, chez Green Claude | Skills courts et références techniques existantes | Évite de charger les 78 critères RGESN ou 165 contrôles SEO dans chaque conversation. |
 | Rapport daté, couverture et états de revue, chez ultra11y | Indiquer pages échantillonnées, critères revus et décisions humaines | Un audit assisté ne vaut pas une déclaration validée. |
 
-Le premier incrément ajoute les skills `audit-rgesn` et `audit-seo-geo` à l'unique plugin actif `holo-agency`. Les plugins historiques RGAA, Compte, prospection et domaines sont archivés comme installations autonomes; leurs moteurs restent réutilisés en interne par dépendance ou par appel MCP. Aucun plugin de domaine séparé n'est une cible de développement.
+Le premier incrément ajoute les skills `audit-rgesn` et `audit-seo-geo` à l'unique plugin actif `holo-agency`. `holo-prospection` reste listé comme exception historique. Tous les autres anciens plugins sont retirés des catalogues d'installation; leurs sources restent présentes, sans nouveau travail ni publication. Holo Agency lance directement le serveur `rgaa-mcp` et ne dépend d'aucun ancien plugin.
 
 ## Améliorations à valider sur une démonstration
 

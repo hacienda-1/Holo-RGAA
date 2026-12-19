@@ -5,14 +5,14 @@
     "url": "https://github.com/jamon8888/Holo-RGAA"
   },
   "metadata": {
-    "description": "RGAA 4.1.2 accessibility tooling for Claude Code",
+    "description": "Holo Agency audit engine and agency workflows",
     "version": "1.0.0"
   },
   "plugins": [
     {
       "name": "holo-agency",
       "source": "./rgaa-rs/plugins/holo-agency",
-      "description": "Parcours agence par rôle sur le portefeuille, les audits et les preuves Holo.",
+      "description": "Parcours agence Holo : comptes, audits RGAA, preuves, RGESN et SEO.",
       "version": "0.1.0",
       "category": "business",
       "keywords": ["agence", "compte", "audit"]
@@ -20,118 +20,10 @@
     {
       "name": "holo-prospection",
       "source": "./rgaa-rs/plugins/holo-prospection",
-      "description": "DÉPRÉCIÉ — ancienne expérimentation de prospection. Utiliser holo-agency pour le nouveau parcours agence.",
+      "description": "Outil historique de prospection Holo (maintenu séparément).",
       "version": "0.3.0",
       "category": "productivity",
-      "keywords": [
-        "agences",
-        "prospection",
-        "cowork"
-      ]
-    },
-    {
-      "name": "rgaa-deliv",
-      "source": "./rgaa-rs/plugins/rgaa-deliv",
-      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
-      "version": "0.1.0",
-      "category": "domain",
-      "keywords": ["deliv", "audit", "mcp"]
-    },
-    {
-      "name": "rgaa-secu",
-      "source": "./rgaa-rs/plugins/rgaa-secu",
-      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
-      "version": "0.1.0",
-      "category": "domain",
-      "keywords": ["secu", "audit", "mcp"]
-    },
-    {
-      "name": "rgaa-obso",
-      "source": "./rgaa-rs/plugins/rgaa-obso",
-      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
-      "version": "0.1.0",
-      "category": "domain",
-      "keywords": ["obso", "audit", "mcp"]
-    },
-    {
-      "name": "rgaa-ia",
-      "source": "./rgaa-rs/plugins/rgaa-ia",
-      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
-      "version": "0.1.0",
-      "category": "domain",
-      "keywords": ["ia", "audit", "mcp"]
-    },
-    {
-      "name": "rgaa-moteurs-ia",
-      "source": "./rgaa-rs/plugins/rgaa-moteurs-ia",
-      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
-      "version": "0.1.0",
-      "category": "domain",
-      "keywords": ["moteurs-ia", "audit", "mcp"]
-    },
-    {
-      "name": "rgaa-traceurs",
-      "source": "./rgaa-rs/plugins/rgaa-traceurs",
-      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
-      "version": "0.1.0",
-      "category": "domain",
-      "keywords": ["traceurs", "audit", "mcp"]
-    },
-    {
-      "name": "rgaa-perf",
-      "source": "./rgaa-rs/plugins/rgaa-perf",
-      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
-      "version": "0.1.0",
-      "category": "domain",
-      "keywords": ["perf", "audit", "mcp"]
-    },
-    {
-      "name": "rgaa-design",
-      "source": "./rgaa-rs/plugins/rgaa-design",
-      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
-      "version": "0.1.0",
-      "category": "domain",
-      "keywords": ["design", "audit", "mcp"]
-    },
-    {
-      "name": "rgaa-video",
-      "source": "./rgaa-rs/plugins/rgaa-video",
-      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
-      "version": "0.1.0",
-      "category": "domain",
-      "keywords": ["video", "audit", "mcp"]
-    },
-    {
-      "name": "rgaa-depot",
-      "source": "./rgaa-rs/plugins/rgaa-depot",
-      "description": "DÉPRÉCIÉ — plugin autonome archivé; capacités conservées dans le moteur Holo.",
-      "version": "0.1.0",
-      "category": "domain",
-      "keywords": ["depot", "audit", "mcp"]
-    },
-    {
-      "name": "rgaa-compte",
-      "source": "./rgaa-rs/plugins/rgaa-compte",
-      "description": "Dépendance interne de holo-agency. Installation autonome dépréciée; mandat et clôture restent humains.",
-      "version": "0.1.0",
-      "category": "business",
-      "keywords": ["compte", "agence", "brief", "mcp"]
-    },
-    {
-      "name": "rgaa-accessibility",
-      "source": "./rgaa-rs/plugins/rgaa-consultant",
-      "description": "Dépendance moteur de holo-agency. Installation autonome dépréciée; audits RGAA 4.1.2 sur 106 critères.",
-      "version": "2.0.0",
-      "category": "accessibility",
-      "keywords": ["accessibility", "rgaa", "wcag", "audit"]
-    },
-    {
-      "name": "acces-accessibility",
-      "source": "./rgaa-rs/plugins/acces-accessibility",
-      "description": "DÉPRÉCIÉ — ancien plugin autonome pour agents de code; le parcours agence cible holo-agency.",
-      "version": "1.0.0",
-      "category": "accessibility",
-      "keywords": ["accessibility", "rgaa", "a11y", "wcag", "mcp", "remediation"]
+      "keywords": ["agences", "prospection", "cowork"]
     }
   ]
 }

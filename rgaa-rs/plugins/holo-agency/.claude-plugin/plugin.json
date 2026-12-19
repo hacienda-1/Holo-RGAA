@@ -2,7 +2,14 @@
   "name": "holo-agency",
   "version": "0.1.0",
   "description": "Parcours agence pour les comptes clients, audits RGAA, preuves et remédiations.",
-  "dependencies": ["rgaa-compte"],
+  "userConfig": {
+    "llm_api_key": { "type": "string", "title": "LLM API key", "sensitive": true, "required": false },
+    "license_key": { "type": "string", "title": "RGAA licence key", "sensitive": true, "required": false },
+    "obscura_bin": { "type": "string", "title": "Obscura binary path", "required": false },
+    "catalogue": { "type": "file", "title": "Catalogue des offres Compte", "required": false },
+    "leviers": { "type": "file", "title": "Registre des leviers Compte", "required": false },
+    "regles": { "type": "file", "title": "Règles d'opportunités Compte", "required": false }
+  },
   "author": { "name": "Holo RGAA", "url": "https://github.com/jamon8888/Holo-RGAA" },
   "license": "MIT",
   "keywords": ["agence", "compte", "audit", "mcp"],
