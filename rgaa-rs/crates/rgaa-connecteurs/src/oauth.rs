@@ -56,6 +56,20 @@ pub struct Consentement {
     autorisation: Autorisation,
 }
 
+/// Rapport importé avec le mandat et le périmètre qui permettent de le vérifier.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Observation<T> {
+    pub compte_id: Uuid,
+    pub fournisseur: String,
+    pub identifiant_externe: String,
+    pub portee: String,
+    pub periode: String,
+    pub reference_autorisation: String,
+    pub collecte_le: chrono::DateTime<chrono::Utc>,
+    pub provenance_sha256: String,
+    pub donnees: T,
+}
+
 impl Consentement {
     /// La valeur `state` attendue au retour.
     #[must_use]
@@ -229,6 +243,35 @@ impl Connecteurs {
             self.lire_json(url, &corps, &acces).await?
         };
         serde_json::from_value(valeur).map_err(|_| Erreur::Reponse)
+    }
+
+    /// Importe un rapport et y attache ses métadonnées de provenance.
+    pub async fn importer<C: Connecteur>(
+        &self,
+        compte: Uuid,
+        demande: &C::Demande,
+        identifiant_externe: &str,
+        portee: &str,
+        periode: &str,
+    ) -> Result<Observation<C::Rapport>, Erreur>
+    where
+        C::Rapport: Serialize,
+    {
+        let accord = self.accord(compte, C::ACCORD)?;
+        let donnees = self.interroger::<C>(compte, demande).await?;
+        let contenu = serde_json::to_vec(&donnees).map_err(|_| Erreur::Reponse)?;
+        let provenance_sha256 = format!("{:x}", Sha256::digest(contenu));
+        Ok(Observation {
+            compte_id: compte,
+            fournisseur: C::ID.to_owned(),
+            identifiant_externe: identifiant_externe.to_owned(),
+            portee: portee.to_owned(),
+            periode: periode.to_owned(),
+            reference_autorisation: accord.autorisation.reference_document,
+            collecte_le: chrono::Utc::now(),
+            provenance_sha256,
+            donnees,
+        })
     }
 
     /// Lit un rapport Search Console **complet**, page par page, et joint la

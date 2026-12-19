@@ -18,7 +18,7 @@ pub use connecteur::{
     SearchConsole, SitemapsGsc, ValeurGa4, DECALAGE_FRAICHEUR_JOURS, JOURS_BASELINE, JOURS_COURANT,
     LIGNES_PAR_JOUR_MAX, LIGNES_PAR_PAGE_MAX,
 };
-pub use oauth::{Application, Autorisation, Connecteurs, Consentement};
+pub use oauth::{Application, Autorisation, Connecteurs, Consentement, Observation};
 pub use rgaa_local_store::{JetonAcces, MagasinJetons};
 
 use rgaa_local_store::ErreurJeton;

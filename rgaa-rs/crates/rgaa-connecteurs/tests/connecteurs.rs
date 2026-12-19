@@ -394,6 +394,59 @@ async fn rapport_ga4_et_propriete_sans_donnee() {
 }
 
 #[tokio::test]
+async fn observations_portent_la_provenance_et_restent_isolees_apres_revocation() {
+    let banc = banc().await;
+    let compte_a = Uuid::new_v4();
+    let compte_b = Uuid::new_v4();
+    autoriser(&banc, compte_a, "search-console").await;
+
+    let observation = banc
+        .connecteurs
+        .importer::<SearchConsole>(
+            compte_a,
+            &demande_recherche(),
+            "https://www.example.com/",
+            "query",
+            "2026-11-01/2026-11-30",
+        )
+        .await
+        .unwrap();
+    assert_eq!(observation.compte_id, compte_a);
+    assert_eq!(observation.fournisseur, "search-console");
+    assert_eq!(observation.identifiant_externe, "https://www.example.com/");
+    assert_eq!(observation.portee, "query");
+    assert_eq!(observation.periode, "2026-11-01/2026-11-30");
+    assert_eq!(observation.reference_autorisation, "MANDAT-7");
+    assert!(!observation.provenance_sha256.is_empty());
+
+    assert!(matches!(
+        banc.connecteurs
+            .importer::<SearchConsole>(
+                compte_b,
+                &demande_recherche(),
+                "https://www.example.com/",
+                "query",
+                "2026-11-01/2026-11-30",
+            )
+            .await,
+        Err(Erreur::SansAutorisation)
+    ));
+    let _ = banc.connecteurs.revoquer(compte_a, "search-console").await;
+    assert!(matches!(
+        banc.connecteurs
+            .importer::<SearchConsole>(
+                compte_a,
+                &demande_recherche(),
+                "https://www.example.com/",
+                "query",
+                "2026-11-01/2026-11-30",
+            )
+            .await,
+        Err(Erreur::SansAutorisation)
+    ));
+}
+
+#[tokio::test]
 async fn sans_autorisation_rien_ne_part() {
     let banc = banc().await;
     let compte = Uuid::new_v4();
