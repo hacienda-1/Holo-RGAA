@@ -7,7 +7,6 @@
 use rgaa_audit_rgesn::declaration::Declaration;
 use rgaa_audit_rgesn::rapport_markdown::rendre;
 use rgaa_audit_rgesn::RapportRgesn;
-use rgaa_config_collector::ConfigEvidence;
 use rgaa_obscura::NetworkCapture;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -241,6 +240,7 @@ mod tests {
             asset_url: None,
             audit_run: None,
             declaration_yaml: None,
+            config_json: None,
             date: Some("2026-12-17".to_owned()),
             seuils_toml: None,
             cle_signature_hex: None,

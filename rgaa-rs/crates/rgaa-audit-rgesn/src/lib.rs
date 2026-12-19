@@ -657,7 +657,17 @@ fn statut_exigence(
         NaturePreuve::Configuration => {
             // Utilise l'évidence de configuration si disponible
             if let Some(config_evidence) = config_evidence {
-                rgaa_config_collector::evaluate_configuration_requirement(&exigence.id, Some(config_evidence))
+                let resultat = rgaa_config_collector::evaluate_configuration_requirement(
+                    &exigence.id,
+                    Some(config_evidence),
+                );
+                let justification = resultat
+                    .evidence
+                    .into_iter()
+                    .chain(resultat.remediation)
+                    .collect::<Vec<_>>()
+                    .join(" ; ");
+                base(resultat.status, justification, Some("configuration"))
             } else {
                 base(
                     CriterionStatus::NeedsReview,

@@ -78,7 +78,7 @@ pub use types::{
     ConformityStatus, CrawlConfig, CriterionResult, CriterionStatus, DomainObservation,
     DomainObservationState, PageResult, ReviewEvent, TestOutcome, VerdictBasis, Violation,
     ViolationTarget, SITE_LEVEL_CRITERIA, SITE_LEVEL_NOT_EVALUATED, SITE_LEVEL_TOO_FEW_PAGES,
-    SOURCE_CONTROLE_SEO, TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE,
+    SOURCE_CONTROLE_SEO, TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE, ConfigEvaluationResult,
 };
 pub use types::{
     ApprovalState, ReviewDecision as CoreReviewDecision, ReviewOutcome,

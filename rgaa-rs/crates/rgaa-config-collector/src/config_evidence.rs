@@ -470,8 +470,8 @@ pub trait ConfigCollector {
     type Config;
     type Error;
 
-    async fn collect(
+    fn collect(
         project_root: &std::path::Path,
         credentials: Option<&str>,
-    ) -> Result<Self::Config, Self::Error>;
+    ) -> impl std::future::Future<Output = Result<Self::Config, Self::Error>> + Send;
 }
