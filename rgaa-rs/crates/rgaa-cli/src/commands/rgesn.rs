@@ -289,12 +289,17 @@ fn lignes_criteres(rapport: &RapportRgesn) -> Vec<String> {
 fn ecrire_resultats(
     dossier: &Path,
     capture: &NetworkCapture,
+    page_evidence: Option<&PageEvidence>,
     rapport: &RapportRgesn,
     date: &str,
 ) -> Result<(PathBuf, PathBuf, PathBuf), CliError> {
     let valeur = serde_json::to_value(capture)
         .map_err(|error| CliError::execution(format!("capture non sérialisable : {error}")))?;
-    let empreinte = empreinte_contenu(&valeur)
+    let empreinte_valeur = match page_evidence {
+        Some(page) => serde_json::json!({"capture": &valeur, "page_evidence": page}),
+        None => valeur,
+    };
+    let empreinte = empreinte_contenu(&empreinte_valeur)
         .trim_start_matches("sha256:")
         .to_owned();
     let jeu = dossier.join("jeux").join(&empreinte);
@@ -315,6 +320,18 @@ fn ecrire_resultats(
     std::fs::write(&capture_path, capture_json).map_err(|error| {
         CliError::execution(format!("jeu non écrit {}: {error}", capture_path.display()))
     })?;
+    if let Some(page_evidence) = page_evidence {
+        let page_path = jeu.join("page_evidence.json");
+        let page_json = serde_json::to_string_pretty(page_evidence).map_err(|error| {
+            CliError::execution(format!("preuve de page non sérialisable : {error}"))
+        })?;
+        std::fs::write(&page_path, page_json).map_err(|error| {
+            CliError::execution(format!(
+                "preuve de page non écrite {}: {error}",
+                page_path.display()
+            ))
+        })?;
+    }
     std::fs::write(&evaluation_path, evaluation_json).map_err(|error| {
         CliError::execution(format!(
             "évaluation non écrite {}: {error}",
@@ -328,6 +345,33 @@ fn ecrire_resultats(
         ))
     })?;
     Ok((capture_path, evaluation_path, rapport_path))
+}
+
+fn charge_preuve_page(dossier: &Path) -> Result<Option<PageEvidence>, CliError> {
+    let chemin = dossier.join("page_evidence.json");
+    if !chemin.exists() {
+        return Ok(None);
+    }
+    let contenu = std::fs::read_to_string(&chemin).map_err(|error| {
+        CliError::invalid_input(format!(
+            "preuve de page illisible {}: {error}",
+            chemin.display()
+        ))
+    })?;
+    let valeur = serde_json::from_str(&contenu).map_err(|error| {
+        CliError::invalid_input(format!(
+            "preuve de page JSON invalide {}: {error}",
+            chemin.display()
+        ))
+    })?;
+    PageEvidence::depuis_json(&valeur)
+        .map(Some)
+        .map_err(|error| {
+            CliError::invalid_input(format!(
+                "preuve de page invalide {}: {error}",
+                chemin.display()
+            ))
+        })
 }
 
 /// Ouvre la page avec Obscura et garde la capture réseau + preuve de page.
@@ -375,7 +419,12 @@ async fn capture_depuis_url(url: &str) -> Result<(NetworkCapture, Option<PageEvi
         .await
         .map_err(|error| CliError::execution(format!("capture réseau échouée : {error}")))?;
 
-    let page_evidence = page_json.and_then(|json| PageEvidence::depuis_json(&json).ok());
+    let page_evidence = page_json
+        .map(|json| {
+            PageEvidence::depuis_json(&json)
+                .map_err(|error| CliError::execution(format!("preuve de page invalide : {error}")))
+        })
+        .transpose()?;
 
     Ok((capture, page_evidence))
 }
@@ -451,7 +500,7 @@ pub async fn run(args: RgesnArgs) -> Result<i32, CliError> {
                 // affirment des verdicts que l'erreur désavoue.
                 exiger_etape_critique(&capture)?;
                 let (jeu, evaluation, rapport_md) =
-                    ecrire_resultats(&out_dir, &capture, &rapport, &date)?;
+                    ecrire_resultats(&out_dir, &capture, page_evidence.as_ref(), &rapport, &date)?;
                 for ligne in lignes_criteres(&rapport) {
                     println!("{ligne}");
                 }
@@ -500,9 +549,10 @@ pub async fn run(args: RgesnArgs) -> Result<i32, CliError> {
             let seuils = charge_seuils(options.seuils.as_deref())?;
             let config = charge_config(options.config.as_deref())?;
             let cle = charge_cle(options.cle_signature.as_deref())?;
+            let page_evidence = charge_preuve_page(&set)?;
             let rapport = RapportRgesn::auditer_avec_config(
                 Some(&capture),
-                None, // replay: pas de preuve de page disponible
+                page_evidence.as_ref(),
                 config.as_ref(),
                 declaration.as_ref(),
                 &date,
@@ -512,7 +562,7 @@ pub async fn run(args: RgesnArgs) -> Result<i32, CliError> {
             exiger_etape_critique(&capture)?;
             let dossier = out_dir.unwrap_or_else(|| set.clone());
             let (jeu, evaluation, rapport_md) =
-                ecrire_resultats(&dossier, &capture, &rapport, &date)?;
+                ecrire_resultats(&dossier, &capture, page_evidence.as_ref(), &rapport, &date)?;
             for ligne in lignes_criteres(&rapport) {
                 println!("{ligne}");
             }
@@ -667,5 +717,48 @@ mod tests {
         let lignes = lignes_criteres(&rapport);
         assert!(!lignes.is_empty());
         assert!(lignes.iter().all(|ligne| !ligne.contains("score")));
+    }
+
+    #[test]
+    fn le_jeu_url_conserve_la_preuve_de_page_pour_le_replay() {
+        let dossier = tempfile::tempdir().expect("dossier temporaire");
+        let capture = NetworkCapture::default();
+        let page = PageEvidence {
+            url: Some("https://example.test:8443/page".into()),
+            ..Default::default()
+        };
+        let rapport = RapportRgesn::auditer(None, None);
+
+        ecrire_resultats(
+            dossier.path(),
+            &capture,
+            Some(&page),
+            &rapport,
+            "2026-12-19",
+        )
+        .expect("écrire le jeu");
+        let jeu = dossier
+            .path()
+            .join("jeux")
+            .read_dir()
+            .expect("jeux")
+            .next()
+            .expect("jeu")
+            .expect("entrée de jeu")
+            .path();
+        let preuve = charge_preuve_page(&jeu)
+            .expect("charger la preuve")
+            .expect("preuve présente");
+
+        assert_eq!(preuve.url, page.url);
+    }
+
+    #[test]
+    fn une_preuve_de_page_malformee_est_refusee() {
+        let dossier = tempfile::tempdir().expect("dossier temporaire");
+        let chemin = dossier.path().join("page_evidence.json");
+        std::fs::write(&chemin, "\"not-json-object\"").expect("écrire la preuve");
+
+        assert!(charge_preuve_page(dossier.path()).is_err());
     }
 }

@@ -171,7 +171,11 @@ pub fn eval_3_5_corrective_independent(evidence: &ConfigEvidence) -> ConfigEvalu
     ConfigEvaluationResult {
         criterion: "rgesn:3.5".into(),
         requirement: "3.5/exigence".into(),
-        status: CriterionStatus::Fail,
+        status: if obs.is_empty() {
+            CriterionStatus::NeedsReview
+        } else {
+            CriterionStatus::Fail
+        },
         evidence: if obs.is_empty() { vec!["Aucun pipeline CI/CD détecté (.github/workflows, .gitlab-ci.yml)".into()] } else { obs },
         remediation: Some("Ajoutez un workflow hotfix avec déclencheur manuel (workflow_dispatch) et déploiement indépendant vers un environnement".into()),
     }
@@ -225,11 +229,7 @@ pub fn eval_3_6_incremental_updates(evidence: &ConfigEvidence) -> ConfigEvaluati
     ConfigEvaluationResult {
         criterion: "rgesn:3.6".into(),
         requirement: "3.6/exigence".into(),
-        status: if obs.is_empty() {
-            CriterionStatus::Fail
-        } else {
-            CriterionStatus::NeedsReview
-        },
+        status: CriterionStatus::NeedsReview,
         evidence: if obs.is_empty() {
             vec!["Aucun build incrémental détecté (Docker multi-stage, Terraform modules)".into()]
         } else {
@@ -428,7 +428,7 @@ pub fn eval_7_2_data_retention(evidence: &ConfigEvidence) -> ConfigEvaluationRes
     ConfigEvaluationResult {
         criterion: "rgesn:7.2".into(),
         requirement: "7.2/donnees".into(),
-        status: if obs.is_empty() { CriterionStatus::Fail } else { CriterionStatus::NeedsReview },
+        status: CriterionStatus::NeedsReview,
         evidence: if obs.is_empty() { vec!["Aucune politique de rétention détectée (DB, S3 lifecycle, Terraform)".into()] } else { obs },
         remediation: Some("Configurez TTL/retention en DB (PARTITION BY, cron jobs), S3 lifecycle rules (transitions vers Glacier, expiration), ou Terraform bucket lifecycle".into()),
     }
@@ -549,7 +549,7 @@ pub fn eval_8_8_hot_cold_separation(evidence: &ConfigEvidence) -> ConfigEvaluati
     ConfigEvaluationResult {
         criterion: "rgesn:8.8".into(),
         requirement: "8.8/donnees".into(),
-        status: if obs.is_empty() { CriterionStatus::Fail } else { CriterionStatus::NeedsReview },
+        status: CriterionStatus::NeedsReview,
         evidence: if obs.is_empty() { vec!["Aucune séparation chaude/froide détectée (DB partitioning, S3 lifecycle, ClickHouse tiers)".into()] } else { obs },
         remediation: Some("Séparez données chaudes/froides : DB partitioning (range/hash), S3 lifecycle (Standard -> IA -> Glacier), ClickHouse tiers, ou tiered storage".into()),
     }
@@ -581,6 +581,10 @@ mod tests {
         assert_eq!(r6.criterion, "rgesn:7.2");
         assert_eq!(r7.criterion, "rgesn:7.4");
         assert_eq!(r8.criterion, "rgesn:8.8");
+        assert_eq!(r2.status, CriterionStatus::NeedsReview);
+        assert_eq!(r3.status, CriterionStatus::NeedsReview);
+        assert_eq!(r6.status, CriterionStatus::NeedsReview);
+        assert_eq!(r8.status, CriterionStatus::NeedsReview);
     }
 
     #[test]
