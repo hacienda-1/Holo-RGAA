@@ -54,6 +54,7 @@ fn exposes_every_registered_agent_tool() {
     let mut expected: Vec<&str> = vec![
         "seo.list_controls",
         "seo.evaluate",
+        "seo.snapshot_on_audit_run",
         "seo.collect_performance",
         "eaa.get_profile",
         "eaa.get_requirement",

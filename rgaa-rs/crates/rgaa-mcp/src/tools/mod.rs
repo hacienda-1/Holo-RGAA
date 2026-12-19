@@ -21,7 +21,10 @@ pub use igt::*;
 pub use lint::*;
 pub use remediate::*;
 pub use rgesn::*;
-pub use seo::{collecter_performance, CollectPerformanceInput, EvaluateSeoInput};
+pub use seo::{
+    collecter_performance, CollectPerformanceInput, EvaluateSeoInput, SeoImport, SeoImportProvider,
+    SeoSnapshotInput,
+};
 pub use source_map::*;
 pub use verify_fix::*;
 

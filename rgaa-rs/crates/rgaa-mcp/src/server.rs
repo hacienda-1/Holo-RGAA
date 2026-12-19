@@ -1360,14 +1360,16 @@ pub struct ToolServer {
     analysis_service: Arc<dyn AnalysisService>,
     license: Arc<LicenseGate>,
     group_gate: Arc<dyn GroupGate>,
+    seo_import_provider: Arc<dyn crate::tools::seo::SeoImportProvider>,
 }
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 52] {
+    pub const fn tool_names() -> [&'static str; 53] {
         [
             "seo.list_controls",
             "seo.evaluate",
+            "seo.snapshot_on_audit_run",
             "seo.collect_performance",
             "eaa.get_profile",
             "eaa.get_requirement",
@@ -1422,11 +1424,12 @@ impl ToolServer {
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 53] {
+    pub const fn tool_names() -> [&'static str; 54] {
         [
             "explore",
             "seo.list_controls",
             "seo.evaluate",
+            "seo.snapshot_on_audit_run",
             "seo.collect_performance",
             "eaa.get_profile",
             "eaa.get_requirement",
@@ -1522,6 +1525,7 @@ impl ToolServer {
             // with a metering gate through `with_license`.
             license: Arc::clone(&license),
             group_gate: Arc::new(LicenseGroups::new(Arc::clone(&license))),
+            seo_import_provider: Arc::new(crate::tools::seo::NoSeoImports),
         }
     }
 
@@ -1539,6 +1543,15 @@ impl ToolServer {
     /// Replaces the installed-plugin/licence gate used for tool discovery.
     pub fn with_group_gate(mut self, gate: Arc<dyn GroupGate>) -> Self {
         self.group_gate = gate;
+        self
+    }
+
+    /// Replaces the account-scoped, read-only provider used to enrich SEO snapshots.
+    pub fn with_seo_import_provider(
+        mut self,
+        provider: Arc<dyn crate::tools::seo::SeoImportProvider>,
+    ) -> Self {
+        self.seo_import_provider = provider;
         self
     }
 
@@ -1673,6 +1686,23 @@ macro_rules! tool_router_impl {
                         .and_then(|r| r)
                         .map(rmcp::handler::server::wrapper::Json)
                         .map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "seo.snapshot_on_audit_run", description = "Freeze and deterministically evaluate a bounded SEO snapshot inside the shared global audit run. SEO observations are separate from RGAA findings and compliance rates; absent Search Console, GA4, PSI, CrUX and Matomo inputs remain explicit.")]
+                pub async fn seo_snapshot_on_audit_run(&self, request: rmcp::handler::server::wrapper::Parameters<SeoSnapshotInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("seo.snapshot_on_audit_run")?;
+                    let input = request.0;
+                    crate::tools::seo::validate_seo_site(&input.snapshot)
+                        .map_err(McpFailure::into_error_data)?;
+                    let imports = self.seo_import_provider
+                        .import(&input.account_id)
+                        .await
+                        .map_err(|e| McpFailure::execution(format!("import SEO : {e}")))
+                        .map_err(McpFailure::into_error_data)?;
+                    let result = tokio::task::spawn_blocking(move || crate::tools::seo::seo_snapshot(input, imports))
+                        .await
+                        .map_err(|e| McpFailure::execution(format!("instantané SEO interrompu : {e}")).into_error_data())?
+                        .map_err(McpFailure::into_error_data)?;
+                    Ok(rmcp::handler::server::wrapper::Json(result))
                 }
                 #[tool(name = "seo.collect_performance", description = "Collect PageSpeed Insights (mobile and desktop: performance, SEO, accessibility audits) and CrUX field data (URL, then origin) for one public URL with the agency Google API key, and return the `psi`, `crux` and `crux_absents` snapshot sections to merge before `seo.evaluate`. Reads no client data.")]
                 pub async fn seo_collect_performance(&self, request: rmcp::handler::server::wrapper::Parameters<CollectPerformanceInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {

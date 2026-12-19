@@ -61,7 +61,7 @@ pub fn tool_license(tool: &str) -> Option<ToolLicense> {
         // Domaine `seo` : l'audit ponctuel en local est libre (produit d'appel) ;
         // la collecte de performance relève de la fonctionnalité `seo`.
         "seo.evaluate" | "seo.list_controls" => Exempt,
-        "seo.collect_performance" => Metered(Feature::Seo, 1),
+        "seo.collect_performance" | "seo.snapshot_on_audit_run" => Metered(Feature::Seo, 1),
         "a11y.get_audit_result" | "a11y.list_audits" | "get_audit_result" | "list_audits" => Access(Feature::FullAudit),
         // Auto Research (D16) : the only Compte tool with a dedicated Feature.
         "compte_proposer_recherche" => Metered(Feature::Research, 1),
