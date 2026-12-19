@@ -187,6 +187,10 @@ fn rgesn_report(
             .as_str()
             .unwrap_or_default()
             .to_owned();
+        let payload = serde_json::json!({
+            "rapport": value["rapport"],
+            "controls": value["controls"],
+        });
         let source = if input.capture_json.is_some() {
             "fixture_replay"
         } else if page.is_some() {
@@ -207,10 +211,6 @@ fn rgesn_report(
             canonical_hash: hash.clone(),
             payload: None,
         });
-        let payload = serde_json::json!({
-            "rapport": value["rapport"],
-            "controls": value["controls"],
-        });
         run.observations.push(rgaa_core::AuditRunRecord {
             domain: "rgesn".into(),
             source: source.into(),
@@ -221,7 +221,10 @@ fn rgesn_report(
             }
             .into(),
             provenance: "obscura".into(),
-            canonical_hash: hash,
+            canonical_hash: format!(
+                "sha256:{}",
+                rgaa_core::domain_observation_detail_sha256(&payload)
+            ),
             payload: Some(payload),
         });
         value["audit_run"] = serde_json::to_value(run)
@@ -301,6 +304,14 @@ mod tests {
                 .unwrap()
                 .len(),
             78
+        );
+        let observation = &first["audit_run"]["observations"][0];
+        assert_eq!(
+            observation["canonical_hash"],
+            format!(
+                "sha256:{}",
+                rgaa_core::domain_observation_detail_sha256(&observation["payload"])
+            )
         );
         assert_eq!(first["controls"].as_array().unwrap().len(), 78);
         assert!(first["rapport"].get("score").is_none());
