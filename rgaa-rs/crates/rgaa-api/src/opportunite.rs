@@ -347,7 +347,7 @@ mod tests {
         bundle.checkpoints.push(rgaa_core::CheckpointResult {
             checkpoint_id: "cp-1".into(),
             criterion_id: "1.1".into(),
-            status: rgaa_core::CriterionStatus::Failed,
+            status: rgaa_core::CriterionStatus::Fail,
             evidence: vec![rgaa_core::EvidenceRef::new(
                 "capture",
                 format!("sha256:{}", "a".repeat(64)),
