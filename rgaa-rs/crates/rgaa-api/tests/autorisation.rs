@@ -214,7 +214,7 @@ impl ApiKeyValidator for TestKeys {
             ("cle-alice", COMPTE_SCOPE) => (CLE_ALICE, vec![COMPTE_SCOPE.into()]),
             ("cle-bob", COMPTE_SCOPE) => (CLE_BOB, vec![COMPTE_SCOPE.into()]),
             ("cle-alice-audit", AUDIT_SCOPE) => (CLE_ALICE_AUDIT, vec![AUDIT_SCOPE.into()]),
-            ("cle-admin", ADMIN_SCOPE) => (Uuid::nil(), vec![ADMIN_SCOPE.into()]),
+            ("cle-admin", ADMIN_SCOPE | COMPTE_SCOPE) => (Uuid::nil(), vec![ADMIN_SCOPE.into()]),
             _ => return None,
         };
         Some(AuthContext {
@@ -847,7 +847,7 @@ async fn les_opportunites_suivent_le_role_d_approbation() {
         "offre_id": "offre-a",
         "actif": "https://example.test/",
         "levier_id": "levier-a",
-        "preuves": ["sha256:abc"]
+        "preuves": ["sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
     });
     assert_eq!(
         send(
