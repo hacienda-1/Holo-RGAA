@@ -251,12 +251,12 @@ impl Connecteurs {
         compte: Uuid,
         demande: &C::Demande,
         identifiant_externe: &str,
-        portee: &str,
         periode: &str,
     ) -> Result<Observation<C::Rapport>, Erreur>
     where
         C::Rapport: Serialize,
     {
+        let definition = self.catalogue.actif(C::ACCORD)?;
         let accord = self.accord(compte, C::ACCORD)?;
         let donnees = self.interroger::<C>(compte, demande).await?;
         let contenu = serde_json::to_vec(&donnees).map_err(|_| Erreur::Reponse)?;
@@ -265,7 +265,7 @@ impl Connecteurs {
             compte_id: compte,
             fournisseur: C::ID.to_owned(),
             identifiant_externe: identifiant_externe.to_owned(),
-            portee: portee.to_owned(),
+            portee: definition.scopes.join(" "),
             periode: periode.to_owned(),
             reference_autorisation: accord.autorisation.reference_document,
             collecte_le: chrono::Utc::now(),

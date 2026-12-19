@@ -406,7 +406,6 @@ async fn observations_portent_la_provenance_et_restent_isolees_apres_revocation(
             compte_a,
             &demande_recherche(),
             "https://www.example.com/",
-            "query",
             "2026-11-01/2026-11-30",
         )
         .await
@@ -414,7 +413,10 @@ async fn observations_portent_la_provenance_et_restent_isolees_apres_revocation(
     assert_eq!(observation.compte_id, compte_a);
     assert_eq!(observation.fournisseur, "search-console");
     assert_eq!(observation.identifiant_externe, "https://www.example.com/");
-    assert_eq!(observation.portee, "query");
+    assert_eq!(
+        observation.portee,
+        "https://www.googleapis.com/auth/webmasters.readonly"
+    );
     assert_eq!(observation.periode, "2026-11-01/2026-11-30");
     assert_eq!(observation.reference_autorisation, "MANDAT-7");
     assert!(!observation.provenance_sha256.is_empty());
@@ -425,7 +427,6 @@ async fn observations_portent_la_provenance_et_restent_isolees_apres_revocation(
                 compte_b,
                 &demande_recherche(),
                 "https://www.example.com/",
-                "query",
                 "2026-11-01/2026-11-30",
             )
             .await,
@@ -438,7 +439,6 @@ async fn observations_portent_la_provenance_et_restent_isolees_apres_revocation(
                 compte_a,
                 &demande_recherche(),
                 "https://www.example.com/",
-                "query",
                 "2026-11-01/2026-11-30",
             )
             .await,
