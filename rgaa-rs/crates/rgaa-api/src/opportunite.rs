@@ -148,9 +148,9 @@ pub async fn create(
     .fetch_optional(state.storage.pool())
     .await
     .map_err(|error| internal_error("verify opportunity evidence bundle", error))?;
-    let bundle = bundle
-        .and_then(|(data,)| serde_json::from_value::<rgaa_core::AuditBundle>(data).ok())
-        .ok_or(StatusCode::BAD_REQUEST)?;
+    let (data,) = bundle.ok_or(StatusCode::BAD_REQUEST)?;
+    let bundle = serde_json::from_value::<rgaa_core::AuditBundle>(data)
+        .map_err(|error| internal_error("decode opportunity evidence bundle", error))?;
     if bundle.url != input.actif || !bundle_contains_evidence(&bundle, &input.preuves) {
         return Err(StatusCode::BAD_REQUEST);
     }

@@ -543,14 +543,22 @@ async fn compte_brief_to(
                 base,
                 key,
                 reqwest::Method::GET,
-                &format!("/v1/comptes/{}/audits/{}", input.compte_id, reference.audit_id),
+                &format!(
+                    "/v1/comptes/{}/audits/{}",
+                    input.compte_id,
+                    url::form_urlencoded::byte_serialize(reference.audit_id.as_bytes())
+                        .collect::<String>()
+                        .replace('+', "%20")
+                ),
                 None,
             )
-            .await
-            .map_err(|_| McpFailure::invalid("evidence bundle is unknown or does not belong to this account; verify the account and audit_id"))?;
+            .await?;
             let bundle: rgaa_core::AuditBundle = serde_json::from_value(bundle).map_err(|_| {
                 McpFailure::execution("Compte API returned an invalid evidence bundle")
             })?;
+            if bundle.audit_id != reference.audit_id || reference.preuves.is_empty() {
+                return Err(McpFailure::invalid("evidence bundle audit_id must match the reference and contain at least one proof"));
+            }
             let known: HashSet<&str> = bundle
                 .findings
                 .iter()
@@ -899,6 +907,11 @@ async fn compte_request_to(
         .await
         .map_err(|_| McpFailure::execution("Compte API request failed"))?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
+        if path.contains("/audits/") {
+            return Err(McpFailure::invalid(
+                "evidence bundle is unknown or does not belong to this account; verify the account and audit_id",
+            ));
+        }
         return Err(McpFailure::execution(if path.ends_with("/actifs") {
             "Compte API assets route is unavailable"
         } else {
