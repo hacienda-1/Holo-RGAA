@@ -33,8 +33,9 @@ def main():
         )
 
     claude = read(ROOT / ".claude-plugin/marketplace.json")
-    assert [plugin["name"] for plugin in claude["plugins"]] == ["holo-agency", "holo-prospection"]
-    agency_entry = claude["plugins"][0]
+    claude_plugins = {plugin["name"]: plugin for plugin in claude["plugins"]}
+    assert {"holo-agency", "holo-prospection"} <= claude_plugins.keys()
+    agency_entry = claude_plugins["holo-agency"]
     manifest = read(AGENCY / ".claude-plugin/plugin.json")
     assert agency_entry["source"] == "./rgaa-rs/plugins/holo-agency"
     assert agency_entry["version"] == manifest["version"] == version
@@ -47,8 +48,9 @@ def main():
     assert {"agency"} <= skills
 
     codex_catalog = read(ROOT / ".agents/plugins/marketplace.json")
-    assert [plugin["name"] for plugin in codex_catalog["plugins"]] == ["holo-agency"]
-    codex_entry = codex_catalog["plugins"][0]
+    codex_plugins = {plugin["name"]: plugin for plugin in codex_catalog["plugins"]}
+    assert {"holo-agency", "rgaa-accessibility-codex"} <= codex_plugins.keys()
+    codex_entry = codex_plugins["holo-agency"]
     codex_manifest = read(CODEX / ".codex-plugin/plugin.json")
     assert codex_entry["source"]["path"] == "./rgaa-rs/plugins/holo-agency-codex"
     assert codex_manifest["name"] == "holo-agency" and codex_manifest["version"] == version
