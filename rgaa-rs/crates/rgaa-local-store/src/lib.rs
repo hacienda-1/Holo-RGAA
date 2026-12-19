@@ -290,7 +290,7 @@ impl Storage {
         let mut rows = statement.query(params![compte_id, id])?;
         rows.next()?
             .map(|row| {
-                Ok(ConnectorObservation {
+                Ok::<_, rusqlite::Error>(ConnectorObservation {
                     id: row.get(0)?,
                     compte_id: row.get(1)?,
                     fournisseur: row.get(2)?,
