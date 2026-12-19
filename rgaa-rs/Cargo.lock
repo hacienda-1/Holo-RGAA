@@ -8838,6 +8838,7 @@ dependencies = [
  "rgaa-plugins",
  "rgaa-remediation",
  "rgaa-report",
+ "rgaa-rgesn-agent",
  "rgaa-seo",
  "rgaa-spider",
  "serde",
@@ -9290,6 +9291,24 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "url",
+]
+
+[[package]]
+name = "rgaa-rgesn-agent"
+version = "0.1.0"
+dependencies = [
+ "rgaa-agent",
+ "rgaa-audit-rgesn",
+ "rgaa-core",
+ "rgaa-obscura",
+ "rig-agent",
+ "rig-core",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

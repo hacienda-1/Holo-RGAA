@@ -71,6 +71,13 @@
     relit `capture.json` du jeu et réécrit évaluation + rapport, sans navigateur.
   - **Mode capture existante** : `rgaa rgesn audit --capture <capture.json>
     [--format md|json] [--out <fichier>] [mêmes options déclaration/seuils/clé/date]`.
+  - **Mode agentique** (option `--agentique`, `--agentique-max`) : un agent Rig
+    (crate `rgaa-rgesn-agent`) utilise trois outils — lecture de la fiche, résumé
+    sanitisé de la capture, exécution d'un contrôle enregistré — pour proposer un
+    verdict par exigence sans preuve. Les propositions vont dans
+    `StatutExigence::proposition` sous le libellé « à confirmer » ; **aucune
+    proposition n'est établie ni signée** (ADR 0008). Mode LLM désactivé par
+    défaut (`AgentConfig` / `RGAA_LLM_*`), borné par `--agentique-max`.
   Aucun score dans tous les cas ; la déclaration ne propose qu'un verdict, la
   confirmation signée l'établit.
 - **MCP** : outil `a11y.rgesn_audit` (`capture_json`, `declaration_yaml?`, `date?`,

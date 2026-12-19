@@ -70,6 +70,7 @@ getrandom = { workspace = true }
 tempfile = "3"
 lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "builder", "rustls-tls"] }
 
+rgaa-rgesn-agent = { path = "../rgaa-rgesn-agent" }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
