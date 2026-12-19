@@ -507,6 +507,13 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Package Holo Prospection and blank agency templates
+        run: |
+          git archive --format=zip -o artifacts/holo-prospection.zip HEAD:rgaa-rs/plugins/holo-prospection .claude-plugin .mcp.json README.md skills
+          git archive --format=zip -o artifacts/holo-agences.zip HEAD:docs/wayfinder/decouverte-agences README.md recrutement.md recrutement.xlsx decouverte.xlsx
+          cd artifacts
+          for file in holo-prospection.zip holo-agences.zip; do sha256sum "$file" > "$file.sha256"; done
+
       - name: Delete existing "latest" release
         if: env.TAG == 'latest'
         run: gh release delete latest --yes || true
