@@ -93,7 +93,7 @@ fn rgaa_result_is_handed_off_with_plan_findings_and_review_state() {
     );
     let finding = &run.observations[0].payload.as_ref().unwrap()["criteria"][0];
     assert_eq!(finding["criterion_id"], "1.1");
-    assert_eq!(finding["engine"], "AxeCore");
+    assert_eq!(finding["engine"], "Deterministic");
     assert_eq!(finding["status"], "needs_review");
     assert_eq!(finding["evidence_identity"][0], "sha256:dom");
     assert_eq!(finding["review_required"], true);
