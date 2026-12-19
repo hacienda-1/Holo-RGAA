@@ -1,0 +1,6 @@
+{
+  "holo-prospection": {
+    "command": "uv",
+    "args": ["run", "--no-project", "--script", "${CLAUDE_PLUGIN_ROOT}/skills/campagne/serveur.py"]
+  }
+}

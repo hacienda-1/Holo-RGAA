@@ -84,6 +84,26 @@ _Avoid_ : offre SaaS, offre cloud, offre premium
 Le groupe de clients que le produit choisit d'abord pour son positionnement et son développement commercial. Il peut différer des organisations choisies pour évaluer un pilote.
 _Avoid_ : cible pilote
 
+**Groupe d’entretien** :
+Ensemble des agences d’un même segment interrogées pour évaluer une hypothèse commerciale. Une agence peut appartenir à plusieurs groupes si elle remplit leurs critères respectifs.
+_Avoid_ : cohorte pilote
+
+**Validation commerciale** :
+Pour une offre donnée, une agence réunit un déclencheur concret, un budget identifié au prix cible ou supérieur et un engagement écrit recevable.
+_Avoid_ : intérêt déclaré, demande de démonstration
+
+**Engagement financier ferme** :
+Accord écrit de l’agence pour payer une prestation déterminée, sous forme de pilote payant accepté, de commande signée ou d’abonnement souscrit.
+_Avoid_ : lettre d’intention, inscription sur liste d’attente
+
+**Taux de réutilisation technique** :
+Part de l’effort de développement économisée grâce aux capacités existantes de Holo, exprimée en jours économisés rapportés aux jours estimés pour réaliser le même périmètre sans réutilisation.
+_Avoid_ : proportion de composants communs
+
+**Pilote payant** :
+Période limitée pendant laquelle des agences paient pour éprouver une prestation auprès de leurs comptes clients et en mesurer la rentabilité avant sa commercialisation générale.
+_Avoid_ : démonstration, essai gratuit
+
 **Cohorte pilote** :
 Les organisations sélectionnées pour éprouver le produit et mesurer ses critères de succès. Leur choix peut privilégier la capacité à évaluer le produit plutôt que le segment commercial prioritaire.
 _Avoid_ : segment de marché prioritaire
@@ -170,6 +190,26 @@ _Avoid_ : client (désigne déjà la cliente de Holo), utilisateur, revendeur
 **Compte client** :
 Une organisation, cliente ou prospect d'une agence, que cette agence suit, avec l'ensemble de ses actifs.
 _Avoid_ : compte (seul, réservé au compte personnel du relecteur), client final, lead
+
+**Prestation d'agence** :
+Un service que l'agence peut facturer à un compte client pour documenter des constats, guider les corrections et en suivre les résultats dans le temps.
+_Avoid_ : fonctionnalité, module
+
+**Domaine commercial** :
+Un ensemble de besoins pour lequel l'agence peut vendre une prestation autonome à un compte client.
+_Avoid_ : plugin de domaine, module
+
+**Module** :
+Une extension payante d'une prestation d'agence qui dépend de cette prestation pour être vendue.
+_Avoid_ : plugin de domaine, prestation autonome
+
+**Preuve transversale** :
+Une preuve réutilisable dans plusieurs prestations d'agence dans les limites de sa portée.
+_Avoid_ : module, prestation
+
+**Intégration** :
+Une connexion à une source externe nécessaire à la réalisation d'une prestation d'agence.
+_Avoid_ : domaine commercial, module
 
 **Compte client suivi** :
 Un compte client, prospect ou sous mandat, qui a fait l'objet d'au moins un passage dans le mois calendaire. C'est l'unité dans laquelle se comptent les paliers et la veille revendue.
