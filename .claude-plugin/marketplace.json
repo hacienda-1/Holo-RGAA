@@ -24,6 +24,30 @@
       "version": "0.3.0",
       "category": "productivity",
       "keywords": ["agences", "prospection", "cowork"]
+    },
+    {
+      "name": "rgaa-compte",
+      "source": "./rgaa-rs/plugins/rgaa-compte",
+      "description": "Portefeuille de l'agence, import et brief de compte sur le moteur MCP partagé ; mandat et clôture restent humains.",
+      "version": "0.1.0",
+      "category": "business",
+      "keywords": ["compte", "agence", "brief", "mcp"]
+    },
+    {
+      "name": "rgaa-accessibility",
+      "source": "./rgaa-rs/plugins/rgaa-consultant",
+      "description": "RGAA 4.1.2 accessibility auditing for French compliance.",
+      "version": "2.0.0",
+      "category": "accessibility",
+      "keywords": ["accessibility", "rgaa", "wcag", "audit"]
+    },
+    {
+      "name": "acces-accessibility",
+      "source": "./rgaa-rs/plugins/acces-accessibility",
+      "description": "RGAA tooling discipline for coding agents using the shared MCP engine.",
+      "version": "1.0.0",
+      "category": "accessibility",
+      "keywords": ["accessibility", "rgaa", "mcp", "remediation"]
     }
   ]
 }
