@@ -13,9 +13,10 @@ use std::{
 };
 use uuid::Uuid;
 
+type ConsentementEnAttente = (Consentement, Uuid, String);
+
 // shortcut: pending PKCE state is process-local; persist it if the callback must survive an MCP restart.
-static CONSENTEMENTS: OnceLock<Mutex<HashMap<String, (Consentement, Uuid, String)>>> =
-    OnceLock::new();
+static CONSENTEMENTS: OnceLock<Mutex<HashMap<String, ConsentementEnAttente>>> = OnceLock::new();
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
