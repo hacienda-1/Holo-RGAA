@@ -1,6 +1,6 @@
 # Feuille de route
 
-1. Stabiliser le noyau global d'audit (#1008) avec le RGAA comme intégration profonde : run account-scoped, plan `EnginePlan`, 106 critères, findings axe/Obscura/Chrome/Holo, captures partagées, preuves hachées et replay déterministe. Les domaines consomment ce contexte sans fusionner leurs verdicts.
+1. Stabiliser le noyau global d'audit (#1008), puis fermer son adaptateur RGAA (#1011, raccordé à #500) : run account-scoped, plan `EnginePlan`, 106 critères, findings axe/Obscura/Chrome/Holo, captures partagées, preuves hachées et replay déterministe. Les domaines consomment ce contexte sans fusionner leurs verdicts.
 2. Brancher RGESN (#1009), puis SEO/AEO/GEO (#1010), sur ce noyau et le même actif RGAA. Afficher les états mesuré, indisponible, échoué et à revoir; ne jamais fabriquer de score global entre domaines.
 3. Relier les opportunités Compte aux bundles vérifiés (#997), puis rendre les batches récurrents account-bound et reprenables (#998).
 4. Intégrer les deux collectes dans le parcours agence (#1000), ajouter les connecteurs consentis (#999), puis exécuter la recette locale (#1002) après distribution (#1001).
