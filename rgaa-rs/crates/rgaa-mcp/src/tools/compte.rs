@@ -176,6 +176,75 @@ pub struct CompteDemanderValidationInput {
     pub motif: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompteVerifierRapportInput {
+    pub rapport: String,
+    pub empreinte_attendue: String,
+    pub evidence_bundles: Vec<EvidenceBundleFingerprint>,
+    pub compte_id: String,
+    pub compte_verifie: String,
+    pub versions_sources: Vec<String>,
+    pub versions_actuelles: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EvidenceBundleFingerprint {
+    pub bundle: serde_json::Value,
+    pub empreinte_attendue: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CompteVerifierRapportResponse {
+    pub report_fingerprint: String,
+    pub integrity_verified: bool,
+}
+
+pub(crate) fn compte_verifier_rapport(
+    input: CompteVerifierRapportInput,
+) -> Result<CompteVerifierRapportResponse, McpFailure> {
+    validate_account_id(&input.compte_id)?;
+    validate_account_id(&input.compte_verifie)?;
+    let fingerprint = rgaa_remediation::deliverable_hash(input.rapport.as_bytes());
+    if input.rapport.is_empty()
+        || input.empreinte_attendue != fingerprint
+        || input.compte_id != input.compte_verifie
+        || input.evidence_bundles.is_empty()
+        || input.evidence_bundles.iter().any(|evidence| {
+            match serde_json::from_value::<rgaa_core::AuditBundle>(evidence.bundle.clone()) {
+                Ok(bundle) => match serde_json::to_vec(&bundle) {
+                    Ok(bytes) => {
+                        bundle.url.trim().is_empty()
+                            || evidence.empreinte_attendue
+                                != rgaa_remediation::deliverable_hash(&bytes)
+                    }
+                    Err(_) => true,
+                },
+                Err(_) => true,
+            }
+        })
+        || input
+            .versions_sources
+            .iter()
+            .any(|version| version.trim().is_empty())
+        || input
+            .versions_actuelles
+            .iter()
+            .any(|version| version.trim().is_empty())
+        || input.versions_sources.is_empty()
+        || input.versions_sources != input.versions_actuelles
+    {
+        return Err(McpFailure::invalid(
+            "rapport modifié, preuve absente, compte étranger ou version source périmée",
+        ));
+    }
+    Ok(CompteVerifierRapportResponse {
+        report_fingerprint: fingerprint,
+        integrity_verified: true,
+    })
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct CompteDemanderValidationResponse {
     pub demande_id: String,
@@ -188,7 +257,7 @@ pub(crate) async fn compte_demander_validation(
 ) -> Result<CompteDemanderValidationResponse, McpFailure> {
     validate_account_id(&input.compte_id)?;
     if input.cible.trim().is_empty()
-        || input.empreinte.trim().is_empty()
+        || !input.empreinte.starts_with("rgaa-deliverable-v1-")
         || input.motif.trim().is_empty()
     {
         return Err(McpFailure::invalid(
@@ -1242,6 +1311,52 @@ mod tests {
     }
 
     #[test]
+    fn rapport_integrity_binds_bytes_evidence_scope_and_source_versions() {
+        let rapport = "rapport client";
+        let fingerprint = rgaa_remediation::deliverable_hash(rapport.as_bytes());
+        let input = || CompteVerifierRapportInput {
+            rapport: rapport.into(),
+            empreinte_attendue: fingerprint.clone(),
+            evidence_bundles: {
+                let bundle = rgaa_core::AuditBundle::new(
+                    "audit-1",
+                    "https://client.test/",
+                    Default::default(),
+                );
+                vec![EvidenceBundleFingerprint {
+                    bundle: serde_json::to_value(&bundle).expect("bundle"),
+                    empreinte_attendue: rgaa_remediation::deliverable_hash(
+                        &serde_json::to_vec(&bundle).expect("bundle JSON"),
+                    ),
+                }]
+            },
+            compte_id: "00000000-0000-0000-0000-000000000001".into(),
+            compte_verifie: "00000000-0000-0000-0000-000000000001".into(),
+            versions_sources: vec!["axe-core:1".into()],
+            versions_actuelles: vec!["axe-core:1".into()],
+        };
+        let verified = compte_verifier_rapport(input()).expect("valid report");
+        assert!(verified.integrity_verified);
+        assert_eq!(verified.report_fingerprint, fingerprint);
+
+        let mut changed = input();
+        changed.rapport.push_str(" modifié");
+        assert!(compte_verifier_rapport(changed).is_err());
+
+        let mut foreign = input();
+        foreign.compte_verifie = "00000000-0000-0000-0000-000000000002".into();
+        assert!(compte_verifier_rapport(foreign).is_err());
+
+        let mut missing = input();
+        missing.evidence_bundles.clear();
+        assert!(compte_verifier_rapport(missing).is_err());
+
+        let mut stale = input();
+        stale.versions_actuelles = vec!["axe-core:2".into()];
+        assert!(compte_verifier_rapport(stale).is_err());
+    }
+
+    #[test]
     fn brief_rejects_caller_supplied_offer_price_and_validation() {
         let mut input = serde_json::json!({
             "compte_id":"00000000-0000-0000-0000-000000000001",
@@ -1341,6 +1456,7 @@ origine = "verdict_automatique"
         };
         let reference = BriefOpportunityReference {
             regle_id: "regle-fixture".into(),
+            audit_id: "audit-fixture".into(),
             actif: "actif-fixture".into(),
             preuves: vec!["sha256:fixture".into()],
         };
@@ -1356,7 +1472,7 @@ origine = "verdict_automatique"
             "actifs":[],
             "passage_courant":{"date":"2026-12-01","constats":[]},
             "passage_precedent":null,
-            "opportunites":[{"regle_id":"regle-fixture","actif":"actif-fixture","preuves":["sha256:fixture"]}],
+            "opportunites":[{"regle_id":"regle-fixture","audit_id":"audit-fixture","actif":"actif-fixture","preuves":["sha256:fixture"]}],
             "date":"2026-12-04"
         }))
         .expect("brief input fixture");
@@ -1381,6 +1497,7 @@ origine = "verdict_automatique"
         assert!(markdown.contains("preuves fournies par l’appelant, non vérifiées par le moteur"));
         let unknown = BriefOpportunityReference {
             regle_id: "regle-inconnue-fixture".into(),
+            audit_id: "audit-fixture".into(),
             actif: "actif-fixture".into(),
             preuves: vec!["sha256:fixture".into()],
         };
@@ -1393,11 +1510,13 @@ origine = "verdict_automatique"
             &[
                 BriefOpportunityReference {
                     regle_id: "regle-partage-fixture".into(),
+                    audit_id: "audit-second".into(),
                     actif: "actif-fixture".into(),
                     preuves: vec!["sha256:second-fixture".into()],
                 },
                 BriefOpportunityReference {
                     regle_id: "regle-fixture".into(),
+                    audit_id: "audit-first".into(),
                     actif: "actif-fixture".into(),
                     preuves: vec!["sha256:first-fixture".into()],
                 },
@@ -1464,6 +1583,7 @@ origine = "verdict_automatique"
         assert!(evaluate_brief_opportunities(
             &[BriefOpportunityReference {
                 regle_id: "regle-fixture".into(),
+                audit_id: "audit-fixture".into(),
                 actif: "actif-fixture".into(),
                 preuves: vec!["sha256:fixture".into()],
             }],
