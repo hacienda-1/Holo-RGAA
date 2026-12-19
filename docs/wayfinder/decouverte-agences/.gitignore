@@ -1,0 +1,5 @@
+# Les copies de campagne et leurs sauvegardes contiennent des données de contact.
+*.xlsx
+*.xlsx.bak
+!decouverte.xlsx
+!recrutement.xlsx
