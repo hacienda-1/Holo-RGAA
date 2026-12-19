@@ -1698,7 +1698,7 @@ macro_rules! tool_router_impl {
                         .map_err(McpFailure::into_error_data)?;
                     let result = tokio::task::spawn_blocking(move || crate::tools::seo::seo_snapshot(input, imports))
                         .await
-                        .map_err(|e| McpFailure::execution(format!("instantané SEO interrompu : {e}")))?
+                        .map_err(|e| McpFailure::execution(format!("instantané SEO interrompu : {e}")).into_error_data())?
                         .map_err(McpFailure::into_error_data)?;
                     Ok(rmcp::handler::server::wrapper::Json(result))
                 }
