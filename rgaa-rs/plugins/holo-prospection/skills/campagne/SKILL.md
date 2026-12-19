@@ -5,6 +5,8 @@ disable-model-invocation: true
 argument-hint: "[bilan | préparer lot 1 | vérifier les réponses | relances | organiser AG001 | entretien AG001]"
 ---
 
+# Piloter une campagne de prospection Holo
+
 Traite la demande de l’utilisateur suivante.
 
 $ARGUMENTS
