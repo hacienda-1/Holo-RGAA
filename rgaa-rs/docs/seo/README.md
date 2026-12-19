@@ -33,8 +33,8 @@ Le test `crates/rgaa-seo/tests/couverture.rs` échoue si un contrôle du moteur 
 |---|---|---|
 | Audit (`domains: ["seo"]`) | Évalue les pages déjà capturées par le spider ; une `DomainObservation` par contrôle et par sujet, `source = "controles-seo:<ID>"` | aucun appel en plus |
 | MCP `seo.list_controls` | Référentiel des contrôles (libre) | non |
-| MCP `seo.evaluate` | Rapport complet d'un instantané (licence `Research`) | non |
-| MCP `seo.collect_performance` | Sections `psi`, `crux`, `crux_absents` pour une URL (licence `Research`) | PSI + CrUX |
+| MCP `seo.evaluate` | Rapport complet d'un instantané (libre) | non |
+| MCP `seo.collect_performance` | Sections `psi`, `crux`, `crux_absents` pour une URL (licence `Seo`) | PSI + CrUX |
 | `rgaa seo controles` | Référentiel, filtrable par `--famille` | non |
 | `rgaa seo evaluer <fichier>` | Rapport texte ou `--json` ; code de sortie 1 s'il y a un `non_conforme` | non |
 | `rgaa seo collecter-perf <url>` | Comme `seo.collect_performance` | PSI + CrUX |

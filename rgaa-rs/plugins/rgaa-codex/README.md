@@ -1,5 +1,7 @@
 # Plugin RGAA pour Codex
 
+Le skill `agency` relie les constats d'un compte client au dépôt et remet un résumé transférable à l'équipe. Les skills `rgesn` et `seo-geo` guident les parcours spécialisés sur une capture réseau ou un instantané figé. Les outils `compte_*` du serveur partagé demandent `RGAA_COMPTE_BASE_URL` et `RGAA_COMPTE_API_KEY` dans l'environnement du serveur.
+
 Ce plugin apporte à Codex les parcours d’audit RGAA déjà disponibles dans le
 plugin Claude Code. Il réutilise `rgaa-mcp` et le moteur Rust du dépôt : il ne
 duplique pas les règles d’audit.

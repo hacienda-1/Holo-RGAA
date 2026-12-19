@@ -50,8 +50,8 @@ Add to your `mcp.json`:
 | `seo.evaluate` | Evaluate every control on a frozen snapshot; pure and replayable |
 | `seo.collect_performance` | Collect PSI (mobile, desktop) and CrUX (URL, origin) with the agency API key |
 
-`seo.evaluate` and `seo.collect_performance` require the `Research` licence
-feature (tool group `seo`); `seo.list_controls` is free. Snapshot format, controls and
+`seo.evaluate` and `seo.list_controls` are free. `seo.collect_performance` requires
+the `Seo` licence feature (tool group `seo`). Snapshot format, controls and
 onboarding: [`docs/seo/README.md`](../seo/README.md).
 
 The EAA read tools require the `EaaDossier` licence feature (Professional tier or
