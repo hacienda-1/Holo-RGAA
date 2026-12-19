@@ -1498,8 +1498,8 @@ origine = "verdict_automatique"
             regles: regles_path.display().to_string(),
         };
         let reference = BriefOpportunityReference {
-            regle_id: "regle-fixture".into(),
             audit_id: "audit-fixture".into(),
+            regle_id: "regle-fixture".into(),
             actif: "actif-fixture".into(),
             preuves: vec!["sha256:fixture".into()],
         };
@@ -1515,7 +1515,7 @@ origine = "verdict_automatique"
             "actifs":[],
             "passage_courant":{"date":"2026-12-01","constats":[]},
             "passage_precedent":null,
-            "opportunites":[{"regle_id":"regle-fixture","audit_id":"audit-fixture","actif":"actif-fixture","preuves":["sha256:fixture"]}],
+            "opportunites":[{"audit_id":"audit-fixture","regle_id":"regle-fixture","actif":"actif-fixture","preuves":["sha256:fixture"]}],
             "date":"2026-12-04"
         }))
         .expect("brief input fixture");
@@ -1537,10 +1537,11 @@ origine = "verdict_automatique"
         .expect("brief with catalogue opportunity");
         assert!(markdown.contains("Offre factice"));
         assert!(markdown.contains("prix catalogue : 0–0 fixture"));
-        assert!(markdown.contains("preuves fournies par l’appelant, non vérifiées par le moteur"));
+        assert!(markdown.contains("audit-fixture"));
+        assert!(markdown.contains("relecture : à effectuer"));
         let unknown = BriefOpportunityReference {
-            regle_id: "regle-inconnue-fixture".into(),
             audit_id: "audit-fixture".into(),
+            regle_id: "regle-inconnue-fixture".into(),
             actif: "actif-fixture".into(),
             preuves: vec!["sha256:fixture".into()],
         };
@@ -1552,14 +1553,14 @@ origine = "verdict_automatique"
         let scoped = evaluate_brief_opportunities(
             &[
                 BriefOpportunityReference {
-                    regle_id: "regle-partage-fixture".into(),
                     audit_id: "audit-second".into(),
+                    regle_id: "regle-partage-fixture".into(),
                     actif: "actif-fixture".into(),
                     preuves: vec!["sha256:second-fixture".into()],
                 },
                 BriefOpportunityReference {
-                    regle_id: "regle-fixture".into(),
                     audit_id: "audit-first".into(),
+                    regle_id: "regle-fixture".into(),
                     actif: "actif-fixture".into(),
                     preuves: vec!["sha256:first-fixture".into()],
                 },
@@ -1625,8 +1626,8 @@ origine = "verdict_automatique"
         fs::write(&catalogue_path, &no_offer_validation).expect("unvalidated offer fixture");
         assert!(evaluate_brief_opportunities(
             &[BriefOpportunityReference {
-                regle_id: "regle-fixture".into(),
                 audit_id: "audit-fixture".into(),
+                regle_id: "regle-fixture".into(),
                 actif: "actif-fixture".into(),
                 preuves: vec!["sha256:fixture".into()],
             }],
