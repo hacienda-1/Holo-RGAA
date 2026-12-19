@@ -504,6 +504,27 @@ pub async fn list_assets(
         .map(Json)
 }
 
+pub async fn get_account_bundle(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path((compte_id, audit_id)): Path<(Uuid, String)>,
+) -> Result<Json<rgaa_core::AuditBundle>, StatusCode> {
+    owned_account(&state, auth.org_id, compte_id).await?;
+    let row: Option<(serde_json::Value,)> = sqlx::query_as(
+        "SELECT data FROM audits WHERE audit_id = $1 AND org_id = $2 AND compte_id = $3 ORDER BY updated_at DESC LIMIT 1",
+    )
+    .bind(audit_id)
+    .bind(auth.org_id)
+    .bind(compte_id)
+    .fetch_optional(state.storage.pool())
+    .await
+    .map_err(|error| internal_error("get account evidence bundle", error))?;
+    let (data,) = row.ok_or(StatusCode::NOT_FOUND)?;
+    serde_json::from_value(data)
+        .map(Json)
+        .map_err(|error| internal_error("decode account evidence bundle", error))
+}
+
 pub async fn list(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,

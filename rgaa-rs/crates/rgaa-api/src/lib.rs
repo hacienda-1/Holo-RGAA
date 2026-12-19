@@ -366,6 +366,10 @@ pub fn build_app_with_api_keys(
         .route("/v1/comptes/import", post(compte::import))
         .route("/v1/comptes/tableau-de-bord", get(opportunite::dashboard))
         .route(
+            "/v1/comptes/:id/audits/:audit_id",
+            get(compte::get_account_bundle),
+        )
+        .route(
             "/v1/comptes/:id/opportunites",
             post(opportunite::create).get(opportunite::list),
         )

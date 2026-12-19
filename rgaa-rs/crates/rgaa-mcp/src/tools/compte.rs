@@ -74,14 +74,15 @@ pub struct BriefConstatInput {
 }
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-/// Référence caller à une règle, un actif de compte et des empreintes de preuve.
-/// Les empreintes sont fournies par l’appelant et ne sont pas vérifiées par le moteur.
+/// Référence à une règle, un actif et des preuves d’un bundle vérifié.
 pub struct BriefOpportunityReference {
+    /// Identifiant du bundle d’audit validé par l’API Compte.
+    pub audit_id: String,
     /// Identifiant exact d’une règle du catalogue de l’instance.
     pub regle_id: String,
     /// Valeur d’un actif déjà rattaché au compte Compte.
     pub actif: String,
-    /// Empreintes SHA-256 fournies par l’appelant, sans vérification de provenance.
+    /// Empreintes SHA-256 présentes dans le bundle référencé.
     pub preuves: Vec<String>,
 }
 
@@ -537,6 +538,44 @@ async fn compte_brief_to(
             .map_err(|_| McpFailure::execution("Compte API returned invalid account assets"))?;
         let assets: HashSet<String> = assets.into_iter().map(|asset| asset.valeur).collect();
         validate_brief_assets(&input, &assets)?;
+        for reference in &input.opportunites {
+            let bundle = compte_request_to(
+                base,
+                key,
+                reqwest::Method::GET,
+                &format!("/v1/comptes/{}/audits/{}", input.compte_id, reference.audit_id),
+                None,
+            )
+            .await
+            .map_err(|_| McpFailure::invalid("evidence bundle is unknown or does not belong to this account; verify the account and audit_id"))?;
+            let bundle: rgaa_core::AuditBundle = serde_json::from_value(bundle).map_err(|_| {
+                McpFailure::execution("Compte API returned an invalid evidence bundle")
+            })?;
+            let known: HashSet<&str> = bundle
+                .findings
+                .iter()
+                .flat_map(|finding| {
+                    finding
+                        .evidence
+                        .iter()
+                        .map(|evidence| evidence.hash.as_str())
+                })
+                .chain(bundle.checkpoints.iter().flat_map(|checkpoint| {
+                    checkpoint
+                        .evidence
+                        .iter()
+                        .map(|evidence| evidence.hash.as_str())
+                }))
+                .collect();
+            if bundle.url != reference.actif
+                || reference
+                    .preuves
+                    .iter()
+                    .any(|proof| !known.contains(proof.as_str()))
+            {
+                return Err(McpFailure::invalid("evidence bundle or proof does not match this account asset; verify the audit_id, asset, and proof hashes"));
+            }
+        }
     }
     let opportunites = match catalogue_paths.as_ref() {
         Some(paths) => Some(evaluate_brief_opportunities(&input.opportunites, date, paths).await?),
@@ -604,6 +643,19 @@ fn build_compte_brief(
         date,
     )
     .to_markdown();
+    if !input.opportunites.is_empty() {
+        markdown.push_str("\n\nChaîne de preuves — compte ");
+        markdown.push_str(&input.compte_id);
+        for reference in &input.opportunites {
+            markdown.push_str("\n- Actif : ");
+            markdown.push_str(&reference.actif);
+            markdown.push_str(" ; audit : ");
+            markdown.push_str(&reference.audit_id);
+            markdown.push_str(" ; preuves : ");
+            markdown.push_str(&reference.preuves.join(", "));
+            markdown.push_str(" ; relecture : à effectuer.");
+        }
+    }
     if opportunites.is_none() {
         markdown.push_str("\n\nOpportunités non évaluées : aucun catalogue d’instance configuré.");
     }
@@ -746,6 +798,11 @@ async fn evaluate_brief_opportunities(
 
     let mut result = Vec::new();
     for reference in references {
+        if reference.audit_id.trim().is_empty() {
+            return Err(McpFailure::invalid(
+                "unknown evidence bundle; provide an audit_id belonging to this account",
+            ));
+        }
         if !regles
             .regles
             .iter()
@@ -1191,7 +1248,7 @@ mod tests {
             "actifs":[],
             "passage_courant":{"date":"2026-12-01","constats":[]},
             "passage_precedent":null,
-            "opportunites":[{"regle_id":"regle-fixture","actif":"actif-fixture","preuves":[]}],
+            "opportunites":[{"audit_id":"audit-fixture","regle_id":"regle-fixture","actif":"actif-fixture","preuves":[]}],
             "date":"2026-12-04"
         });
         for (field, value) in [
@@ -1225,7 +1282,7 @@ mod tests {
         let input: CompteBriefInput = serde_json::from_value(serde_json::json!({
             "compte_id":"00000000-0000-0000-0000-000000000001", "actifs":[],
             "passage_courant":{"date":"2026-12-01","constats":[]}, "passage_precedent":null,
-            "opportunites":[{"regle_id":"regle-fixture","actif":"actif-autre","preuves":[]}], "date":"2026-12-04"
+            "opportunites":[{"audit_id":"audit-fixture","regle_id":"regle-fixture","actif":"actif-autre","preuves":[]}], "date":"2026-12-04"
         })).expect("brief reference fixture");
         assert!(
             validate_brief_assets(&input, &HashSet::from(["actif-compte".to_owned()])).is_err()
@@ -1283,6 +1340,7 @@ origine = "verdict_automatique"
             regles: regles_path.display().to_string(),
         };
         let reference = BriefOpportunityReference {
+            audit_id: "audit-fixture".into(),
             regle_id: "regle-fixture".into(),
             actif: "actif-fixture".into(),
             preuves: vec!["sha256:fixture".into()],
@@ -1299,7 +1357,7 @@ origine = "verdict_automatique"
             "actifs":[],
             "passage_courant":{"date":"2026-12-01","constats":[]},
             "passage_precedent":null,
-            "opportunites":[{"regle_id":"regle-fixture","actif":"actif-fixture","preuves":["sha256:fixture"]}],
+            "opportunites":[{"audit_id":"audit-fixture","regle_id":"regle-fixture","actif":"actif-fixture","preuves":["sha256:fixture"]}],
             "date":"2026-12-04"
         }))
         .expect("brief input fixture");
@@ -1321,8 +1379,10 @@ origine = "verdict_automatique"
         .expect("brief with catalogue opportunity");
         assert!(markdown.contains("Offre factice"));
         assert!(markdown.contains("prix catalogue : 0–0 fixture"));
-        assert!(markdown.contains("preuves fournies par l’appelant, non vérifiées par le moteur"));
+        assert!(markdown.contains("audit-fixture"));
+        assert!(markdown.contains("relecture : à effectuer"));
         let unknown = BriefOpportunityReference {
+            audit_id: "audit-fixture".into(),
             regle_id: "regle-inconnue-fixture".into(),
             actif: "actif-fixture".into(),
             preuves: vec!["sha256:fixture".into()],
@@ -1335,11 +1395,13 @@ origine = "verdict_automatique"
         let scoped = evaluate_brief_opportunities(
             &[
                 BriefOpportunityReference {
+                    audit_id: "audit-fixture".into(),
                     regle_id: "regle-partage-fixture".into(),
                     actif: "actif-fixture".into(),
                     preuves: vec!["sha256:second-fixture".into()],
                 },
                 BriefOpportunityReference {
+                    audit_id: "audit-fixture".into(),
                     regle_id: "regle-fixture".into(),
                     actif: "actif-fixture".into(),
                     preuves: vec!["sha256:first-fixture".into()],
@@ -1406,6 +1468,7 @@ origine = "verdict_automatique"
         fs::write(&catalogue_path, &no_offer_validation).expect("unvalidated offer fixture");
         assert!(evaluate_brief_opportunities(
             &[BriefOpportunityReference {
+                audit_id: "audit-fixture".into(),
                 regle_id: "regle-fixture".into(),
                 actif: "actif-fixture".into(),
                 preuves: vec!["sha256:fixture".into()],
