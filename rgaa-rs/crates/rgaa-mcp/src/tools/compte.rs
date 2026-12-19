@@ -1406,7 +1406,7 @@ mod tests {
             "actifs":[],
             "passage_courant":{"date":"2026-12-01","constats":[]},
             "passage_precedent":null,
-            "opportunites":[{"regle_id":"regle-fixture","actif":"actif-fixture","preuves":[]}],
+            "opportunites":[{"audit_id":"audit-fixture","regle_id":"regle-fixture","actif":"actif-fixture","preuves":[]}],
             "date":"2026-12-04"
         });
         for (field, value) in [
@@ -1440,7 +1440,7 @@ mod tests {
         let input: CompteBriefInput = serde_json::from_value(serde_json::json!({
             "compte_id":"00000000-0000-0000-0000-000000000001", "actifs":[],
             "passage_courant":{"date":"2026-12-01","constats":[]}, "passage_precedent":null,
-            "opportunites":[{"regle_id":"regle-fixture","actif":"actif-autre","preuves":[]}], "date":"2026-12-04"
+            "opportunites":[{"audit_id":"audit-fixture","regle_id":"regle-fixture","actif":"actif-autre","preuves":[]}], "date":"2026-12-04"
         })).expect("brief reference fixture");
         assert!(
             validate_brief_assets(&input, &HashSet::from(["actif-compte".to_owned()])).is_err()
