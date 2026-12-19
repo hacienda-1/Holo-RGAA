@@ -80,7 +80,8 @@ pub fn group_of_tool(name: &str) -> Option<&str> {
         | "compte_brief"
         | "compte_proposer_levier"
         | "compte_proposer_recherche"
-        | "compte_demander_validation" => "compte",
+        | "compte_demander_validation"
+        | "compte.verifier_rapport" => "compte",
         _ => return None,
     })
 }

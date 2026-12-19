@@ -1364,7 +1364,7 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 52] {
+    pub const fn tool_names() -> [&'static str; 53] {
         [
             "seo.list_controls",
             "seo.evaluate",
@@ -1418,11 +1418,12 @@ impl ToolServer {
             "compte_proposer_levier",
             "compte_proposer_recherche",
             "compte_demander_validation",
+            "compte.verifier_rapport",
         ]
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 53] {
+    pub const fn tool_names() -> [&'static str; 54] {
         [
             "explore",
             "seo.list_controls",
@@ -1477,6 +1478,7 @@ impl ToolServer {
             "compte_proposer_levier",
             "compte_proposer_recherche",
             "compte_demander_validation",
+            "compte.verifier_rapport",
         ]
     }
 
@@ -1774,6 +1776,10 @@ macro_rules! tool_router_impl {
                 #[tool(name = "compte_demander_validation", description = "Create a pending human validation request; this tool never decides, approves, signs or receives a token.")]
                 pub async fn compte_demander_validation(&self, request: rmcp::handler::server::wrapper::Parameters<CompteDemanderValidationInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteDemanderValidationResponse>, ErrorData> {
                     compte_demander_validation(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.verifier_rapport", description = "Vérifie l’empreinte canonique du rapport, la présence d’empreintes de preuves, le compte lié et la fraîcheur des versions des sources avant la revue humaine.")]
+                pub async fn compte_verifier_rapport(&self, request: rmcp::handler::server::wrapper::Parameters<CompteVerifierRapportInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteVerifierRapportResponse>, ErrorData> {
+                    compte_verifier_rapport(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(
                     name = "a11y.analyze",

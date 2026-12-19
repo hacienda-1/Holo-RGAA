@@ -96,6 +96,7 @@ pub fn tool_license(tool: &str) -> Option<ToolLicense> {
         | "compte.opportunites_compte_client"
         | "compte.veille_ecarts"
         | "compte_demander_validation"
+        | "compte.verifier_rapport"
         | "initialize"
         | "tools/list" => Exempt,
         // shortcut: unmetered today (its handler never calls `admit`); decide whether it
