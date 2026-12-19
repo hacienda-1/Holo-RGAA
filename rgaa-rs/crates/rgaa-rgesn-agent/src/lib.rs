@@ -249,13 +249,14 @@ pub struct PageEvidenceArgs {}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PageEvidenceOutput {
     pub url: Option<String>,
-    pub titre: Option<String>,
     pub lang: Option<String>,
     pub media: Vec<MediaSummary>,
     pub formulaires: Vec<FormulaireSummary>,
     pub images: Vec<ImageSummary>,
     pub embeds: Vec<EmbedSummary>,
     pub composants_non_natifs: Vec<ComposantSummary>,
+    pub elements_natifs: usize,
+    pub preselectionnes: Vec<String>,
     pub telechargements: Vec<TelechargementSummary>,
     pub controles_usage: Vec<ControleUsageSummary>,
 }
@@ -358,13 +359,14 @@ impl PortableTool for PageEvidenceTool {
         let Some(page) = self.page_evidence.as_ref() else {
             return Ok(PageEvidenceOutput {
                 url: None,
-                titre: None,
                 lang: None,
                 media: Vec::new(),
                 formulaires: Vec::new(),
                 images: Vec::new(),
                 embeds: Vec::new(),
                 composants_non_natifs: Vec::new(),
+                elements_natifs: 0,
+                preselectionnes: Vec::new(),
                 telechargements: Vec::new(),
                 controles_usage: Vec::new(),
             });
@@ -372,20 +374,20 @@ impl PortableTool for PageEvidenceTool {
         if page.est_vide() {
             return Ok(PageEvidenceOutput {
                 url: page.url.clone(),
-                titre: page.titre.clone(),
                 lang: page.lang.clone(),
                 media: Vec::new(),
                 formulaires: Vec::new(),
                 images: Vec::new(),
                 embeds: Vec::new(),
                 composants_non_natifs: Vec::new(),
+                elements_natifs: page.elements_natifs,
+                preselectionnes: page.preselectionnes.clone(),
                 telechargements: Vec::new(),
                 controles_usage: Vec::new(),
             });
         }
         Ok(PageEvidenceOutput {
             url: page.url.clone(),
-            titre: page.titre.clone(),
             lang: page.lang.clone(),
             media: page
                 .media
@@ -469,6 +471,8 @@ impl PortableTool for PageEvidenceTool {
                     onclick: c.onclick,
                 })
                 .collect(),
+            elements_natifs: page.elements_natifs,
+            preselectionnes: page.preselectionnes.clone(),
             telechargements: page
                 .telechargements
                 .iter()
@@ -723,5 +727,16 @@ mod tests {
             .expect("outil référentiel");
         assert!(out.intitule.contains("polices"));
         assert!(!out.exigences.is_empty());
+
+        let page = PageEvidence {
+            titre: Some("contenu utilisateur sensible".into()),
+            ..Default::default()
+        };
+        let out = PageEvidenceTool::new(Arc::new(Some(page)))
+            .call(PageEvidenceArgs {})
+            .await
+            .expect("outil preuve de page");
+        let serialized = serde_json::to_string(&out).expect("preuve sérialisable");
+        assert!(!serialized.contains("contenu utilisateur sensible"));
     }
 }

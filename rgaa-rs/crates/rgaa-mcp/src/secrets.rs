@@ -492,18 +492,19 @@ mod tests {
         fs::create_dir_all(&cwd).expect("create project directory");
         fs::create_dir_all(&user_dir).expect("create user directory");
         let project_config = root.path().join("project-config");
-        fs::create_dir_all(project_config.join("rgaa")).expect("create alternate user directory");
+        let project_config_rgaa = project_config.join("rgaa");
+        fs::create_dir_all(&project_config_rgaa).expect("create alternate user directory");
         #[cfg(unix)]
-        for path in [
-            root.path().to_path_buf(),
-            root.path().join("project"),
-            cwd.clone(),
-            root.path().join("user"),
-            user_dir.clone(),
-            project_config.clone(),
-            project_config.join("rgaa"),
+        for directory in [
+            root.path(),
+            cwd.parent().unwrap(),
+            &cwd,
+            user_dir.parent().unwrap(),
+            &user_dir,
+            &project_config,
+            &project_config_rgaa,
         ] {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+            fs::set_permissions(directory, fs::Permissions::from_mode(0o700))
                 .expect("secure test directory");
         }
         let write_env = |path: &Path, contents: &str| {
@@ -623,10 +624,10 @@ mod tests {
         }
 
         let dir = tempfile::tempdir().expect("create fixture directory");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+            .expect("secure fixture directory");
         let nested = dir.path().join("nested");
         fs::create_dir(&nested).expect("create nested working directory");
-        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))
-            .expect("secure fixture directory");
         fs::set_permissions(&nested, fs::Permissions::from_mode(0o700))
             .expect("secure nested directory");
         for (name, content) in [

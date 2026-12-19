@@ -522,12 +522,17 @@ fn hotes_controles(
 /// quitte l'outil dans un motif ou une observation.
 pub fn url_publique(url: &str) -> String {
     match url::Url::parse(url) {
-        Ok(parsed) => format!(
-            "{}://{}{}",
-            parsed.scheme(),
-            parsed.host_str().unwrap_or(""),
-            parsed.path()
-        ),
+        Ok(parsed) => {
+            let host = parsed
+                .host()
+                .map(|host| host.to_string())
+                .unwrap_or_default();
+            let port = parsed
+                .port()
+                .map(|port| format!(":{port}"))
+                .unwrap_or_default();
+            format!("{}://{host}{port}{}", parsed.scheme(), parsed.path())
+        }
         Err(_) => url.split(['?', '#']).next().unwrap_or_default().to_owned(),
     }
 }
@@ -2841,5 +2846,13 @@ mod tests {
                 assert!(!definition.reads.is_empty(), "{}", definition.id);
             }
         }
+    }
+
+    #[test]
+    fn url_publique_preserve_le_port_sans_identifiants_ni_requete() {
+        assert_eq!(
+            url_publique("https://user:secret@example.test:8443/page?token=x#frag"),
+            "https://example.test:8443/page"
+        );
     }
 }
