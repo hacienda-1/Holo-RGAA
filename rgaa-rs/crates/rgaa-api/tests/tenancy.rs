@@ -332,7 +332,7 @@ async fn foreign_account_is_hidden_as_not_found() {
     let id: Uuid = sqlx::Row::try_get(&row, "id").expect("account id");
     sqlx::query("INSERT INTO actifs (org_id, compte_id, type, valeur) VALUES ($1, $2, 'domaine', 'fixture.invalid')")
         .bind(ORG_A).bind(id).execute(storage.pool()).await.expect("test account asset");
-    let app = app_with_storage(storage);
+    let app = app_with_storage(storage.clone());
     assert_eq!(
         send(
             &app,
@@ -381,6 +381,45 @@ async fn foreign_account_is_hidden_as_not_found() {
         .status(),
         StatusCode::NOT_FOUND
     );
+    sqlx::query("INSERT INTO audit_batches (batch_id, record, org_id, compte_id, created_at, expires_at) VALUES ($1, $2, $3, $4, NOW(), NOW() + INTERVAL '1 day')")
+        .bind(format!("account-purge-{id}"))
+        .bind(json!({"compte_id": id}))
+        .bind(ORG_A)
+        .bind(id)
+        .execute(storage.pool())
+        .await
+        .expect("account batch");
+    assert_eq!(
+        send(
+            &app,
+            Method::DELETE,
+            &format!("/v1/comptes/{id}"),
+            Some("key-b-compte"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::DELETE,
+            &format!("/v1/comptes/{id}"),
+            Some("key-a-compte"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    let retained_batches: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_batches WHERE batch_id = $1")
+            .bind(format!("account-purge-{id}"))
+            .fetch_one(storage.pool())
+            .await
+            .expect("batch cascade");
+    assert_eq!(retained_batches, 0);
 }
 
 #[tokio::test]
@@ -534,7 +573,7 @@ async fn ending_client_follow_up_enables_dc12_purge() {
         Method::POST,
         "/v1/admin/comptes/purge",
         Some("admin"),
-        Some(json!({"org_id": ORG_A, "dry_run": true})),
+        Some(json!({"dry_run": true})),
     )
     .await;
     assert_eq!(purge.status(), StatusCode::OK);
@@ -549,6 +588,16 @@ async fn ending_client_follow_up_enables_dc12_purge() {
     assert!(!candidates
         .iter()
         .any(|candidate| candidate["id"] == recent_id.to_string()));
+
+    let foreign_scope = send(
+        &app,
+        Method::POST,
+        "/v1/admin/comptes/purge",
+        Some("admin"),
+        Some(json!({"org_id": ORG_B, "dry_run": false})),
+    )
+    .await;
+    assert_eq!(foreign_scope.status(), StatusCode::BAD_REQUEST);
 
     sqlx::query("DELETE FROM comptes_clients WHERE id = ANY($1)")
         .bind([eligible_id, recent_id, prospect_id].as_slice())

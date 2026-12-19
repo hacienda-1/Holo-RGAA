@@ -8,9 +8,11 @@ trap 'rm -rf "$tmp"; exit 1' HUP INT TERM
 mkdir -p "$tmp/bin" "$tmp/data"
 cat > "$tmp/bin/docker" <<'EOF'
 #!/bin/sh
-echo "$*" >> "$DOCKER_LOG"
+printf '%s API_IMAGE=%s\n' "$*" "${API_IMAGE-}" >> "$DOCKER_LOG"
 case "$*" in
   *pg_dump*) printf '%s\n' '-- PostgreSQL database dump' 'SELECT 1;' ;;
+  *' ps -q api'*) echo api-container ;;
+  *'inspect --format'*) printf '%s\n' "${CURRENT_API_IMAGE:-registry.test/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" ;;
   *'ps --status running -q api'*)
     if [ "${MOCK_API_RUNNING:-0}" = 1 ]; then echo api-container; fi
     ;;
@@ -20,6 +22,11 @@ case "$*" in
 esac
 EOF
 chmod +x "$tmp/bin/docker"
+cat > "$tmp/bin/curl" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$tmp/bin/curl"
 cat > "$tmp/bin/mountpoint" <<'EOF'
 #!/bin/sh
 exit 0
@@ -39,6 +46,7 @@ export DOCKER_LOG
 
 url=$(python3 "$root/deploy/instance-agence-config.py" url "$tmp/env")
 test "$url" = 'postgres://user%40%2F:p%40ss%3A%2F%3F%23%24@postgres:5432/db%3Aname'
+test "$(python3 "$root/deploy/instance-agence-config.py" port "$tmp/env")" = 3042
 
 printf '%s\n' 'POSTGRES_USER=test' 'BROKEN="bad\q"' > "$tmp/invalid.env"
 if python3 "$root/deploy/instance-agence-config.py" url "$tmp/invalid.env" > "$tmp/config-out" 2> "$tmp/config-error"; then
@@ -74,6 +82,16 @@ grep -F "'pull'" "$tmp/update" >/dev/null
 PATH="$tmp/bin:$PATH" AGENCY_ID=agence-test AGENCY_ENV_FILE=$tmp/env AGENCY_DATA_DIR=$tmp/data \
   "$root/deploy/instance-agence.sh" --dry-run status > "$tmp/status"
 grep -F "'ps'" "$tmp/status" >/dev/null
+
+# A rollback switches only to a previously verified, immutable API image and
+# keeps the current version as the next rollback target.
+mkdir -p "$tmp/data/agence-test"
+printf '%s\n' 'registry.test/api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' > "$tmp/data/agence-test/.previous-api-image"
+PATH="$tmp/bin:$PATH" AGENCY_ID=agence-test AGENCY_ENV_FILE=$tmp/env AGENCY_DATA_DIR=$tmp/data API_PORT=3042 \
+  CURRENT_API_IMAGE='registry.test/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+  "$root/deploy/instance-agence.sh" rollback
+grep -F 'API_IMAGE=registry.test/api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' "$DOCKER_LOG" >/dev/null
+grep -Fx 'registry.test/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$tmp/data/agence-test/.previous-api-image" >/dev/null
 PATH="$tmp/bin:$PATH" AGENCY_ID=agence-test AGENCY_BACKUP_DIR=$tmp/backups \
   "$root/deploy/instance-agence.sh" --dry-run purge > "$tmp/purge" 2>&1
 grep -F 'database retention' "$tmp/purge" >/dev/null

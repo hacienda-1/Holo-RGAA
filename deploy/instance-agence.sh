@@ -2,7 +2,7 @@
 set -eu
 
 usage() {
-  echo "usage: $0 [--dry-run] {create|destroy|backup|restore FILE|purge|revoke|update|status}" >&2
+  echo "usage: $0 [--dry-run] {create|destroy|backup|restore FILE|purge|revoke|update|rollback|status}" >&2
   echo "defaults: AGENCY_DATA_DIR=/var/lib/holo/instances; AGENCY_ENV_FILE=/etc/holo/instances/AGENCY_ID.env" >&2
   exit 2
 }
@@ -12,7 +12,7 @@ if [ "${1-}" = --dry-run ]; then dry_run=1; shift; fi
 [ "$#" -gt 0 ] || usage
 action=$1
 shift
-case "$action" in create|destroy|backup|restore|purge|revoke|update|status) ;; *) usage ;; esac
+case "$action" in create|destroy|backup|restore|purge|revoke|update|rollback|status) ;; *) usage ;; esac
 [ "$#" -le 1 ] || usage
 [ -n "${AGENCY_ID:-}" ] || { echo "AGENCY_ID is required and must not be empty" >&2; exit 2; }
 case "$AGENCY_ID" in
@@ -62,13 +62,14 @@ compose() {
 }
 
 needs_compose=0
-case "$action" in create|destroy|backup|restore|revoke|update|status) needs_compose=1 ;; esac
+case "$action" in create|destroy|backup|restore|revoke|update|rollback|status) needs_compose=1 ;; esac
 if [ "$needs_compose" -eq 1 ]; then
   [ -r "$env_file" ] || { echo "cannot read protected env file: $env_file" >&2; exit 1; }
-  case "$action" in create|update) python3 "$helper" validate "$env_file" ;; esac
+  case "$action" in create|update|rollback) python3 "$helper" validate "$env_file" ;; esac
   DATABASE_URL=$(python3 "$helper" url "$env_file")
   POSTGRES_USER=$(python3 "$helper" user "$env_file")
   POSTGRES_DB=$(python3 "$helper" database "$env_file")
+  API_PORT=${API_PORT:-$(python3 "$helper" port "$env_file")}
   export DATABASE_URL
   export AGENCY_DATA_DIR=$agency_dir
 fi
@@ -120,6 +121,32 @@ create_backup() {
   archive=$backup_dir/${AGENCY_ID}_${stamp}_${nonce}.sql.gz
   mv "$gzip_tmp" "$archive"
   gzip -t "$archive"
+}
+previous_api_image=$agency_dir/.previous-api-image
+current_api_image() {
+  container=$(docker compose --project-name "$project" --env-file "$env_file" -f "$compose_file" ps -q api)
+  [ -n "$container" ] || { echo "no running API container to version" >&2; return 1; }
+  image=$(docker inspect --format '{{.Config.Image}}' "$container")
+  case "$image" in *@sha256:*) ;; *) echo "running API image is not pinned by digest" >&2; return 1 ;; esac
+  digest=${image##*@sha256:}
+  [ "${#digest}" -eq 64 ] || { echo "running API image digest is invalid" >&2; return 1; }
+  case "$digest" in *[!0-9a-f]*) echo "running API image digest is invalid" >&2; return 1 ;; esac
+  printf '%s\n' "$image"
+}
+wait_api_ready() {
+  attempt=0
+  while [ "$attempt" -lt 30 ]; do
+    if curl --fail --silent --show-error "http://127.0.0.1:${API_PORT}/health/diagnostics" >/dev/null 2>&1; then return 0; fi
+    attempt=$((attempt + 1))
+    sleep 2
+  done
+  echo "API readiness did not recover within 60 seconds" >&2
+  return 1
+}
+switch_api_image() {
+  image=$1
+  API_IMAGE=$image compose up --detach api
+  wait_api_ready
 }
 
 case "$action" in
@@ -219,9 +246,42 @@ SQL
     compose stop
     ;;
   update)
-    if [ "$dry_run" -eq 0 ]; then check_password_unchanged; fi
-    compose pull
-    compose up --detach --remove-orphans
+    if [ "$dry_run" -eq 1 ]; then
+      compose pull
+      compose up --detach --remove-orphans
+    else
+      check_password_unchanged
+      wait_api_ready
+      old_image=$(current_api_image)
+      compose pull
+      compose up --detach --remove-orphans || { switch_api_image "$old_image" || :; exit 1; }
+      if ! wait_api_ready; then
+        switch_api_image "$old_image" || { echo "rollback failed; API remains unavailable" >&2; exit 1; }
+        exit 1
+      fi
+      printf '%s\n' "$old_image" > "$previous_api_image.tmp"
+      mv "$previous_api_image.tmp" "$previous_api_image"
+    fi
+    ;;
+  rollback)
+    [ -r "$previous_api_image" ] || { echo "no verified previous API image is recorded" >&2; exit 1; }
+    target_image=$(cat "$previous_api_image")
+    case "$target_image" in *@sha256:*) ;; *) echo "recorded API image is not pinned by digest" >&2; exit 1 ;; esac
+    digest=${target_image##*@sha256:}
+    [ "${#digest}" -eq 64 ] || { echo "recorded API image digest is invalid" >&2; exit 1; }
+    case "$digest" in *[!0-9a-f]*) echo "recorded API image digest is invalid" >&2; exit 1 ;; esac
+    if [ "$dry_run" -eq 1 ]; then
+      API_IMAGE=$target_image compose up --detach api
+    else
+      current_image=$(current_api_image)
+      docker image inspect "$target_image" >/dev/null
+      if ! switch_api_image "$target_image"; then
+        switch_api_image "$current_image" || { echo "rollback target and current image are both unhealthy" >&2; exit 1; }
+        exit 1
+      fi
+      printf '%s\n' "$current_image" > "$previous_api_image.tmp"
+      mv "$previous_api_image.tmp" "$previous_api_image"
+    fi
     ;;
   status)
     compose ps
