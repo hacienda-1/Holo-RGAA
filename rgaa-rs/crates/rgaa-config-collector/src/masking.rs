@@ -1,6 +1,6 @@
 //! Masquage des secrets dans l'évidence de configuration
 
-use super::config_evidence::ConfigEvidence;
+use crate::config_evidence::ConfigEvidence;
 use regex::Regex;
 use std::collections::HashMap;
 
@@ -90,11 +90,11 @@ fn mask_json_map(map: &mut HashMap<String, serde_json::Value>) {
     }
 }
 
-fn mask_k8s(k8s: &mut super::config_evidence::K8sConfig) {
+fn mask_k8s(k8s: &mut crate::config_evidence::K8sConfig) {
     // Les HPA/VPA n'ont généralement pas de secrets, mais on masque les custom metrics
     for hpa in &mut k8s.horizontal_pod_autoscalers {
         for metric in &mut hpa.metrics {
-            if let super::config_evidence::MetricType::External(ext) = metric {
+            if let crate::config_evidence::MetricType::External(ext) = metric {
                 mask_string(&mut ext.metric_name);
                 mask_string(&mut ext.target_value);
             }
@@ -102,7 +102,7 @@ fn mask_k8s(k8s: &mut super::config_evidence::K8sConfig) {
     }
 }
 
-fn mask_terraform(tf: &mut super::config_evidence::TerraformConfig) {
+fn mask_terraform(tf: &mut crate::config_evidence::TerraformConfig) {
     // Variables et outputs peuvent contenir des secrets
     mask_json_map(&mut tf.variables);
     mask_json_map(&mut tf.outputs);
@@ -119,7 +119,7 @@ fn mask_terraform(tf: &mut super::config_evidence::TerraformConfig) {
     }
 }
 
-fn mask_ci_cd(ci: &mut super::config_evidence::CiCdConfig) {
+fn mask_ci_cd(ci: &mut crate::config_evidence::CiCdConfig) {
     for wf in &mut ci.github_actions {
         for job in wf.jobs.values_mut() {
             for step in &mut job.steps {
@@ -135,14 +135,14 @@ fn mask_ci_cd(ci: &mut super::config_evidence::CiCdConfig) {
         }
         for pipeline in &mut ci.gitlab_ci {
             mask_json_map(&mut pipeline.variables);
-            for job in pipeline.jobs.values_mut() {
+            for _job in pipeline.jobs.values_mut() {
                 // GitLab CI variables
             }
         }
     }
 }
 
-fn mask_docker(docker: &mut super::config_evidence::DockerConfig) {
+fn mask_docker(docker: &mut crate::config_evidence::DockerConfig) {
     for df in &mut docker.dockerfiles {
         for stage in &mut df.stages {
             for cmd in &mut stage.commands {
@@ -159,11 +159,11 @@ fn mask_docker(docker: &mut super::config_evidence::DockerConfig) {
     }
 }
 
-fn mask_database(db: &mut super::config_evidence::DatabaseConfig) {
+fn mask_database(_db: &mut crate::config_evidence::DatabaseConfig) {
     // Le host/port/name ne sont pas des secrets, mais on masque les URLs si présentes
 }
 
-fn mask_cloud(cloud: &mut super::config_evidence::CloudConfig) {
+fn mask_cloud(cloud: &mut crate::config_evidence::CloudConfig) {
     for cache in &mut cloud.cache_clusters {
         if let Some(pg) = &mut cache.parameter_group {
             mask_string(pg);

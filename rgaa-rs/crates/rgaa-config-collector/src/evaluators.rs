@@ -1,16 +1,13 @@
-//! Évaluateurs pour les 8 critères de nature `configuration`
-
 use super::config_evidence::{
     ConfigEvidence, K8sConfig, MetricType, ResourceMetric, CiCdConfig, GitHubWorkflow, GitHubJob,
     DockerConfig, ComposeFileInfo, ComposeService, DatabaseConfig, DatabaseType, RetentionPolicy,
     BackupConfig, PartitionConfig, CloudConfig, AutoscalingGroup, StorageTier, LifecycleRule,
     Transition, CacheCluster,
 };
-use rgaa_core::CriterionStatus;
-use super::ConfigCheckResult;
+use rgaa_core::{ConfigEvaluationResult, CriterionStatus};
 
 /// 3.2 — Architecture adaptative (autoscaling)
-pub fn eval_3_2_architecture_adaptive(evidence: &ConfigEvidence) -> ConfigCheckResult {
+pub fn eval_3_2_architecture_adaptive(evidence: &ConfigEvidence) -> ConfigEvaluationResult {
     let mut obs = Vec::new();
 
     // K8s HPA
@@ -19,7 +16,7 @@ pub fn eval_3_2_architecture_adaptive(evidence: &ConfigEvidence) -> ConfigCheckR
             obs.push(format!("HPA {}/{} : min={}, max={}, metrics={:?}",
                 hpa.namespace, hpa.name, hpa.min_replicas, hpa.max_replicas, hpa.metrics));
             if hpa.metrics.iter().any(|m| matches!(m, MetricType::Resource(ResourceMetric::Cpu | ResourceMetric::Memory))) {
-                return ConfigCheckResult {
+                return ConfigEvaluationResult {
                     criterion: "rgesn:3.2".into(),
                     requirement: "3.2/exigence".into(),
                     status: CriterionStatus::Pass,
@@ -32,7 +29,7 @@ pub fn eval_3_2_architecture_adaptive(evidence: &ConfigEvidence) -> ConfigCheckR
         for vpa in &k8s.vertical_pod_autoscalers {
             obs.push(format!("VPA {}/{} : mode={}, target={}",
                 vpa.namespace, vpa.name, vpa.update_mode, vpa.target_ref));
-            return ConfigCheckResult {
+            return ConfigEvaluationResult {
                 criterion: "rgesn:3.2".into(),
                 requirement: "3.2/exigence".into(),
                 status: CriterionStatus::Pass,
@@ -44,7 +41,7 @@ pub fn eval_3_2_architecture_adaptive(evidence: &ConfigEvidence) -> ConfigCheckR
         if let Some(ca) = &k8s.cluster_autoscaler {
             if ca.enabled {
                 obs.push("Cluster Autoscaler activé".into());
-                return ConfigCheckResult {
+                return ConfigEvaluationResult {
                     criterion: "rgesn:3.2".into(),
                     requirement: "3.2/exigence".into(),
                     status: CriterionStatus::Pass,
@@ -61,7 +58,7 @@ pub fn eval_3_2_architecture_adaptive(evidence: &ConfigEvidence) -> ConfigCheckR
             obs.push(format!("ASG {} : min={}, max={}, desired={}, cpu_target={:?}",
                 asg.name, asg.min_size, asg.max_size, asg.desired_capacity, asg.cpu_target));
             if asg.cpu_target.is_some() || asg.memory_target.is_some() {
-                return ConfigCheckResult {
+                return ConfigEvaluationResult {
                     criterion: "rgesn:3.2".into(),
                     requirement: "3.2/exigence".into(),
                     status: CriterionStatus::Pass,
@@ -118,7 +115,7 @@ pub fn eval_3_5_corrective_independent(evidence: &ConfigEvidence) -> ConfigCheck
 
             if has_hotfix && has_independent_deploy {
                 obs.push(format!("Workflow {} : hotfix + déploiement indépendant détectés", wf.name));
-                return ConfigCheckResult {
+                return ConfigEvaluationResult {
                     criterion: "rgesn:3.5".into(),
                     requirement: "3.5/exigence".into(),
                     status: CriterionStatus::Pass,
@@ -139,7 +136,7 @@ pub fn eval_3_5_corrective_independent(evidence: &ConfigEvidence) -> ConfigCheck
 
                 if has_hotfix && has_deploy {
                     obs.push(format!("GitLab job {} : hotfix + deploy détectés", job_name));
-                    return ConfigCheckResult {
+                    return ConfigEvaluationResult {
                         criterion: "rgesn:3.5".into(),
                         requirement: "3.5/exigence".into(),
                         status: CriterionStatus::Pass,
@@ -175,7 +172,7 @@ pub fn eval_3_6_incremental_updates(evidence: &ConfigEvidence) -> ConfigCheckRes
                     for cmd in &stage.commands {
                         if cmd.contains("COPY --from") || cmd.contains("--from=") {
                             obs.push("COPY --from détecté (build incrémental)".into());
-                            return ConfigCheckResult {
+                            return ConfigEvaluationResult {
                                 criterion: "rgesn:3.6".into(),
                                 requirement: "3.6/exigence".into(),
                                 status: CriterionStatus::Pass,
@@ -202,7 +199,7 @@ pub fn eval_3_6_incremental_updates(evidence: &ConfigEvidence) -> ConfigCheckRes
     if let Some(tf) = &evidence.terraform {
         if !tf.modules.is_empty() {
             obs.push(format!("Terraform : {} modules détectés", tf.modules.len()));
-            return ConfigCheckResult {
+            return ConfigEvaluationResult {
                 criterion: "rgesn:3.6".into(),
                 requirement: "3.6/exigence".into(),
                 status: CriterionStatus::Pass,
@@ -280,7 +277,7 @@ pub fn eval_7_1_server_cache(evidence: &ConfigEvidence) -> ConfigCheckResult {
     if let Some(cloud) = &evidence.cloud {
         for cache in &cloud.cache_clusters {
             obs.push(format!("Cache cluster {} : engine={}, nodes={}, ttl={:?}", cache.engine, cache.node_type, cache.num_nodes, cache.ttl));
-            return ConfigCheckResult {
+            return ConfigEvaluationResult {
                 criterion: "rgesn:7.1".into(),
                 requirement: "7.1/donnees".into(),
                 status: CriterionStatus::Pass,
@@ -296,7 +293,7 @@ pub fn eval_7_1_server_cache(evidence: &ConfigEvidence) -> ConfigCheckResult {
             for res in &state.resources {
                 if res.type_.contains("cache") || res.type_.contains("redis") || res.type_.contains("memcached") {
                     obs.push(format!("Terraform cache resource : {} ({})", res.name, res.type_));
-                    return ConfigCheckResult {
+                    return ConfigEvaluationResult {
                         criterion: "rgesn:7.1".into(),
                         requirement: "7.1/donnees".into(),
                         status: CriterionStatus::Pass,
@@ -315,7 +312,7 @@ pub fn eval_7_1_server_cache(evidence: &ConfigEvidence) -> ConfigCheckResult {
                 if let Some(img) = &svc.image {
                     if img.contains("redis") || img.contains("memcached") {
                         obs.push(format!("Compose {} : cache image={}", name, img));
-                        return ConfigCheckResult {
+                        return ConfigEvaluationResult {
                             criterion: "rgesn:7.1".into(),
                             requirement: "7.1/donnees".into(),
                             status: CriterionStatus::Pass,
@@ -348,7 +345,7 @@ pub fn eval_7_2_data_retention(evidence: &ConfigEvidence) -> ConfigCheckResult {
                 db.name, policy.table, policy.column, policy.retention_period, policy.action));
         }
         if !db.retention_policies.is_empty() {
-            return ConfigCheckResult {
+            return ConfigEvaluationResult {
                 criterion: "rgesn:7.2".into(),
                 requirement: "7.2/donnees".into(),
                 status: CriterionStatus::Pass,
@@ -378,7 +375,7 @@ pub fn eval_7_2_data_retention(evidence: &ConfigEvidence) -> ConfigCheckResult {
                     rule.id, rule.transitions, rule.expiration));
             }
             if !tier.lifecycle_rules.is_empty() {
-                return ConfigCheckResult {
+                return ConfigEvaluationResult {
                     criterion: "rgesn:7.2".into(),
                     requirement: "7.2/donnees".into(),
                     status: CriterionStatus::Pass,
@@ -431,7 +428,7 @@ pub fn eval_7_4_consensus(evidence: &ConfigEvidence) -> ConfigCheckResult {
                     if cmd_lower.contains("geth") || cmd_lower.contains("besu") || cmd_lower.contains("nethermind")
                         || cmd_lower.contains("validator") || cmd_lower.contains("consensus") {
                         obs.push(format!("Dockerfile {} : commande blockchain détectée", df.path));
-                        return ConfigCheckResult {
+                        return ConfigEvaluationResult {
                             criterion: "rgesn:7.4".into(),
                             requirement: "7.4/exigence".into(),
                             status: CriterionStatus::Pass,
@@ -466,7 +463,7 @@ pub fn eval_8_8_hot_cold_separation(evidence: &ConfigEvidence) -> ConfigCheckRes
                 db.name, part.table, part.tier, part.strategy));
         }
         if !db.partitioning.is_empty() {
-            return ConfigCheckResult {
+            return ConfigEvaluationResult {
                 criterion: "rgesn:8.8".into(),
                 requirement: "8.8/donnees".into(),
                 status: CriterionStatus::Pass,
@@ -487,7 +484,7 @@ pub fn eval_8_8_hot_cold_separation(evidence: &ConfigEvidence) -> ConfigCheckRes
                 }
             }
             if !tier.lifecycle_rules.is_empty() {
-                return ConfigCheckResult {
+                return ConfigEvaluationResult {
                     criterion: "rgesn:8.8".into(),
                     requirement: "8.8/donnees".into(),
                     status: CriterionStatus::Pass,
