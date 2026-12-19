@@ -9,6 +9,7 @@
 
 use clap::{Args, Subcommand};
 use rgaa_audit_rgesn::declaration::{date_valide, Declaration};
+use rgaa_audit_rgesn::page::PageEvidence;
 use rgaa_audit_rgesn::preuve::empreinte_contenu;
 use rgaa_audit_rgesn::rapport_markdown::rendre;
 use rgaa_audit_rgesn::{controles, RapportRgesn};
@@ -26,7 +27,7 @@ pub struct RgesnArgs {
 }
 
 /// Options partagées entre un audit et un rejeu : la déclaration, les seuils
-/// de l'agence, la clé de signature et la date d'évaluation.
+/// de l'agence, la clé de signature, la date d'évaluation et la config.
 #[derive(Debug, clap::Args)]
 pub struct AuditOptions {
     /// Déclaration d'équipe YAML (`reponses` / `confirmations`).
@@ -35,6 +36,9 @@ pub struct AuditOptions {
     /// Fichier TOML de seuils du contrôle de performance (sinon « à revoir »).
     #[arg(long, value_name = "FICHIER")]
     seuils: Option<PathBuf>,
+    /// Fichier JSON d'évidence de configuration (infra, CI/CD, DB) pour critères configuration.
+    #[arg(long, value_name = "FICHIER")]
+    config: Option<PathBuf>,
     /// Fichier contenant la clé hexadécimale de signature des confirmations.
     /// Sans clé, les confirmations ne peuvent établir aucun verdict.
     #[arg(long, value_name = "FICHIER")]
@@ -62,7 +66,8 @@ pub enum RgesnCommand {
         options: AuditOptions,
         /// Lance l'évaluateur agentique (Rig) pour proposer des verdicts sur les
         /// exigences sans preuve. Les propositions ne sont jamais établies.
-        #[arg(long, default_value_t = false)]
+        /// Alias : `--ia`.
+        #[arg(long, visible_alias = "ia", default_value_t = false)]
         agentique: bool,
         /// Nombre maximal de propositions agentiques (budget, défaut 20).
         #[arg(long, value_name = "N", default_value_t = 20)]
@@ -138,6 +143,26 @@ fn charge_seuils(path: Option<&Path>) -> Result<Option<rgaa_audit_performance::S
     .transpose()
 }
 
+fn charge_config(
+    path: Option<&Path>,
+) -> Result<Option<rgaa_config_collector::ConfigEvidence>, CliError> {
+    path.map(|path| {
+        let contenu = std::fs::read_to_string(path).map_err(|error| {
+            CliError::invalid_input(format!(
+                "fichier de config illisible {}: {error}",
+                path.display()
+            ))
+        })?;
+        serde_json::from_str(&contenu).map_err(|error| {
+            CliError::invalid_input(format!(
+                "fichier de config JSON invalide {}: {error}",
+                path.display()
+            ))
+        })
+    })
+    .transpose()
+}
+
 fn charge_cle(path: Option<&Path>) -> Result<Option<rgaa_core::ReviewSigningKey>, CliError> {
     path.map(|path| {
         let contenu = std::fs::read_to_string(path).map_err(|error| {
@@ -193,11 +218,12 @@ fn exiger_etape_critique(capture: &NetworkCapture) -> Result<(), CliError> {
 async fn proposer_agentique(
     rapport: &rgaa_audit_rgesn::RapportRgesn,
     capture: &NetworkCapture,
+    page_evidence: Option<&rgaa_audit_rgesn::page::PageEvidence>,
     maximum: usize,
 ) -> Result<Vec<PropositionIa>, CliError> {
     let config = AgentConfig::from_env()
         .map_err(|error| CliError::execution(format!("configuration agent : {error}")))?;
-    let agent = RgesnAgent::new(&config, capture.clone())
+    let agent = RgesnAgent::new(&config, capture.clone(), page_evidence.cloned())
         .await
         .map_err(|error| CliError::execution(error.to_string()))?;
     let mut propositions = Vec::new();
@@ -304,10 +330,10 @@ fn ecrire_resultats(
     Ok((capture_path, evaluation_path, rapport_path))
 }
 
-/// Ouvre la page avec Obscura et garde la capture réseau. Le filtre d'hôtes
-/// est volontairement étroit : l'hôte de la page, ses sous-domaines, et les
-/// hôtes explicitement contrôlés dans `controles.toml`.
-async fn capture_depuis_url(url: &str) -> Result<NetworkCapture, CliError> {
+/// Ouvre la page avec Obscura et garde la capture réseau + preuve de page.
+/// Le filtre d'hôtes est volontairement étroit : l'hôte de la page, ses
+/// sous-domaines, et les hôtes explicitement contrôlés dans `controles.toml`.
+async fn capture_depuis_url(url: &str) -> Result<(NetworkCapture, Option<PageEvidence>), CliError> {
     let parsed = reqwest::Url::parse(url)
         .map_err(|error| CliError::invalid_input(format!("--url invalide : {error}")))?;
     if !matches!(parsed.scheme(), "http" | "https") {
@@ -340,10 +366,18 @@ async fn capture_depuis_url(url: &str) -> Result<NetworkCapture, CliError> {
         .start_server()
         .await
         .map_err(|error| CliError::execution(format!("navigateur indisponible : {error}")))?;
-    bridge
-        .capture_network_with_cookies(url, Some(&autoriser))
+
+    // Script de preuve de page (une seule évaluation, lecture seule)
+    let script_preuve = rgaa_audit_rgesn::page::SCRIPT_PREUVE_PAGE;
+
+    let (capture, page_json) = bridge
+        .capture_network_with_evidence(url, Some(&autoriser), script_preuve)
         .await
-        .map_err(|error| CliError::execution(format!("capture réseau échouée : {error}")))
+        .map_err(|error| CliError::execution(format!("capture réseau échouée : {error}")))?;
+
+    let page_evidence = page_json.and_then(|json| PageEvidence::depuis_json(&json).ok());
+
+    Ok((capture, page_evidence))
 }
 
 /// Exécute la commande. Retourne un code de sortie.
@@ -371,27 +405,32 @@ pub async fn run(args: RgesnArgs) -> Result<i32, CliError> {
             // Les déclarations sont validées avant l'ouverture du navigateur.
             let declaration = charge_declaration(options.declaration.as_deref())?;
             let seuils = charge_seuils(options.seuils.as_deref())?;
+            let config = charge_config(options.config.as_deref())?;
             let cle = charge_cle(options.cle_signature.as_deref())?;
             let date = date_evaluation(options.date)?;
 
             let url_mode = url.is_some();
-            let capture = match url {
+            let (capture, page_evidence) = match url {
                 Some(url) => capture_depuis_url(&url).await?,
                 None => {
                     let path = capture.expect("--capture requis sans --url");
-                    serde_json::from_str(&std::fs::read_to_string(&path).map_err(|error| {
-                        CliError::InvalidInput(format!(
-                            "capture illisible {}: {error}",
-                            path.display()
-                        ))
-                    })?)
-                    .map_err(|error| {
-                        CliError::InvalidInput(format!("capture JSON invalide : {error}"))
-                    })?
+                    let capture: NetworkCapture =
+                        serde_json::from_str(&std::fs::read_to_string(&path).map_err(|error| {
+                            CliError::InvalidInput(format!(
+                                "capture illisible {}: {error}",
+                                path.display()
+                            ))
+                        })?)
+                        .map_err(|error| {
+                            CliError::InvalidInput(format!("capture JSON invalide : {error}"))
+                        })?;
+                    (capture, None)
                 }
             };
-            let mut rapport = RapportRgesn::auditer_avec(
+            let mut rapport = RapportRgesn::auditer_avec_config(
                 Some(&capture),
+                page_evidence.as_ref(),
+                config.as_ref(),
                 declaration.as_ref(),
                 &date,
                 seuils.as_ref(),
@@ -399,7 +438,9 @@ pub async fn run(args: RgesnArgs) -> Result<i32, CliError> {
             );
 
             if agentique {
-                let propositions = proposer_agentique(&rapport, &capture, agentique_max).await?;
+                let propositions =
+                    proposer_agentique(&rapport, &capture, page_evidence.as_ref(), agentique_max)
+                        .await?;
                 let nombre = propositions.len();
                 appliquer_propositions(&mut rapport, &propositions);
                 eprintln!("propositions agentiques : {nombre} (à confirmer, non signées)");
@@ -457,9 +498,12 @@ pub async fn run(args: RgesnArgs) -> Result<i32, CliError> {
             let date = date_evaluation(options.date)?;
             let declaration = charge_declaration(options.declaration.as_deref())?;
             let seuils = charge_seuils(options.seuils.as_deref())?;
+            let config = charge_config(options.config.as_deref())?;
             let cle = charge_cle(options.cle_signature.as_deref())?;
-            let rapport = RapportRgesn::auditer_avec(
+            let rapport = RapportRgesn::auditer_avec_config(
                 Some(&capture),
+                None, // replay: pas de preuve de page disponible
+                config.as_ref(),
                 declaration.as_ref(),
                 &date,
                 seuils.as_ref(),
@@ -552,6 +596,17 @@ mod tests {
     }
 
     #[test]
+    fn l_alias_ia_active_le_mode_agentique() {
+        let parsed =
+            TestCli::try_parse_from(["rgesn", "audit", "--capture", "capture.json", "--ia"])
+                .expect("alias --ia accepté");
+        match parsed.command {
+            RgesnCommand::Audit { agentique, .. } => assert!(agentique),
+            _ => panic!("sous-commande inattendue"),
+        }
+    }
+
+    #[test]
     fn url_et_capture_sont_incompatibles() {
         assert!(TestCli::try_parse_from([
             "rgesn",
@@ -608,7 +663,7 @@ mod tests {
 
     #[test]
     fn les_lignes_criteres_ne_portent_pas_de_score() {
-        let rapport = RapportRgesn::auditer(None);
+        let rapport = RapportRgesn::auditer(None, None);
         let lignes = lignes_criteres(&rapport);
         assert!(!lignes.is_empty());
         assert!(lignes.iter().all(|ligne| !ligne.contains("score")));

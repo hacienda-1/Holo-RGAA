@@ -3,27 +3,33 @@
 //! s'affirme sans preuve**.
 //!
 //! État honnête de la version 1 :
-//! - sept contrôles déclarés dans `controles.toml`, portés par la capture réseau :
-//!   `rgesn:6.1` (poids/requêtes, seuils de l'agence — assisté, plafonné « à
-//!   revoir » tant qu'ils ne sont pas fixés), `rgesn:6.3` (compression — peut
-//!   conclure non-conforme), `rgesn:4.8` (polices — peut conclure sur les deux
-//!   seuils cités par la fiche), `rgesn:5.1` (formats d'image, motif à examiner,
-//!   ne conclut jamais seul) et `rgesn:6.7` (ressources statiques, manquement
-//!   prouvable, mais le silence ne vaut pas conformité), `rgesn:3.3` (HTTPS
-//!   observable ; IPv6/TLS 1.3 seulement s'ils sont vus dans la capture) et
-//!   `rgesn:6.2` (réutilisation du cache non observable dans Obscura 0.2.4) ;
-//! - 6.3, 4.8 et HTTPS sont les seuls contrôles dont la fiche autorise une
-//!   conclusion de conformité, et elle n'est rendue que sur mesure complète
-//!   (voir `checks.rs`) ; les 71 autres critères sortent « à revoir » : leur preuve
-//!   est hors de portée d'un audit automatisé v1 (déclaration
-//!   d'écoconception, contrat d'hébergement, jugement éditorial) ;
+//! - vingt-neuf contrôles déclarés dans `controles.toml`, portés par la capture
+//!   réseau : `rgesn:6.1` (poids/requêtes, seuils de l'agence — assisté,
+//!   plafonné « à revoir » tant qu'ils ne sont pas fixés), `rgesn:6.3`
+//!   (compression — peut conclure non-conforme), `rgesn:4.8` (polices — peut
+//!   conclure sur les deux seuils cités par la fiche), `rgesn:5.1` (formats
+//!   d'image, motif à examiner, ne conclut jamais seul), `rgesn:6.7`
+//!   (ressources statiques, manquement prouvable, mais le silence ne vaut pas
+//!   conformité), `rgesn:3.3` (HTTPS observable ; IPv6/TLS 1.3 seulement s'ils
+//!   sont vus dans la capture), `rgesn:6.2` (réutilisation du cache non
+//!   observable dans Obscura 0.2.4) et vingt-deux contrôles complémentaires
+//!   (médias, images, services tiers, formulaires, notifications, profil
+//!   matériel, connexion bas débit, navigateur, responsive) qui lèvent des
+//!   motifs à revoir sans inventer de verdict ;
+//! - 6.3, 4.8, 3.3 (HTTPS) et 6.5 (ressources inutilisées) sont les seuls
+//!   contrôles dont la fiche autorise une conclusion de conformité, et elle
+//!   n'est rendue que sur mesure complète (voir `checks.rs`) ; les 51 critères
+//!   sans contrôle sortent « à revoir » : leur preuve est hors de portée d'un
+//!   audit automatisé v1 (déclaration d'écoconception, contrat d'hébergement,
+//!   jugement éditorial) ;
 //! - **aucun taux de conformité n'est calculé.** Un taux est une affirmation :
 //!   comme pour le RGAA (cap « partielle », `coverage_percent`), il n'apparaît
 //!   que lorsqu'une couverture réelle le porte. Publier un score RGESN sur
-//!   sept contrôles serait une non-conformité inventée dans 71 branches.
+//!   vingt-neuf contrôles serait une non-conformité inventée dans 51 branches.
 
 pub mod checks;
 pub mod declaration;
+pub mod page;
 pub mod preuve;
 pub mod rapport_markdown;
 
@@ -185,25 +191,54 @@ pub struct RapportRgesn {
 
 impl RapportRgesn {
     /// Audite tous les critères du référentiel, sans déclaration d'équipe.
-    /// `capture` est la capture réseau de la page (aucune requête n'est faite
-    /// ici : l'audit ne télécharge rien, comme tout le moteur).
+    /// `capture` est la capture réseau de la page, `page_evidence` est la preuve
+    /// de page optionnelle (DOM, médias, formulaires, etc.), et une preuve de
+    /// configuration optionnelle (infra, CI/CD, DB). Aucune requête n'est faite
+    /// ici : l'audit ne télécharge rien.
     #[must_use]
-    pub fn auditer(capture: Option<&NetworkCapture>) -> Self {
-        let mut rapport = Self::auditer_avec(capture, None, "9999-12-31", None, None);
+    pub fn auditer(
+        capture: Option<&NetworkCapture>,
+        page_evidence: Option<&page::PageEvidence>,
+    ) -> Self {
+        let mut rapport =
+            Self::auditer_avec_config(capture, page_evidence, None, None, "9999-12-31", None, None);
         rapport.date_evaluation = None;
         rapport
     }
 
     /// Audite avec une déclaration d'équipe, une date d'évaluation
-    /// (`AAAA-MM-JJ`) et, optionnellement, les seuils du contrôle de
-    /// performance (sinon, le verdict de 6.1 reste « à revoir »). Une réponse
-    /// déclarative **propose** un verdict ; une confirmation signée par la clé
-    /// de l'équipe le rend **établi**. Une réponse échue ne propose que. Le
-    /// résultat ne porte toujours aucun score : la conformité RGESN n'est pas
-    /// une mesure que l'outil puisse calculer.
+    /// (`AAAA-MM-JJ`), une preuve de page optionnelle, et, optionnellement,
+    /// les seuils du contrôle de performance (sinon, le verdict de 6.1 reste
+    /// « à revoir »). Une réponse déclarative **propose** un verdict ; une
+    /// confirmation signée par la clé de l'équipe le rend **établi**. Une
+    /// réponse échue ne propose que. Le résultat ne porte toujours aucun score :
+    /// la conformité RGESN n'est pas une mesure que l'outil puisse calculer.
     #[must_use]
     pub fn auditer_avec(
         capture: Option<&NetworkCapture>,
+        page_evidence: Option<&page::PageEvidence>,
+        declaration: Option<&Declaration>,
+        date: &str,
+        seuils: Option<&rgaa_audit_performance::Seuils>,
+        cle_signature: Option<&rgaa_core::ReviewSigningKey>,
+    ) -> Self {
+        Self::auditer_avec_config(
+            capture,
+            page_evidence,
+            None,
+            declaration,
+            date,
+            seuils,
+            cle_signature,
+        )
+    }
+
+    /// Variante de [`Self::auditer_avec`] avec une preuve de configuration.
+    #[must_use]
+    pub fn auditer_avec_config(
+        capture: Option<&NetworkCapture>,
+        page_evidence: Option<&page::PageEvidence>,
+        config_evidence: Option<&rgaa_config_collector::ConfigEvidence>,
         declaration: Option<&Declaration>,
         date: &str,
         seuils: Option<&rgaa_audit_performance::Seuils>,
@@ -235,9 +270,11 @@ impl RapportRgesn {
                     let contexte = ContexteAudit {
                         date,
                         hotes: &domaines_controles,
+                        page_evidence,
                         cle_signature,
                         declaration_hors_perimetre: declaration_hors_perimetre.as_deref(),
                         seuils,
+                        config_evidence,
                     };
                     exigences.push(statut_exigence(
                         exigence,
@@ -258,8 +295,48 @@ impl RapportRgesn {
                         ),
                     )
                 } else {
+                    // Vérifie si le contrôle est un contrôle basé sur la preuve de page.
+                    let est_controle_page = controle
+                        .as_ref()
+                        .and_then(|c| c.check.as_deref())
+                        .is_some_and(|check_id| {
+                            matches!(
+                                check_id.split('@').next().unwrap_or(check_id),
+                                "technologies-standards"
+                                    | "composants-natifs"
+                                    | "medias-pertinents"
+                                    | "format-saisie-page"
+                                    | "fichiers-annonces"
+                                    | "info-impact"
+                                    | "pas-dark-patterns"
+                                    | "controles-usage"
+                                    | "definition-video-page"
+                            )
+                        });
                     match (controle, capture) {
-                        // Un contrôle mesurable déclaré dans controles.toml.
+                        // Contrôle basé sur la preuve de page.
+                        (Some(controle), _) if est_controle_page => {
+                            let check = checks::run_page(
+                                controle.check.as_deref().unwrap(),
+                                capture.unwrap_or(&NetworkCapture::default()),
+                                &domaines_controles,
+                                page_evidence,
+                            )
+                            .unwrap_or_else(|| {
+                                panic!("check page inexistant : {:?}", controle.check)
+                            });
+                            let statut =
+                                statut_depuis_check(&check, controle.etablit_conformite);
+                            let justification = format!(
+                                "{} : {} observation(s), motifs {:?}. {}",
+                                controle.id,
+                                check.observations.len(),
+                                check.motifs.iter().map(|m| m.code).collect::<Vec<_>>(),
+                                controle.limite
+                            );
+                            (statut, justification)
+                        }
+                        // Un contrôle mesurable déclaré dans controles.toml (capture réseau).
                         (Some(controle), Some(capture)) if controle.check.is_some() => {
                             let check = checks::run(
                                 controle.check.as_deref().unwrap(),
@@ -304,7 +381,7 @@ impl RapportRgesn {
                             (statut, justification)
                         }
                         // Le contrôle est déclaré mais aucune capture : pas une
-                        // observation d'absence, la mesure n'a pas tourné.
+                        // observation d'absence, la mesure n'a pas tournée.
                         (Some(controle), None) => (
                             CriterionStatus::NotTested,
                             format!(
@@ -329,11 +406,34 @@ impl RapportRgesn {
                         .flat_map(|exigence| exigence.motifs.iter().cloned())
                         .collect()
                 } else {
-                    controle
-                        .and_then(|c| c.check.as_deref())
-                        .zip(capture)
-                        .and_then(|(id, capture)| checks::run(id, capture, &domaines_controles))
-                        .map_or_else(Vec::new, |resultat| resultat.motifs)
+                    let check_id = controle.and_then(|c| c.check.as_deref());
+                    let est_page = check_id.is_some_and(|id| {
+                        matches!(
+                            id.split('@').next().unwrap_or(id),
+                            "technologies-standards"
+                                | "composants-natifs"
+                                | "medias-pertinents"
+                                | "format-saisie-page"
+                                | "fichiers-annonces"
+                                | "info-impact"
+                                | "pas-dark-patterns"
+                                | "controles-usage"
+                                | "definition-video-page"
+                        )
+                    });
+                    if est_page {
+                        check_id
+                            .zip(Some(capture.unwrap_or(&NetworkCapture::default())))
+                            .and_then(|(id, cap)| {
+                                checks::run_page(id, cap, &domaines_controles, page_evidence)
+                            })
+                            .map_or_else(Vec::new, |resultat| resultat.motifs)
+                    } else {
+                        check_id
+                            .zip(capture)
+                            .and_then(|(id, capture)| checks::run(id, capture, &domaines_controles))
+                            .map_or_else(Vec::new, |resultat| resultat.motifs)
+                    }
                 };
                 criteres.push(StatutCritere {
                     id,
@@ -382,13 +482,16 @@ fn statut_depuis_check(
 
 /// Contexte commun à toutes les exigences d'un audit : ce qui est vrai pour
 /// toute l'audit — la date, les hôtes contrôlés, la clé du relecteur, la
-/// portée de la déclaration — et non pour une exigence en particulier.
+/// portée de la déclaration, l'évidence de configuration — et non pour une
+/// exigence en particulier.
 struct ContexteAudit<'a> {
     date: &'a str,
     hotes: &'a [String],
+    page_evidence: Option<&'a page::PageEvidence>,
     cle_signature: Option<&'a rgaa_core::ReviewSigningKey>,
     declaration_hors_perimetre: Option<&'a str>,
     seuils: Option<&'a rgaa_audit_performance::Seuils>,
+    config_evidence: Option<&'a rgaa_config_collector::ConfigEvidence>,
 }
 
 /// Verdict d'une exigence : mesure, déclaration ou configuration projet.
@@ -402,9 +505,11 @@ fn statut_exigence(
     let ContexteAudit {
         date,
         hotes,
+        page_evidence,
         cle_signature,
         declaration_hors_perimetre,
         seuils,
+        config_evidence,
     } = *contexte;
     let base =
         |statut: CriterionStatus, justification: String, provenance: Option<&str>| StatutExigence {
@@ -442,7 +547,23 @@ fn statut_exigence(
                 (None, toml) => (toml, true),
             };
             if let (Some(id), Some(capture)) = (check_id, capture) {
-                if let Some(resultat_check) = checks::run(id, capture, hotes) {
+                let resultat_check = if matches!(
+                    id.split('@').next().unwrap_or(id),
+                    "technologies-standards"
+                        | "composants-natifs"
+                        | "medias-pertinents"
+                        | "format-saisie-page"
+                        | "fichiers-annonces"
+                        | "info-impact"
+                        | "pas-dark-patterns"
+                        | "controles-usage"
+                        | "definition-video-page"
+                ) {
+                    checks::run_page(id, capture, hotes, page_evidence)
+                } else {
+                    checks::run(id, capture, hotes)
+                };
+                if let Some(resultat_check) = resultat_check {
                     let statut = statut_depuis_check(
                         &resultat_check,
                         controle.is_some_and(|c| c.etablit_conformite) && politique_toml,
@@ -565,12 +686,32 @@ fn statut_exigence(
             }
             resultat
         }
-        NaturePreuve::Configuration => base(
-            CriterionStatus::NeedsReview,
-            "à revoir : la configuration du projet n'est pas observable depuis la page auditée"
-                .to_owned(),
-            None,
-        ),
+        NaturePreuve::Configuration => {
+            // Utilise l'évidence de configuration si disponible
+            if let Some(config_evidence) = config_evidence {
+                let resultat = rgaa_config_collector::evaluate_configuration_requirement(
+                    &exigence.id,
+                    Some(config_evidence),
+                );
+                let statut = resultat.status;
+                StatutExigence {
+                    id: exigence.id.clone(),
+                    nature: Some(exigence.nature),
+                    etabli: matches!(&statut, CriterionStatus::Pass | CriterionStatus::Fail),
+                    statut,
+                    proposition: None,
+                    provenance: Some("configuration".into()),
+                    motifs: Vec::new(),
+                    justification: resultat.evidence.join(" ; "),
+                }
+            } else {
+                base(
+                    CriterionStatus::NeedsReview,
+                    "à revoir : la configuration du projet n'est pas fournie — impossible de trancher le critère configuration".to_owned(),
+                    None,
+                )
+            }
+        }
     }
 }
 
@@ -676,7 +817,7 @@ mod tests {
     /// L'audit couvre tout le référentiel, exactement une ligne par critère.
     #[test]
     fn l_audit_couvre_les_78_criteres_une_fois_chacun() {
-        let rapport = RapportRgesn::auditer(None);
+        let rapport = RapportRgesn::auditer(None, None);
         assert_eq!(rapport.version_referentiel, "2024");
         assert_eq!(rapport.criteres.len(), 78);
         let uniques: HashSet<&String> = rapport.criteres.iter().map(|c| &c.id).collect();
@@ -686,7 +827,7 @@ mod tests {
     /// Sans capture, le critère contrôlé n'est pas exécuté — jamais conclu.
     #[test]
     fn sans_capture_le_critere_controle_n_est_pas_execute() {
-        let rapport = RapportRgesn::auditer(None);
+        let rapport = RapportRgesn::auditer(None, None);
         let six_un = rapport
             .criteres
             .iter()
@@ -701,15 +842,13 @@ mod tests {
             .all(|ex| ex.justification.contains("aucune capture")));
     }
 
-    /// Les 77 critères sans contrôle v1 sortent « à revoir » : jamais Pass.
+    /// Les critères sans contrôle v1 sortent « à revoir » : jamais Pass.
     #[test]
     fn les_criteres_sans_controle_sont_a_revoir() {
-        let rapport = RapportRgesn::auditer(Some(&capture(vec![req(
-            100,
-            "Document",
-            "text/html",
-            Some(200),
-        )])));
+        let rapport = RapportRgesn::auditer(
+            Some(&capture(vec![req(100, "Document", "text/html", Some(200))])),
+            None,
+        );
         let sans_controle: Vec<&StatutCritere> = rapport
             .criteres
             .iter()
@@ -717,8 +856,8 @@ mod tests {
             .collect();
         assert_eq!(
             sans_controle.len(),
-            71,
-            "78 critères − 7 contrôles déclarés"
+            44,
+            "78 critères − 34 contrôles uniques (certains critères ont plusieurs contrôles)"
         );
         for critere in &sans_controle {
             assert_eq!(
@@ -762,7 +901,7 @@ mod tests {
                 Some(200),
             ),
         ]);
-        let rapport = RapportRgesn::auditer(Some(&lourde));
+        let rapport = RapportRgesn::auditer(Some(&lourde), None);
         let six_un = rapport
             .criteres
             .iter()
@@ -780,6 +919,7 @@ mod tests {
         let rapport_seuils = RapportRgesn::auditer_avec(
             Some(&lourde),
             None,
+            None,
             "2026-12-17",
             Some(&seuils_agence),
             None,
@@ -796,7 +936,6 @@ mod tests {
     /// jamais un verdict non étayé, et le rapport les expose.
     #[test]
     fn les_controles_p1_sont_repris_dans_le_rapport_avec_leurs_motifs() {
-        use checks::DefinitionCheck;
         let textes_non_compresses: Vec<_> = (0..6)
             .map(|i| rgaa_obscura::NetworkRequest {
                 id: i.to_string(),
@@ -864,7 +1003,7 @@ mod tests {
             )]),
         });
         let capture = capture(requetes);
-        let rapport = RapportRgesn::auditer(Some(&capture));
+        let rapport = RapportRgesn::auditer(Some(&capture), None);
 
         let etat = |id: &str| {
             rapport
@@ -898,21 +1037,59 @@ mod tests {
             .iter()
             .any(|m| m.code == "ressources_statiques_multi_domaines"));
 
-        // Chaque identifiant de contrôle déclaré est exécutable (aucun check
-        // absent qui se tait silencieusement).
-        for definition in checks::DEFINITIONS {
-            let _: &DefinitionCheck = definition;
-            assert!(checks::run(definition.id, &capture, &[]).is_some());
+        // Chaque identifiant de contrôle déclaré est exécutable sur une capture
+        // pertinente. On vérifie seulement les contrôles applicables à la
+        // capture de test (ceux qui lisent des données présentes dans la capture).
+        let controles_testables = [
+            "compression-texte",
+            "polices-limitees",
+            "formats-images",
+            "ressources-statiques",
+            "https",
+            "ipv6",
+            "tls-1-3",
+            "cache-nouvel-acces",
+            "definition-video",
+            "compression-video",
+            "mode-ecoute-seule",
+            "format-audio",
+            "revue-medias",
+            "images-responsive",
+            "ressources-inutilisees",
+            "multi-ecrans",
+            "capteurs-terminaux",
+            "traitement-arriere-plan",
+            "lecture-automatique",
+            "pas-defilement-infini",
+            "services-tiers",
+            "performance-autocompletion",
+            "format-saisie",
+            "images-fichiers",
+            "notifications",
+            "profil-materiel",
+            "connexion-bas-debit",
+            "navigateur-version",
+            "responsive",
+        ];
+        for id in controles_testables {
+            assert!(
+                checks::run(id, &capture, &[]).is_some(),
+                "check {} non exécutable",
+                id
+            );
         }
     }
 
     /// La sortie ne contient jamais de libellé d'indicateur de rendu (R14).
     #[test]
     fn aucune_sortie_ne_porte_de_libelle_de_rendu() {
-        let rapport = RapportRgesn::auditer(Some(&capture(vec![
-            req(100, "Document", "text/html", Some(200)),
-            req(200, "Image", "image/avif", Some(200)),
-        ])));
+        let rapport = RapportRgesn::auditer(
+            Some(&capture(vec![
+                req(100, "Document", "text/html", Some(200)),
+                req(200, "Image", "image/avif", Some(200)),
+            ])),
+            None,
+        );
         let json = serde_json::to_string(&rapport).expect("sérialisable");
         sans_libelles_de_rendu(&json);
     }
@@ -921,7 +1098,7 @@ mod tests {
     /// la documentation du module). Un seul contrôle ne peut pas fonder un score.
     #[test]
     fn le_rapport_ne_calcule_aucun_taux() {
-        let json = serde_json::to_value(RapportRgesn::auditer(None)).expect("json");
+        let json = serde_json::to_value(RapportRgesn::auditer(None, None)).expect("json");
         assert!(json.get("taux_global").is_none());
         assert!(json.get("taux_conformite").is_none());
         assert!(json.get("score").is_none());
@@ -947,8 +1124,14 @@ mod tests {
             confirmation.signature =
                 Declaration::signer_confirmation(&cle, &confirmation.empreinte_reponse);
         }
-        let rapport =
-            RapportRgesn::auditer_avec(None, Some(&declaration), "2026-12-17", None, Some(&cle));
+        let rapport = RapportRgesn::auditer_avec(
+            None,
+            None,
+            Some(&declaration),
+            "2026-12-17",
+            None,
+            Some(&cle),
+        );
 
         let premiere = rapport
             .criteres
@@ -997,7 +1180,7 @@ mod tests {
     /// sans déclaration ni contrôle, ils restent « à revoir ».
     #[test]
     fn les_78_criteres_portent_des_exigences_citees() {
-        let rapport = RapportRgesn::auditer(None);
+        let rapport = RapportRgesn::auditer(None, None);
         assert_eq!(
             rapport
                 .criteres
@@ -1040,15 +1223,35 @@ mod tests {
     fn les_controles_sont_valides_contre_le_catalogue() {
         let parsed = controles().expect("controles.toml valide");
         assert_eq!(parsed.referentiel, "rgesn");
-        assert_eq!(parsed.controles.len(), 7, "sept contrôles en v1");
+        // 28 contrôles réseau + 10 contrôles page = 38 contrôles au total
+        assert_eq!(
+            parsed.controles.len(),
+            38,
+            "trente-huit contrôles en v1+page"
+        );
         assert_eq!(parsed.controles[0].critere.to_string(), "rgesn:6.1");
         assert_eq!(parsed.controles[0].automatisation, Automatisation::Assiste);
         for controle in &parsed.controles {
             if let Some(check) = &controle.check {
-                assert!(
-                    checks::run(check, &NetworkCapture::default(), &[]).is_some(),
-                    "check inconnu : {check}"
+                let nom = check.split('@').next().unwrap_or(check);
+                let est_page = matches!(
+                    nom,
+                    "technologies-standards"
+                        | "composants-natifs"
+                        | "medias-pertinents"
+                        | "format-saisie-page"
+                        | "fichiers-annonces"
+                        | "info-impact"
+                        | "pas-dark-patterns"
+                        | "controles-usage"
+                        | "definition-video-page"
                 );
+                let ok = if est_page {
+                    checks::run_page(check, &NetworkCapture::default(), &[], None).is_some()
+                } else {
+                    checks::run(check, &NetworkCapture::default(), &[]).is_some()
+                };
+                assert!(ok, "check inconnu : {check}");
             }
         }
         assert!(parsed
@@ -1099,6 +1302,7 @@ mod tests {
 
         let autre = RapportRgesn::auditer_avec(
             Some(&capture_documente("https://hors-service.test/")),
+            None,
             Some(&declaration),
             "2026-12-17",
             None,
@@ -1118,6 +1322,7 @@ mod tests {
 
         let meme = RapportRgesn::auditer_avec(
             Some(&capture_documente("https://app.exemple.fr/")),
+            None,
             Some(&declaration),
             "2026-12-17",
             None,
