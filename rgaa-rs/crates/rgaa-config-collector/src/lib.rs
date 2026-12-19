@@ -21,7 +21,7 @@ use evaluators::{
     eval_8_8_hot_cold_separation,
 };
 use masking::mask_secrets;
-use rgaa_core::{CriterionStatus, NaturePreuve};
+use rgaa_core::{ConfigEvaluationResult, CriterionStatus, NaturePreuve};
 use thiserror::Error;
 
 /// Erreurs du collecteur de configuration
@@ -37,15 +37,8 @@ pub enum ConfigCollectorError {
     Unavailable(String),
 }
 
-/// Résultat d'un contrôle de configuration
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct ConfigCheckResult {
-    pub criterion: String,
-    pub requirement: String,
-    pub status: CriterionStatus,
-    pub evidence: Vec<String>,
-    pub remediation: Option<String>,
-}
+/// Résultat d'un contrôle de configuration — alias vers le type core
+pub use rgaa_core::ConfigEvaluationResult;
 
 /// Collecte toute la configuration disponible et évalue les 8 critères
 pub async fn collect_and_evaluate(
@@ -87,7 +80,7 @@ pub async fn collect_and_evaluate(
 /// Évalue tous les critères de nature `configuration` à partir de l'évidence
 pub fn evaluate_config_criteria(
     evidence: &ConfigEvidence,
-) -> Vec<ConfigCheckResult> {
+) -> Vec<rgaa_core::ConfigEvaluationResult> {
     vec![
         eval_3_2_architecture_adaptive(evidence),
         eval_3_5_corrective_independent(evidence),
@@ -101,47 +94,33 @@ pub fn evaluate_config_criteria(
 }
 
 /// Intégration dans `RapportRgesn::auditer_avec` pour critères `Configuration`
+/// Retourne un `ConfigEvaluationResult` qui sera converti en `StatutExigence` par l'audit
 pub fn evaluate_configuration_requirement(
     requirement_id: &str,
     evidence: Option<&ConfigEvidence>,
-) -> rgaa_audit_rgesn::StatutExigence {
-    use rgaa_audit_rgesn::{StatutExigence, checks::Motif};
-    use rgaa_core::Exigence;
-
-    let base = |status: CriterionStatus, justification: String| StatutExigence {
-        id: requirement_id.to_owned(),
-        nature: Some(NaturePreuve::Configuration),
-        status,
-        proposition: None,
-        etablis: false,
-        provenance: Some("configuration".to_owned()),
-        motifs: vec![],
-        justification,
-    };
-
+) -> rgaa_core::ConfigEvaluationResult {
     let Some(evidence) = evidence else {
-        return base(
-            CriterionStatus::NeedsReview,
-            "à revoir : configuration projet non fournie — impossible de trancher le critère configuration".to_owned(),
-        );
+        return rgaa_core::ConfigEvaluationResult {
+            criterion: "unknown".into(),
+            requirement: requirement_id.into(),
+            status: rgaa_core::CriterionStatus::NeedsReview,
+            evidence: vec!["à revoir : configuration projet non fournie — impossible de trancher le critère configuration".into()],
+            remediation: None,
+        };
     }
 
     let results = evaluate_config_criteria(evidence);
     let result = results.iter().find(|r| r.requirement == requirement_id);
 
     match result {
-        Some(r) => {
-            let mut statut = base(r.status, r.evidence.join("; "));
-            statut.motifs = r.evidence.iter().map(|e| Motif::simple(e)).collect();
-            if let Some(rem) = &r.remediation {
-                statut.justification = format!("{} — Remédiation: {}", statut.justification, rem);
-            }
-            statut
-        }
-        None => base(
-            CriterionStatus::NeedsReview,
-            format!("à revoir : aucune règle d'évaluation pour {requirement_id}"),
-        ),
+        Some(r) => r.clone(),
+        None => rgaa_core::ConfigEvaluationResult {
+            criterion: "unknown".into(),
+            requirement: requirement_id.into(),
+            status: rgaa_core::CriterionStatus::NeedsReview,
+            evidence: vec![format!("à revoir : aucune règle d'évaluation pour {requirement_id}")],
+            remediation: None,
+        },
     }
 }
 
