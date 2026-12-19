@@ -124,7 +124,7 @@ pub fn evaluate_configuration_requirement(
             CriterionStatus::NeedsReview,
             "à revoir : configuration projet non fournie — impossible de trancher le critère configuration".to_owned(),
         );
-    }
+    };
 
     let results = evaluate_config_criteria(evidence);
     let result = results.iter().find(|r| r.requirement == requirement_id);
