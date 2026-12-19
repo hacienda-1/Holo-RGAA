@@ -2,8 +2,14 @@
 set -euo pipefail
 
 # Deterministic acceptance ledger; product calls remain gated until dependency PRs merge.
+repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 output=${1:-acceptance-record.json}
-cat > "$output" <<'JSON'
+case $output in
+  /*) output_path=$output ;;
+  *) output_path=$repo_root/$output ;;
+esac
+outputs_retained=$(OUTPUT_PATH=$output_path python3 -c 'import json, os; print(json.dumps([os.environ["OUTPUT_PATH"]]))')
+cat > "$output_path" <<JSON
 {
   "scenario": "france-first-agency",
   "fixture_mode": true,
@@ -21,8 +27,8 @@ cat > "$output" <<'JSON'
     {"name":"skill-evaluator-distribution-gates", "status":"blocked", "reason":"requires #1024"}
   ],
   "host_matrix": "docs/agency/host-matrix.md",
-  "outputs_retained": ["acceptance-record.json"]
+  "outputs_retained": $outputs_retained
 }
 JSON
-printf 'Acceptance record written: %s\n' "$output"
+printf 'Acceptance record written: %s\n' "$output_path"
 printf 'Product execution is explicitly gated until dependencies merge.\n'
