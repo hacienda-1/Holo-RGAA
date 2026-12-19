@@ -759,8 +759,26 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
         );
     }
     assert_ne!(ids[0], ids[1]);
-    for id in &ids {
-        poll_until(addr, id, |body| body["state"] == "completed").await;
+    for (id, compte_id) in ids.iter().zip([account_a, account_b]) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let body: Value = reqwest::get(format!(
+                "http://{addr}/v1/batches/{id}?compte_id={compte_id}"
+            ))
+            .await
+            .expect("get scheduled batch status")
+            .json()
+            .await
+            .expect("scheduled status JSON");
+            if body["state"] == "completed" {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "scheduled batch never completed: {body}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     // Rebuild the service over the same durable-store seam as a process restart.
