@@ -580,7 +580,12 @@ impl BatchService {
     /// has not run yet (or died) would keep serving a batch past its
     /// advertised `expires_at`, and the 24h guarantee would then depend on
     /// the sweeper's liveness instead of on the record itself.
-    async fn load_live(&self, batch_id: &str, org_id: Uuid) -> Result<BatchRecord, StatusCode> {
+    async fn load_live(
+        &self,
+        batch_id: &str,
+        org_id: Uuid,
+        compte_id: Option<Uuid>,
+    ) -> Result<BatchRecord, StatusCode> {
         let record = self
             .store
             .load(batch_id)
@@ -591,7 +596,7 @@ impl BatchService {
             })?
             .ok_or(StatusCode::NOT_FOUND)?;
 
-        if record.org_id != org_id {
+        if record.org_id != org_id || record.compte_id != compte_id {
             return Err(StatusCode::NOT_FOUND);
         }
         if record.is_expired(self.now()) {
@@ -674,6 +679,7 @@ pub struct CreateBatchResponse {
 #[derive(Serialize)]
 pub struct BatchStatusResponse {
     pub batch_id: String,
+    pub compte_id: Option<Uuid>,
     pub state: BatchState,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
@@ -690,6 +696,7 @@ pub struct BatchStatusResponse {
 #[derive(Serialize)]
 pub struct BatchResultsResponse {
     pub batch_id: String,
+    pub compte_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     pub audited: usize,
@@ -706,6 +713,12 @@ pub struct BatchResultsResponse {
 #[derive(Serialize)]
 pub struct ErrorBody {
     pub error: String,
+}
+
+#[derive(Deserialize)]
+pub struct BatchReadScope {
+    #[serde(default)]
+    pub compte_id: Option<Uuid>,
 }
 
 fn bad_request(message: &str) -> (StatusCode, Json<ErrorBody>) {
@@ -1121,9 +1134,12 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
 pub async fn get_batch_status(
     State(service): State<BatchService>,
     auth: Option<Extension<crate::routes::AuthContext>>,
+    axum::extract::Query(scope): axum::extract::Query<BatchReadScope>,
     Path(batch_id): Path<String>,
 ) -> Result<Json<BatchStatusResponse>, StatusCode> {
-    let record = service.load_live(&batch_id, batch_org(&auth)).await?;
+    let record = service
+        .load_live(&batch_id, batch_org(&auth), scope.compte_id)
+        .await?;
 
     let completed = count_state(&record, UrlState::Completed);
     let failed = count_state(&record, UrlState::Failed);
@@ -1131,6 +1147,7 @@ pub async fn get_batch_status(
 
     Ok(Json(BatchStatusResponse {
         batch_id: record.batch_id.clone(),
+        compte_id: record.compte_id,
         state: record.state,
         created_at: record.created_at,
         expires_at: record.expires_at,
@@ -1146,9 +1163,12 @@ pub async fn get_batch_status(
 pub async fn get_batch_results(
     State(service): State<BatchService>,
     auth: Option<Extension<crate::routes::AuthContext>>,
+    axum::extract::Query(scope): axum::extract::Query<BatchReadScope>,
     Path(batch_id): Path<String>,
 ) -> Result<Json<BatchResultsResponse>, StatusCode> {
-    let record = service.load_live(&batch_id, batch_org(&auth)).await?;
+    let record = service
+        .load_live(&batch_id, batch_org(&auth), scope.compte_id)
+        .await?;
 
     if record.state != BatchState::Completed {
         // 409, not an empty 200: these are the *final* aggregated results,
@@ -1167,6 +1187,7 @@ pub async fn get_batch_results(
 
     Ok(Json(BatchResultsResponse {
         batch_id: record.batch_id.clone(),
+        compte_id: record.compte_id,
         created_at: record.created_at,
         expires_at: record.expires_at,
         audited: count_state(&record, UrlState::Completed),
