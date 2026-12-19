@@ -1,9 +1,9 @@
 {
   "manifest_version": "0.1",
-  "name": "rgaa-mcp",
-  "display_name": "Holo RGAA",
-  "version": "0.1.0",
-  "description": "Serveur MCP local pour les audits et preuves RGAA.",
+  "name": "holo-agency",
+  "display_name": "Holo Agency",
+  "version": "0.2.0",
+  "description": "Serveur MCP local Holo Agency pour les comptes, audits et preuves.",
   "author": {
     "name": "Holo RGAA"
   },
