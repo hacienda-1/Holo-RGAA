@@ -14,7 +14,8 @@ grep -q 'x86_64-pc-windows-msvc' "$tmp/plan"
 [[ ! -e "$tmp/out" ]]
 
 python3 - "$root/manifest.json" <<'PY'
-import json, sys
+import json, re, sys
+sys.dont_write_bytecode = True
 
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 assert m["manifest_version"] == "0.1"
@@ -32,7 +33,8 @@ import importlib.util
 spec = importlib.util.spec_from_file_location("pack_mcpb", sys.argv[1].replace("manifest.json", "scripts/pack-mcpb.py"))
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-assert json.loads(module.manifest_for(False, "latest"))["version"] == "0.1.0"
+current = re.search(r'^version = "([^"]+)"', open(sys.argv[1].replace("manifest.json", "rgaa-rs/crates/rgaa-mcp/Cargo.toml"), encoding="utf-8").read(), re.MULTILINE).group(1)
+assert json.loads(module.manifest_for(False, "latest"))["version"] == current
 assert json.loads(module.manifest_for(True, "v2.3.4"))["version"] == "2.3.4"
 PY
 

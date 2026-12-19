@@ -1,0 +1,10 @@
+{
+  "name": "holo-agency",
+  "version": "0.1.0",
+  "description": "Parcours agence pour les comptes clients, audits RGAA, preuves et remédiations.",
+  "dependencies": ["rgaa-compte"],
+  "author": { "name": "Holo RGAA", "url": "https://github.com/jamon8888/Holo-RGAA" },
+  "license": "MIT",
+  "keywords": ["agence", "compte", "audit", "mcp"],
+  "repository": "https://github.com/jamon8888/Holo-RGAA"
+}

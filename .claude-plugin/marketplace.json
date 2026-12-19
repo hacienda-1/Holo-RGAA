@@ -10,6 +10,14 @@
   },
   "plugins": [
     {
+      "name": "holo-agency",
+      "source": "./rgaa-rs/plugins/holo-agency",
+      "description": "Parcours agence par rôle sur le portefeuille, les audits et les preuves Holo.",
+      "version": "0.1.0",
+      "category": "business",
+      "keywords": ["agence", "compte", "audit"]
+    },
+    {
       "name": "holo-prospection",
       "source": "./rgaa-rs/plugins/holo-prospection",
       "description": "Prospection des agences, brouillons, entretiens et suivi du classeur Holo avec Claude.",
