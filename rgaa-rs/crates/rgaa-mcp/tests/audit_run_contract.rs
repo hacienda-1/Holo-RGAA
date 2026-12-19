@@ -22,7 +22,11 @@ fn global_audit_run_is_versioned_replayable_and_account_bound() {
             completeness: "complete".into(),
             provenance: "fixture".into(),
             canonical_hash: "sha256:abc".into(),
-            payload: Some(serde_json::json!({"findings": [], "criteria": 106})),
+            payload: Some(serde_json::json!({
+                "findings": [],
+                "criteria": 106,
+                "explicit_null": null
+            })),
         }],
         evidence_bundles: vec![],
         review_decisions: vec![],
@@ -33,7 +37,20 @@ fn global_audit_run_is_versioned_replayable_and_account_bound() {
     let json = run.canonical_json();
     let replay: AuditRun = serde_json::from_str(&json).expect("replay serialized run");
     assert_eq!(replay, run);
+    assert_eq!(
+        replay.observations[0].payload.as_ref().unwrap()["explicit_null"],
+        serde_json::Value::Null
+    );
     assert_eq!(replay.canonical_json(), json);
+    assert!(replay.validate_schema().is_ok());
+    let mut unsupported = replay.clone();
+    unsupported.schema_version += 1;
+    assert_eq!(
+        unsupported.validate_schema(),
+        Err(AuditRunError::UnsupportedSchemaVersion(
+            unsupported.schema_version
+        ))
+    );
     assert!(replay
         .validate_binding("org-golden", "account-golden", "asset-golden")
         .is_ok());
