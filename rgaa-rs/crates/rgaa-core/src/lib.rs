@@ -1,4 +1,5 @@
 pub mod audit_bundle;
+pub mod audit_run;
 pub mod audit_type;
 pub mod catalog;
 pub mod checkpoints;
@@ -26,6 +27,10 @@ pub mod test_plan;
 pub mod types;
 
 pub use audit_bundle::*;
+pub use audit_run::{
+    AuditRun, AuditRunError, AuditRunLifecycle, AuditRunRecord, AuditRunSource,
+    AUDIT_RUN_SCHEMA_VERSION,
+};
 pub use audit_type::AuditType;
 pub use catalog::RgaaCatalog;
 pub use checkpoints::*;
@@ -73,7 +78,7 @@ pub use types::{
     ConformityStatus, CrawlConfig, CriterionResult, CriterionStatus, DomainObservation,
     DomainObservationState, PageResult, ReviewEvent, TestOutcome, VerdictBasis, Violation,
     ViolationTarget, SITE_LEVEL_CRITERIA, SITE_LEVEL_NOT_EVALUATED, SITE_LEVEL_TOO_FEW_PAGES,
-    SOURCE_CONTROLE_SEO, TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE,
+    SOURCE_CONTROLE_SEO, TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE, ConfigEvaluationResult,
 };
 pub use types::{
     ApprovalState, ReviewDecision as CoreReviewDecision, ReviewOutcome,

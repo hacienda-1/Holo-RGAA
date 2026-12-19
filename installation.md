@@ -556,6 +556,37 @@ Dans Codex desktop, ouvrez **Plugin Directory**, sélectionnez la marketplace
 
 Le guide détaillé des plugins se trouve dans `docs/rgaa-plugin-install.md`.
 
+### Holo Prospection
+
+Le [plugin de prospection](rgaa-rs/plugins/holo-prospection/README.md) est facultatif.
+Il demande `uv` sur le poste qui exécute le serveur MCP. Depuis ce dépôt, après
+avoir enregistré la marketplace locale, installer le plugin avec
+`claude plugin install holo-prospection@holo-rgaa`. Si un autre dossier fournit
+déjà cette marketplace, utiliser la session locale ci-dessous.
+
+Pour Claude Desktop, les distributions proposent deux archives distinctes.
+Importer `holo-prospection.zip` comme plugin et extraire `holo-agences.zip` pour
+obtenir les deux modèles vierges et leurs guides.
+
+Pour Claude Code, depuis la racine du dépôt, préparer une copie privée du
+[kit de découverte](docs/wayfinder/decouverte-agences/README.md).
+
+```bash
+campagne="$HOME/Holo/agences"
+mkdir -p -m 700 "$campagne"
+kit=docs/wayfinder/decouverte-agences
+cp -n "$kit/recrutement.xlsx" "$campagne/prospects.xlsx"
+cp -n "$kit/decouverte.xlsx" "$campagne/offre-A.xlsx"
+export HOLO_PROSPECTS="$campagne/prospects.xlsx"
+export HOLO_DECOUVERTE="$campagne/offre-A.xlsx"
+claude --plugin-dir ./rgaa-rs/plugins/holo-prospection
+```
+
+Lancer `/holo-prospection:campagne bilan`. Avant de reporter les entretiens,
+renseigner l’offre, le groupe et le tarif dans la copie de décision (B3 à B5).
+Le plugin travaille sur les fichiers locaux. La synchronisation avec le
+portefeuille de comptes Holo et l’envoi de messages ne sont pas automatiques.
+
 ---
 
 ## 10. Facultatif : Obscura en service systemd

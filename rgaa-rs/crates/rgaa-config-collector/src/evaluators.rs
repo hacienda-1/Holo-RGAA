@@ -1,10 +1,6 @@
-use super::config_evidence::{
-    ConfigEvidence, K8sConfig, MetricType, ResourceMetric, CiCdConfig, GitHubWorkflow, GitHubJob,
-    DockerConfig, ComposeFileInfo, ComposeService, DatabaseConfig, DatabaseType, RetentionPolicy,
-    BackupConfig, PartitionConfig, CloudConfig, AutoscalingGroup, StorageTier, LifecycleRule,
-    Transition, CacheCluster,
-};
+use super::config_evidence::{ConfigEvidence, MetricType, ResourceMetric};
 use rgaa_core::{ConfigEvaluationResult, CriterionStatus};
+use super::ConfigCheckResult;
 
 /// 3.2 — Architecture adaptative (autoscaling)
 pub fn eval_3_2_architecture_adaptive(evidence: &ConfigEvidence) -> ConfigEvaluationResult {
@@ -26,7 +22,7 @@ pub fn eval_3_2_architecture_adaptive(evidence: &ConfigEvidence) -> ConfigEvalua
             }
         }
         // VPA
-        for vpa in &k8s.vertical_pod_autoscalers {
+        if let Some(vpa) = k8s.vertical_pod_autoscalers.first() {
             obs.push(format!("VPA {}/{} : mode={}, target={}",
                 vpa.namespace, vpa.name, vpa.update_mode, vpa.target_ref));
             return ConfigEvaluationResult {
@@ -87,7 +83,7 @@ pub fn eval_3_5_corrective_independent(evidence: &ConfigEvidence) -> ConfigCheck
             let mut has_hotfix = false;
             let mut has_independent_deploy = false;
 
-            for (job_name, job) in &wf.jobs {
+            for job in wf.jobs.values() {
                 // Vérifie déclencheur hotfix
                 if let Some(on) = wf.on.as_object() {
                     if on.contains_key("workflow_dispatch") || on.contains_key("push") {
@@ -275,7 +271,7 @@ pub fn eval_7_1_server_cache(evidence: &ConfigEvidence) -> ConfigCheckResult {
 
     // Cloud cache clusters
     if let Some(cloud) = &evidence.cloud {
-        for cache in &cloud.cache_clusters {
+        if let Some(cache) = cloud.cache_clusters.first() {
             obs.push(format!("Cache cluster {} : engine={}, nodes={}, ttl={:?}", cache.engine, cache.node_type, cache.num_nodes, cache.ttl));
             return ConfigEvaluationResult {
                 criterion: "rgesn:7.1".into(),

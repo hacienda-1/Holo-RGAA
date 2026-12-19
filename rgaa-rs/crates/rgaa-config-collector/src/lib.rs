@@ -8,7 +8,8 @@ pub mod collectors;
 pub mod evaluators;
 pub mod masking;
 
-use config_evidence::{ConfigEvidence, ConfigCollector};
+use config_evidence::ConfigCollector;
+pub use config_evidence::ConfigEvidence;
 use collectors::{K8sCollector, GitHubActionsCollector, DockerCollector, TerraformCollector};
 use evaluators::{
     eval_3_2_architecture_adaptive,
@@ -21,7 +22,6 @@ use evaluators::{
     eval_8_8_hot_cold_separation,
 };
 use masking::mask_secrets;
-use rgaa_core::{ConfigEvaluationResult, CriterionStatus, NaturePreuve};
 use thiserror::Error;
 
 /// Erreurs du collecteur de configuration
@@ -33,41 +33,46 @@ pub enum ConfigCollectorError {
     Io(#[from] std::io::Error),
     #[error("Erreur parsing: {0}")]
     Parse(String),
+    #[error("Erreur JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("Erreur YAML: {0}")]
+    Yaml(#[from] serde_yaml::Error),
     #[error("Collector non disponible: {0}")]
     Unavailable(String),
 }
 
 /// Résultat d'un contrôle de configuration — alias vers le type core
 pub use rgaa_core::ConfigEvaluationResult;
+pub type ConfigCheckResult = ConfigEvaluationResult;
 
 /// Collecte toute la configuration disponible et évalue les 8 critères
 pub async fn collect_and_evaluate(
     project_root: &std::path::Path,
     kubeconfig: Option<&std::path::Path>,
     github_token: Option<&str>,
-    gitlab_token: Option<&str>,
+    _gitlab_token: Option<&str>,
 ) -> Result<ConfigEvidence, ConfigCollectorError> {
     let mut evidence = ConfigEvidence::default();
 
     // K8s Collector
-    if let Ok(k8s) = K8sCollector::collect(project_root, kubeconfig).await {
+    if let Ok(k8s) = K8sCollector::collect(project_root, kubeconfig.and_then(|path| path.to_str())).await {
         evidence.k8s = Some(k8s);
     }
 
     // GitHub Actions Collector
     if let Some(token) = github_token {
-        if let Ok(gh) = GitHubActionsCollector::collect(project_root, token).await {
+        if let Ok(gh) = GitHubActionsCollector::collect(project_root, Some(token)).await {
             evidence.ci_cd = Some(gh);
         }
     }
 
     // Docker Collector
-    if let Ok(docker) = DockerCollector::collect(project_root).await {
+    if let Ok(docker) = DockerCollector::collect(project_root, None).await {
         evidence.docker = Some(docker);
     }
 
     // Terraform Collector
-    if let Ok(tf) = TerraformCollector::collect(project_root).await {
+    if let Ok(tf) = TerraformCollector::collect(project_root, None).await {
         evidence.terraform = Some(tf);
     }
 
@@ -107,7 +112,7 @@ pub fn evaluate_configuration_requirement(
             evidence: vec!["à revoir : configuration projet non fournie — impossible de trancher le critère configuration".into()],
             remediation: None,
         };
-    }
+    };
 
     let results = evaluate_config_criteria(evidence);
     let result = results.iter().find(|r| r.requirement == requirement_id);

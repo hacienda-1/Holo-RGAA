@@ -805,6 +805,19 @@ impl LazyObscuraBridge {
             .await
             .map_err(classify_obscura_error)
     }
+
+    pub(crate) async fn capture_network_with_evidence(
+        &self,
+        url: &str,
+        host_is_public: &(dyn Fn(&str) -> bool + Sync),
+        script: &str,
+    ) -> Result<(rgaa_obscura::NetworkCapture, Option<serde_json::Value>), McpFailure> {
+        self.ensure_started()
+            .await?
+            .capture_network_with_evidence(url, Some(host_is_public), script)
+            .await
+            .map_err(McpFailure::execution)
+    }
 }
 
 fn classify_obscura_error(error: rgaa_obscura::ObscuraError) -> McpFailure {
@@ -1357,6 +1370,7 @@ pub struct ToolServer {
     guided_service: Arc<dyn GuidedService>,
     audit_service: Arc<dyn AuditOrchestrationService>,
     storage_service: Arc<dyn AuditStorageService>,
+    rgesn_bridge: Arc<LazyObscuraBridge>,
     analysis_service: Arc<dyn AnalysisService>,
     license: Arc<LicenseGate>,
     group_gate: Arc<dyn GroupGate>,
@@ -1515,6 +1529,9 @@ impl ToolServer {
             guided_service: guided,
             audit_service: audit,
             storage_service: storage,
+            rgesn_bridge: Arc::new(LazyObscuraBridge::new(
+                rgaa_obscura::ObscuraBridge::from_env(),
+            )),
             analysis_service: analysis,
             // Local default: tier gating from the installed licence, no
             // quota (a counter in a user-writable file is not enforceable on
@@ -1689,10 +1706,10 @@ macro_rules! tool_router_impl {
                     self.admit("eaa.get_requirement")?;
                     get_eaa_requirement(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
-                #[tool(name = "a11y.rgesn_audit", description = "Audit RGESN des 78 critères à partir d'une capture réseau JSON fournie, avec déclaration d'équipe facultative. Aucun réseau, aucun navigateur, aucun score ; la déclaration ne propose qu'un verdict et une confirmation humaine l'établit. Retourne le rapport JSON et Markdown.")]
-                pub fn a11y_rgesn_audit(&self, request: rmcp::handler::server::wrapper::Parameters<RgesnAuditInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                #[tool(name = "a11y.rgesn_audit", description = "Audit RGESN des 78 critères sur une URL publique ou depuis une capture JSON de fixture, avec rattachement facultatif à un audit_run. La capture URL inclut réseau et preuve de page en un seul passage. Aucun score n'est calculé ; les critères incomplets restent à revoir.")]
+                pub async fn a11y_rgesn_audit(&self, request: rmcp::handler::server::wrapper::Parameters<RgesnAuditInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("a11y.rgesn_audit")?;
-                    rgesn_audit(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                    crate::tools::rgesn_audit_run(request.0, &self.rgesn_bridge).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.cartographier_compte_client", description = "Cartographier les actifs d'un compte client en lecture seule.")]
                 pub async fn cartographier_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<CompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {

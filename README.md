@@ -180,6 +180,14 @@ Audit https://example.com for RGAA compliance and report the global rate.
 | `list_audits` | List stored audit summaries, newest first |
 | `list_criteria` | List all 106 RGAA criteria |
 
+### Holo Prospection for agencies
+
+Install the optional [Claude plugin](rgaa-rs/plugins/holo-prospection/README.md)
+from this checkout with `claude plugin install holo-prospection@holo-rgaa` after
+registering the local marketplace. The [agency kit](docs/wayfinder/decouverte-agences/README.md)
+includes blank workbooks for recruitment and interview decisions. Follow the
+[setup guide](installation.md#holo-prospection) to keep campaign data private.
+
 ### Codex plugin
 
 The Codex plugin packages the same local `rgaa-mcp` server with seven skills

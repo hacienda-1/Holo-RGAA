@@ -37,7 +37,7 @@ pub fn mask_secrets(evidence: &mut ConfigEvidence) {
     }
 
     // Custom
-    mask_json_map(&mut evidence.custom);
+    mask_json_hash_map(&mut evidence.custom);
 }
 
 /// Patterns de secrets communs
@@ -66,8 +66,10 @@ fn secret_patterns() -> Vec<Regex> {
 fn mask_string(s: &mut String) {
     for pattern in secret_patterns() {
         *s = pattern.replace_all(s, |caps: &regex::Captures| {
-            if caps.len() > 1 {
-                format!("{}[REDACTED]", &caps[0][..caps[1].start() - caps[0].start()])
+            if caps.get(1).is_some() {
+                let whole = caps.get(0).expect("matched capture");
+                let secret = caps.get(1).expect("checked capture");
+                format!("{}[REDACTED]", &whole.as_str()[..secret.start() - whole.start()])
             } else {
                 "[REDACTED]".to_string()
             }
@@ -84,9 +86,15 @@ fn mask_json_value(v: &mut serde_json::Value) {
     }
 }
 
-fn mask_json_map(map: &mut HashMap<String, serde_json::Value>) {
+fn mask_json_map(map: &mut serde_json::Map<String, serde_json::Value>) {
     for (_, v) in map.iter_mut() {
         mask_json_value(v);
+    }
+}
+
+fn mask_json_hash_map(map: &mut HashMap<String, serde_json::Value>) {
+    for value in map.values_mut() {
+        mask_json_value(value);
     }
 }
 
@@ -104,17 +112,17 @@ fn mask_k8s(k8s: &mut crate::config_evidence::K8sConfig) {
 
 fn mask_terraform(tf: &mut crate::config_evidence::TerraformConfig) {
     // Variables et outputs peuvent contenir des secrets
-    mask_json_map(&mut tf.variables);
-    mask_json_map(&mut tf.outputs);
+    mask_json_hash_map(&mut tf.variables);
+    mask_json_hash_map(&mut tf.outputs);
 
     if let Some(state) = &mut tf.state {
         for res in &mut state.resources {
             for inst in &mut res.instances {
-                mask_json_map(&mut inst.attributes);
+                mask_json_hash_map(&mut inst.attributes);
             }
         }
         for module in &mut tf.modules {
-            mask_json_map(&mut module.variables);
+            mask_json_hash_map(&mut module.variables);
         }
     }
 }
@@ -124,19 +132,18 @@ fn mask_ci_cd(ci: &mut crate::config_evidence::CiCdConfig) {
         for job in wf.jobs.values_mut() {
             for step in &mut job.steps {
                 if let Some(env) = &mut step.env {
-                    for (_, v) in env.iter_mut() {
+                    for v in env.values_mut() {
                         mask_string(v);
                     }
                 }
                 if let Some(with) = &mut step.with {
-                    mask_json_map(with);
+                    mask_json_hash_map(with);
                 }
             }
         }
         for pipeline in &mut ci.gitlab_ci {
-            mask_json_map(&mut pipeline.variables);
-            for _job in pipeline.jobs.values_mut() {
-                // GitLab CI variables
+            for value in pipeline.variables.values_mut() {
+                mask_string(value);
             }
         }
     }
@@ -152,7 +159,7 @@ fn mask_docker(docker: &mut crate::config_evidence::DockerConfig) {
     }
     for cf in &mut docker.compose_files {
         for svc in cf.services.values_mut() {
-            for (_, v) in &mut svc.environment {
+            for v in svc.environment.values_mut() {
                 mask_string(v);
             }
         }
@@ -169,7 +176,7 @@ fn mask_cloud(cloud: &mut crate::config_evidence::CloudConfig) {
             mask_string(pg);
         }
     }
-    for cdn in &mut cloud.cdn {
+    if let Some(cdn) = &mut cloud.cdn {
         for dist in &mut cdn.distributions {
             for origin in &mut dist.origins {
                 mask_string(&mut origin.domain_name);
@@ -181,7 +188,6 @@ fn mask_cloud(cloud: &mut crate::config_evidence::CloudConfig) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::config_evidence::ConfigEvidence;
 
     #[test]
     fn mask_aws_key() {
