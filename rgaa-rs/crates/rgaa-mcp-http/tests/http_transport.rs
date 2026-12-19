@@ -186,6 +186,22 @@ async fn lint_static_is_callable_over_http_and_not_only_listed() {
 }
 
 #[tokio::test]
+async fn compte_report_integrity_tool_is_dispatched_over_http() {
+    let (addr, _h) = spawn(Duration::ZERO).await;
+    let resp = rpc(addr, serde_json::json!({
+        "jsonrpc":"2.0","id":11,"method":"tools/call",
+        "params":{"name":"compte.verifier_rapport","arguments":{
+            "compte_id":"pas-un-uuid","rapport":"bad","empreinte_attendue":"bad","opportunites":[]
+        }}
+    })).await;
+    assert!(resp["error"].is_object());
+    assert!(!resp["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("unknown tool"));
+}
+
+#[tokio::test]
 async fn lint_static_reports_an_oversized_inline_label_as_invalid_params() {
     let (addr, _h) = spawn(Duration::ZERO).await;
     let resp = rpc(
@@ -248,7 +264,7 @@ async fn compte_demander_validation_is_dispatched_over_http() {
         serde_json::json!({
             "jsonrpc":"2.0","id":10,"method":"tools/call",
             "params":{"name":"compte_demander_validation","arguments":{
-                "compte_id":"pas-un-uuid","cible":"c","empreinte":"e","motif":"m"
+                "compte_id":"pas-un-uuid","cible":"c","audit_id":"audit","opportunites":[],"empreinte":"e","motif":"m"
             }}
         }),
     )
@@ -306,7 +322,7 @@ async fn validation_request_reaches_the_http_handler() {
     let response = rpc(addr, serde_json::json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {"name": "compte_demander_validation", "arguments": {
-            "compte_id": "00000000-0000-0000-0000-000000000001", "cible": "", "empreinte": "hash", "motif": "test"
+            "compte_id": "00000000-0000-0000-0000-000000000001", "cible": "", "audit_id":"audit", "opportunites":[], "rapport":"report", "empreinte_attendue": "hash", "motif": "test"
         }}
     })).await;
     assert!(

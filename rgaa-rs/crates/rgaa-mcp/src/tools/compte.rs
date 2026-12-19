@@ -173,6 +173,8 @@ pub struct CompteDemanderValidationInput {
     pub compte_id: String,
     pub cible: String,
     pub audit_id: String,
+    #[serde(default)]
+    pub opportunites: Vec<BriefOpportunityReference>,
     pub rapport: String,
     pub empreinte_attendue: String,
     pub motif: String,
@@ -184,7 +186,8 @@ pub struct CompteVerifierRapportInput {
     pub rapport: String,
     pub empreinte_attendue: String,
     pub compte_id: String,
-    pub audit_id: String,
+    #[serde(default)]
+    pub opportunites: Vec<BriefOpportunityReference>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -208,15 +211,54 @@ async fn compte_verifier_rapport_to(
 ) -> Result<CompteVerifierRapportResponse, McpFailure> {
     validate_account_id(&input.compte_id)?;
     let fingerprint = verify_report_bytes(&input.rapport, &input.empreinte_attendue)?;
-    let value = compte_request_to(
+    let account_value = compte_request_to(
         base,
         key,
         reqwest::Method::GET,
-        &format!("/v1/comptes/{}/audits/{}", input.compte_id, input.audit_id),
+        &format!("/v1/comptes/{}", input.compte_id),
         None,
     )
     .await?;
-    verify_report_bundle(&value, &input.audit_id, &input.rapport)?;
+    let account: CompteBriefAccount = serde_json::from_value(account_value)
+        .map_err(|_| McpFailure::execution("Compte API returned an invalid account"))?;
+    if !input.rapport.contains(&input.compte_id) || !input.rapport.contains(&account.nom) {
+        return Err(McpFailure::invalid("rapport lié à un autre compte"));
+    }
+    if input.opportunites.is_empty() && input.rapport.contains("Chaîne de preuves — compte") {
+        return Err(McpFailure::invalid(
+            "rapport incomplet : références de preuves absentes",
+        ));
+    }
+    for reference in input.opportunites {
+        let marker = format!(
+            "- Actif : {} ; audit : {} ; preuves : {}",
+            reference.actif,
+            reference.audit_id,
+            reference.preuves.join(", ")
+        );
+        if !input.rapport.contains(&marker) {
+            return Err(McpFailure::invalid(
+                "rapport incohérent avec ses références d’audit",
+            ));
+        }
+        let value = compte_request_to(
+            base,
+            key,
+            reqwest::Method::GET,
+            &format!(
+                "/v1/comptes/{}/audits/{}",
+                input.compte_id, reference.audit_id
+            ),
+            None,
+        )
+        .await?;
+        verify_report_bundle(
+            &value,
+            &reference.audit_id,
+            &reference.preuves,
+            &input.rapport,
+        )?;
+    }
     Ok(CompteVerifierRapportResponse {
         report_fingerprint: fingerprint,
         integrity_verified: true,
@@ -226,6 +268,7 @@ async fn compte_verifier_rapport_to(
 fn verify_report_bundle(
     value: &serde_json::Value,
     audit_id: &str,
+    proofs: &[String],
     report: &str,
 ) -> Result<(), McpFailure> {
     let bundle: rgaa_core::AuditBundle = serde_json::from_value(value.clone())
@@ -244,7 +287,19 @@ fn verify_report_bundle(
         )
         .any(|evidence| !evidence.hash.is_empty());
     let bundle_fingerprint = rgaa_remediation::deliverable_hash(&bytes);
-    if bundle.audit_id != audit_id || !has_evidence || !report.contains(&bundle_fingerprint) {
+    let known: HashSet<&str> = bundle
+        .findings
+        .iter()
+        .flat_map(|f| &f.evidence)
+        .chain(bundle.checkpoints.iter().flat_map(|c| &c.evidence))
+        .map(|e| e.hash.as_str())
+        .collect();
+    if bundle.audit_id != audit_id
+        || report.contains(&bundle.url) == false
+        || !has_evidence
+        || proofs.iter().any(|p| !known.contains(p.as_str()))
+        || !report.contains(&bundle_fingerprint)
+    {
         return Err(McpFailure::invalid(
             "rapport périmé, preuve absente ou empreinte du bundle incohérente",
         ));
@@ -277,10 +332,7 @@ pub(crate) async fn compte_demander_validation(
     input: CompteDemanderValidationInput,
 ) -> Result<CompteDemanderValidationResponse, McpFailure> {
     validate_account_id(&input.compte_id)?;
-    if input.cible.trim().is_empty()
-        || input.audit_id.trim().is_empty()
-        || input.motif.trim().is_empty()
-    {
+    if input.cible.trim().is_empty() || input.motif.trim().is_empty() {
         return Err(McpFailure::invalid(
             "validation request fields must not be empty",
         ));
@@ -295,7 +347,7 @@ pub(crate) async fn compte_demander_validation(
         })?;
     let verified = compte_verifier_rapport(CompteVerifierRapportInput {
         compte_id: input.compte_id.clone(),
-        audit_id: input.audit_id.clone(),
+        opportunites: input.opportunites.clone(),
         rapport: input.rapport.clone(),
         empreinte_attendue: input.empreinte_attendue.clone(),
     })
@@ -692,7 +744,9 @@ async fn compte_brief_to(
         compte_request_to(base, key, reqwest::Method::GET, "/v1/agence/memoire", None).await?;
     let memoire: MemoireAgence = serde_json::from_value(memoire_value)
         .map_err(|_| McpFailure::execution("Compte API returned invalid agency memory"))?;
+    let compte_id = input.compte_id.clone();
     let mut report = build_compte_brief(input, account, date, opportunites, memoire)?;
+    report.insert_str(0, &format!("Compte Compte : {compte_id}\n\n"));
     for fingerprint in bundle_fingerprints {
         report.push_str("\n- Empreinte du bundle de preuves : ");
         report.push_str(&fingerprint);
@@ -1207,6 +1261,12 @@ mod tests {
             compte_id: "00000000-0000-0000-0000-000000000001".into(),
             cible: cible.into(),
             audit_id: "audit-fixture".into(),
+            opportunites: vec![BriefOpportunityReference {
+                audit_id: "audit-fixture".into(),
+                regle_id: String::new(),
+                actif: "https://client.test/".into(),
+                preuves: vec![],
+            }],
             rapport: "report".into(),
             empreinte_attendue: rgaa_remediation::deliverable_hash(b"report"),
             motif: format!("motif {cible}"),
@@ -1389,14 +1449,20 @@ mod tests {
         let value = serde_json::to_value(&bundle).unwrap();
         let hash = rgaa_remediation::deliverable_hash(&serde_json::to_vec(&bundle).unwrap());
         let report = format!("Bundle : {hash}");
-        assert!(verify_report_bundle(&value, "audit-1", &report).is_ok());
-        assert!(verify_report_bundle(&value, "audit-2", &report).is_err());
-        assert!(verify_report_bundle(&value, "audit-1", "aucun hash").is_err());
-        bundle.url = "https://edited.test/".into();
+        assert!(verify_report_bundle(&value, "audit-1", &[], &report).is_ok());
         assert!(
-            verify_report_bundle(&serde_json::to_value(bundle).unwrap(), "audit-1", &report)
-                .is_err()
+            verify_report_bundle(&value, "audit-1", &["sha256:foreign".into()], &report).is_err()
         );
+        assert!(verify_report_bundle(&value, "audit-2", &[], &report).is_err());
+        assert!(verify_report_bundle(&value, "audit-1", &[], "aucun hash").is_err());
+        bundle.url = "https://edited.test/".into();
+        assert!(verify_report_bundle(
+            &serde_json::to_value(bundle).unwrap(),
+            "audit-1",
+            &[],
+            &report
+        )
+        .is_err());
     }
 
     #[test]

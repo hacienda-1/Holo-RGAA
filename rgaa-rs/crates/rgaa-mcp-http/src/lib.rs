@@ -706,6 +706,16 @@ async fn call_tool(
                 )
             })?
         }
+        "compte.verifier_rapport" => {
+            let req: rgaa_mcp::CompteVerifierRapportInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.compte_verifier_rapport(Parameters(req)).await?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(
+                    format!("serialize compte.verifier_rapport response: {e}"),
+                    None,
+                )
+            })?
+        }
         "proposer_levier" | "compte_proposer_levier" => {
             let req: rgaa_mcp::CompteProposerLevierInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.compte_proposer_levier(Parameters(req)).await?;
