@@ -1237,6 +1237,7 @@ impl Orchestrator {
                         .await
                         .expect("semaphore is never closed");
 
+                    let include_rgaa_run = !est_seo_uniquement(&config.domains);
                     let audit_outcome = audit_one(
                         agent,
                         tool_ctx,
@@ -1248,12 +1249,14 @@ impl Orchestrator {
                     .await
                     .map(|mut audit| {
                         audit.navigateur_audit = navigateur_audit;
-                        if let Some((organization_id, account_id)) = org_id {
-                            audit.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(
-                                &audit,
-                                organization_id.to_string(),
-                                account_id.unwrap_or(organization_id).to_string(),
-                            ));
+                        if include_rgaa_run {
+                            if let Some((organization_id, Some(account_id))) = org_id {
+                                audit.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(
+                                    &audit,
+                                    organization_id.to_string(),
+                                    account_id.to_string(),
+                                ));
+                            }
                         }
                         audit
                     });

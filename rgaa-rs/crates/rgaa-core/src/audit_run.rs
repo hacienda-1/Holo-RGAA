@@ -128,7 +128,15 @@ impl AuditRun {
                 "axe_core": true,
                 "holo": {
                     "eligible_unresolved_only": true,
-                    "used": criteria.iter().any(|finding| finding["source"] == "agent")
+                    "used": criteria.iter().any(|finding| {
+                        let is_agent = |source: &Value| source.as_str().is_some_and(|source| {
+                            source == "agent" || source.starts_with("agent-")
+                        });
+                        is_agent(&finding["source"])
+                            || finding["coverage"].as_array().is_some_and(|tests| {
+                                tests.iter().any(|test| is_agent(&test["source"]))
+                            })
+                    })
                 }
             },
             "page_sample_scope": {
@@ -145,6 +153,12 @@ impl AuditRun {
             }
         });
         let canonical_hash = crate::domain_observation_detail_sha256(&payload);
+        let capture_payload = serde_json::json!({
+            "referential_version": "RGAA 4.1.2",
+            "engine_capabilities": payload["engine_capabilities"],
+            "page_sample_scope": payload["page_sample_scope"]
+        });
+        let capture_hash = crate::domain_observation_detail_sha256(&capture_payload);
         let now = chrono::Utc::now().to_rfc3339();
         Self {
             schema_version: AUDIT_RUN_SCHEMA_VERSION,
@@ -166,12 +180,8 @@ impl AuditRun {
                 }
                 .into(),
                 provenance: audit.url.clone(),
-                canonical_hash: canonical_hash.clone(),
-                payload: Some(serde_json::json!({
-                    "referential_version": "RGAA 4.1.2",
-                    "engine_capabilities": payload["engine_capabilities"],
-                    "page_sample_scope": payload["page_sample_scope"]
-                })),
+                canonical_hash: capture_hash,
+                payload: Some(capture_payload),
             }],
             observations: vec![AuditRunRecord {
                 domain: "rgaa".into(),

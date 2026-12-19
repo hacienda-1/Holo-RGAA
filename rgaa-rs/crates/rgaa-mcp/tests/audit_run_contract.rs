@@ -98,6 +98,11 @@ fn rgaa_result_is_handed_off_with_plan_findings_and_review_state() {
     assert_eq!(finding["evidence_identity"][0], "sha256:dom");
     assert_eq!(finding["review_required"], true);
     assert_eq!(run.captures[0].completeness, "incomplete");
+    let capture = &run.captures[0];
+    assert_eq!(
+        capture.canonical_hash,
+        rgaa_core::domain_observation_detail_sha256(capture.payload.as_ref().unwrap())
+    );
     assert_eq!(
         run.validate_binding("org-1", "other-account", &audit.url),
         Err(AuditRunError::ForeignBinding)
@@ -105,5 +110,13 @@ fn rgaa_result_is_handed_off_with_plan_findings_and_review_state() {
     assert_eq!(
         audit.pages[0].criteria[0].status,
         rgaa_core::CriterionStatus::NeedsReview
+    );
+
+    let mut batch_audit = audit;
+    batch_audit.pages[0].criteria[0].source = "agent-batch".into();
+    let batch_run = AuditRun::from_rgaa_result(&batch_audit, "org-1", "account-1");
+    assert_eq!(
+        batch_run.observations[0].payload.as_ref().unwrap()["engine_capabilities"]["holo"]["used"],
+        true
     );
 }
