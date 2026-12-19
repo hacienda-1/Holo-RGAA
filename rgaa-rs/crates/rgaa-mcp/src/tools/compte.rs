@@ -295,7 +295,7 @@ fn verify_report_bundle(
         .map(|e| e.hash.as_str())
         .collect();
     if bundle.audit_id != audit_id
-        || report.contains(&bundle.url) == false
+        || !report.contains(&bundle.url)
         || !has_evidence
         || proofs.iter().any(|p| !known.contains(p.as_str()))
         || !report.contains(&bundle_fingerprint)
