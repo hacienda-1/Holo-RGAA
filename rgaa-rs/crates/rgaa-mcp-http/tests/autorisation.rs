@@ -1,0 +1,453 @@
+//! Identité → comptes clients à la couture HTTP du MCP (#1004).
+//!
+//! Mode local mono-agence : inchangé (jeton partagé, aucune vérification par
+//! compte). Mode hébergé : `RGAA_MCP_IDENTITES` établit l'identité du porteur
+//! du jeton, `RGAA_ACCORDS_CLIENTS` dit quel rôle elle porte sur quel compte
+//! client — et la frontière refuse avant distribution.
+//!
+//! Les variables d'environnement sont process-global : les cas sont sérialisés
+//! par un mutex (et `cargo nextest`, un processus par test, les isole de toute
+//! façon).
+
+use rgaa_mcp::{
+    AnalyzeService, GuidedService, McpFailure, NoOpStorageService, OrchestrationService,
+    RemediationServiceImpl, ToolServer,
+};
+use rgaa_mcp_http::{app_with_auth_complete, AppState, IDENTITES_ENV};
+use serde_json::{json, Value};
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::Arc;
+
+const ACCORDS_ENV: &str = "RGAA_ACCORDS_CLIENTS";
+const COMPTE_BASE_ENV: &str = "RGAA_COMPTE_BASE_URL";
+const COMPTE_KEY_ENV: &str = "RGAA_COMPTE_API_KEY";
+
+/// Sérialise les cas qui touchent aux variables d'environnement.
+static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const JETON_ALICE: &str = "jeton-alice";
+const JETON_BOB: &str = "jeton-bob";
+const IDENTITES: &str = r#"{"jeton-alice":"alice","jeton-bob":"bob"}"#;
+
+const COMPTE_A: &str = "00000000-0000-0000-0000-0000000000a1";
+const COMPTE_B: &str = "00000000-0000-0000-0000-0000000000b2";
+
+struct StubAnalyze;
+
+impl AnalyzeService for StubAnalyze {
+    fn analyze(
+        &self,
+        _request: rgaa_obscura::AnalyzeRequest,
+    ) -> Pin<
+        Box<
+            dyn std::future::Future<Output = Result<rgaa_obscura::AnalyzePageResult, McpFailure>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async { Err(McpFailure::unsupported("stub")) })
+    }
+}
+
+struct StubGuided;
+
+impl GuidedService for StubGuided {
+    fn run(
+        &self,
+        _test: rgaa_obscura::GuidedTest,
+    ) -> Pin<
+        Box<
+            dyn std::future::Future<Output = Result<rgaa_obscura::GuidedRunResult, McpFailure>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async { Err(McpFailure::unsupported("stub")) })
+    }
+}
+
+fn test_server() -> ToolServer {
+    ToolServer::new(
+        Arc::new(StubAnalyze),
+        Arc::new(RemediationServiceImpl::default()),
+        Arc::new(StubGuided),
+        Arc::new(OrchestrationService::new()),
+        Arc::new(NoOpStorageService),
+    )
+    .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()))
+}
+
+fn reset_env() {
+    std::env::remove_var(IDENTITES_ENV);
+    std::env::remove_var(ACCORDS_ENV);
+    std::env::remove_var(COMPTE_BASE_ENV);
+    std::env::remove_var(COMPTE_KEY_ENV);
+}
+
+/// Serveur MCP sur un port éphémère, avec jeton et/ou table d'identités.
+async fn spawn_serveur(
+    token: Option<&str>,
+    identites: Option<&str>,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let app = app_with_auth_complete(AppState::new(test_server()), None, token, identites);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (addr, handle)
+}
+
+/// Instance « compte » factice : sert la liste des comptes à `compte_list`.
+async fn spawn_instance(comptes: Value) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let app = axum::Router::new().route(
+        "/v1/comptes",
+        axum::routing::get(move || async move { axum::Json(comptes.clone()) }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (addr, handle)
+}
+
+async fn tools_call(
+    addr: SocketAddr,
+    token: &str,
+    name: &str,
+    arguments: Value,
+) -> (reqwest::StatusCode, Value) {
+    let response = reqwest::Client::new()
+        .post(format!("http://{addr}/mcp"))
+        .bearer_auth(token)
+        .json(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }))
+        .send()
+        .await
+        .expect("post");
+    let status = response.status();
+    let body: Value = response.json().await.expect("json body");
+    (status, body)
+}
+
+/// Un appel distribué mais sans instance « compte » configurée : l'erreur
+/// propre à l'outil prouve que la frontière d'autorisation l'a laissé passer.
+fn distribue_sans_instance(body: &Value) -> bool {
+    body["error"]["message"]
+        .as_str()
+        .is_some_and(|message| message.contains("RGAA_COMPTE_BASE_URL"))
+}
+
+fn refuse(body: &Value, attendu: &str) -> bool {
+    body["error"]["message"]
+        .as_str()
+        .is_some_and(|message| message.contains(attendu))
+}
+
+/// Le mode local mono-agence (jeton partagé) ne vérifie rien, même avec un
+/// répertoire d'accords configuré : la vérification par compte exige des
+/// identités, pas seulement un jeton.
+#[tokio::test]
+async fn le_mode_jeton_partage_ne_verifie_rien() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"revue"}}]"#),
+    );
+    // Jeton partagé classique, pas de table d'identités : mode mono-agence.
+    let (addr, handle) = spawn_serveur(Some("s3cret"), None).await;
+    let (status, body) = tools_call(
+        addr,
+        "s3cret",
+        "cartographier_compte_client",
+        json!({"compte_id": COMPTE_B}),
+    )
+    .await;
+    // Le compte B n'a aucun accord, mais sans identité il n'y a rien à
+    // vérifier : l'appel est distribué (puis échoue faute d'instance).
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert!(distribue_sans_instance(&body), "{body}");
+    handle.abort();
+    reset_env();
+}
+
+/// Refus de démarrer : un répertoire d'accords sans source d'identité ne peut
+/// pas décider pour qui.
+#[tokio::test]
+async fn des_accords_sans_identites_refusent_le_demarrage() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(ACCORDS_ENV, "[]");
+    let error = rgaa_mcp_http::run(rgaa_mcp_http::McpServerArgs {
+        host: "127.0.0.1".to_owned(),
+        port: 0,
+        cors_origin: None,
+        auth_token: Some("s3cret".to_owned()),
+        stdio: false,
+    })
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        rgaa_mcp_http::ServeError::AccordsSansIdentites
+    ));
+    reset_env();
+}
+
+#[tokio::test]
+async fn un_jeton_hors_de_la_table_est_refuse() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(IDENTITES_ENV, IDENTITES);
+    let (addr, handle) = spawn_serveur(None, Some(IDENTITES)).await;
+    // Révocation côté MCP : le jeton sorti de la table n'est plus personne.
+    let (status, body) = tools_call(addr, "jeton-revoque", "list_criteria", json!({})).await;
+    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+    assert!(body.get("result").is_none());
+    handle.abort();
+    reset_env();
+}
+
+#[tokio::test]
+async fn rotation_et_retrait_d_un_jeton_revoquent_l_ancienne_identite() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"collecte"}}]"#),
+    );
+
+    let (old_addr, old_handle) = spawn_serveur(None, Some(r#"{"ancien":"alice"}"#)).await;
+    let (status, _) = tools_call(
+        old_addr,
+        "ancien",
+        "cartographier_compte_client",
+        json!({"compte_id": COMPTE_A}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    old_handle.abort();
+
+    // Recharger la table lors du redémarrage retire l'ancien jeton et active
+    // le nouveau : c'est la procédure de rotation/révocation supportée.
+    let (new_addr, new_handle) = spawn_serveur(None, Some(r#"{"nouveau":"alice"}"#)).await;
+    let (status, _) = tools_call(
+        new_addr,
+        "ancien",
+        "cartographier_compte_client",
+        json!({"compte_id": COMPTE_A}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+    let (status, body) = tools_call(
+        new_addr,
+        "nouveau",
+        "cartographier_compte_client",
+        json!({"compte_id": COMPTE_A}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert!(distribue_sans_instance(&body), "{body}");
+
+    new_handle.abort();
+    reset_env();
+}
+
+#[tokio::test]
+async fn une_identite_sans_droit_est_refusee_avant_distribution() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(IDENTITES_ENV, IDENTITES);
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"revue"}}]"#),
+    );
+    let (addr, handle) = spawn_serveur(None, Some(IDENTITES)).await;
+
+    // Alice revoit le compte A : elle ne collecte pas (rôle insuffisant)…
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "auditer_compte_client",
+        json!({"compte_id": COMPTE_A}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN);
+    assert!(refuse(&body, "not authorized for this client account"));
+
+    // …et le compte B n'est pas à elle (aucun accord).
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "auditer_compte_client",
+        json!({"compte_id": COMPTE_B}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN);
+    assert!(refuse(&body, "not authorized for this client account"));
+
+    // Bob n'a aucun accord : même la lecture est refusée.
+    let (status, body) = tools_call(
+        addr,
+        JETON_BOB,
+        "get_compte_client",
+        json!({"id": COMPTE_A}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN);
+    assert!(refuse(&body, "not authorized for this client account"));
+    handle.abort();
+    reset_env();
+}
+
+#[tokio::test]
+async fn un_role_accorde_atteint_l_outil() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(IDENTITES_ENV, IDENTITES);
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"collecte"}}]"#),
+    );
+    let (addr, handle) = spawn_serveur(None, Some(IDENTITES)).await;
+
+    // Lecture et collecte couvertes par le rôle collecte…
+    for (outil, arguments) in [
+        (
+            "cartographier_compte_client",
+            json!({"compte_id": COMPTE_A}),
+        ),
+        ("auditer_compte_client", json!({"compte_id": COMPTE_A})),
+    ] {
+        let (status, body) = tools_call(addr, JETON_ALICE, outil, arguments).await;
+        assert_eq!(status, reqwest::StatusCode::OK, "{outil}");
+        assert!(distribue_sans_instance(&body), "{outil}: {body}");
+    }
+    // Un compte sans accord reste refusé, rôle ailleurs.
+    let (status, _) = tools_call(
+        addr,
+        JETON_ALICE,
+        "cartographier_compte_client",
+        json!({"compte_id": COMPTE_B}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN);
+    handle.abort();
+    reset_env();
+}
+
+#[tokio::test]
+async fn la_gestion_des_comptes_exige_un_droit_agence() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(IDENTITES_ENV, IDENTITES);
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"revue"}}]"#),
+    );
+    let (addr, handle) = spawn_serveur(None, Some(IDENTITES)).await;
+
+    // Revue seulement : pas de création de compte.
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "creer_compte_client",
+        json!({"nom": "Nouveau compte"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN);
+    assert!(refuse(&body, "not authorized to manage client accounts"));
+
+    // Administration sur un compte : la gestion d'agence est couverte.
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"administration"}}]"#),
+    );
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "creer_compte_client",
+        json!({"nom": "Nouveau compte"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert!(distribue_sans_instance(&body), "{body}");
+    handle.abort();
+    reset_env();
+}
+
+#[tokio::test]
+async fn la_liste_des_comptes_ne_montre_que_les_comptes_accordes() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    let (instance, instance_handle) = spawn_instance(json!([
+        {"id": COMPTE_A, "nom": "Compte A"},
+        {"id": COMPTE_B, "nom": "Compte B"},
+    ]))
+    .await;
+    std::env::set_var(IDENTITES_ENV, IDENTITES);
+    std::env::set_var(COMPTE_BASE_ENV, format!("http://{instance}"));
+    std::env::set_var(COMPTE_KEY_ENV, "jeton-instance");
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"revue"}}]"#),
+    );
+    let (addr, handle) = spawn_serveur(None, Some(IDENTITES)).await;
+
+    // Alice ne voit que le compte A.
+    let (status, body) = tools_call(addr, JETON_ALICE, "list_comptes_clients", json!({})).await;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert_eq!(
+        body["result"]["structuredContent"],
+        json!([{"id": COMPTE_A, "nom": "Compte A"}])
+    );
+
+    // Bob, sans accord, ne voit aucun compte.
+    let (status, body) = tools_call(addr, JETON_BOB, "list_comptes_clients", json!({})).await;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert_eq!(body["result"]["structuredContent"], json!([]));
+
+    // Un accord `*` : toute la liste de l'agence.
+    std::env::set_var(
+        ACCORDS_ENV,
+        r#"[{"identite":"bob","compte_id":"*","role":"collecte"}]"#,
+    );
+    let (status, body) = tools_call(addr, JETON_BOB, "list_comptes_clients", json!({})).await;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert_eq!(
+        body["result"]["structuredContent"].as_array().map(Vec::len),
+        Some(2)
+    );
+
+    handle.abort();
+    instance_handle.abort();
+    reset_env();
+}
+
+/// Le mode local (stdio) n'a pas d'identité à vérifier : le serveur MCP local
+/// d'une agence mono-client continue de fonctionner sans configuration.
+#[tokio::test]
+async fn le_mode_local_sans_configuration_est_inchange() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    // Sans `RGAA_MCP_IDENTITES`, aucune identité n'est résolue : le jeton
+    // partagé reste anonyme et la construction du contexte ne porte rien.
+    let policy = rgaa_mcp_http::AuthPolicy::complete(None, Some("s3cret"), None);
+    let mut h = axum::http::HeaderMap::new();
+    h.insert(
+        axum::http::header::AUTHORIZATION,
+        axum::http::HeaderValue::from_str("Bearer s3cret").unwrap(),
+    );
+    assert!(policy.identite(&h).is_none());
+    assert_eq!(policy.check(&h), Ok(()));
+    reset_env();
+}
