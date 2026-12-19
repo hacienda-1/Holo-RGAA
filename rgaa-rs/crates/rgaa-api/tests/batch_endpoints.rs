@@ -143,6 +143,60 @@ async fn create_for_account(
         .expect("create account batch")
 }
 
+#[tokio::test]
+async fn stale_account_batch_resumes_only_pending_items_and_keeps_checkpoint() {
+    let now = Utc::now();
+    let compte_id = uuid::Uuid::new_v4();
+    let org_id = uuid::Uuid::new_v4();
+    let store = Arc::new(InMemoryBatchStore::new());
+    let mut record = BatchRecord::new(
+        "resumable".into(),
+        vec!["https://done.test".into(), "https://pending.test".into()],
+        CrawlConfig::default(),
+        now,
+    );
+    record.compte_id = Some(compte_id);
+    record.org_id = org_id;
+    record.runner_lease_until = Some(now - ChronoDuration::seconds(1));
+    let completed = audit("https://done.test", 91.0);
+    record.record_outcome(0, Ok(&completed));
+    store.insert(&record).await.unwrap();
+
+    let clock: Clock = Arc::new(move || now);
+    let runner = ScriptedRunner {
+        outcomes: HashMap::from([(
+            "https://pending.test".into(),
+            Ok(audit("https://pending.test", 80.0)),
+        )]),
+        gate: None,
+        run_error: None,
+    };
+    let service = BatchService::new(
+        store.clone(),
+        Arc::new(runner),
+        clock,
+        Arc::new(LicenseGate::unrestricted()),
+    );
+
+    assert_eq!(service.reconcile_stale().await.unwrap(), 1);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let resumed = loop {
+        let record = store.load("resumable").await.unwrap().unwrap();
+        if record.state == BatchState::Completed {
+            break record;
+        }
+        assert!(std::time::Instant::now() < deadline, "batch did not resume");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(resumed.org_id, org_id);
+    assert_eq!(resumed.compte_id, Some(compte_id));
+    assert_eq!(resumed.urls[0].audit_id.as_deref(), Some("audit-existing"));
+    assert_eq!(
+        resumed.urls[1].audit_id.as_deref(),
+        Some("audit-for-https://pending.test")
+    );
+}
+
 async fn status(addr: SocketAddr, id: &str) -> reqwest::Response {
     reqwest::get(format!("http://{addr}/v1/batches/{id}"))
         .await
@@ -537,7 +591,7 @@ async fn a_failed_progress_write_settles_the_batch_as_failed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn reconciliation_settles_batches_left_running_by_a_restart() {
+async fn reconciliation_resumes_batches_left_running_by_a_restart() {
     let clock = TestClock::new();
     let store = Arc::new(InMemoryBatchStore::new());
     let stale = BatchRecord::new(
@@ -557,19 +611,27 @@ async fn reconciliation_settles_batches_left_running_by_a_restart() {
     store.insert(&settled).await.expect("insert settled");
     let service = BatchService::new(
         store.clone(),
-        Arc::new(scripted(vec![])),
+        Arc::new(scripted(vec![(
+            "https://a.test",
+            Ok(audit("https://a.test", 80.0)),
+        )])),
         clock.as_clock(),
         Arc::new(LicenseGate::unrestricted()),
     );
 
     assert_eq!(service.reconcile_stale().await.expect("reconcile"), 1);
-    let stale = store.load("stale").await.expect("load").expect("present");
-    assert_eq!(stale.state, BatchState::Failed);
-    assert!(stale.error.as_deref().unwrap().contains("restarted"));
-    assert!(stale
-        .urls
-        .iter()
-        .all(|u| u.state == rgaa_api::batch::UrlState::Failed));
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let stale = loop {
+        let stale = store.load("stale").await.expect("load").expect("present");
+        if stale.state == BatchState::Completed {
+            break stale;
+        }
+        assert!(std::time::Instant::now() < deadline, "batch did not resume");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(stale.state, BatchState::Completed);
+    assert!(stale.error.is_none());
+    assert_eq!(stale.urls[0].state, rgaa_api::batch::UrlState::Completed);
     let settled = store
         .load("already-done")
         .await
