@@ -574,6 +574,23 @@ impl BatchService {
         (self.clock)()
     }
 
+    /// Health probe for persisted batch scheduling; returns no batch details.
+    pub async fn active_batch_count(&self) -> Result<usize, BatchStoreError> {
+        self.store.list_active().await.map(|batches| batches.len())
+    }
+
+    /// Non-secret license state for operational diagnostics.
+    #[must_use]
+    pub fn license_status(&self) -> (&'static str, &'static str) {
+        let snapshot = self.license.snapshot();
+        let tier = match snapshot.tier {
+            rgaa_license::Tier::Free => "free",
+            rgaa_license::Tier::Professional => "professional",
+            rgaa_license::Tier::Team => "team",
+        };
+        (snapshot.status.as_str(), tier)
+    }
+
     /// Loads a batch, treating an expired one as absent.
     ///
     /// Expiry is enforced here rather than by a sweeper task: a sweeper that
