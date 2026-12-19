@@ -11,7 +11,7 @@ cat > "$tmp/bin/docker" <<'EOF'
 printf '%s API_IMAGE=%s\n' "$*" "${API_IMAGE-}" >> "$DOCKER_LOG"
 case "$*" in
   *pg_dump*) printf '%s\n' '-- PostgreSQL database dump' 'SELECT 1;' ;;
-  *' ps -q api'*) echo api-container ;;
+  *' ps --all -q api'*) echo api-container ;;
   *'inspect --format'*) printf '%s\n' "${CURRENT_API_IMAGE:-registry.test/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" ;;
   *'ps --status running -q api'*)
     if [ "${MOCK_API_RUNNING:-0}" = 1 ]; then echo api-container; fi

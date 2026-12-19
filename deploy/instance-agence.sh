@@ -124,8 +124,8 @@ create_backup() {
 }
 previous_api_image=$agency_dir/.previous-api-image
 current_api_image() {
-  container=$(docker compose --project-name "$project" --env-file "$env_file" -f "$compose_file" ps -q api)
-  [ -n "$container" ] || { echo "no running API container to version" >&2; return 1; }
+  container=$(docker compose --project-name "$project" --env-file "$env_file" -f "$compose_file" ps --all -q api)
+  [ -n "$container" ] || { echo "no API container to version" >&2; return 1; }
   image=$(docker inspect --format '{{.Config.Image}}' "$container")
   case "$image" in *@sha256:*) ;; *) echo "running API image is not pinned by digest" >&2; return 1 ;; esac
   digest=${image##*@sha256:}
@@ -134,18 +134,19 @@ current_api_image() {
   printf '%s\n' "$image"
 }
 wait_api_ready() {
+  deadline=$(($(date +%s) + 60))
   attempt=0
-  while [ "$attempt" -lt 30 ]; do
-    if curl --fail --silent --show-error "http://127.0.0.1:${API_PORT}/health/diagnostics" >/dev/null 2>&1; then return 0; fi
+  while [ "$attempt" -lt 60 ] && [ "$(date +%s)" -lt "$deadline" ]; do
+    if curl --fail --silent --show-error --max-time 1 "http://127.0.0.1:${API_PORT}/health" >/dev/null 2>&1; then return 0; fi
     attempt=$((attempt + 1))
-    sleep 2
+    sleep 1
   done
   echo "API readiness did not recover within 60 seconds" >&2
   return 1
 }
 switch_api_image() {
   image=$1
-  API_IMAGE=$image compose up --detach api
+  API_IMAGE=$image compose up --detach api || return $?
   wait_api_ready
 }
 

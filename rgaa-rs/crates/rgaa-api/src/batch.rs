@@ -649,10 +649,12 @@ impl BatchService {
             {
                 Ok(()) => {
                     if did_reconcile.load(std::sync::atomic::Ordering::Relaxed) {
-                        reconciled += 1;
-                        let mut resumed = record;
-                        resumed.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
-                        spawn_batch(self.clone(), resumed);
+                        if let Some(resumed) = self.store.load(&batch_id).await? {
+                            if resumed.state == BatchState::Running {
+                                reconciled += 1;
+                                spawn_batch(self.clone(), resumed);
+                            }
+                        }
                     }
                 }
                 Err(e) => {
