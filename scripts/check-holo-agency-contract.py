@@ -48,8 +48,9 @@ def main():
     assert {"agency"} <= skills
 
     codex_catalog = read(ROOT / ".agents/plugins/marketplace.json")
-    assert [plugin["name"] for plugin in codex_catalog["plugins"]] == ["holo-agency"]
-    codex_entry = codex_catalog["plugins"][0]
+    codex_plugins = {plugin["name"]: plugin for plugin in codex_catalog["plugins"]}
+    assert {"holo-agency", "rgaa-accessibility-codex"} <= codex_plugins.keys()
+    codex_entry = codex_plugins["holo-agency"]
     codex_manifest = read(CODEX / ".codex-plugin/plugin.json")
     assert codex_entry["source"]["path"] == "./rgaa-rs/plugins/holo-agency-codex"
     assert codex_manifest["name"] == "holo-agency" and codex_manifest["version"] == version
