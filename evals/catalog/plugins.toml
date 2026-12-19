@@ -1,8 +1,33 @@
 # Catalogue public de la suite évalué par SkillEvaluator Tier 2.
 # Il ne contient que des skills versionnées dans ce dépôt, jamais de données client.
-version = "2026-12-09"
+#
+# Liste de couverture : chaque répertoire `rgaa-rs/plugins/*/skills` doit y figurer
+# (rgaa-chrome est une extension de navigateur, sans skills : hors champ).
+# `scripts/check-skill-eval-coverage.py` vérifie cette liste contre le dépôt et le
+# workflow SkillEvaluator à chaque PR ; un plugin ajouté sans être répertorié ici
+# fait échouer la CI.
+#
+# Ce fichier est la liste des skills de la suite. Le catalogue d'embeddings que
+# `skillevaluator tier2 --catalog` consume est construit à la volée en CI par
+# `similarity-check --save-catalog` (clés de fournisseur requises) ; il n'est pas
+# versionné.
+version = "2026-12-19"
 plugins = [
-  "rgaa-rs/plugins/rgaa-consultant/skills",
   "rgaa-rs/plugins/acces-accessibility/skills",
+  "rgaa-rs/plugins/holo-prospection/skills",
   "rgaa-rs/plugins/rgaa-codex/skills",
+  "rgaa-rs/plugins/rgaa-compte/skills",
+  "rgaa-rs/plugins/rgaa-consultant/skills",
+  "rgaa-rs/plugins/rgaa-deliv/skills",
+  "rgaa-rs/plugins/rgaa-depot/skills",
+  "rgaa-rs/plugins/rgaa-design/skills",
+  "rgaa-rs/plugins/rgaa-ia/skills",
+  "rgaa-rs/plugins/rgaa-moteurs-ia/skills",
+  "rgaa-rs/plugins/rgaa-obso/skills",
+  "rgaa-rs/plugins/rgaa-perf/skills",
+  "rgaa-rs/plugins/rgaa-secu/skills",
+  "rgaa-rs/plugins/rgaa-traceurs/skills",
+  "rgaa-rs/plugins/rgaa-video/skills",
+  "rgaa-rs/plugins/holo-agency/skills",
+  "rgaa-rs/plugins/holo-agency-codex/skills",
 ]
