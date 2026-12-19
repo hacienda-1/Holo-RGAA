@@ -1186,6 +1186,6 @@ mod config_eval_tests {
         };
         let json = serde_json::to_string(&result).unwrap();
         assert!(json.contains("rgesn:3.2"));
-        assert!(json.contains("Pass"));
+        assert!(json.contains("\"pass\""));
     }
 }

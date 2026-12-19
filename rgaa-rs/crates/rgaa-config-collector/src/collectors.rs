@@ -1,13 +1,13 @@
 //! Collecteurs de configuration par source
 
 use super::config_evidence::{
-    K8sConfig, HPA, MetricType, ResourceMetric, VPA, ClusterAutoscaler, ResourceQuota, LimitRange, LimitRangeItem,
-    TerraformConfig, TerraformState, TerraformResource, TerraformInstance, TerraformModule,
-    CiCdConfig, GitHubWorkflow, GitHubJob, GitHubStep, GitLabPipeline, GitLabJob, GitLabRule,
-    DockerConfig, DockerfileInfo, DockerStage, ComposeFileInfo, ComposeService, ComposeDeploy, ComposeResources, ComposeRestartPolicy,
-    K8sConfig as K8sConfigType,
+    CiCdConfig, ComposeFileInfo, ComposeService, DockerConfig, DockerStage, DockerfileInfo,
+    GitHubWorkflow, K8sConfig, LimitRange, ResourceQuota, TerraformConfig, TerraformModule,
+    TerraformState, HPA, VPA,
 };
-use super::{ConfigCollectorError, ConfigCollector};
+use super::{ConfigCollector, ConfigCollectorError};
+use serde::Deserialize;
+use std::collections::HashMap;
 use std::path::Path;
 use walkdir::WalkDir;
 
@@ -31,36 +31,38 @@ impl ConfigCollector for K8sCollector {
         for entry in WalkDir::new(project_root)
             .into_iter()
             .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().map_or(false, |ext| ext == "yaml" || ext == "yml"))
+            .filter(|e| {
+                e.path()
+                    .extension()
+                    .is_some_and(|ext| ext == "yaml" || ext == "yml")
+            })
         {
             let content = tokio::fs::read_to_string(entry.path()).await?;
-            if let Ok(docs) = serde_yaml::Deserializer::from_str(&content) {
-                for doc in docs {
-                    if let Ok(value) = serde_yaml::Value::deserialize(doc) {
-                        if let Some(kind) = value.get("kind").and_then(|k| k.as_str()) {
-                            match kind {
-                                "HorizontalPodAutoscaler" => {
-                                    if let Ok(hpa) = serde_yaml::from_value::<HPA>(value) {
-                                        hpas.push(hpa);
-                                    }
+            for doc in serde_yaml::Deserializer::from_str(&content) {
+                if let Ok(value) = serde_yaml::Value::deserialize(doc) {
+                    if let Some(kind) = value.get("kind").and_then(|k| k.as_str()) {
+                        match kind {
+                            "HorizontalPodAutoscaler" => {
+                                if let Ok(hpa) = serde_yaml::from_value::<HPA>(value) {
+                                    hpas.push(hpa);
                                 }
-                                "VerticalPodAutoscaler" => {
-                                    if let Ok(vpa) = serde_yaml::from_value::<VPA>(value) {
-                                        vpas.push(vpa);
-                                    }
-                                }
-                                "ResourceQuota" => {
-                                    if let Ok(q) = serde_yaml::from_value::<ResourceQuota>(value) {
-                                        quotas.push(q);
-                                    }
-                                }
-                                "LimitRange" => {
-                                    if let Ok(l) = serde_yaml::from_value::<LimitRange>(value) {
-                                        limits.push(l);
-                                    }
-                                }
-                                _ => {}
                             }
+                            "VerticalPodAutoscaler" => {
+                                if let Ok(vpa) = serde_yaml::from_value::<VPA>(value) {
+                                    vpas.push(vpa);
+                                }
+                            }
+                            "ResourceQuota" => {
+                                if let Ok(q) = serde_yaml::from_value::<ResourceQuota>(value) {
+                                    quotas.push(q);
+                                }
+                            }
+                            "LimitRange" => {
+                                if let Ok(l) = serde_yaml::from_value::<LimitRange>(value) {
+                                    limits.push(l);
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -85,20 +87,37 @@ impl ConfigCollector for K8sCollector {
     }
 }
 
-async fn get_cluster_autoscaler(kubeconfig: &str) -> Result<super::config_evidence::ClusterAutoscaler, ConfigCollectorError> {
+async fn get_cluster_autoscaler(
+    kubeconfig: &str,
+) -> Result<super::config_evidence::ClusterAutoscaler, ConfigCollectorError> {
     let output = tokio::process::Command::new("kubectl")
         .arg("--kubeconfig")
         .arg(kubeconfig)
-        .args(["get", "deployment", "cluster-autoscaler", "-n", "kube-system", "-o", "json"])
+        .args([
+            "get",
+            "deployment",
+            "cluster-autoscaler",
+            "-n",
+            "kube-system",
+            "-o",
+            "json",
+        ])
         .output()
         .await?;
 
     if !output.status.success() {
-        return Err(ConfigCollectorError::K8sConfig("cluster-autoscaler non trouvé".into()));
+        return Err(ConfigCollectorError::K8sConfig(
+            "cluster-autoscaler non trouvé".into(),
+        ));
     }
 
     let json: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    let enabled = json.get("status").and_then(|s| s.get("replicas")).and_then(|r| r.as_u64()).unwrap_or(0) > 0;
+    let enabled = json
+        .get("status")
+        .and_then(|s| s.get("replicas"))
+        .and_then(|r| r.as_u64())
+        .unwrap_or(0)
+        > 0;
 
     Ok(super::config_evidence::ClusterAutoscaler {
         enabled,
@@ -116,7 +135,7 @@ impl ConfigCollector for GitHubActionsCollector {
 
     async fn collect(
         project_root: &Path,
-        token: &str,
+        _credentials: Option<&str>,
     ) -> Result<Self::Config, Self::Error> {
         let mut workflows = Vec::new();
         let workflows_dir = project_root.join(".github/workflows");
@@ -125,7 +144,11 @@ impl ConfigCollector for GitHubActionsCollector {
             for entry in WalkDir::new(&workflows_dir)
                 .into_iter()
                 .filter_map(|e| e.ok())
-                .filter(|e| e.path().extension().map_or(false, |ext| ext == "yaml" || ext == "yml"))
+                .filter(|e| {
+                    e.path()
+                        .extension()
+                        .is_some_and(|ext| ext == "yaml" || ext == "yml")
+                })
             {
                 let content = tokio::fs::read_to_string(entry.path()).await?;
                 if let Ok(wf) = serde_yaml::from_str::<GitHubWorkflow>(&content) {
@@ -148,7 +171,10 @@ impl ConfigCollector for DockerCollector {
     type Config = DockerConfig;
     type Error = ConfigCollectorError;
 
-    async fn collect(project_root: &Path) -> Result<Self::Config, Self::Error> {
+    async fn collect(
+        project_root: &Path,
+        _credentials: Option<&str>,
+    ) -> Result<Self::Config, Self::Error> {
         let mut dockerfiles = Vec::new();
         let mut compose_files = Vec::new();
 
@@ -163,8 +189,10 @@ impl ConfigCollector for DockerCollector {
                 if let Ok(df) = parse_dockerfile(path).await {
                     dockerfiles.push(df);
                 }
-            } else if name == "docker-compose.yml" || name == "docker-compose.yaml"
-                || name.starts_with("docker-compose.") && (name.ends_with(".yml") || name.ends_with(".yaml"))
+            } else if name == "docker-compose.yml"
+                || name == "docker-compose.yaml"
+                || name.starts_with("docker-compose.")
+                    && (name.ends_with(".yml") || name.ends_with(".yaml"))
             {
                 if let Ok(cf) = parse_compose_file(path).await {
                     compose_files.push(cf);
@@ -230,28 +258,66 @@ async fn parse_compose_file(path: &Path) -> Result<ComposeFileInfo, ConfigCollec
     let content = tokio::fs::read_to_string(path).await?;
     let value: serde_yaml::Value = serde_yaml::from_str(&content)?;
 
-    let version = value.get("version").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let version = value
+        .get("version")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
     let mut services = HashMap::new();
 
     if let Some(svcs) = value.get("services").and_then(|s| s.as_mapping()) {
         for (name, svc) in svcs {
             let service_name = name.as_str().unwrap_or("").to_string();
-            let mut service = ComposeService {
-                image: svc.get("image").and_then(|v| v.as_str()).map(|s| s.to_string()),
-                build: svc.get("build").cloned(),
-                ports: svc.get("ports").and_then(|v| v.as_sequence())
-                    .map(|seq| seq.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+            let service = ComposeService {
+                image: svc
+                    .get("image")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string()),
+                build: svc
+                    .get("build")
+                    .and_then(|value| serde_json::to_value(value).ok()),
+                ports: svc
+                    .get("ports")
+                    .and_then(|v| v.as_sequence())
+                    .map(|seq| {
+                        seq.iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
                     .unwrap_or_default(),
-                environment: svc.get("environment").and_then(|v| v.as_mapping())
-                    .map(|map| map.iter().filter_map(|(k,v)| k.as_str().map(|ks| (ks.to_string(), v.as_str().unwrap_or("").to_string()))).collect())
+                environment: svc
+                    .get("environment")
+                    .and_then(|v| v.as_mapping())
+                    .map(|map| {
+                        map.iter()
+                            .filter_map(|(k, v)| {
+                                k.as_str().map(|ks| {
+                                    (ks.to_string(), v.as_str().unwrap_or("").to_string())
+                                })
+                            })
+                            .collect()
+                    })
                     .unwrap_or_default(),
-                volumes: svc.get("volumes").and_then(|v| v.as_sequence())
-                    .map(|seq| seq.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                volumes: svc
+                    .get("volumes")
+                    .and_then(|v| v.as_sequence())
+                    .map(|seq| {
+                        seq.iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
                     .unwrap_or_default(),
-                depends_on: svc.get("depends_on").and_then(|v| v.as_sequence())
-                    .map(|seq| seq.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                depends_on: svc
+                    .get("depends_on")
+                    .and_then(|v| v.as_sequence())
+                    .map(|seq| {
+                        seq.iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
                     .unwrap_or_default(),
-                deploy: svc.get("deploy").and_then(|v| serde_yaml::from_value(v.clone()).ok()),
+                deploy: svc
+                    .get("deploy")
+                    .and_then(|v| serde_yaml::from_value(v.clone()).ok()),
             };
             services.insert(service_name, service);
         }
@@ -273,7 +339,10 @@ impl ConfigCollector for TerraformCollector {
     type Config = TerraformConfig;
     type Error = ConfigCollectorError;
 
-    async fn collect(project_root: &Path) -> Result<Self::Config, Self::Error> {
+    async fn collect(
+        project_root: &Path,
+        _credentials: Option<&str>,
+    ) -> Result<Self::Config, Self::Error> {
         let mut state = None;
         let mut modules = Vec::new();
 
@@ -281,7 +350,11 @@ impl ConfigCollector for TerraformCollector {
         for entry in WalkDir::new(project_root)
             .into_iter()
             .filter_map(|e| e.ok())
-            .filter(|e| e.path().file_name().map_or(false, |n| n == "terraform.tfstate"))
+            .filter(|e| {
+                e.path()
+                    .file_name()
+                    .is_some_and(|n| n == "terraform.tfstate")
+            })
         {
             let content = tokio::fs::read_to_string(entry.path()).await?;
             if let Ok(s) = serde_json::from_str::<TerraformState>(&content) {
@@ -293,15 +366,20 @@ impl ConfigCollector for TerraformCollector {
         for entry in WalkDir::new(project_root)
             .into_iter()
             .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().map_or(false, |ext| ext == "tf"))
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "tf"))
         {
             let content = tokio::fs::read_to_string(entry.path()).await?;
             let parsed: hcl::Body = hcl::from_str(&content)?;
             modules.push(TerraformModule {
                 path: entry.path().display().to_string(),
                 source: "local".into(),
-                variables: parsed.into_iter()
-                    .filter_map(|(k, v)| k.into_string().map(|ks| (ks, serde_json::to_value(v).ok()).flatten()))
+                variables: parsed
+                    .attributes()
+                    .filter_map(|attribute| {
+                        serde_json::to_value(attribute.expr())
+                            .ok()
+                            .map(|value| (attribute.key().to_owned(), value))
+                    })
                     .collect(),
             });
         }

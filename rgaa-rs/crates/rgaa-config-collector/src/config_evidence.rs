@@ -466,6 +466,7 @@ pub struct CdnBehavior {
 }
 
 /// Trait pour les collectors
+#[allow(async_fn_in_trait)]
 pub trait ConfigCollector {
     type Config;
     type Error;

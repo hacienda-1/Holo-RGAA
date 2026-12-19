@@ -199,17 +199,9 @@ impl RapportRgesn {
     pub fn auditer(
         capture: Option<&NetworkCapture>,
         page_evidence: Option<&page::PageEvidence>,
-        config_evidence: Option<&rgaa_config_collector::ConfigEvidence>,
     ) -> Self {
-        let mut rapport = Self::auditer_avec(
-            capture,
-            page_evidence,
-            config_evidence,
-            None,
-            "9999-12-31",
-            None,
-            None,
-        );
+        let mut rapport =
+            Self::auditer_avec_config(capture, page_evidence, None, None, "9999-12-31", None, None);
         rapport.date_evaluation = None;
         rapport
     }
@@ -223,6 +215,27 @@ impl RapportRgesn {
     /// la conformité RGESN n'est pas une mesure que l'outil puisse calculer.
     #[must_use]
     pub fn auditer_avec(
+        capture: Option<&NetworkCapture>,
+        page_evidence: Option<&page::PageEvidence>,
+        declaration: Option<&Declaration>,
+        date: &str,
+        seuils: Option<&rgaa_audit_performance::Seuils>,
+        cle_signature: Option<&rgaa_core::ReviewSigningKey>,
+    ) -> Self {
+        Self::auditer_avec_config(
+            capture,
+            page_evidence,
+            None,
+            declaration,
+            date,
+            seuils,
+            cle_signature,
+        )
+    }
+
+    /// Variante de [`Self::auditer_avec`] avec une preuve de configuration.
+    #[must_use]
+    pub fn auditer_avec_config(
         capture: Option<&NetworkCapture>,
         page_evidence: Option<&page::PageEvidence>,
         config_evidence: Option<&rgaa_config_collector::ConfigEvidence>,
@@ -257,6 +270,7 @@ impl RapportRgesn {
                     let contexte = ContexteAudit {
                         date,
                         hotes: &domaines_controles,
+                        page_evidence,
                         cle_signature,
                         declaration_hors_perimetre: declaration_hors_perimetre.as_deref(),
                         seuils,
@@ -473,6 +487,7 @@ fn statut_depuis_check(
 struct ContexteAudit<'a> {
     date: &'a str,
     hotes: &'a [String],
+    page_evidence: Option<&'a page::PageEvidence>,
     cle_signature: Option<&'a rgaa_core::ReviewSigningKey>,
     declaration_hors_perimetre: Option<&'a str>,
     seuils: Option<&'a rgaa_audit_performance::Seuils>,
@@ -490,6 +505,7 @@ fn statut_exigence(
     let ContexteAudit {
         date,
         hotes,
+        page_evidence,
         cle_signature,
         declaration_hors_perimetre,
         seuils,
@@ -531,7 +547,23 @@ fn statut_exigence(
                 (None, toml) => (toml, true),
             };
             if let (Some(id), Some(capture)) = (check_id, capture) {
-                if let Some(resultat_check) = checks::run(id, capture, hotes) {
+                let resultat_check = if matches!(
+                    id.split('@').next().unwrap_or(id),
+                    "technologies-standards"
+                        | "composants-natifs"
+                        | "medias-pertinents"
+                        | "format-saisie-page"
+                        | "fichiers-annonces"
+                        | "info-impact"
+                        | "pas-dark-patterns"
+                        | "controles-usage"
+                        | "definition-video-page"
+                ) {
+                    checks::run_page(id, capture, hotes, page_evidence)
+                } else {
+                    checks::run(id, capture, hotes)
+                };
+                if let Some(resultat_check) = resultat_check {
                     let statut = statut_depuis_check(
                         &resultat_check,
                         controle.is_some_and(|c| c.etablit_conformite) && politique_toml,
@@ -657,7 +689,21 @@ fn statut_exigence(
         NaturePreuve::Configuration => {
             // Utilise l'évidence de configuration si disponible
             if let Some(config_evidence) = config_evidence {
-                rgaa_config_collector::evaluate_configuration_requirement(&exigence.id, Some(config_evidence))
+                let resultat = rgaa_config_collector::evaluate_configuration_requirement(
+                    &exigence.id,
+                    Some(config_evidence),
+                );
+                let statut = resultat.status;
+                StatutExigence {
+                    id: exigence.id.clone(),
+                    nature: Some(exigence.nature),
+                    etabli: matches!(&statut, CriterionStatus::Pass | CriterionStatus::Fail),
+                    statut,
+                    proposition: None,
+                    provenance: Some("configuration".into()),
+                    motifs: Vec::new(),
+                    justification: resultat.evidence.join(" ; "),
+                }
             } else {
                 base(
                     CriterionStatus::NeedsReview,

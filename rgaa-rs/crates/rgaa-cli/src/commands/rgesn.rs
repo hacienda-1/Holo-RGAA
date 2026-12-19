@@ -13,7 +13,6 @@ use rgaa_audit_rgesn::page::PageEvidence;
 use rgaa_audit_rgesn::preuve::empreinte_contenu;
 use rgaa_audit_rgesn::rapport_markdown::rendre;
 use rgaa_audit_rgesn::{controles, RapportRgesn};
-use rgaa_config_collector::ConfigEvidence;
 use rgaa_core::CriterionStatus;
 use rgaa_obscura::{NetworkCapture, ObscuraBridge};
 use rgaa_rgesn_agent::{appliquer_propositions, AgentConfig, PropositionIa, RgesnAgent};
@@ -144,7 +143,9 @@ fn charge_seuils(path: Option<&Path>) -> Result<Option<rgaa_audit_performance::S
     .transpose()
 }
 
-fn charge_config(path: Option<&Path>) -> Result<Option<rgaa_config_collector::ConfigEvidence>, CliError> {
+fn charge_config(
+    path: Option<&Path>,
+) -> Result<Option<rgaa_config_collector::ConfigEvidence>, CliError> {
     path.map(|path| {
         let contenu = std::fs::read_to_string(path).map_err(|error| {
             CliError::invalid_input(format!(
@@ -426,7 +427,7 @@ pub async fn run(args: RgesnArgs) -> Result<i32, CliError> {
                     (capture, None)
                 }
             };
-            let mut rapport = RapportRgesn::auditer_avec(
+            let mut rapport = RapportRgesn::auditer_avec_config(
                 Some(&capture),
                 page_evidence.as_ref(),
                 config.as_ref(),
@@ -499,7 +500,7 @@ pub async fn run(args: RgesnArgs) -> Result<i32, CliError> {
             let seuils = charge_seuils(options.seuils.as_deref())?;
             let config = charge_config(options.config.as_deref())?;
             let cle = charge_cle(options.cle_signature.as_deref())?;
-            let rapport = RapportRgesn::auditer_avec(
+            let rapport = RapportRgesn::auditer_avec_config(
                 Some(&capture),
                 None, // replay: pas de preuve de page disponible
                 config.as_ref(),

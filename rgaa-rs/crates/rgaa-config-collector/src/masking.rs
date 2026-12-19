@@ -2,6 +2,7 @@
 
 use crate::config_evidence::ConfigEvidence;
 use regex::Regex;
+use serde_json::Map;
 use std::collections::HashMap;
 
 /// Masque tous les secrets dans l'évidence avant sérialisation/logs
@@ -47,15 +48,15 @@ fn secret_patterns() -> Vec<Regex> {
         Regex::new(r"AKIA[0-9A-Z]{16}").unwrap(),
         Regex::new(r"(?i)aws_secret_access_key\s*[:=]\s*[\w/+=]{40}").unwrap(),
         // GitHub
-        Regex::new(r"gh[ps]_[a-zA-Z0-9]{36}").unwrap(),
+        Regex::new(r"gh[ps]_[a-zA-Z0-9]{32,36}").unwrap(),
         Regex::new(r"github_pat_[a-zA-Z0-9_]{22}_[a-zA-Z0-9]{59}").unwrap(),
         // Generic
         Regex::new(r"(?i)(password|passwd|pwd|secret|token|key|api_key|apikey)\s*[:=]\s*[\w\-_.+/=]{8,}").unwrap(),
         Regex::new(r"(?i)authorization\s*[:=]\s*bearer\s+[\w\-_.+/=]+").unwrap(),
         // Database URLs
-        Regex::new(r"(?i)(postgres|mysql|mongodb|redis)://[^:]+:([^@]+)@").unwrap(),
+        Regex::new(r"(?i)([a-z][a-z0-9+.-]*://[^:/?#]+:)[^/?#]*@").unwrap(),
         // Private keys
-        Regex::new(r"-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----").unwrap(),
+        Regex::new(r"(?s)-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----.*?-----END (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----").unwrap(),
         // JWT
         Regex::new(r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+").unwrap(),
         // Slack
@@ -65,28 +66,69 @@ fn secret_patterns() -> Vec<Regex> {
 
 fn mask_string(s: &mut String) {
     for pattern in secret_patterns() {
-        *s = pattern.replace_all(s, |caps: &regex::Captures| {
-            if caps.len() > 1 {
-                format!("{}[REDACTED]", &caps[0][..caps[1].start() - caps[0].start()])
-            } else {
-                "[REDACTED]".to_string()
-            }
-        }).to_string();
+        *s = pattern
+            .replace_all(s, |caps: &regex::Captures| {
+                if let Some(prefix) = caps.get(1) {
+                    format!("{}[REDACTED]", prefix.as_str())
+                } else {
+                    "[REDACTED]".to_string()
+                }
+            })
+            .to_string();
     }
 }
 
 fn mask_json_value(v: &mut serde_json::Value) {
     match v {
         serde_json::Value::String(s) => mask_string(s),
-        serde_json::Value::Object(map) => mask_json_map(map),
+        serde_json::Value::Object(map) => mask_json_object(map),
         serde_json::Value::Array(arr) => arr.iter_mut().for_each(mask_json_value),
         _ => {}
     }
 }
 
+fn sensitive_key(key: &str) -> bool {
+    let key = key.to_ascii_uppercase();
+    [
+        "PASSWORD",
+        "SECRET",
+        "TOKEN",
+        "KEY",
+        "CREDENTIAL",
+        "AUTH",
+        "DSN",
+    ]
+    .iter()
+    .any(|needle| key.contains(needle))
+}
+
+fn mask_json_object(map: &mut Map<String, serde_json::Value>) {
+    for (key, value) in map.iter_mut() {
+        if sensitive_key(key) {
+            *value = serde_json::Value::String("[REDACTED]".into());
+        } else {
+            mask_json_value(value);
+        }
+    }
+}
+
 fn mask_json_map(map: &mut HashMap<String, serde_json::Value>) {
-    for (_, v) in map.iter_mut() {
-        mask_json_value(v);
+    for (key, value) in map.iter_mut() {
+        if sensitive_key(key) {
+            *value = serde_json::Value::String("[REDACTED]".into());
+        } else {
+            mask_json_value(value);
+        }
+    }
+}
+
+fn mask_string_map(map: &mut HashMap<String, String>) {
+    for (key, value) in map.iter_mut() {
+        if sensitive_key(key) {
+            *value = "[REDACTED]".into();
+        } else {
+            mask_string(value);
+        }
     }
 }
 
@@ -113,9 +155,9 @@ fn mask_terraform(tf: &mut crate::config_evidence::TerraformConfig) {
                 mask_json_map(&mut inst.attributes);
             }
         }
-        for module in &mut tf.modules {
-            mask_json_map(&mut module.variables);
-        }
+    }
+    for module in &mut tf.modules {
+        mask_json_map(&mut module.variables);
     }
 }
 
@@ -124,19 +166,22 @@ fn mask_ci_cd(ci: &mut crate::config_evidence::CiCdConfig) {
         for job in wf.jobs.values_mut() {
             for step in &mut job.steps {
                 if let Some(env) = &mut step.env {
-                    for (_, v) in env.iter_mut() {
-                        mask_string(v);
-                    }
+                    mask_string_map(env);
                 }
                 if let Some(with) = &mut step.with {
                     mask_json_map(with);
                 }
+                if let Some(run) = &mut step.run {
+                    mask_string(run);
+                }
             }
         }
-        for pipeline in &mut ci.gitlab_ci {
-            mask_json_map(&mut pipeline.variables);
-            for _job in pipeline.jobs.values_mut() {
-                // GitLab CI variables
+    }
+    for pipeline in &mut ci.gitlab_ci {
+        mask_string_map(&mut pipeline.variables);
+        for job in pipeline.jobs.values_mut() {
+            for command in &mut job.script {
+                mask_string(command);
             }
         }
     }
@@ -152,9 +197,7 @@ fn mask_docker(docker: &mut crate::config_evidence::DockerConfig) {
     }
     for cf in &mut docker.compose_files {
         for svc in cf.services.values_mut() {
-            for (_, v) in &mut svc.environment {
-                mask_string(v);
-            }
+            mask_string_map(&mut svc.environment);
         }
     }
 }
@@ -169,7 +212,7 @@ fn mask_cloud(cloud: &mut crate::config_evidence::CloudConfig) {
             mask_string(pg);
         }
     }
-    for cdn in &mut cloud.cdn {
+    if let Some(cdn) = &mut cloud.cdn {
         for dist in &mut cdn.distributions {
             for origin in &mut dist.origins {
                 mask_string(&mut origin.domain_name);
@@ -180,8 +223,8 @@ fn mask_cloud(cloud: &mut crate::config_evidence::CloudConfig) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::config_evidence::ConfigEvidence;
+    use super::*;
 
     #[test]
     fn mask_aws_key() {
@@ -211,5 +254,16 @@ mod tests {
         let mut s = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c".to_string();
         mask_string(&mut s);
         assert!(s.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn mask_sensitive_key_without_secret_pattern() {
+        let mut evidence = ConfigEvidence::default();
+        evidence.custom.insert(
+            "api_token".into(),
+            serde_json::Value::String("plain credential".into()),
+        );
+        mask_secrets(&mut evidence);
+        assert_eq!(evidence.custom["api_token"], "[REDACTED]");
     }
 }

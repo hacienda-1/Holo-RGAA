@@ -7,7 +7,6 @@
 use rgaa_audit_rgesn::declaration::Declaration;
 use rgaa_audit_rgesn::rapport_markdown::rendre;
 use rgaa_audit_rgesn::RapportRgesn;
-use rgaa_config_collector::ConfigEvidence;
 use rgaa_obscura::NetworkCapture;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -81,7 +80,7 @@ pub(crate) fn rgesn_audit(input: RgesnAuditInput) -> Result<serde_json::Value, M
         .map(serde_json::from_str)
         .transpose()
         .map_err(|error| McpFailure::invalid(format!("config JSON invalide : {error}")))?;
-    let rapport = RapportRgesn::auditer_avec(
+    let rapport = RapportRgesn::auditer_avec_config(
         Some(&capture),
         None, // MCP: pas de preuve de page fournie
         config.as_ref(),
@@ -103,6 +102,7 @@ mod tests {
     fn capture_vide() -> RgesnAuditInput {
         RgesnAuditInput {
             capture_json: r#"{"requests":[],"cookies":null}"#.to_owned(),
+            config_json: None,
             declaration_yaml: None,
             date: Some("2026-12-17".to_owned()),
             seuils_toml: None,

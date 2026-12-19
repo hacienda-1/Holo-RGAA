@@ -3,25 +3,20 @@
 //! 8 critères non observables depuis la page publique, tranchables uniquement
 //! via l'accès à la configuration infra/CI/CD/base de données.
 
-pub mod config_evidence;
 pub mod collectors;
+pub mod config_evidence;
 pub mod evaluators;
 pub mod masking;
 
-use config_evidence::{ConfigEvidence, ConfigCollector};
-use collectors::{K8sCollector, GitHubActionsCollector, DockerCollector, TerraformCollector};
+use collectors::{DockerCollector, GitHubActionsCollector, K8sCollector, TerraformCollector};
+use config_evidence::ConfigCollector;
+pub use config_evidence::ConfigEvidence;
 use evaluators::{
-    eval_3_2_architecture_adaptive,
-    eval_3_5_corrective_independent,
-    eval_3_6_incremental_updates,
-    eval_3_7_env_optimization,
-    eval_7_1_server_cache,
-    eval_7_2_data_retention,
-    eval_7_4_consensus,
+    eval_3_2_architecture_adaptive, eval_3_5_corrective_independent, eval_3_6_incremental_updates,
+    eval_3_7_env_optimization, eval_7_1_server_cache, eval_7_2_data_retention, eval_7_4_consensus,
     eval_8_8_hot_cold_separation,
 };
 use masking::mask_secrets;
-use rgaa_core::{ConfigEvaluationResult, CriterionStatus, NaturePreuve};
 use thiserror::Error;
 
 /// Erreurs du collecteur de configuration
@@ -31,6 +26,12 @@ pub enum ConfigCollectorError {
     K8sConfig(String),
     #[error("Erreur lecture fichier: {0}")]
     Io(#[from] std::io::Error),
+    #[error("Erreur parsing JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("Erreur parsing YAML: {0}")]
+    Yaml(#[from] serde_yaml::Error),
+    #[error("Erreur parsing HCL: {0}")]
+    Hcl(#[from] hcl::Error),
     #[error("Erreur parsing: {0}")]
     Parse(String),
     #[error("Collector non disponible: {0}")]
@@ -50,26 +51,21 @@ pub async fn collect_and_evaluate(
     let mut evidence = ConfigEvidence::default();
 
     // K8s Collector
-    if let Ok(k8s) = K8sCollector::collect(project_root, kubeconfig).await {
-        evidence.k8s = Some(k8s);
-    }
+    let kubeconfig = kubeconfig.and_then(|path| path.to_str());
+    evidence.k8s = Some(K8sCollector::collect(project_root, kubeconfig).await?);
 
     // GitHub Actions Collector
     if let Some(token) = github_token {
-        if let Ok(gh) = GitHubActionsCollector::collect(project_root, token).await {
-            evidence.ci_cd = Some(gh);
-        }
+        evidence.ci_cd = Some(GitHubActionsCollector::collect(project_root, Some(token)).await?);
+    } else {
+        evidence.ci_cd = Some(GitHubActionsCollector::collect(project_root, None).await?);
     }
 
     // Docker Collector
-    if let Ok(docker) = DockerCollector::collect(project_root).await {
-        evidence.docker = Some(docker);
-    }
+    evidence.docker = Some(DockerCollector::collect(project_root, None).await?);
 
     // Terraform Collector
-    if let Ok(tf) = TerraformCollector::collect(project_root).await {
-        evidence.terraform = Some(tf);
-    }
+    evidence.terraform = Some(TerraformCollector::collect(project_root, gitlab_token).await?);
 
     // Masque les secrets avant retour
     mask_secrets(&mut evidence);
@@ -107,7 +103,7 @@ pub fn evaluate_configuration_requirement(
             evidence: vec!["à revoir : configuration projet non fournie — impossible de trancher le critère configuration".into()],
             remediation: None,
         };
-    }
+    };
 
     let results = evaluate_config_criteria(evidence);
     let result = results.iter().find(|r| r.requirement == requirement_id);
@@ -118,7 +114,9 @@ pub fn evaluate_configuration_requirement(
             criterion: "unknown".into(),
             requirement: requirement_id.into(),
             status: rgaa_core::CriterionStatus::NeedsReview,
-            evidence: vec![format!("à revoir : aucune règle d'évaluation pour {requirement_id}")],
+            evidence: vec![format!(
+                "à revoir : aucune règle d'évaluation pour {requirement_id}"
+            )],
             remediation: None,
         },
     }
@@ -127,6 +125,20 @@ pub fn evaluate_configuration_requirement(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn collection_errors_are_returned() {
+        let directory = tempfile::tempdir().expect("temp directory");
+        std::fs::write(
+            directory.path().join("invalid.tf"),
+            "this is not valid HCL {",
+        )
+        .expect("fixture");
+
+        assert!(collect_and_evaluate(directory.path(), None, None, None)
+            .await
+            .is_err());
+    }
 
     #[test]
     fn evaluate_config_returns_8_results() {
@@ -140,8 +152,14 @@ mod tests {
         let evidence = ConfigEvidence::default();
         let results = evaluate_config_criteria(&evidence);
         let expected = [
-            "rgesn:3.2", "rgesn:3.5", "rgesn:3.6", "rgesn:3.7",
-            "rgesn:7.1", "rgesn:7.2", "rgesn:7.4", "rgesn:8.8",
+            "rgesn:3.2",
+            "rgesn:3.5",
+            "rgesn:3.6",
+            "rgesn:3.7",
+            "rgesn:7.1",
+            "rgesn:7.2",
+            "rgesn:7.4",
+            "rgesn:8.8",
         ];
         for (i, r) in results.iter().enumerate() {
             assert_eq!(r.criterion, expected[i]);
