@@ -636,6 +636,12 @@ pub(crate) fn sha256(octets: &[u8]) -> String {
     format!("{:x}", Sha256::digest(octets))
 }
 
+/// Returns the SHA-256 fingerprint used to identify Search Console queries without exposing them.
+#[must_use]
+pub fn empreinte_requete(requete: &str) -> String {
+    format!("sha256:{}", sha256(requete.as_bytes()))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Erreur {
     TropGros,

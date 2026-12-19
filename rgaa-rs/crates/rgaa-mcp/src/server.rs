@@ -1693,12 +1693,19 @@ macro_rules! tool_router_impl {
                     let input = request.0;
                     crate::tools::seo::validate_seo_site(&input.snapshot)
                         .map_err(McpFailure::into_error_data)?;
+                    let resolved = self.seo_import_provider
+                        .resolve_binding(&input.run_id)
+                        .await
+                        .map_err(|e| McpFailure::execution(format!("liaison audit run : {e}")))
+                        .map_err(McpFailure::into_error_data)?;
+                    let binding = crate::tools::seo::validate_run_binding(&input, resolved)
+                        .map_err(McpFailure::into_error_data)?;
                     let imports = self.seo_import_provider
-                        .import(&input.account_id)
+                        .import(&binding.account_id)
                         .await
                         .map_err(|e| McpFailure::execution(format!("import SEO : {e}")))
                         .map_err(McpFailure::into_error_data)?;
-                    let result = tokio::task::spawn_blocking(move || crate::tools::seo::seo_snapshot(input, imports))
+                    let result = tokio::task::spawn_blocking(move || crate::tools::seo::seo_snapshot(input, binding, imports))
                         .await
                         .map_err(|e| McpFailure::execution(format!("instantané SEO interrompu : {e}")).into_error_data())?
                         .map_err(McpFailure::into_error_data)?;

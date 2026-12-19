@@ -49,6 +49,15 @@ pub struct SeoSnapshotInput {
     pub asset_id: String,
 }
 
+/// Binding resolved from trusted global-run state, never copied from a tool request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeoRunBinding {
+    pub run_id: String,
+    pub organization_id: String,
+    pub account_id: String,
+    pub asset_id: String,
+}
+
 pub(crate) fn seo_list_controls() -> Result<Value, McpFailure> {
     serde_json::to_value(rgaa_seo::referentiel())
         .map_err(|e| McpFailure::execution(format!("référentiel SEO illisible : {e}")))
@@ -78,6 +87,7 @@ pub(crate) fn seo_evaluate(input: EvaluateSeoInput) -> Result<Value, McpFailure>
 
 pub(crate) fn seo_snapshot(
     input: SeoSnapshotInput,
+    binding: SeoRunBinding,
     imports: Vec<SeoImport>,
 ) -> Result<Value, McpFailure> {
     if input.source.trim().is_empty() || input.period.trim().is_empty() {
@@ -85,7 +95,27 @@ pub(crate) fn seo_snapshot(
     }
     validate_seo_site(&input.snapshot)?;
     let mut snapshot_value = input.snapshot;
-    for import in &imports {
+    let mut imports = imports;
+    imports.sort_by(|a, b| {
+        (
+            &a.provider,
+            &a.period,
+            &a.scope,
+            &a.external_identifier,
+            &a.evidence_hash,
+            a.data.to_string(),
+        )
+            .cmp(&(
+                &b.provider,
+                &b.period,
+                &b.scope,
+                &b.external_identifier,
+                &b.evidence_hash,
+                b.data.to_string(),
+            ))
+    });
+    let mut sections_seen = std::collections::BTreeSet::new();
+    for import in &mut imports {
         let section = match import.provider.as_str() {
             "search-console" => "gsc",
             "ga4" => "ga4",
@@ -96,11 +126,34 @@ pub(crate) fn seo_snapshot(
             "crux" => "crux",
             _ => return Err(McpFailure::invalid("fournisseur SEO inconnu")),
         };
+        anonymize_search_queries(&mut import.data);
+        let key = (section, import.scope.clone(), import.period.clone());
+        if !sections_seen.insert(key) && !matches!(section, "psi" | "crux") {
+            return Err(McpFailure::invalid(
+                "imports SEO ambigus pour une même période et portée",
+            ));
+        }
         let object = snapshot_value
             .as_object_mut()
             .ok_or_else(|| McpFailure::invalid("instantané SEO attendu comme objet"))?;
-        object.insert(section.into(), import.data.clone());
+        if matches!(section, "psi" | "crux") {
+            let values = object
+                .entry(section)
+                .or_insert_with(|| Value::Array(Vec::new()));
+            let existing = values.as_array_mut().ok_or_else(|| {
+                McpFailure::invalid(format!("section {section} attendue comme tableau"))
+            })?;
+            let mut data = import.data.clone();
+            let incoming = data.as_array_mut().ok_or_else(|| {
+                McpFailure::invalid(format!("section {section} attendue comme tableau"))
+            })?;
+            existing.append(incoming);
+            existing.sort_by_key(Value::to_string);
+        } else {
+            object.insert(section.into(), import.data.clone());
+        }
     }
+    anonymize_search_queries(&mut snapshot_value);
     let snapshot_bytes = serde_json::to_vec(&snapshot_value)
         .map_err(|e| McpFailure::invalid(format!("instantané : {e}")))?;
     let instantane =
@@ -123,10 +176,10 @@ pub(crate) fn seo_snapshot(
         .collect::<std::collections::BTreeMap<_, _>>();
     let mut run = rgaa_core::AuditRun {
         schema_version: rgaa_core::AUDIT_RUN_SCHEMA_VERSION,
-        run_id: input.run_id,
-        organization_id: input.organization_id,
-        account_id: input.account_id,
-        asset_id: input.asset_id,
+        run_id: binding.run_id,
+        organization_id: binding.organization_id,
+        account_id: binding.account_id,
+        asset_id: binding.asset_id,
         source: rgaa_core::AuditRunSource::Import,
         created_at: instantane.date.to_string(),
         updated_at: instantane.date.to_string(),
@@ -158,10 +211,42 @@ pub(crate) fn seo_snapshot(
     };
     run.observations.push(record);
     run.report_fingerprint = Some(format!("sha256:{hash}"));
-    run.validate_binding(&run.organization_id, &run.account_id, &run.asset_id)
-        .map_err(|e| McpFailure::invalid(e.to_string()))?;
     let canonical_run = run.canonical_json();
     Ok(serde_json::json!({"run": run, "canonical_run": canonical_run}))
+}
+
+pub(crate) fn validate_run_binding(
+    input: &SeoSnapshotInput,
+    binding: Option<SeoRunBinding>,
+) -> Result<SeoRunBinding, McpFailure> {
+    let binding =
+        binding.ok_or_else(|| McpFailure::invalid("liaison de l'audit run non résolue"))?;
+    if input.run_id != binding.run_id
+        || input.organization_id != binding.organization_id
+        || input.account_id != binding.account_id
+        || input.asset_id != binding.asset_id
+    {
+        return Err(McpFailure::invalid("liaison de l'audit run non autorisée"));
+    }
+    Ok(binding)
+}
+
+fn anonymize_search_queries(value: &mut Value) {
+    match value {
+        Value::Object(object) => {
+            for (key, value) in object {
+                if key == "requete" {
+                    if let Some(query) = value.as_str() {
+                        *value = Value::String(rgaa_seo::empreinte_requete(query));
+                    }
+                } else {
+                    anonymize_search_queries(value);
+                }
+            }
+        }
+        Value::Array(values) => values.iter_mut().for_each(anonymize_search_queries),
+        _ => {}
+    }
 }
 
 pub(crate) fn validate_seo_site(snapshot: &Value) -> Result<(), McpFailure> {
@@ -193,6 +278,14 @@ pub struct SeoImport {
 
 /// Read-only provider boundary, kept stub-able until agency connector wiring is available.
 pub trait SeoImportProvider: Send + Sync {
+    /// Resolves a run from trusted storage; returning `None` makes snapshot creation fail closed.
+    fn resolve_binding<'a>(
+        &'a self,
+        run_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Option<SeoRunBinding>, String>> + Send + 'a>,
+    >;
+
     fn import<'a>(
         &'a self,
         account_id: &'a str,
@@ -202,6 +295,15 @@ pub trait SeoImportProvider: Send + Sync {
 }
 
 impl SeoImportProvider for NoSeoImports {
+    fn resolve_binding<'a>(
+        &'a self,
+        _run_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Option<SeoRunBinding>, String>> + Send + 'a>,
+    > {
+        Box::pin(async { Ok(None) })
+    }
+
     fn import<'a>(
         &'a self,
         _account_id: &'a str,
@@ -228,13 +330,14 @@ pub(crate) fn attach_imports(
             || import.period.trim().is_empty()
             || import.collected_at.trim().is_empty()
             || import.authorization_reference.trim().is_empty()
-            || !import.evidence_hash.starts_with("sha256:")
+            || !valid_sha256(&import.evidence_hash)
         {
             return Err(McpFailure::invalid("provenance de l'import SEO invalide"));
         }
         let source = match import.provider.as_str() {
             "search-console" => "gsc",
             "ga4" | "matomo" => import.provider.as_str(),
+            "psi" | "crux" => import.provider.as_str(),
             _ => return Err(McpFailure::invalid("fournisseur SEO inconnu")),
         };
         run.observations.push(rgaa_core::AuditRunRecord {
@@ -254,6 +357,24 @@ pub(crate) fn attach_imports(
         });
     }
     Ok(())
+}
+
+fn valid_sha256(value: &str) -> bool {
+    value
+        .strip_prefix("sha256:")
+        .is_some_and(|digest| digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_sha256;
+
+    #[test]
+    fn accepts_only_complete_sha256_digests() {
+        assert!(valid_sha256(&format!("sha256:{}", "a".repeat(64))));
+        assert!(!valid_sha256("sha256:abc"));
+        assert!(!valid_sha256(&format!("sha256:{}g", "a".repeat(63))));
+    }
 }
 
 pub(crate) async fn seo_collect_performance(
