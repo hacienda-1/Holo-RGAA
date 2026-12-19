@@ -43,7 +43,7 @@ def build_datasets(repo_root: Path, tasks_path: Path, staging: Path) -> list[Pat
     staging.mkdir(parents=True, exist_ok=True)
 
     golden_dir = repo_root / "rgaa-rs" / "crates" / "rgaa-test-corpus" / "golden-accounts"
-    staged: list[Path] = []
+    staged: dict[tuple[str, str], Path] = {}
     seen: set[str] = set()
 
     for task in tasks:
@@ -67,32 +67,35 @@ def build_datasets(repo_root: Path, tasks_path: Path, staging: Path) -> list[Pat
         if not fixture.is_file():
             raise ValueError(f"tâche {task_id}: fixture absente : {fixture}")
 
-        destination = staging / f"{plugin}-{skill}"
-        shutil.copytree(skill_src, destination)
+        key = (plugin, skill)
+        destination = staged.get(key)
+        if destination is None:
+            destination = staging / f"{plugin}-{skill}"
+            shutil.copytree(skill_src, destination)
+            (destination / "evals" / "files").mkdir(parents=True)
+            staged[key] = destination
 
         evals_dir = destination / "evals"
         files_dir = evals_dir / "files"
-        files_dir.mkdir(parents=True)
         shutil.copy2(fixture, files_dir / fixture.name)
 
-        dataset = {
+        dataset_path = evals_dir / "evals.json"
+        dataset = json.loads(dataset_path.read_text(encoding="utf-8")) if dataset_path.exists() else {
             "skill_name": skill,
-            "evals": [
-                {
-                    "id": task_id,
-                    "prompt": task["prompt"],
-                    "expected_output": task["expected_output"],
-                    "assertions": task["assertions"],
-                    "files": [f"files/{fixture.name}"],
-                }
-            ],
+            "evals": [],
         }
-        (evals_dir / "evals.json").write_text(
-            json.dumps(dataset, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        dataset["evals"].append(
+            {
+                "id": task_id,
+                "prompt": task["prompt"],
+                "expected_output": task["expected_output"],
+                "assertions": task["assertions"],
+                "files": [f"files/{fixture.name}"],
+            }
         )
-        staged.append(destination)
+        dataset_path.write_text(json.dumps(dataset, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    return staged
+    return list(staged.values())
 
 
 def main() -> int:

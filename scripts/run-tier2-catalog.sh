@@ -105,7 +105,7 @@ for skill_md in "$REPO_ROOT"/rgaa-rs/plugins/*/skills/*/SKILL.md; do
   plugin_dir="$(dirname "$(dirname "$skill_dir")")"
   name="$(basename "$plugin_dir")-$(basename "$skill_dir")"
   echo "== tier2 $name"
-  if ! "$BIN" tier2 "$skill_dir" --catalog "$CATALOG" -r "$REPORT_FORMATS" -o "$OUT/tier2/$name"; then
+  if ! "$BIN" tier2 "$COLLECTION/$name" --catalog "$CATALOG" -r "$REPORT_FORMATS" -o "$OUT/tier2/$name"; then
     echo "::error::Tier 2 : recouvrement bloquant pour $name (voir $OUT/tier2/$name)"
     failures=$((failures + 1))
   fi

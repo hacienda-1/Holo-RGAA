@@ -80,6 +80,31 @@ class BuildTier3DatasetsTests(unittest.TestCase):
             fixture = json.loads((staged / "evals" / "files" / "factice-01.json").read_text(encoding="utf-8"))
             self.assertEqual(fixture["account_id"], "factice-01")
 
+    def test_multiple_tasks_for_one_skill_share_a_dataset(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory) / "repo"
+            repo.mkdir()
+            write_synth_repo(repo)
+            corpus = repo / "rgaa-rs" / "crates" / "rgaa-test-corpus" / "golden-accounts"
+            (corpus / "factice-02.json").write_text(
+                json.dumps({"account_id": "factice-02", "site": "https://factice-02.example"}), encoding="utf-8"
+            )
+            tasks_path = repo / "evals" / "tasks" / "golden-accounts.json"
+            document = json.loads(tasks_path.read_text(encoding="utf-8"))
+            second = dict(document["tasks"][0], id="factice-02", account="factice-02")
+            document["tasks"].append(second)
+            tasks_path.write_text(json.dumps(document), encoding="utf-8")
+            staging = Path(directory) / "staging"
+
+            result = run_converter(repo, staging)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            staged = staging / "factice-plugin-faux-skill"
+            dataset = json.loads((staged / "evals" / "evals.json").read_text(encoding="utf-8"))
+            self.assertEqual([case["id"] for case in dataset["evals"]], ["factice-01", "factice-02"])
+            self.assertEqual(sorted(path.name for path in (staged / "evals" / "files").iterdir()),
+                             ["factice-01.json", "factice-02.json"])
+
     def test_real_tasks_stage_for_every_skill(self):
         # La couture réelle : le fichier de tâches versionné doit produire un jeu
         # par tâche, chaque fixture existant dans le corpus.
