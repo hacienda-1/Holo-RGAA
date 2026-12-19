@@ -1791,9 +1791,9 @@ macro_rules! tool_router_impl {
                     crate::tools::connector_context::connect(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.connecteur_lister", description = "Lister les connexions actives et les observations importées d'un compte client.")]
-                pub fn connecteur_lister(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorAccountInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                pub async fn connecteur_lister(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorAccountInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("compte.connecteur_lister")?;
-                    crate::tools::connector_context::list(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
+                    crate::tools::connector_context::list(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.connecteur_importer", description = "Importer une période datée de Search Console ou GA4 en lecture seule et conserver sa provenance dans le compte.")]
                 pub async fn connecteur_importer(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorImportInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
@@ -1801,9 +1801,9 @@ macro_rules! tool_router_impl {
                     crate::tools::connector_context::import(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.connecteur_inspecter", description = "Inspecter une observation et sa provenance dans le compte propriétaire.")]
-                pub fn connecteur_inspecter(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorInspectInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                pub async fn connecteur_inspecter(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorInspectInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("compte.connecteur_inspecter")?;
-                    crate::tools::connector_context::inspect(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
+                    crate::tools::connector_context::inspect(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.connecteur_revoquer", description = "Révoquer la connexion fournisseur d'un compte client.")]
                 pub async fn connecteur_revoquer(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorRevokeInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {

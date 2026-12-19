@@ -259,7 +259,8 @@ impl Connecteurs {
         let definition = self.catalogue.actif(C::ACCORD)?;
         let accord = self.accord(compte, C::ACCORD)?;
         let donnees = self.interroger::<C>(compte, demande).await?;
-        let contenu = serde_json::to_vec(&donnees).map_err(|_| Erreur::Reponse)?;
+        let canonique = serde_json::to_value(&donnees).map_err(|_| Erreur::Reponse)?;
+        let contenu = serde_json::to_vec(&canonique).map_err(|_| Erreur::Reponse)?;
         let provenance_sha256 = format!("{:x}", Sha256::digest(contenu));
         Ok(Observation {
             compte_id: compte,
@@ -382,6 +383,32 @@ impl Connecteurs {
             nombre_lignes,
             nombre_appels: appels,
             tronque,
+        })
+    }
+
+    /// Importe toutes les pages Search Console avec les métadonnées de provenance.
+    pub async fn importer_recherche(
+        &self,
+        compte: Uuid,
+        demande: &DemandeRecherche,
+        identifiant_externe: &str,
+        periode: &str,
+    ) -> Result<Observation<RapportRechercheComplet>, Erreur> {
+        let definition = self.catalogue.actif(SearchConsole::ID)?;
+        let accord = self.accord(compte, SearchConsole::ID)?;
+        let donnees = self.interroger_recherche(compte, demande).await?;
+        let canonique = serde_json::to_value(&donnees).map_err(|_| Erreur::Reponse)?;
+        let contenu = serde_json::to_vec(&canonique).map_err(|_| Erreur::Reponse)?;
+        Ok(Observation {
+            compte_id: compte,
+            fournisseur: SearchConsole::ID.to_owned(),
+            identifiant_externe: identifiant_externe.to_owned(),
+            portee: definition.scopes.join(" "),
+            periode: periode.to_owned(),
+            reference_autorisation: accord.autorisation.reference_document,
+            collecte_le: chrono::Utc::now(),
+            provenance_sha256: format!("{:x}", Sha256::digest(contenu)),
+            donnees,
         })
     }
 

@@ -266,14 +266,45 @@ impl Storage {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Lists observation IDs without loading their report payloads.
+    pub fn list_connector_observation_ids(
+        &self,
+        compte_id: &str,
+    ) -> Result<Vec<String>, StorageError> {
+        let mut statement = self.conn.prepare(
+            "SELECT id FROM connector_observations WHERE compte_id = ?1 ORDER BY collecte_le, id",
+        )?;
+        let rows = statement.query_map([compte_id], |row| row.get(0))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     /// Fetches an observation only when it belongs to the requested account.
     pub fn get_connector_observation(
         &self,
         compte_id: &str,
         id: &str,
     ) -> Result<Option<ConnectorObservation>, StorageError> {
-        self.list_connector_observations(compte_id)
-            .map(|rows| rows.into_iter().find(|row| row.id == id))
+        let mut statement = self.conn.prepare(
+            "SELECT id, compte_id, fournisseur, identifiant_externe, portee, periode, reference_autorisation, collecte_le, provenance_sha256, donnees FROM connector_observations WHERE compte_id = ?1 AND id = ?2",
+        )?;
+        let mut rows = statement.query(params![compte_id, id])?;
+        rows.next()?
+            .map(|row| {
+                Ok(ConnectorObservation {
+                    id: row.get(0)?,
+                    compte_id: row.get(1)?,
+                    fournisseur: row.get(2)?,
+                    identifiant_externe: row.get(3)?,
+                    portee: row.get(4)?,
+                    periode: row.get(5)?,
+                    reference_autorisation: row.get(6)?,
+                    collecte_le: row.get(7)?,
+                    provenance_sha256: row.get(8)?,
+                    donnees: row.get(9)?,
+                })
+            })
+            .transpose()
+            .map_err(Into::into)
     }
 
     /// Stores `audit` under its own `audit_id` and returns that id (ADR 0009:

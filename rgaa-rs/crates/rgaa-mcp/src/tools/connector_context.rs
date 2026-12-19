@@ -1,11 +1,11 @@
 use chrono::NaiveDate;
 use rgaa_connecteurs::{
     Application, Autorisation, Catalogue, Connecteurs, Consentement, DemandeGa4, DemandeRecherche,
-    Ga4, JetonAcces, MagasinJetons, Observation, Periode, SearchConsole, CATALOGUE,
+    Ga4, JetonAcces, MagasinJetons, Observation, Periode, CATALOGUE,
 };
 use rgaa_local_store::{ConnectorObservation, Storage};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -13,7 +13,7 @@ use std::{
 };
 use uuid::Uuid;
 
-type ConsentementEnAttente = (Consentement, Uuid, String);
+type ConsentementEnAttente = (Consentement, Uuid, String, std::time::Instant);
 
 // shortcut: pending PKCE state is process-local; persist it if the callback must survive an MCP restart.
 static CONSENTEMENTS: OnceLock<Mutex<HashMap<String, ConsentementEnAttente>>> = OnceLock::new();
@@ -87,6 +87,12 @@ fn connecteurs() -> Result<Connecteurs, String> {
     .map_err(|e| e.to_string())
 }
 
+async fn connecteurs_async() -> Result<Connecteurs, String> {
+    tokio::task::spawn_blocking(connecteurs)
+        .await
+        .map_err(|e| format!("tâche de connexion interrompue : {e}"))?
+}
+
 fn stockage() -> Result<Storage, String> {
     Storage::new(&rgaa_local_store::default_db_path().map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())
@@ -95,7 +101,15 @@ fn stockage() -> Result<Storage, String> {
 /// First call returns the Google consent URL; the callback call exchanges its code.
 pub async fn connect(input: ConnectorConnectInput) -> Result<Value, String> {
     let compte = compte_id(&input.compte_id)?;
-    let connectors = connecteurs()?;
+    let connectors = connecteurs_async().await?;
+    let maintenant = std::time::Instant::now();
+    CONSENTEMENTS
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|_| "registre de consentement indisponible")?
+        .retain(|_, (_, _, _, cree_le)| {
+            maintenant.duration_since(*cree_le) < std::time::Duration::from_secs(600)
+        });
     match (input.etat, input.code) {
         (None, None) => {
             let date = NaiveDate::parse_from_str(&input.date_autorisation, "%Y-%m-%d")
@@ -118,11 +132,14 @@ pub async fn connect(input: ConnectorConnectInput) -> Result<Value, String> {
             if pending.len() >= 100 {
                 return Err("trop de consentements en attente; réessayer plus tard".into());
             }
-            pending.insert(etat.clone(), (consent, compte, input.fournisseur));
+            pending.insert(
+                etat.clone(),
+                (consent, compte, input.fournisseur, maintenant),
+            );
             Ok(json!({"etat":"consentement_requis", "url":url, "state":etat, "lecture_seule":true}))
         }
         (Some(etat), Some(code)) => {
-            let (consent, compte_autorise, fournisseur_autorise) = CONSENTEMENTS
+            let (consent, compte_autorise, fournisseur_autorise, _) = CONSENTEMENTS
                 .get_or_init(Default::default)
                 .lock()
                 .map_err(|_| "registre de consentement indisponible")?
@@ -143,24 +160,28 @@ pub async fn connect(input: ConnectorConnectInput) -> Result<Value, String> {
     }
 }
 
-pub fn list(input: ConnectorAccountInput) -> Result<Value, String> {
-    let compte = compte_id(&input.compte_id)?;
-    let providers = MagasinJetons::par_defaut()
-        .map_err(|e| e.to_string())?
-        .lister(compte)
-        .map_err(|e| e.to_string())?;
-    let observations = stockage()?
-        .list_connector_observations(&compte.to_string())
-        .map_err(|e| e.to_string())?;
-    Ok(
-        json!({"compte_id":compte, "connexions":providers, "observations":observations.iter().map(|o| &o.id).collect::<Vec<_>>() }),
-    )
+pub async fn list(input: ConnectorAccountInput) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || {
+        let compte = compte_id(&input.compte_id)?;
+        let providers = MagasinJetons::par_defaut()
+            .map_err(|e| e.to_string())?
+            .lister(compte)
+            .map_err(|e| e.to_string())?;
+        let observations = stockage()?
+            .list_connector_observation_ids(&compte.to_string())
+            .map_err(|e| e.to_string())?;
+        Ok(json!({"compte_id":compte, "connexions":providers, "observations":observations}))
+    })
+    .await
+    .map_err(|e| format!("tâche de stockage interrompue : {e}"))?
 }
 
 pub async fn import(input: ConnectorImportInput) -> Result<Value, String> {
     validate_import(&input)?;
     let observation = LiveProvider.collect(&input).await?;
-    persist_observation(&stockage()?, &input, observation)
+    tokio::task::spawn_blocking(move || persist_observation(&stockage()?, &input, observation))
+        .await
+        .map_err(|e| format!("tâche de stockage interrompue : {e}"))?
 }
 
 #[async_trait::async_trait]
@@ -180,11 +201,11 @@ impl ContextProvider for LiveProvider {
             .map_err(|_| "date de fin invalide")?;
         let periode = Periode { debut, fin };
         let period = format!("{debut}/{fin}");
-        let connectors = connecteurs()?;
-        let value = match input.fournisseur.as_str() {
-            "search-console" => serde_json::to_value(
-                connectors
-                    .importer::<SearchConsole>(
+        let connectors = connecteurs_async().await?;
+        match input.fournisseur.as_str() {
+            "search-console" => {
+                let observation = connectors
+                    .importer_recherche(
                         compte,
                         &DemandeRecherche::new(
                             input.identifiant_externe.clone(),
@@ -195,38 +216,60 @@ impl ContextProvider for LiveProvider {
                         &period,
                     )
                     .await
-                    .map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?,
-            "ga4" => serde_json::to_value(
-                connectors
+                    .map_err(|e| e.to_string())?;
+                observation_value(observation, &input.dimensions, &[])
+            }
+            "ga4" => {
+                let mesures = input
+                    .mesures
+                    .clone()
+                    .unwrap_or_else(|| vec!["sessions".into()]);
+                let observation = connectors
                     .importer::<Ga4>(
                         compte,
                         &DemandeGa4 {
                             propriete: input.identifiant_externe.clone(),
                             periode,
                             dimensions: input.dimensions.clone(),
-                            mesures: input
-                                .mesures
-                                .clone()
-                                .unwrap_or_else(|| vec!["sessions".into()]),
+                            mesures: mesures.clone(),
                         },
                         &input.identifiant_externe,
                         &period,
                     )
                     .await
-                    .map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?,
+                    .map_err(|e| e.to_string())?;
+                observation_value(observation, &input.dimensions, &mesures)
+            }
             _ => return Err("fournisseur non pris en charge (search-console ou ga4)".into()),
-        };
-        serde_json::from_value(value).map_err(|e| e.to_string())
+        }
     }
+}
+
+fn observation_value<T: Serialize>(
+    observation: Observation<T>,
+    dimensions: &[String],
+    mesures: &[String],
+) -> Result<Observation<Value>, String> {
+    Ok(Observation {
+        compte_id: observation.compte_id,
+        fournisseur: observation.fournisseur,
+        identifiant_externe: observation.identifiant_externe,
+        portee: observation.portee,
+        periode: observation.periode,
+        reference_autorisation: observation.reference_autorisation,
+        collecte_le: observation.collecte_le,
+        provenance_sha256: observation.provenance_sha256,
+        donnees: json!({
+            "dimensions": dimensions,
+            "mesures": mesures,
+            "rapport": serde_json::to_value(observation.donnees).map_err(|e| e.to_string())?,
+        }),
+    })
 }
 
 fn validate_import(input: &ConnectorImportInput) -> Result<(), String> {
     if input.identifiant_externe.trim().is_empty() || input.identifiant_externe.len() > 2048 {
-        return Err("portée ou identifiant externe invalide".into());
+        return Err("identifiant externe invalide".into());
     }
     Ok(())
 }
@@ -258,20 +301,25 @@ fn persist_observation(
     serde_json::to_value(row).map_err(|e| e.to_string())
 }
 
-pub fn inspect(input: ConnectorInspectInput) -> Result<Value, String> {
-    let compte = compte_id(&input.compte_id)?;
-    stockage()?
-        .get_connector_observation(&compte.to_string(), &input.observation_id)
-        .map_err(|e| e.to_string())?
-        .map(serde_json::to_value)
-        .transpose()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "observation absente pour ce compte".into())
+pub async fn inspect(input: ConnectorInspectInput) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || {
+        let compte = compte_id(&input.compte_id)?;
+        stockage()?
+            .get_connector_observation(&compte.to_string(), &input.observation_id)
+            .map_err(|e| e.to_string())?
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "observation absente pour ce compte".into())
+    })
+    .await
+    .map_err(|e| format!("tâche de stockage interrompue : {e}"))?
 }
 
 pub async fn revoke(input: ConnectorRevokeInput) -> Result<Value, String> {
     let compte = compte_id(&input.compte_id)?;
-    connecteurs()?
+    connecteurs_async()
+        .await?
         .revoquer(compte, &input.fournisseur)
         .await
         .map_err(|e| e.to_string())?;
@@ -318,6 +366,27 @@ mod tests {
             dimensions: vec!["country".into()],
             mesures: Some(vec!["sessions".into()]),
         }
+    }
+
+    #[test]
+    fn imported_payload_keeps_requested_dimension_and_metric_names() {
+        let observation = Observation {
+            compte_id: Uuid::nil(),
+            fournisseur: "ga4".into(),
+            identifiant_externe: "properties/77".into(),
+            portee: "analytics.readonly".into(),
+            periode: "2026-11-01/2026-11-30".into(),
+            reference_autorisation: "MANDAT".into(),
+            collecte_le: chrono::Utc::now(),
+            provenance_sha256: "d".repeat(64),
+            donnees: json!({"rows": []}),
+        };
+        let stored =
+            observation_value(observation, &["country".into()], &["sessions".into()]).unwrap();
+
+        assert_eq!(stored.donnees["dimensions"][0], "country");
+        assert_eq!(stored.donnees["mesures"][0], "sessions");
+        assert_eq!(stored.donnees["rapport"]["rows"], json!([]));
     }
 
     #[tokio::test]
