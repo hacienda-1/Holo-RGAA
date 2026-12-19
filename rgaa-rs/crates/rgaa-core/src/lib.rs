@@ -27,7 +27,10 @@ pub mod test_plan;
 pub mod types;
 
 pub use audit_bundle::*;
-pub use audit_run::{AuditRun, AuditRunError, AuditRunLifecycle, AuditRunRecord, AuditRunSource};
+pub use audit_run::{
+    AuditRun, AuditRunError, AuditRunLifecycle, AuditRunRecord, AuditRunSource,
+    AUDIT_RUN_SCHEMA_VERSION,
+};
 pub use audit_type::AuditType;
 pub use catalog::RgaaCatalog;
 pub use checkpoints::*;
