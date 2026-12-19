@@ -2,8 +2,8 @@
 
 use super::config_evidence::{
     CiCdConfig, ComposeFileInfo, ComposeService, DockerConfig, DockerStage, DockerfileInfo,
-    GitHubWorkflow, K8sConfig, LimitRange, ResourceQuota, TerraformConfig, TerraformModule,
-    TerraformState, HPA, VPA,
+    ExternalMetric, GitHubWorkflow, K8sConfig, LimitRange, MetricType, ObjectMetric, PodsMetric,
+    ResourceMetric, ResourceQuota, TerraformConfig, TerraformModule, TerraformState, HPA, VPA,
 };
 use super::{ConfigCollector, ConfigCollectorError};
 use serde::Deserialize;
@@ -43,7 +43,7 @@ impl ConfigCollector for K8sCollector {
                     if let Some(kind) = value.get("kind").and_then(|k| k.as_str()) {
                         match kind {
                             "HorizontalPodAutoscaler" => {
-                                if let Ok(hpa) = serde_yaml::from_value::<HPA>(value) {
+                                if let Some(hpa) = parse_hpa(&value) {
                                     hpas.push(hpa);
                                 }
                             }
@@ -84,6 +84,92 @@ impl ConfigCollector for K8sCollector {
             limit_ranges: limits,
             namespaces: vec!["default".into()],
         })
+    }
+}
+
+fn parse_hpa(value: &serde_yaml::Value) -> Option<HPA> {
+    let value = serde_json::to_value(value).ok()?;
+    let metadata = value.get("metadata")?;
+    let spec = value.get("spec")?;
+    let target = spec.get("scaleTargetRef")?;
+    let target_kind = target.get("kind")?.as_str()?;
+    let target_name = target.get("name")?.as_str()?;
+    let metrics = spec
+        .get("metrics")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(parse_hpa_metric)
+        .collect();
+
+    Some(HPA {
+        name: metadata.get("name")?.as_str()?.to_owned(),
+        namespace: metadata
+            .get("namespace")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("default")
+            .to_owned(),
+        min_replicas: spec
+            .get("minReplicas")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(1) as i32,
+        max_replicas: spec.get("maxReplicas")?.as_i64()? as i32,
+        metrics,
+        target_ref: format!("{target_kind}/{target_name}"),
+    })
+}
+
+fn parse_hpa_metric(value: &serde_json::Value) -> Option<MetricType> {
+    let metric_name = value.get("type")?.as_str()?;
+    match metric_name {
+        "Resource" => match value.get("resource")?.get("name")?.as_str()? {
+            "cpu" => Some(MetricType::Resource(ResourceMetric::Cpu)),
+            "memory" => Some(MetricType::Resource(ResourceMetric::Memory)),
+            _ => None,
+        },
+        "Pods" => Some(MetricType::Pods(PodsMetric {
+            metric_name: value
+                .get("pods")?
+                .get("metric")?
+                .get("name")?
+                .as_str()?
+                .to_owned(),
+            target_average_value: value
+                .get("pods")?
+                .get("target")?
+                .get("averageValue")?
+                .as_str()?
+                .to_owned(),
+        })),
+        "Object" => Some(MetricType::Object(ObjectMetric {
+            metric_name: value
+                .get("object")?
+                .get("metric")?
+                .get("name")?
+                .as_str()?
+                .to_owned(),
+            target_value: value
+                .get("object")?
+                .get("target")?
+                .get("value")?
+                .as_str()?
+                .to_owned(),
+        })),
+        "External" => Some(MetricType::External(ExternalMetric {
+            metric_name: value
+                .get("external")?
+                .get("metric")?
+                .get("name")?
+                .as_str()?
+                .to_owned(),
+            target_value: value
+                .get("external")?
+                .get("target")?
+                .get("value")?
+                .as_str()?
+                .to_owned(),
+        })),
+        _ => None,
     }
 }
 
@@ -390,5 +476,34 @@ impl ConfigCollector for TerraformCollector {
             variables: HashMap::new(),
             outputs: HashMap::new(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn collecte_un_hpa_kubernetes_reel() {
+        let project = tempfile::tempdir().expect("dossier temporaire");
+        tokio::fs::write(
+            project.path().join("hpa.yaml"),
+            "apiVersion: autoscaling/v2\nkind: HorizontalPodAutoscaler\nmetadata:\n  name: api\n  namespace: production\nspec:\n  minReplicas: 2\n  maxReplicas: 8\n  scaleTargetRef:\n    apiVersion: apps/v1\n    kind: Deployment\n    name: api\n  metrics:\n    - type: Resource\n      resource:\n        name: cpu\n        target:\n          type: Utilization\n          averageUtilization: 70\n",
+        )
+        .await
+        .expect("fixture");
+
+        let evidence = K8sCollector::collect(project.path(), None)
+            .await
+            .expect("collecte");
+        let hpa = &evidence.horizontal_pod_autoscalers[0];
+        assert_eq!(hpa.name, "api");
+        assert_eq!(hpa.namespace, "production");
+        assert_eq!(hpa.max_replicas, 8);
+        assert_eq!(hpa.target_ref, "Deployment/api");
+        assert!(matches!(
+            hpa.metrics.first(),
+            Some(MetricType::Resource(ResourceMetric::Cpu))
+        ));
     }
 }
