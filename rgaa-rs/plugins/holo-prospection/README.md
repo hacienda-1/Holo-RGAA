@@ -2,11 +2,29 @@
 
 Plugin Claude pour le classeur Holo de recrutement A et B. La commande `/holo-prospection:campagne` coordonne les outils disponibles dans Claude. Le script local lit les fiches, prépare les textes et consigne les événements dans le classeur. Il ne possède ni identifiants, ni accès direct à la messagerie, ni moteur de contrôle d’écran.
 
-## Six outils MCP locaux
+## Onze outils MCP locaux
 
-Le serveur stdio utilise uv et Python 3.10 ou ultérieur. Il fournit quatre outils de lecture (bilan, liste, fiche, preparer) et deux outils de suivi (consigner, enregistrer_rdv). Les dépendances Python sont téléchargées par uv au premier démarrage. Aucune clé API nécessaire pour ces six outils.
+Le serveur stdio utilise uv et Python 3.10 ou ultérieur. Il fournit quatre outils de lecture et sept outils d’écriture locale. Les dépendances Python sont téléchargées par uv au premier démarrage. Aucune clé API nécessaire pour ces outils.
 
-Placer prospects.xlsx dans le dossier du projet ou conserver son emplacement dans le dépôt. Pour désigner une autre copie, définir HOLO_PROSPECTS avec son chemin absolu avant de lancer Claude. Un seul classeur par serveur. Les deux outils de suivi écrivent uniquement dans ce classeur. La commande de campagne reste utilisable avec le script local ou en lecture seule dans un hôte qui ne démarre pas les serveurs MCP locaux.
+Placer prospects.xlsx dans le dossier du projet ou conserver son emplacement dans le dépôt. Pour désigner une autre copie, définir HOLO_PROSPECTS avec son chemin absolu avant de lancer Claude. Un seul fichier de prospection par serveur. Les exports restent à côté de ce fichier. La commande de campagne reste utilisable avec le script local ou en lecture seule dans un hôte qui ne démarre pas les serveurs MCP locaux.
+
+| Outil | Résultat |
+|---|---|
+| bilan | Places, entretiens et quotas par groupe |
+| liste | Statut, actions disponibles et date de relance |
+| fiche | Coordonnées, justificatifs publics, textes et historique |
+| preparer | Invitations ou relances par agence ou par lot |
+| ajouter_agence | Nouvelle ligne dans Invitations et Messages, jusqu’à 60 agences |
+| actualiser_contact | Coordonnées et fonction avec source HTTPS vérifiée par l’opérateur |
+| brouillon | Fichier .eml local adressé à un seul destinataire |
+| consigner | Invitation, réponse, refus, relance, annulation, entretien ou exclusion |
+| enregistrer_rdv | Date acceptée après contrôle du volume, du décideur et des quotas |
+| calendrier | Événement .ics local de 40 minutes pour une réservation existante |
+| reporter_entretien | Première ligne disponible dans la copie de décision, sans écraser les réponses |
+
+Les fichiers .eml et .ics contiennent des informations de campagne. Les conserver en privé. Un fichier existant de même nom bloque le nouvel export. Le calendrier utilise le décalage UTC fourni pour convertir l’heure. Aucun participant ne reçoit de notification. Un brouillon local ne change pas le statut de l’agence. Les changements de statut et de coordonnées alimentent la feuille Journal Holo.
+
+Pour reporter un entretien, dupliquer le modèle decouverte.xlsx sous un autre nom dans un dossier privé. Dans Décision, régler B3 (offre), B4 (groupe) et B5 (prix cible). Définir HOLO_DECOUVERTE sur cette copie avant de lancer Claude. Une copie correspond à une offre et un groupe. Le plugin préserve les formules, que le tableur recalcule à l’ouverture. Ne fournir que des notes anonymisées.
 
 ## Démarrage
 

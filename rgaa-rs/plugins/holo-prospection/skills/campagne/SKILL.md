@@ -24,6 +24,9 @@ Utiliser en priorité le serveur holo-prospection quand il est disponible. Il tr
 - bilan et liste donnent les quotas et les actions possibles par lot. fiche lit une agence et ses sources.
 - preparer produit les invitations ou les relances sans contacter personne. Fournir message, agence ou lot et si disponibles creneaux, signature et feries. Pour le téléphone ou un formulaire, reprendre la version courte de fiche.
 - consigner enregistre un événement accompli avec agence, evenement, confirme et si nécessaire jour et feries. enregistrer_rdv enregistre une réservation avec agence, jour, volume, connaissait_holo, decideur_confirme et confirme.
+- ajouter_agence inscrit une agence après vérification de sa source publique et des doublons. Choisir un identifiant libre AG suivi de trois chiffres. Préparer les modèles avec les champs [créneau 1], [créneau 2], [signature] et [nouveau créneau]. actualiser_contact complète une fiche. Confirmer la source HTTPS et les champs auprès de l’utilisateur avant de modifier les données. Ne jamais déduire une adresse.
+- brouillon produit un fichier .eml local pour une agence. Il demande la signature et deux créneaux pour une invitation ou un seul pour une relance. calendrier produit un .ics après réservation avec une date et une heure ISO 8601 incluant le décalage UTC. Vérifier l’heure locale et la disponibilité réelle. Ne pas importer un doublon.
+- reporter_entretien transfère le compte rendu anonymisé d’une agence au statut Réalisé vers HOLO_DECOUVERTE. Vérifier l’offre, le groupe, les montants, les dates et les preuves avec l’utilisateur. Conserver les refus et ne pas déclarer une pièce vérifiée sans l’avoir contrôlée. Ne pas interpréter une donnée inconnue comme un zéro.
 - Utiliser confirme=true uniquement pour un fait vérifié selon la section Écriture. Ne jamais réexécuter une écriture par le terminal après une réponse MCP incertaine. Relire la fiche.
 
 ## Lecture locale de secours

@@ -13,7 +13,7 @@
       "name": "holo-prospection",
       "source": "./rgaa-rs/plugins/holo-prospection",
       "description": "Prospection des agences, brouillons, entretiens et suivi du classeur Holo avec Claude.",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "category": "productivity",
       "keywords": [
         "agences",

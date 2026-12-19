@@ -8,7 +8,7 @@ import argparse
 import json
 import os
 import tempfile
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -47,7 +47,16 @@ def index(sheet, col, entetes):
         key = row[col].value
         if key is None:
             continue
-        if not isinstance(key, str) or key in result:
+        if (
+            not isinstance(key, str)
+            or not (
+                key.startswith("AG")
+                and len(key) == 5
+                and key[2:].isascii()
+                and key[2:].isdigit()
+            )
+            or key in result
+        ):
             raise ValueError(
                 f"Identifiant invalide ou en double dans {sheet.title} : {key}"
             )
@@ -121,33 +130,19 @@ def enregistrer(book, path, initial):
         os.replace(out, path)
 
 
-def executer(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("classeur", type=Path)
-    parser.add_argument(
-        "action", choices=["bilan", "liste", "fiche", "preparer", *ACTIONS]
-    )
-    parser.add_argument("id", nargs="?")
-    parser.add_argument("--lot", choices=["1", "2"])
-    parser.add_argument("--ferie", action="append", type=date.fromisoformat, default=[])
-    parser.add_argument(
-        "--message", choices=["invitation", "relance"], default="invitation"
-    )
-    parser.add_argument("--creneau", action="append", default=[])
-    parser.add_argument("--signature")
-    parser.add_argument("--date", type=date.fromisoformat)
-    parser.add_argument("--volume", type=int)
-    parser.add_argument("--connaissait", choices=["Oui", "Non"])
-    parser.add_argument("--decideur", action="store_true")
-    parser.add_argument("--confirmer", action="store_true")
-    args = parser.parse_args(argv)
-    path = args.classeur.resolve(strict=True)
+def charger(path):
+    path = path.resolve(strict=True)
     if path.suffix.lower() != ".xlsx":
         raise ValueError("Classeur .xlsx requis")
     if path.name.startswith("~$") or path.with_name("~$" + path.name).exists():
         raise ValueError("Classeur ouvert dans Excel, le fermer avant de poursuivre")
     initial = path.read_bytes()
     book = load_workbook(path)
+    return path, initial, book
+
+
+def ouvrir(path):
+    path, initial, book = charger(path)
     rows = index(
         book["Invitations"],
         0,
@@ -195,6 +190,55 @@ def executer(argv=None):
         m = messages[key]
         if (m[1].value, m[2].value) != (r[1].value, r[2].value):
             raise ValueError(f"Agence ou groupe incohérent pour {key}")
+    return path, initial, book, rows, messages
+
+
+def journal(book, agence, action, jour, statut):
+    if "Journal Holo" not in book.sheetnames:
+        book.create_sheet("Journal Holo").append(
+            ["Agence", "Action", "Date", "Statut", "Saisie UTC"]
+        )
+    feuille = book["Journal Holo"]
+    if [c.value for c in feuille[1]] != [
+        "Agence",
+        "Action",
+        "Date",
+        "Statut",
+        "Saisie UTC",
+    ]:
+        raise ValueError("Structure du journal inattendue")
+    feuille.append(
+        [
+            agence,
+            action,
+            jour,
+            statut,
+            datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        ]
+    )
+
+
+def executer(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("classeur", type=Path)
+    parser.add_argument(
+        "action", choices=["bilan", "liste", "fiche", "preparer", *ACTIONS]
+    )
+    parser.add_argument("id", nargs="?")
+    parser.add_argument("--lot", choices=["1", "2"])
+    parser.add_argument("--ferie", action="append", type=date.fromisoformat, default=[])
+    parser.add_argument(
+        "--message", choices=["invitation", "relance"], default="invitation"
+    )
+    parser.add_argument("--creneau", action="append", default=[])
+    parser.add_argument("--signature")
+    parser.add_argument("--date", type=date.fromisoformat)
+    parser.add_argument("--volume", type=int)
+    parser.add_argument("--connaissait", choices=["Oui", "Non"])
+    parser.add_argument("--decideur", action="store_true")
+    parser.add_argument("--confirmer", action="store_true")
+    args = parser.parse_args(argv)
+    path, initial, book, rows, messages = ouvrir(args.classeur)
     today = date.today()
     if args.action == "fiche" and not args.id:
         raise ValueError("Identifiant requis")
@@ -247,7 +291,14 @@ def executer(argv=None):
                     incomplet="[" in texte,
                 )
             if args.action == "fiche":
+                if "Journal Holo" in book.sheetnames:
+                    item["historique"] = [
+                        list(row[1:])
+                        for row in book["Journal Holo"].values
+                        if row[0] == key
+                    ]
                 item.update(
+                    connaissait=r[8].value,
                     contact=r[15].value,
                     role=r[16].value,
                     email=r[17].value,
@@ -305,6 +356,7 @@ def executer(argv=None):
     if args.action == "entretien":
         r[12].value = jour
     r[9].value = ACTIONS[args.action]
+    journal(book, args.id, args.action, jour, r[9].value)
     enregistrer(book, path, initial)
     return {"id": args.id, "statut": r[9].value, "sauvegarde": str(path) + ".bak"}
 
