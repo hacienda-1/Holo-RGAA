@@ -19,6 +19,6 @@ printf '%s\n' "$accounts" | jq -r '.[].id' | while IFS= read -r account_id; do
   curl --fail --silent --show-error -X POST \
     -H "Authorization: Bearer $RGAA_API_KEY" \
     -H 'Content-Type: application/json' \
-    -d "$(jq -cn --argjson urls "$urls" '{urls: $urls}')" \
+    -d "$(jq -cn --arg compte_id "$account_id" --argjson urls "$urls" '{compte_id: $compte_id, urls: $urls}')" \
     "$RGAA_API_URL/v1/batches" >/dev/null
 done
