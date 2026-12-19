@@ -308,6 +308,99 @@ pub const RESPONSIVE: DefinitionCheck = DefinitionCheck {
     motifs: &["responsive_non_observable"],
 };
 
+/// 1.9 : technologies standard interopérables — pas de technologies propriétaires.
+/// La preuve de page détecte les embeds propriétaires (Flash, Java, Silverlight)
+/// et les signale comme motif à examiner.
+pub const TECHNOLOGIES_STANDARDS: DefinitionCheck = DefinitionCheck {
+    id: "technologies-standards@1",
+    reads: &["page.embeds"],
+    motifs: &[
+        "embed_proprietaire_detecte",
+        "technologies_standards_a_confirmer",
+    ],
+};
+
+/// 4.5 : composants fonctionnels natifs majoritairement utilisés.
+/// Compare le nombre de composants non-natifs (ARIA roles) aux éléments natifs.
+pub const COMPOSANTS_NATIFS: DefinitionCheck = DefinitionCheck {
+    id: "composants-natifs@1",
+    reads: &["page.composants_non_natifs", "page.elements_natifs"],
+    motifs: &[
+        "composants_non_natifs_majoritaires",
+        "composants_natifs_a_confirmer",
+    ],
+};
+
+/// 4.6 : médias porteurs d'information uniquement (pas purement décoratifs).
+/// La preuve de page ne peut pas juger la pertinence éditoriale ; elle signale
+/// les médias sans contrôles, sans captions, ou en autoplay muet comme
+/// potentiellement décoratifs.
+pub const MEDIAS_PERTINENTS: DefinitionCheck = DefinitionCheck {
+    id: "medias-pertinents@1",
+    reads: &["page.media"],
+    motifs: &[
+        "media_sans_controles_ni_captions",
+        "media_autoplay_muet",
+        "medias_pertinents_a_confirmer",
+    ],
+};
+
+/// 4.10 : format de saisie attendu indiqué avant soumission.
+/// Vérifie que les champs de formulaire ont label, placeholder, pattern,
+/// aria-describedby ou title indiquant le format attendu.
+pub const FORMAT_SAISIE_PAGE: DefinitionCheck = DefinitionCheck {
+    id: "format-saisie-page@1",
+    reads: &["page.formulaires.champs"],
+    motifs: &["champ_sans_indice_format", "format_saisie_page_a_confirmer"],
+};
+
+/// 4.11 : poids et formats de fichiers annoncés avant transfert.
+/// Vérifie les liens de téléchargement pour la présence d'indices de poids
+/// (Ko, Mo, etc.) et d'extensions de fichier connues.
+pub const FICHIERS_ANNONCES: DefinitionCheck = DefinitionCheck {
+    id: "fichiers-annonces@1",
+    reads: &["page.telechargements"],
+    motifs: &[
+        "telechargement_sans_indice_poids",
+        "fichiers_annonces_a_confirmer",
+    ],
+};
+
+/// 4.12 : information d'impact environnemental sur fonctionnalités lourdes.
+/// Recherche des contrôles d'usage (sobriété, éco, impact, data saver) dans la page.
+pub const INFO_IMPACT: DefinitionCheck = DefinitionCheck {
+    id: "info-impact@1",
+    reads: &["page.controles_usage"],
+    motifs: &["controle_usage_absent", "info_impact_a_confirmer"],
+};
+
+/// 4.14 : pas de dark patterns (cases pré-cochées, fausse urgence, labyrinthe).
+/// Détecte les cases pré-cochées, les comptes à rebours, et signale à examiner.
+pub const PAS_DARK_PATTERNS: DefinitionCheck = DefinitionCheck {
+    id: "pas-dark-patterns@1",
+    reads: &["page.formulaires.champs", "page.preselectionnes"],
+    motifs: &["case_precochée_detectee", "dark_patterns_a_confirmer"],
+};
+
+/// 4.15 : moyens de contrôle des usages (sobriété, mode sombre, data saver).
+/// Vérifie la présence de contrôles d'usage identifiés dans la page.
+pub const CONTROLES_USAGE: DefinitionCheck = DefinitionCheck {
+    id: "controles-usage@1",
+    reads: &["page.controles_usage"],
+    motifs: &["controle_usage_absent", "controles_usage_a_confirmer"],
+};
+
+/// 5.3 : définition vidéo adaptée — sélecteur de qualité ou mode sobriété.
+/// Vérifie la présence de plusieurs sources vidéo ou d'un contrôle de qualité.
+pub const DEFINITION_VIDEO_PAGE: DefinitionCheck = DefinitionCheck {
+    id: "definition-video-page@1",
+    reads: &["page.media"],
+    motifs: &[
+        "video_sans_selecteur_qualite",
+        "definition_video_page_a_confirmer",
+    ],
+};
+
 pub const DEFINITIONS: &[DefinitionCheck] = &[
     COMPRESSION_TEXTE,
     POLICES_LIMITEES,
@@ -339,6 +432,15 @@ pub const DEFINITIONS: &[DefinitionCheck] = &[
     CONNEXION_BAS_DEBIT,
     NAVIGATEUR_VERSION,
     RESPONSIVE,
+    TECHNOLOGIES_STANDARDS,
+    COMPOSANTS_NATIFS,
+    MEDIAS_PERTINENTS,
+    FORMAT_SAISIE_PAGE,
+    FICHIERS_ANNONCES,
+    INFO_IMPACT,
+    PAS_DARK_PATTERNS,
+    CONTROLES_USAGE,
+    DEFINITION_VIDEO_PAGE,
 ];
 
 /// Seuils de 4.8, cités textuellement dans la fiche officielle (pas inventés).
@@ -1556,6 +1658,503 @@ pub fn responsive(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck 
     }
 }
 
+/// --- Contrôles basés sur la preuve de page (PageEvidence) ---
+/// 1.9 : technologies standard interopérables.
+/// Détecte les embeds propriétaires (Flash, Java applet, Silverlight) comme
+/// indices de non-interopérabilité. Ne peut pas prouver l'interopérabilité,
+/// seulement signaler des manquements manifestes.
+pub fn technologies_standards(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: TECHNOLOGIES_STANDARDS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: TECHNOLOGIES_STANDARDS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    for embed in &page.embeds {
+        if embed.proprietaire() {
+            motifs.push(Motif::sur(
+                "embed_proprietaire_detecte",
+                format!("{}: {}", embed.selecteur, embed.type_embed),
+            ));
+            observations.push(format!(
+                "embed propriétaire : {} ({})",
+                embed.selecteur, embed.type_embed
+            ));
+        }
+    }
+    if motifs.is_empty() {
+        motifs.push(Motif::simple("technologies_standards_a_confirmer"));
+        observations.push("aucun embed propriétaire détecté".to_owned());
+    }
+    ResultatCheck {
+        id: TECHNOLOGIES_STANDARDS.id,
+        issue: if motifs
+            .iter()
+            .any(|m| m.code == "embed_proprietaire_detecte")
+        {
+            Issue::NonConforme
+        } else {
+            Issue::SansObjet
+        },
+        motifs,
+        observations,
+    }
+}
+
+/// 4.5 : composants fonctionnels natifs majoritairement utilisés.
+/// Ratio composants non-natifs (ARIA roles) / éléments natifs.
+/// Seuil heuristique : > 30% de non-natifs = motif à examiner.
+pub fn composants_natifs(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: COMPOSANTS_NATIFS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: COMPOSANTS_NATIFS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let non_natifs = page.composants_non_natifs.len();
+    let natifs = page.elements_natifs;
+    let total = non_natifs + natifs;
+    let mut motifs = Vec::new();
+    let observations = vec![format!(
+        "composants non-natifs: {non_natifs}, éléments natifs: {natifs}"
+    )];
+    if total > 0 {
+        let ratio = non_natifs as f64 / total as f64;
+        if ratio > 0.3 {
+            motifs.push(Motif::sur(
+                "composants_non_natifs_majoritaires",
+                format!("{:.0}% de composants non-natifs", ratio * 100.0),
+            ));
+        }
+    }
+    if motifs.is_empty() {
+        motifs.push(Motif::simple("composants_natifs_a_confirmer"));
+    }
+    ResultatCheck {
+        id: COMPOSANTS_NATIFS.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 4.6 : médias porteurs d'information uniquement.
+/// Signale les médias sans contrôles, sans captions, ou en autoplay muet
+/// comme potentiellement décoratifs. Ne peut pas juger la pertinence éditoriale.
+pub fn medias_pertinents(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: MEDIAS_PERTINENTS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: MEDIAS_PERTINENTS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    for media in &page.media {
+        let suspect = !media.controls && !media.captions;
+        let autoplay_muet = media.autoplay && media.muted && media.paused == Some(false);
+        if suspect {
+            motifs.push(Motif::sur(
+                "media_sans_controles_ni_captions",
+                media.selecteur.clone(),
+            ));
+            observations.push(format!(
+                "média sans contrôles ni captions : {}",
+                media.selecteur
+            ));
+        }
+        if autoplay_muet {
+            motifs.push(Motif::sur("media_autoplay_muet", media.selecteur.clone()));
+            observations.push(format!("média en autoplay muet : {}", media.selecteur));
+        }
+    }
+    if motifs.is_empty() && !page.media.is_empty() {
+        motifs.push(Motif::simple("medias_pertinents_a_confirmer"));
+        observations.push("médias présents, pertinence éditoriale à confirmer".to_owned());
+    } else if page.media.is_empty() {
+        motifs.push(Motif::simple("medias_pertinents_a_confirmer"));
+        observations.push("aucun média détecté".to_owned());
+    }
+    ResultatCheck {
+        id: MEDIAS_PERTINENTS.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 4.10 : format de saisie attendu indiqué avant soumission.
+/// Vérifie que les champs ont label, placeholder, pattern, aria-describedby,
+/// title, autocomplete, min/max/step, minlength/maxlength comme indices de format.
+pub fn format_saisie_page(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: FORMAT_SAISIE_PAGE.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: FORMAT_SAISIE_PAGE.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    let mut total_champs = 0;
+    let mut champs_avec_indice = 0;
+    for champ in page.champs() {
+        total_champs += 1;
+        let a_indice = champ.a_label
+            || champ.a_aria_label
+            || champ.a_aria_describedby
+            || champ.a_title
+            || champ.placeholder
+            || champ.pattern
+            || champ.a_minlength
+            || champ.a_maxlength
+            || champ.a_min
+            || champ.a_max
+            || champ.a_step
+            || champ.autocomplete.is_some();
+        if a_indice {
+            champs_avec_indice += 1;
+        } else if !champ.desactive && champ.type_champ != "hidden" {
+            motifs.push(Motif::sur(
+                "champ_sans_indice_format",
+                champ.selecteur.clone(),
+            ));
+            observations.push(format!("champ sans indice de format : {}", champ.selecteur));
+        }
+    }
+    if total_champs > 0 {
+        observations.push(format!(
+            "champs analysés: {total_champs}, avec indice: {champs_avec_indice}"
+        ));
+    }
+    if motifs.is_empty() && total_champs > 0 {
+        motifs.push(Motif::simple("format_saisie_page_a_confirmer"));
+        observations.push("tous les champs ont un indice de format".to_owned());
+    } else if total_champs == 0 {
+        motifs.push(Motif::simple("format_saisie_page_a_confirmer"));
+        observations.push("aucun champ de formulaire détecté".to_owned());
+    }
+    ResultatCheck {
+        id: FORMAT_SAISIE_PAGE.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 4.11 : poids et formats de fichiers annoncés avant transfert.
+/// Vérifie les liens de téléchargement pour indice_poids et extension connue.
+pub fn fichiers_annonces(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: FICHIERS_ANNONCES.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: FICHIERS_ANNONCES.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    for dl in &page.telechargements {
+        if !dl.indice_poids {
+            motifs.push(Motif::sur(
+                "telechargement_sans_indice_poids",
+                dl.selecteur.clone(),
+            ));
+            observations.push(format!(
+                "téléchargement sans indice de poids : {} ({})",
+                dl.selecteur, dl.ext
+            ));
+        } else {
+            observations.push(format!(
+                "téléchargement avec indice de poids : {} ({})",
+                dl.selecteur, dl.ext
+            ));
+        }
+    }
+    if motifs.is_empty() && !page.telechargements.is_empty() {
+        motifs.push(Motif::simple("fichiers_annonces_a_confirmer"));
+        observations.push("tous les téléchargements ont un indice de poids".to_owned());
+    } else if page.telechargements.is_empty() {
+        motifs.push(Motif::simple("fichiers_annonces_a_confirmer"));
+        observations.push("aucun lien de téléchargement détecté".to_owned());
+    }
+    ResultatCheck {
+        id: FICHIERS_ANNONCES.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 4.12 : information d'impact environnemental sur fonctionnalités lourdes.
+/// Recherche des contrôles d'usage (sobriété, éco, impact, data saver).
+pub fn info_impact(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: INFO_IMPACT.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: INFO_IMPACT.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    if page.controles_usage.is_empty() {
+        motifs.push(Motif::simple("controle_usage_absent"));
+        observations.push("aucun contrôle d'usage (sobriété/éco) détecté".to_owned());
+    } else {
+        observations.push(format!(
+            "contrôles d'usage détectés: {}",
+            page.controles_usage.len()
+        ));
+        for c in &page.controles_usage {
+            observations.push(format!("  - {} ({})", c.selecteur, c.tag));
+        }
+    }
+    if motifs.is_empty() {
+        motifs.push(Motif::simple("info_impact_a_confirmer"));
+    }
+    ResultatCheck {
+        id: INFO_IMPACT.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 4.14 : pas de dark patterns (cases pré-cochées, fausse urgence, labyrinthe).
+/// Détecte les cases pré-cochées dans la page.
+pub fn pas_dark_patterns(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: PAS_DARK_PATTERNS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: PAS_DARK_PATTERNS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    for sel in &page.preselectionnes {
+        motifs.push(Motif::sur("case_precochée_detectee", sel.clone()));
+        observations.push(format!("case pré-cochée détectée : {}", sel));
+    }
+    if motifs.is_empty() {
+        motifs.push(Motif::simple("dark_patterns_a_confirmer"));
+        observations.push("aucune case pré-cochée détectée".to_owned());
+    }
+    ResultatCheck {
+        id: PAS_DARK_PATTERNS.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 4.15 : moyens de contrôle des usages (sobriété, mode sombre, data saver).
+/// Vérifie la présence de contrôles d'usage identifiés dans la page.
+pub fn controles_usage(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: CONTROLES_USAGE.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: CONTROLES_USAGE.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    if page.controles_usage.is_empty() {
+        motifs.push(Motif::simple("controle_usage_absent"));
+        observations.push("aucun contrôle d'usage (sobriété/éco) détecté".to_owned());
+    } else {
+        observations.push(format!(
+            "contrôles d'usage détectés: {}",
+            page.controles_usage.len()
+        ));
+        for c in &page.controles_usage {
+            observations.push(format!("  - {} ({})", c.selecteur, c.tag));
+        }
+    }
+    if motifs.is_empty() {
+        motifs.push(Motif::simple("controles_usage_a_confirmer"));
+    }
+    ResultatCheck {
+        id: CONTROLES_USAGE.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 5.3 : définition vidéo adaptée — sélecteur de qualité ou mode sobriété.
+/// Vérifie la présence de plusieurs sources vidéo (source_count > 1) ou
+/// d'un contrôle de qualité (pas directement observable, on signale l'absence).
+pub fn definition_video_page(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: DEFINITION_VIDEO_PAGE.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: DEFINITION_VIDEO_PAGE.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    let mut videos_avec_sources = 0;
+    for media in &page.media {
+        if media.tag == "video" {
+            if media.source_count > 1 {
+                videos_avec_sources += 1;
+                observations.push(format!(
+                    "vidéo avec {} sources : {}",
+                    media.source_count, media.selecteur
+                ));
+            } else {
+                motifs.push(Motif::sur(
+                    "video_sans_selecteur_qualite",
+                    media.selecteur.clone(),
+                ));
+                observations.push(format!(
+                    "vidéo sans sélecteur de qualité (1 source) : {}",
+                    media.selecteur
+                ));
+            }
+        }
+    }
+    if motifs.is_empty() && videos_avec_sources > 0 {
+        motifs.push(Motif::simple("definition_video_page_a_confirmer"));
+        observations.push("toutes les vidéos ont plusieurs sources".to_owned());
+    } else if videos_avec_sources == 0 && !page.media.iter().any(|m| m.tag == "video") {
+        motifs.push(Motif::simple("definition_video_page_a_confirmer"));
+        observations.push("aucune vidéo détectée".to_owned());
+    }
+    ResultatCheck {
+        id: DEFINITION_VIDEO_PAGE.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
 fn est_video(request: &NetworkRequest) -> bool {
     let mime = content_type(request)
         .split(';')
@@ -1616,6 +2215,31 @@ pub fn run(id: &str, capture: &NetworkCapture, hotes: &[String]) -> Option<Resul
         "connexion-bas-debit" => Some(connexion_bas_debit(capture, hotes)),
         "navigateur-version" => Some(navigateur_version(capture, hotes)),
         "responsive" => Some(responsive(capture, hotes)),
+        _ => None,
+    }
+}
+
+/// Exécute un contrôle basé sur la preuve de page (`PageEvidence`).
+/// Retourne `None` pour un identifiant inconnu ou si la preuve de page est requise
+/// mais non fournie.
+#[must_use]
+pub fn run_page(
+    id: &str,
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> Option<ResultatCheck> {
+    let nom = id.split('@').next().unwrap_or(id);
+    match nom {
+        "technologies-standards" => Some(technologies_standards(_capture, _hotes, page)),
+        "composants-natifs" => Some(composants_natifs(_capture, _hotes, page)),
+        "medias-pertinents" => Some(medias_pertinents(_capture, _hotes, page)),
+        "format-saisie-page" => Some(format_saisie_page(_capture, _hotes, page)),
+        "fichiers-annonces" => Some(fichiers_annonces(_capture, _hotes, page)),
+        "info-impact" => Some(info_impact(_capture, _hotes, page)),
+        "pas-dark-patterns" => Some(pas_dark_patterns(_capture, _hotes, page)),
+        "controles-usage" => Some(controles_usage(_capture, _hotes, page)),
+        "definition-video-page" => Some(definition_video_page(_capture, _hotes, page)),
         _ => None,
     }
 }

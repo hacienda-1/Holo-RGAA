@@ -7,6 +7,7 @@
 use rgaa_audit_rgesn::declaration::Declaration;
 use rgaa_audit_rgesn::rapport_markdown::rendre;
 use rgaa_audit_rgesn::RapportRgesn;
+use rgaa_config_collector::ConfigEvidence;
 use rgaa_obscura::NetworkCapture;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -21,6 +22,9 @@ pub struct RgesnAuditInput {
     /// Déclaration d'équipe YAML (`reponses` / `confirmations`), facultative.
     #[serde(default)]
     pub declaration_yaml: Option<String>,
+    /// Évidence de configuration JSON (infra, CI/CD, DB) pour critères configuration.
+    #[serde(default)]
+    pub config_json: Option<String>,
     /// Date d'évaluation `AAAA-MM-JJ` (défaut : date du système).
     #[serde(default)]
     pub date: Option<String>,
@@ -71,8 +75,16 @@ pub(crate) fn rgesn_audit(input: RgesnAuditInput) -> Result<serde_json::Value, M
             "date invalide {date:?} : attendu AAAA-MM-JJ (date du calendrier)"
         )));
     }
+    let config = input
+        .config_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|error| McpFailure::invalid(format!("config JSON invalide : {error}")))?;
     let rapport = RapportRgesn::auditer_avec(
         Some(&capture),
+        None, // MCP: pas de preuve de page fournie
+        config.as_ref(),
         declaration.as_ref(),
         &date,
         seuils.as_ref(),

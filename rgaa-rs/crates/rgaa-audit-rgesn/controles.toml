@@ -338,3 +338,102 @@ motifs = ["responsive_non_observable"]
 source = "rejeu multi-viewport (mobile, tablette, desktop)"
 preuve = "la fiche exige l'adaptation aux différentes tailles d'affichage"
 limite = "non observable dans une capture unique ; nécessite rejeu multi-viewport"
+
+[[controles]]
+id = "rgesn.technologies.standards"
+critere = "rgesn:1.9"
+automatisation = "assiste"
+check = "technologies-standards@1"
+etablit_conformite = false
+motifs = ["embed_proprietaire_detecte", "technologies_standards_a_confirmer"]
+source = "preuve de page : embeds (object, embed, applet) et leur type MIME"
+preuve = "la fiche exige des technologies standard interopérables (Web App), pas de technologies propriétaires"
+limite = "l'absence d'embed propriétaire ne prouve pas l'interopérabilité ; seul un manquement manifeste est détectable"
+
+[[controles]]
+id = "rgesn.composants.natifs"
+critere = "rgesn:4.5"
+automatisation = "assiste"
+check = "composants-natifs@1"
+etablit_conformite = false
+motifs = ["composants_non_natifs_majoritaires", "composants_natifs_a_confirmer"]
+source = "preuve de page : éléments avec role ARIA non-natif vs éléments HTML natifs"
+preuve = "la fiche exige le recours majoritaire aux composants natifs du navigateur/système"
+limite = "ratio heuristique (>30% non-natifs) ; la nécessité technique de composants non-natifs demande un jugement humain"
+
+[[controles]]
+id = "rgesn.medias.pertinents"
+critere = "rgesn:4.6"
+automatisation = "assiste"
+check = "medias-pertinents@1"
+etablit_conformite = false
+motifs = ["media_sans_controles_ni_captions", "media_autoplay_muet", "medias_pertinents_a_confirmer"]
+source = "preuve de page : médias (video, audio) avec contrôles, captions, autoplay/muted"
+preuve = "la fiche exige que les médias soient porteurs d'information, pas purement décoratifs"
+limite = "la pertinence éditoriale ne se juge pas automatiquement ; signale seulement les médias suspects (sans contrôles, autoplay muet)"
+
+[[controles]]
+id = "rgesn.format.saisie.page"
+critere = "rgesn:4.10"
+automatisation = "assiste"
+check = "format-saisie-page@1"
+etablit_conformite = false
+motifs = ["champ_sans_indice_format", "format_saisie_page_a_confirmer"]
+source = "preuve de page : champs de formulaire (label, placeholder, pattern, aria-describedby, title, autocomplete, min/max/step, minlength/maxlength)"
+preuve = "la fiche exige l'information du format de saisie attendu avant soumission"
+limite = "la présence d'un indice ne garantit pas sa clarté ni son exhaustivité ; jugement humain requis"
+
+[[controles]]
+id = "rgesn.fichiers.annonces"
+critere = "rgesn:4.11"
+automatisation = "assiste"
+check = "fichiers-annonces@1"
+etablit_conformite = false
+motifs = ["telechargement_sans_indice_poids", "fichiers_annonces_a_confirmer"]
+source = "preuve de page : liens de téléchargement avec indice de poids (Ko, Mo, etc.) et extension"
+preuve = "la fiche exige l'annonce des poids et formats avant transfert (>=10 Mo pour téléchargements)"
+limite = "l'indice de poids est détecté par regex dans le texte environnant ; ne vérifie pas l'exactitude"
+
+[[controles]]
+id = "rgesn.info.impact"
+critere = "rgesn:4.12"
+automatisation = "assiste"
+check = "info-impact@1"
+etablit_conformite = false
+motifs = ["controle_usage_absent", "info_impact_a_confirmer"]
+source = "preuve de page : contrôles d'usage (sobriété, éco, impact, data saver, mode sombre)"
+preuve = "la fiche exige d'informer l'utilisateur des impacts environnementaux des fonctionnalités lourdes"
+limite = "recherche par mots-clés dans les boutons/liens ; ne valide pas la qualité de l'information"
+
+[[controles]]
+id = "rgesn.pas.dark.patterns"
+critere = "rgesn:4.14"
+automatisation = "assiste"
+check = "pas-dark-patterns@1"
+etablit_conformite = false
+motifs = ["case_precochée_detectee", "dark_patterns_a_confirmer"]
+source = "preuve de page : cases pré-cochées (checkbox/radio checked), présélectionnés"
+preuve = "la fiche interdit les dark patterns (cases pré-cochées, fausse urgence, labyrinthe)"
+limite = "ne détecte que les cases pré-cochées statiques ; fausse urgence et labyrinthe demandent interaction"
+
+[[controles]]
+id = "rgesn.controles.usage"
+critere = "rgesn:4.15"
+automatisation = "assiste"
+check = "controles-usage@1"
+etablit_conformite = false
+motifs = ["controle_usage_absent", "controles_usage_a_confirmer"]
+source = "preuve de page : contrôles d'usage (sobriété, éco, impact, data saver, mode sombre)"
+preuve = "la fiche exige un mode d'affichage/usage sobre et l'information sur l'empreinte environnementale"
+limite = "même détection que 4.12 ; ne valide pas les gains environnementaux associés"
+
+[[controles]]
+id = "rgesn.definition.video.page"
+critere = "rgesn:5.3"
+automatisation = "assiste"
+check = "definition-video-page@1"
+etablit_conformite = false
+motifs = ["video_sans_selecteur_qualite", "definition_video_page_a_confirmer"]
+source = "preuve de page : éléments video avec plusieurs sources (source_count > 1)"
+preuve = "la fiche exige une définition adaptée par terminal et un mode sobriété accessible"
+limite = "ne détecte que la présence de multiples sources ; le mode sobriété et la mémorisation du choix ne sont pas observables"
