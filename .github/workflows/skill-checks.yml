@@ -1,10 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
-# Contrôles Tier 1 de NVIDIA SkillEvaluator sur les plugins agents (PRD Holo Compte F-EVAL-5, ADR 0006).
-# Sans clé de modèle. Workflow et image épinglés (SHA / digest) d'après ci/bundles/1.4.0/skill-checks.yml ;
-# une montée de version se relit et se re-épingle à la main (l'outil est « Experimental »).
+# Contrôles NVIDIA SkillEvaluator sur les plugins agents Holo (PRD Holo Compte F-EVAL-5, ADR 0006, issue #1005) :
+# - Tier 1 strict (job « skills ») : qualité, schéma, sécurité et Harness Check (Claude Code, Codex, …) sur chaque
+#   changement de skill, sans clé de modèle. Workflow et image épinglés (SHA / digest) d'après ci/bundles/1.4.0 ;
+#   une montée de version se relit et se re-épingle à la main (l'outil est « Experimental »), y compris dans
+#   scripts/check-skill-eval-coverage.py qui vérifie que les épingles tiennent.
+# - Tier 2 (job « tier2-catalog ») : recouvrement sémantique du catalogue de la suite, avec clé de fournisseur
+#   (embeddings + chat) ; sans clé, le job s'arrête proprement (même convention que judge-promotion.yml).
+# - Tier 3 (job « tier3-lift ») : apport mesuré avec/sans skill sur les tâches fictives des comptes dorés,
+#   non bloquant (continue-on-error), avec clé de fournisseur ; sans clé, arrêt propre.
+# - Gardes « catalog-guards » : couverture du catalogue (chaque skill du dépôt est dans le workflow et le
+#   catalogue) et hygiène des jeux de données (aucune donnée client, contrat des tâches et du MCP) — sans clé.
 # SHA et digest relus le 2026-12-02 : repris tels quels du modèle officiel 1.4.0 (le workflow réutilisable ne
-# lance que l'image épinglée, lecture seule, sans identifiants). Pas de timeout-minutes ici : GitHub ne l'admet
-# pas sur un job qui appelle un workflow réutilisable.
+# lance que l'image épinglée, lecture seule, sans identifiants). Pas de timeout-minutes sur le job « skills » :
+# GitHub ne l'admet pas sur un job qui appelle un workflow réutilisable.
 name: Skill checks
 on:
   pull_request:
@@ -19,6 +27,13 @@ on:
       - ".github/workflows/release.yml"
       - "docs/wayfinder/decouverte-agences/*.xlsx"
       - ".github/workflows/skill-checks.yml"
+      - "evals/**"
+      - "scripts/check-skill-eval-coverage.py"
+      - "scripts/check-eval-datasets.py"
+      - "scripts/build-tier3-datasets.py"
+      - "scripts/run-tier2-catalog.sh"
+      - "scripts/run-tier3-lift.sh"
+      - "scripts/tests/test_build_tier3_datasets.py"
   push:
     branches: [master]
     paths:
@@ -32,6 +47,13 @@ on:
       - ".github/workflows/release.yml"
       - "docs/wayfinder/decouverte-agences/*.xlsx"
       - ".github/workflows/skill-checks.yml"
+      - "evals/**"
+      - "scripts/check-skill-eval-coverage.py"
+      - "scripts/check-eval-datasets.py"
+      - "scripts/build-tier3-datasets.py"
+      - "scripts/run-tier2-catalog.sh"
+      - "scripts/run-tier3-lift.sh"
+      - "scripts/tests/test_build_tier3_datasets.py"
   workflow_dispatch:
 permissions:
   contents: read
@@ -66,6 +88,71 @@ jobs:
       enforcement-mode: strict
       scan-mode: auto
       llm: false
+  catalog-guards:
+    name: Gardes couverture et jeux de données
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Couverture SkillEvaluator (chaque skill du dépôt est dans le workflow Tier 1 et le catalogue)
+        run: python3 scripts/check-skill-eval-coverage.py
+      - name: Hygiène des jeux de données (aucune donnée client, contrat des tâches et du MCP)
+        run: python3 scripts/check-eval-datasets.py
+      - name: Tests du constructeur de jeux Tier 3
+        run: python3 -m unittest discover -s scripts/tests -p 'test_build_tier3_datasets.py' -v
+  tier2-catalog:
+    name: SkillEvaluator Tier 2 (catalogue)
+    # Les gardes d'hygiène précèdent tout envoi de données au fournisseur.
+    needs: [skills, catalog-guards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # Clé de fournisseur (embeddings + chat). Sans clé, le script s'arrête
+      # proprement au lieu d'échouer (convention judge-promotion.yml).
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installer SkillEvaluator épinglé
+        # Même release que l'image Tier 1 (ADR 0006) ; une montée de version se
+        # relit et se re-épingle à la main (outil « Experimental »).
+        run: python -m pip install "skillevaluator[tier2]==1.4.0"
+      - name: Mesurer le recouvrement du catalogue de la suite
+        run: bash scripts/run-tier2-catalog.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: skillevaluator-tier2-catalog
+          path: eval-reports/
+          if-no-files-found: warn
+          retention-days: 14
+  tier3-lift:
+    name: SkillEvaluator Tier 3 (apport, non bloquant)
+    # Les gardes d'hygiène précèdent tout envoi de données au fournisseur.
+    needs: [skills, catalog-guards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    # Volontairement non bloquant jusqu'à l'établissement d'une référence (ADR 0006).
+    continue-on-error: true
+    env:
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installer SkillEvaluator épinglé
+        run: python -m pip install "skillevaluator[tier3]==1.4.0"
+      - name: Valider les jeux et mesurer l'apport sur les comptes dorés fictifs
+        run: bash scripts/run-tier3-lift.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: skillevaluator-tier3-lift
+          path: eval-reports/
+          if-no-files-found: warn
+          retention-days: 14
   domain-contract:
     runs-on: ubuntu-latest
     steps:

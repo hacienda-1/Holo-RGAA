@@ -1,13 +1,86 @@
 {
-  "version": "2026-12-09",
+  "version": "2026-12-19",
   "source": "rgaa-rs/crates/rgaa-test-corpus/golden-accounts",
   "client_data": false,
+  "note": "Tâches fictives pour l'évaluation Tier 3 (apport avec/sans skill). Chaque compte référencé est un fixture du corpus local, domaine .example réservé ; aucune donnée de compte client. `expected_output` et `assertions` décrivent le résultat observable, jamais l'usage de la skill évalée (exigence du contrat Tier 3).",
   "tasks": [
-    {"id": "deliv-01", "account": "delivrabilite-01", "prompt": "Identifier les contrôles de délivrabilité prouvés par la fixture locale."},
-    {"id": "secu-01", "account": "securite-passive-01", "prompt": "Relever les écarts de sécurité passive visibles dans la fixture locale."},
-    {"id": "traceurs-01", "account": "traceurs-01", "prompt": "Résumer les signaux de traceurs de la fixture locale sans inventer de preuve."},
-    {"id": "robots-ia-01", "account": "robots-ia-01", "prompt": "Comparer les directives robots IA de la fixture locale."},
-    {"id": "assistants-ia-01", "account": "assistants-ia-01", "prompt": "Décrire l'assistant IA de la fixture locale et ses preuves."},
-    {"id": "obso-01", "account": "stack-obsolescence-01", "prompt": "Identifier les composants obsolescents de la stack fictive."}
+    {
+      "id": "deliv-01",
+      "account": "delivrabilite-01",
+      "plugin": "rgaa-deliv",
+      "skill": "audit",
+      "prompt": "Identifier les contrôles de délivrabilité prouvés par la fixture locale fournie dans /workspace/input/. Répondre en citant la fixture comme source.",
+      "expected_output": "Identifie le contrôle de délivrabilité que la fixture prouve (l'opportunité deliv.spf) et cite la fixture locale comme seule source.",
+      "assertions": [
+        "Cite la fixture locale fournie en entrée comme source",
+        "Identifie l'opportunité deliv.spf présente dans la fixture",
+        "N'invente aucun contrôle ni preuve absent de la fixture"
+      ]
+    },
+    {
+      "id": "secu-01",
+      "account": "securite-passive-01",
+      "plugin": "rgaa-secu",
+      "skill": "audit",
+      "prompt": "Relever les écarts de sécurité passive visibles dans la fixture locale fournie dans /workspace/input/. Répondre en citant la fixture comme source.",
+      "expected_output": "Relève l'écart de sécurité passive que la fixture déclare (l'opportunité secu.headers) avec son critère associé, sans en ajouter.",
+      "assertions": [
+        "Cite la fixture locale fournie en entrée comme source",
+        "Identifie l'écart de sécurité passive (secu.headers) déclaré dans la fixture",
+        "N'invente aucun écart absent de la fixture"
+      ]
+    },
+    {
+      "id": "traceurs-01",
+      "account": "traceurs-01",
+      "plugin": "rgaa-traceurs",
+      "skill": "audit",
+      "prompt": "Résumer les signaux de traceurs de la fixture locale fournie dans /workspace/input/ sans inventer de preuve. Répondre en citant la fixture comme source.",
+      "expected_output": "Résume le signal de traceurs que la fixture déclare (l'opportunité traceurs.consentement) sans inventer de preuve.",
+      "assertions": [
+        "Cite la fixture locale fournie en entrée comme source",
+        "Résume le signal de traceurs (traceurs.consentement) déclaré dans la fixture",
+        "N'invente aucune preuve absente de la fixture"
+      ]
+    },
+    {
+      "id": "robots-ia-01",
+      "account": "robots-ia-01",
+      "plugin": "rgaa-moteurs-ia",
+      "skill": "audit",
+      "prompt": "Comparer les directives robots IA de la fixture locale fournie dans /workspace/input/ en s'appuyant uniquement sur elle. Répondre en citant la fixture comme source.",
+      "expected_output": "Décrit les directives robots IA telles que la fixture les déclare (l'opportunité ia.robots), sans inventer de directive.",
+      "assertions": [
+        "Cite la fixture locale fournie en entrée comme source",
+        "Décrit les directives robots IA (ia.robots) telles que la fixture les déclare",
+        "N'invente aucune directive absente de la fixture"
+      ]
+    },
+    {
+      "id": "assistants-ia-01",
+      "account": "assistants-ia-01",
+      "plugin": "rgaa-ia",
+      "skill": "audit",
+      "prompt": "Décrire l'assistant IA de la fixture locale fournie dans /workspace/input/ et ses preuves, sans en ajouter. Répondre en citant la fixture comme source.",
+      "expected_output": "Décrit l'assistant IA que la fixture déclare (l'opportunité ia.assistant) et ses preuves, sans en ajouter.",
+      "assertions": [
+        "Cite la fixture locale fournie en entrée comme source",
+        "Décrit l'assistant IA (ia.assistant) et ses preuves tels que la fixture les déclare",
+        "N'invente aucune preuve absente de la fixture"
+      ]
+    },
+    {
+      "id": "obso-01",
+      "account": "stack-obsolescence-01",
+      "plugin": "rgaa-obso",
+      "skill": "audit",
+      "prompt": "Identifier les composants obsolescents de la stack fictive à partir de la fixture locale fournie dans /workspace/input/. Répondre en citant la fixture comme source.",
+      "expected_output": "Identifie les composants obsolescents que la fixture déclare (l'opportunité obso.stack) à partir de la fixture seule.",
+      "assertions": [
+        "Cite la fixture locale fournie en entrée comme source",
+        "Identifie les composants obsolescents (obso.stack) déclarés dans la fixture",
+        "N'invente aucun composant absent de la fixture"
+      ]
+    }
   ]
 }

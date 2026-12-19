@@ -209,20 +209,41 @@ sondes en revue seule ne rendent délibérément jamais `pass`, et il compte
 rapporte 54 problèmes sur un arbre sain. À réécrire en garde (attendre
 `outcome`, pas `pass`) ou à retirer.
 
-## Contrôles des plugins agents (SkillEvaluator, Tier 1)
+## Contrôles des plugins agents (SkillEvaluator, tiers 1 à 3)
 
 Le workflow `.github/workflows/skill-checks.yml` lance [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator)
-(Tier 1, **sans clé de modèle**) sur les skills de `rgaa-consultant`, `acces-accessibility` et `rgaa-codex` :
-qualité (seuil 70/100), schéma, licence, PII, Unicode, sécurité (SkillSpector, Gitleaks, Bandit) et **Harness Check**
-(chaque agent profilé, dont Claude Code et Codex, charge-t-il la skill ?). Sur une PR, seules les skills modifiées
-sont analysées ; sur `master`, toutes. Mode `strict` : un contrôle requis qui échoue, ou un scanner qui ne tourne pas
-(résultat `INCOMPLETE`), fait échouer le job.
+sur toute la surface de skills de Holo Agency (chaque répertoire `rgaa-rs/plugins/*/skills` ; `rgaa-chrome` est une
+extension de navigateur, sans skills : hors champ). Issue #1005, ADR 0006.
 
-- Ce que cette couche prouve : les plugins sont bien formés, sûrs et chargés par les agents. Elle ne prouve **rien**
+- **Tier 1** (job `skills`, **sans clé de modèle**, mode `strict`) : qualité (seuil 70/100), schéma, licence, PII,
+  Unicode, sécurité (SkillSpector, Gitleaks, Bandit) et **Harness Check** (chaque agent profilé, dont Claude Code et
+  Codex, charge-t-il la skill ?). Sur une PR, seules les skills modifiées sont analysées ; sur `master` et au
+  tag de release, toutes. Un contrôle requis qui échoue, ou un scanner qui ne tourne pas (résultat `INCOMPLETE`),
+  fait échouer le job. `.github/workflows/release.yml` rejoue le Tier 1 sur les skills agence
+  (`validate-agency-skills`) comme porte de publication.
+- **Gardes** (job `catalog-guards`, sans clé) : `scripts/check-skill-eval-coverage.py` exige que chaque
+  `rgaa-rs/plugins/*/skills` du dépôt soit listé à la fois dans le workflow et dans `evals/catalog/plugins.toml`,
+  et vérifie les épingles SHA/digest de l'évaluateur ; `scripts/check-eval-datasets.py` scanne les jeux
+  d'évaluation (`evals/` + fixtures des comptes dorés) contre la famille PII Tier 1 — aucune donnée client — et
+  valide le contrat des tâches Tier 3 et de la déclaration MCP.
+- **Tier 2** (job `tier2-catalog`) : recouvrement sémantique du catalogue de la suite — `similarity-check
+  --save-catalog` assemble le catalogue d'embeddings, puis `tier2 --catalog` statue sur chaque skill. **Nécessite
+  une clé de fournisseur** (`NVIDIA_API_KEY` : embeddings + chat) ; bloquant dès qu'il peut tourner (code 1 sur
+  trouvaille HIGH/CRITICAL), arrêt propre sans clé (convention `judge-promotion.yml`).
+- **Tier 3** (job `tier3-lift`) : apport mesuré avec/sans skill sur six tâches fictives des comptes dorés
+  (`evals/tasks/golden-accounts.json` converti par `scripts/build-tier3-datasets.py`, puis `skillevaluator tier3
+  evaluate`, Docker + clé de fournisseur). Le contrat de jeux (`tier3 validate --strict`) est validé à chaque run,
+  clé ou non ; l'évaluation en direct est **non bloquant** (`continue-on-error`, ADR 0006).
+
+- Ce que cette couche prouve : les plugins sont bien formés, sûrs, chargés par les agents, sans recouvrement
+  bloquant dans la suite, et l'apport des skills est mesuré sur des tâches fictives. Elle ne prouve **rien**
   sur la justesse des verdicts du moteur (couvert par les couches ci-dessus et par les comptes dorés).
-- Workflow et image sont **épinglés** (SHA et digest, version 1.4.0) : l'outil est « Experimental » ; relire avant
-  de monter de version.
-- Local : `pip install skillevaluator`, puis `skillevaluator harness-check rgaa-rs/plugins/rgaa-consultant` et
-  `skillevaluator tier1 <skill> --no-llm` (scanners à installer pour une couverture complète).
-- Tiers 2 (recouvrement) et 3 (apport mesuré, avec clé de modèle et Docker) : hors de ce job, voir ADR 0006.
+- Workflow et image sont **épinglés** (SHA et digest, version 1.4.0 ; les jobs pip épinglent
+  `skillevaluator[tier2|tier3]==1.4.0`) : l'outil est « Experimental » ; relire avant de monter de version —
+  `scripts/check-skill-eval-coverage.py` fait échouer la CI tant que les épingles ne sont pas alignées.
+- Local : `pip install "skillevaluator[tier3]==1.4.0"`, puis `skillevaluator harness-check rgaa-rs/plugins/rgaa-consultant`,
+  `skillevaluator tier1 <skill> --no-llm` (scanners à installer pour une couverture complète) et
+  `bash scripts/run-tier3-lift.sh` (sans clé : construction + validation des jeux seulement).
+- Rapports et jeux : aucune donnée client, version de l'évaluateur et commit enregistrés
+  (`evals/README.md`, `eval-reports/evaluator-metadata.json` en artefact de chaque run).
 
