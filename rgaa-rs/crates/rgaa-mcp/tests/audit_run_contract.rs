@@ -46,3 +46,64 @@ fn global_audit_run_is_versioned_replayable_and_account_bound() {
         Err(AuditRunError::ForeignBinding)
     );
 }
+
+#[test]
+fn rgaa_result_is_handed_off_with_plan_findings_and_review_state() {
+    let audit: rgaa_core::AuditResult = serde_json::from_value(serde_json::json!({
+        "audit_id": "run-rgaa",
+        "url": "https://example.test/",
+        "navigateur_audit": null,
+        "pages": [{
+            "url": "https://example.test/",
+            "title": "Accueil",
+            "criteria": [{
+                "criterion_id": "1.1",
+                "title": "Images",
+                "classification": "Deterministe",
+                "status": "needs_review",
+                "violations": [],
+                "confidence": null,
+                "raw_confidence": null,
+                "justification": "Chrome unavailable",
+                "source": "obscura",
+                "review_required": true,
+                "evidence": [{"kind": "dom", "hash": "sha256:dom", "location": null}]
+            }],
+            "compliance_rate": 0.0,
+            "crawl_depth": 0
+        }],
+        "site_criteria": [],
+        "total_criteria": 1,
+        "passed": 0,
+        "failed": 0,
+        "na": 0,
+        "overall_compliance": 0.0,
+        "taux_global": 0.0,
+        "coverage_percent": 0.0,
+        "etat_conformite": "à vérifier",
+        "duration_ms": 1
+    }))
+    .expect("audit fixture");
+
+    let run = AuditRun::from_rgaa_result(&audit, "org-1", "account-1");
+    assert_eq!(run.asset_id, audit.url);
+    assert_eq!(
+        run.observations[0].payload.as_ref().unwrap()["referential_version"],
+        "RGAA 4.1.2"
+    );
+    let finding = &run.observations[0].payload.as_ref().unwrap()["criteria"][0];
+    assert_eq!(finding["criterion_id"], "1.1");
+    assert_eq!(finding["engine"], "AxeCore");
+    assert_eq!(finding["status"], "needs_review");
+    assert_eq!(finding["evidence_identity"][0], "sha256:dom");
+    assert_eq!(finding["review_required"], true);
+    assert_eq!(run.captures[0].completeness, "incomplete");
+    assert_eq!(
+        run.validate_binding("org-1", "other-account", &audit.url),
+        Err(AuditRunError::ForeignBinding)
+    );
+    assert_eq!(
+        audit.pages[0].criteria[0].status,
+        rgaa_core::CriterionStatus::NeedsReview
+    );
+}

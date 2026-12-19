@@ -462,6 +462,9 @@ pub struct PageResult {
 pub struct AuditResult {
     pub audit_id: String,
     pub url: String,
+    /// Account-scoped, domain-neutral envelope for cross-domain handoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit_run: Option<crate::AuditRun>,
     /// Automation engine and version verified for this audit, e.g. `obscura 0.2.4`.
     #[serde(default)]
     pub navigateur_audit: Option<String>,
