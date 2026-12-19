@@ -1691,6 +1691,8 @@ macro_rules! tool_router_impl {
                 pub async fn seo_snapshot_on_audit_run(&self, request: rmcp::handler::server::wrapper::Parameters<SeoSnapshotInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("seo.snapshot_on_audit_run")?;
                     let input = request.0;
+                    crate::tools::seo::validate_seo_site(&input.snapshot)
+                        .map_err(McpFailure::into_error_data)?;
                     let imports = self.seo_import_provider
                         .import(&input.account_id)
                         .await

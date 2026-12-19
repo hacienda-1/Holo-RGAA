@@ -76,20 +76,24 @@ fn snapshot() -> Value {
     json!({"date":"2026-12-19","site":"https://example.test/"})
 }
 
-#[tokio::test]
-async fn frozen_seo_snapshot_is_deterministic_separate_and_provenance_bearing() {
+fn make_server(provider: Arc<dyn SeoImportProvider>) -> ToolServer {
     let bridge = Arc::new(LazyObscuraBridge::new(
         rgaa_obscura::ObscuraBridge::with_binary_path("/no-browser".into()),
     ));
-    let server = ToolServer::new(
+    ToolServer::new(
         Arc::new(ObscuraAnalyzeService::new(Arc::clone(&bridge))),
         Arc::new(RemediationServiceImpl::default()),
-        Arc::new(ObscuraGuidedService::new(Arc::clone(&bridge))),
+        Arc::new(ObscuraGuidedService::new(bridge)),
         Arc::new(FixedAudit),
         Arc::new(rgaa_mcp::server::NoOpStorageService),
     )
     .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()))
-    .with_seo_import_provider(Arc::new(ImportStub));
+    .with_seo_import_provider(provider)
+}
+
+#[tokio::test]
+async fn frozen_seo_snapshot_is_deterministic_separate_and_provenance_bearing() {
+    let server = make_server(Arc::new(ImportStub));
 
     let input = SeoSnapshotInput {
         snapshot: snapshot(),
@@ -155,15 +159,7 @@ async fn frozen_seo_snapshot_is_deterministic_separate_and_provenance_bearing() 
         .0;
     assert_eq!(first["canonical_run"], again["canonical_run"]);
 
-    let foreign_server = ToolServer::new(
-        Arc::new(ObscuraAnalyzeService::new(Arc::clone(&bridge))),
-        Arc::new(RemediationServiceImpl::default()),
-        Arc::new(ObscuraGuidedService::new(bridge)),
-        Arc::new(FixedAudit),
-        Arc::new(rgaa_mcp::server::NoOpStorageService),
-    )
-    .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()))
-    .with_seo_import_provider(Arc::new(ForeignImport));
+    let foreign_server = make_server(Arc::new(ForeignImport));
     assert!(foreign_server
         .seo_snapshot_on_audit_run(Parameters(SeoSnapshotInput {
             snapshot: snapshot(),
@@ -176,4 +172,21 @@ async fn frozen_seo_snapshot_is_deterministic_separate_and_provenance_bearing() 
         }))
         .await
         .is_err());
+}
+
+#[tokio::test]
+async fn mcp_refuses_a_loopback_seo_site() {
+    let server = make_server(Arc::new(ImportStub));
+    let result = server
+        .seo_snapshot_on_audit_run(Parameters(SeoSnapshotInput {
+            snapshot: json!({"date":"2026-12-19","site":"http://127.0.0.1/"}),
+            source: "fixture".into(),
+            period: "2026-12-19".into(),
+            run_id: "run-private".into(),
+            organization_id: "org-1".into(),
+            account_id: "account-1".into(),
+            asset_id: "asset-1".into(),
+        }))
+        .await;
+    assert!(result.is_err());
 }

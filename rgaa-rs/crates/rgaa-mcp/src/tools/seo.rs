@@ -83,16 +83,8 @@ pub(crate) fn seo_snapshot(
     if input.source.trim().is_empty() || input.period.trim().is_empty() {
         return Err(McpFailure::invalid("source et period sont obligatoires"));
     }
+    validate_seo_site(&input.snapshot)?;
     let mut snapshot_value = input.snapshot;
-    let site = snapshot_value
-        .get("site")
-        .and_then(Value::as_str)
-        .ok_or_else(|| McpFailure::invalid("instantané SEO sans URL de site"))?;
-    if !rgaa_spider::public_http_url(site) {
-        return Err(McpFailure::invalid(
-            "site : http(s) public, sans identifiants ni adresse privée",
-        ));
-    }
     for import in &imports {
         let section = match import.provider.as_str() {
             "search-console" => "gsc",
@@ -170,6 +162,19 @@ pub(crate) fn seo_snapshot(
         .map_err(|e| McpFailure::invalid(e.to_string()))?;
     let canonical_run = run.canonical_json();
     Ok(serde_json::json!({"run": run, "canonical_run": canonical_run}))
+}
+
+pub(crate) fn validate_seo_site(snapshot: &Value) -> Result<(), McpFailure> {
+    let site = snapshot
+        .get("site")
+        .and_then(Value::as_str)
+        .ok_or_else(|| McpFailure::invalid("instantané SEO sans URL de site"))?;
+    if !rgaa_spider::public_http_url(site) {
+        return Err(McpFailure::invalid(
+            "site : http(s) public, sans identifiants ni adresse privée",
+        ));
+    }
+    Ok(())
 }
 
 /// A provenance-bearing provider import supplied by the account connector layer.
