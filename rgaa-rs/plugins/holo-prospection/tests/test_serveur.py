@@ -7,10 +7,10 @@ from email import policy
 from email.parser import BytesParser
 from pathlib import Path
 
-from classeur_fictif import creer
+from classeur_fictif import KIT, creer
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-from openpyxl import Workbook, load_workbook
+from openpyxl import load_workbook
 
 plugin = Path(__file__).resolve().parents[1]
 
@@ -20,40 +20,11 @@ async def test():
         path = Path(tmp) / "prospects.xlsx"
         creer(path)
         offre = Path(tmp) / "e-commerce.xlsx"
-        book = Workbook()
-        decision = book.active
-        decision.title = "Décision"
+        book = load_workbook(KIT / "decouverte.xlsx")
+        decision = book["Décision"]
         decision["B3"] = "E-commerce"
         decision["B4"] = "A"
-        feuille = book.create_sheet("Entretiens")
-        feuille.append(["Test"])
-        feuille.append(
-            [
-                "Agence ID",
-                "Entretien",
-                "Profil",
-                "Découvre Holo",
-                "Événement passé",
-                "Échéance future",
-                "Budget identifié",
-                "Prix accepté €",
-                "Engagement",
-                "Réf. justificatif",
-                "Déclencheur ou refus",
-                "Supplément accepté",
-                "Spécifique",
-                "Revente €",
-                "Coût humain €",
-                "Marge agence",
-                "Action et date",
-                "Groupe",
-                "Validation",
-                "Ferme",
-                "Saisie finie",
-                "Pièce vérifiée",
-            ]
-        )
-        feuille["P3"] = "=1"
+        decision["B5"] = 149
         book.save(offre)
         config = json.loads((plugin / ".mcp.json").read_text())["holo-prospection"]
         config["args"] = [

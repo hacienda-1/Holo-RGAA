@@ -1,77 +1,34 @@
 """Campagne locale reproductible sans aucune donnée de prospection."""
 
-from openpyxl import Workbook
+from pathlib import Path
+
+from openpyxl import load_workbook
+
+KIT = Path(__file__).resolve().parents[4] / "docs/wayfinder/decouverte-agences"
 
 
 def creer(path):
-    book = Workbook()
-    bilan = book.active
-    bilan.title = "Bilan"
-    bilan["B2"] = '=COUNTIF(Invitations!J2:J37,"Réservé")'
-    contacts = book.create_sheet("Invitations")
-    contacts.append(
-        [
-            "ID agence",
-            "Groupe",
-            "Agence",
-            "Source publique",
-            "Effectif",
-            "Rôle visé",
-            "Volume A ou B",
-            "Décideur confirmé",
-            "Connaissait Holo",
-            "Statut",
-            "Invitation",
-            "Relance",
-            "Entretien",
-            "Profil",
-            "Note / suite",
-            "Interlocuteur potentiel",
-            "Fonction publiée ou à demander",
-            "E-mail professionnel",
-            "Téléphone public",
-            "Source contact",
-            "Source fonction",
-            "Identification",
-        ]
+    book = load_workbook(KIT / "recrutement.xlsx")
+    contacts = book["Invitations"]
+    messages = book["Messages"]
+    assert all(
+        c.value is None
+        for row in contacts.iter_rows(min_row=2)
+        for c in row
+        if c.column != 14
     )
-    messages = book.create_sheet("Messages")
-    messages.append(
-        [
-            "Lot",
-            "Groupe",
-            "Agence",
-            "ID",
-            "Canal proposé",
-            "Objet",
-            "Invitation à copier",
-            "Relance unique · J+5 ouvrés",
-            "Source du motif",
-            "Appel ou formulaire · version courte",
-        ]
-    )
+    assert all(c.value is None for row in messages.iter_rows(min_row=2) for c in row)
     for n in range(36):
         ident = f"AG{n + 1:03}"
         groupe = "A" if n < 18 else "B"
         agence = f"Agence fictive {n + 1}"
         email = f"agence{n + 1}@example.invalid"
-        contacts.append(
-            [
-                ident,
-                groupe,
-                agence,
-                "Source",
-                None,
-                None,
-                None,
-                None,
-                None,
-                "À contacter",
-            ]
-        )
+        for col, value in enumerate([ident, groupe, agence, "Source"], 1):
+            contacts.cell(n + 2, col, value)
+        contacts[f"J{n + 2}"] = "À contacter"
         contacts[f"D{n + 2}"].hyperlink = "https://example.invalid/"
         contacts[f"R{n + 2}"] = email
-        messages.append(
+        for col, value in enumerate(
             [
                 "1 · Départ" if n % 18 < 6 else "2 · Réserve",
                 groupe,
@@ -83,6 +40,8 @@ def creer(path):
                 "[nouveau créneau] ? [signature]",
                 None,
                 "Demande de contact",
-            ]
-        )
+            ],
+            1,
+        ):
+            messages.cell(n + 2, col, value)
     book.save(path)

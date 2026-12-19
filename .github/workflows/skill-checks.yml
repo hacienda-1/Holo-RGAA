@@ -10,11 +10,13 @@ on:
   pull_request:
     paths:
       - "rgaa-rs/plugins/**"
+      - "docs/wayfinder/decouverte-agences/*.xlsx"
       - ".github/workflows/skill-checks.yml"
   push:
     branches: [master]
     paths:
       - "rgaa-rs/plugins/**"
+      - "docs/wayfinder/decouverte-agences/*.xlsx"
       - ".github/workflows/skill-checks.yml"
   workflow_dispatch:
 permissions:
