@@ -1,10 +1,9 @@
 # Feuille de route
 
-1. Faire tester le premier incrément `holo-agency` et `agency` avec des comptes de démonstration. Mesurer l'installation et le temps jusqu'au premier brief utile. Tester séparément Desktop Chat avec `.mcpb` et skill, Claude Code avec Chrome, Cowork, Codex desktop avec `@Chrome` et Codex CLI sans navigateur intégré.
-2. Relier les opportunités Compte aux bundles d'audit vérifiés. Garder l'identifiant de preuve jusqu'au livrable et au correctif.
-3. Ajouter un dossier de passage persistant et contrôlé par compte, puis tester la reprise entre Desktop, Claude Code et Codex.
-4. Assembler le parcours RGAA assisté complet, le passage capture vers RGESN et l'instantané SEO/AEO/GEO. Afficher couverture et limites par domaine. Ajouter la marque de l'agence et le suivi récurrent, puis valider la recette du MVP.
-5. Ajouter une comparaison de performance avant/après à partir des mesures existantes, puis le bulletin de sécurité passive et la délivrabilité selon les besoins des partenaires.
-6. Évaluer le moteur DGCCRF et la provenance IA après les entretiens prévus dans l'analyse. La grille DGCCRF demande un chantier et une revue propres.
+1. Stabiliser le noyau global d'audit (#1008) : run account-scoped, captures partagées, observations et preuves hachées, replay déterministe. Les domaines consomment ce contexte sans fusionner leurs verdicts.
+2. Brancher RGESN (#1009), puis SEO/AEO/GEO (#1010), sur ce noyau. Afficher les états mesuré, indisponible, échoué et à revoir; ne jamais fabriquer de score global.
+3. Relier les opportunités Compte aux bundles vérifiés (#997), puis rendre les batches récurrents account-bound et reprenables (#998).
+4. Intégrer les deux collectes dans le parcours agence (#1000), ajouter les connecteurs consentis (#999), puis exécuter la recette locale (#1002) après distribution (#1001).
+5. Ajouter performance, sécurité passive et délivrabilité selon les besoins des partenaires. DGCCRF et provenance IA restent des chantiers séparés après validation commerciale.
 
 Chaque étape passe par les tests de contrat du plugin concerné et une démonstration avec sorties réelles. Les prix, coûts de calcul et quotas de l'offre agence restent à définir avec les partenaires.
