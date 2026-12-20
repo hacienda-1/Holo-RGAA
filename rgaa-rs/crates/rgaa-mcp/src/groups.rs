@@ -55,7 +55,13 @@ impl GroupGate for AllGroups {
 
 /// Vérifie qu'un nom MCP appartient au groupe indiqué.
 pub fn group_of_tool(name: &str) -> Option<&str> {
-    if let Some((group, _)) = name.split_once('.') {
+    if name == "compte.verifier_rapport" {
+        return Some("compte");
+    }
+    if let Some((group, tool)) = name.split_once('.') {
+        if group == "compte" && tool == "verifier_rapport" {
+            return Some("compte");
+        }
         return GROUPS.contains(&group).then_some(group);
     }
     Some(match name {
@@ -80,8 +86,7 @@ pub fn group_of_tool(name: &str) -> Option<&str> {
         | "compte_brief"
         | "compte_proposer_levier"
         | "compte_proposer_recherche"
-        | "compte_demander_validation"
-        | "compte.verifier_rapport" => "compte",
+        | "compte_demander_validation" => "compte",
         _ => return None,
     })
 }
@@ -119,6 +124,7 @@ mod tests {
         assert_eq!(group_of_tool("source_map"), Some("depot"));
         assert_eq!(group_of_tool("compte_proposer_recherche"), Some("compte"));
         assert_eq!(group_of_tool("compte_demander_validation"), Some("compte"));
+        assert_eq!(dispatch_name("compte.verifier_rapport"), "verifier_rapport");
         assert_eq!(group_of_tool("eaa.get_profile"), Some("eaa"));
         assert_eq!(group_of_tool("eaa.get_requirement"), Some("eaa"));
         assert_eq!(group_of_tool("seo.evaluate"), Some("seo"));
