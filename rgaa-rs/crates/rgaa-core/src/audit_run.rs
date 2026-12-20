@@ -116,6 +116,9 @@ impl AuditRun {
                     "mechanism": criterion.source,
                     "engine": plan.map(|entry| entry.primary),
                     "status": criterion.status,
+                    "automated_verdict": criterion.automated_verdict,
+                    "verified_status": criterion.verified_status,
+                    "verdict_basis": criterion.verdict_basis,
                     "coverage": criterion.tests,
                     "source": criterion.source,
                     "evidence": criterion.evidence,
@@ -141,7 +144,9 @@ impl AuditRun {
                 "chrome_route": "not used by current pipeline",
                 "axe_core": true,
                 "holo": {
-                    "eligible_unresolved_only": true,
+                    // shortcut: mode read from env (same source as the pipeline), not carried on AuditResult; upgrade if envelopes are built in another process.
+                    "coverage_mode": crate::LlmCoverage::from_env().as_str(),
+                    "eligible_unresolved_only": crate::LlmCoverage::from_env() == crate::LlmCoverage::Owned,
                     "used": criteria.iter().any(|finding| {
                         let is_agent = |source: &Value| source.as_str().is_some_and(|source| {
                             source == "agent" || source.starts_with("agent-")
