@@ -23,12 +23,14 @@ use crate::{
 };
 
 const MAX_ID_CHARS: usize = 200;
+const MAX_AUDIT_ID_BYTES: usize = 256;
 const MAX_PREUVES: usize = 100;
 
 /// Aucun champ de prix : un montant envoyé par le client est refusé (R9).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateOpportunite {
+    pub audit_id: String,
     pub regle_id: String,
     pub offre_id: String,
     pub actif: String,
@@ -47,6 +49,7 @@ pub struct Transition {
 pub struct Opportunite {
     pub id: Uuid,
     pub compte_id: Uuid,
+    pub audit_id: String,
     pub regle_id: String,
     pub actif: String,
     pub levier_id: String,
@@ -66,6 +69,7 @@ pub struct TableauDeBord {
 struct Ligne {
     id: Uuid,
     compte_id: Uuid,
+    audit_id: String,
     regle_id: String,
     offre_id: String,
     actif: String,
@@ -86,6 +90,7 @@ impl Ligne {
         Ok(Opportunite {
             id: self.id,
             compte_id: self.compte_id,
+            audit_id: self.audit_id,
             regle_id: self.regle_id,
             actif: self.actif,
             levier_id: self.levier_id,
@@ -107,6 +112,8 @@ impl Ligne {
 fn valid_create(input: &CreateOpportunite) -> bool {
     let id = |value: &str| !value.trim().is_empty() && value.chars().count() <= MAX_ID_CHARS;
     id(&input.regle_id)
+        && !input.audit_id.trim().is_empty()
+        && input.audit_id.len() <= MAX_AUDIT_ID_BYTES
         && id(&input.offre_id)
         && id(&input.levier_id)
         && !input.preuves.is_empty()
@@ -137,10 +144,26 @@ pub async fn create(
         .await
         .map_err(|error| internal_error("check opportunity asset", error))?
         .ok_or(StatusCode::BAD_REQUEST)?;
+    let bundle: Option<(serde_json::Value,)> = sqlx::query_as(
+        "SELECT data FROM audits WHERE audit_id = $1 AND org_id = $2 AND compte_id = $3 ORDER BY updated_at DESC LIMIT 1",
+    )
+    .bind(&input.audit_id)
+    .bind(auth.org_id)
+    .bind(compte_id)
+    .fetch_optional(state.storage.pool())
+    .await
+    .map_err(|error| internal_error("verify opportunity evidence bundle", error))?;
+    let (data,) = bundle.ok_or(StatusCode::BAD_REQUEST)?;
+    let bundle = serde_json::from_value::<rgaa_core::AuditBundle>(data)
+        .map_err(|error| internal_error("decode opportunity evidence bundle", error))?;
+    if bundle.url != input.actif || !bundle.contains_evidence_hashes(&input.preuves) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
     let suivi = Suivi::nouveau(input.offre_id, Utc::now());
-    let row: Ligne = sqlx::query_as("INSERT INTO opportunites (org_id, compte_id, regle_id, offre_id, actif, levier_id, preuves, etat, proposee_le) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *")
+    let row: Ligne = sqlx::query_as("INSERT INTO opportunites (org_id, compte_id, audit_id, regle_id, offre_id, actif, levier_id, preuves, etat, proposee_le) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *")
         .bind(auth.org_id)
         .bind(compte_id)
+        .bind(&input.audit_id)
         .bind(&input.regle_id)
         .bind(&suivi.offre_id)
         .bind(&input.actif)
@@ -279,6 +302,7 @@ mod tests {
 
     fn input(preuves: &[&str]) -> CreateOpportunite {
         CreateOpportunite {
+            audit_id: "audit-1".into(),
             regle_id: "regle-fixture".into(),
             offre_id: "offre-fixture".into(),
             actif: "https://example.test/".into(),
@@ -308,6 +332,24 @@ mod tests {
             "preuves": ["sha256:a"], "prix": 100
         });
         assert!(serde_json::from_value::<CreateOpportunite>(avec_prix).is_err());
+    }
+
+    #[test]
+    fn evidence_must_exist_in_referenced_bundle() {
+        let mut bundle =
+            rgaa_core::AuditBundle::new("audit-1", "https://client.test", Default::default());
+        bundle.checkpoints.push(rgaa_core::CheckpointResult {
+            checkpoint_id: "cp-1".into(),
+            criterion_id: "1.1".into(),
+            status: rgaa_core::CriterionStatus::Fail,
+            evidence: vec![rgaa_core::EvidenceRef::new(
+                "capture",
+                format!("sha256:{}", "a".repeat(64)),
+            )],
+            summary: String::new(),
+        });
+        assert!(bundle.contains_evidence_hashes(&[format!("sha256:{}", "a".repeat(64))]));
+        assert!(!bundle.contains_evidence_hashes(&[format!("sha256:{}", "b".repeat(64))]));
     }
 
     #[test]
