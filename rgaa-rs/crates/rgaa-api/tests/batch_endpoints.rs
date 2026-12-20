@@ -253,6 +253,30 @@ impl BatchRunner for GatedRunner {
     }
 }
 
+/// Answers each URL with the audit scripted for the calling account, so a test can
+/// tell which account's result a batch persisted.
+struct PerAccountRunner(HashMap<uuid::Uuid, AuditResult>);
+
+#[async_trait::async_trait]
+impl BatchRunner for PerAccountRunner {
+    async fn run(
+        &self,
+        _org_id: uuid::Uuid,
+        compte_id: Option<uuid::Uuid>,
+        urls: Vec<String>,
+        _config: CrawlConfig,
+        on_url: rgaa_orchestrator::BatchObserver,
+    ) -> Result<(), String> {
+        for url in urls {
+            match compte_id.and_then(|id| self.0.get(&id)) {
+                Some(result) => on_url(&url, Ok(result)),
+                None => on_url(&url, Err("no scripted outcome for account")),
+            }
+        }
+        Ok(())
+    }
+}
+
 fn scripted(outcomes: Vec<(&str, Result<AuditResult, String>)>) -> ScriptedRunner {
     ScriptedRunner {
         outcomes: outcomes
@@ -735,7 +759,7 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
     first.audit_id = "audit-account-a".into();
     let mut second = audit(url, 0.84);
     second.audit_id = "audit-account-b".into();
-    let runner = scripted(vec![(url, Ok(first)), (url, Ok(second))]);
+    let runner = PerAccountRunner(HashMap::from([(account_a, first), (account_b, second)]));
     let clock = TestClock::new();
     let service = BatchService::new(
         store.clone(),
@@ -801,7 +825,6 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
         let _ = axum::serve(listener, app).await;
     });
 
-    let mut audit_ids = Vec::new();
     for (id, compte_id) in ids.iter().zip([account_a, account_b]) {
         let scoped_status_url =
             format!("http://{restarted_addr}/v1/batches/{id}?compte_id={compte_id}");
@@ -812,19 +835,13 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
             .await
             .expect("persisted status");
         assert_eq!(status_body["compte_id"], compte_id.to_string());
-        // The two batches run concurrently, so which scripted audit each one gets is racy:
-        // check each batch kept a coherent (audit_id, taux) pair, and both audits survived.
-        let audit_id = status_body["urls"][0]["audit_id"]
-            .as_str()
-            .expect("audit_id")
-            .to_owned();
-        let expected_taux = if audit_id == "audit-account-a" {
-            0.42
+        let (expected_audit, expected_taux) = if compte_id == account_a {
+            ("audit-account-a", 0.42)
         } else {
-            0.84
+            ("audit-account-b", 0.84)
         };
+        assert_eq!(status_body["urls"][0]["audit_id"], expected_audit);
         assert_eq!(status_body["urls"][0]["taux_global"], expected_taux);
-        audit_ids.push(audit_id);
         let scoped_results_url =
             format!("http://{restarted_addr}/v1/batches/{id}/results?compte_id={compte_id}");
         let results_body: Value = reqwest::get(scoped_results_url)
@@ -845,8 +862,6 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
             "legacy batch-id-only handle remains readable"
         );
     }
-    audit_ids.sort();
-    assert_eq!(audit_ids, ["audit-account-a", "audit-account-b"]);
 
     for (id, foreign_compte_id) in ids.iter().zip([account_b, account_a]) {
         let response = reqwest::get(format!(
