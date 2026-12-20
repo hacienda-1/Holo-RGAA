@@ -128,6 +128,279 @@ pub const CACHE_NOUVEL_ACCES: DefinitionCheck = DefinitionCheck {
     motifs: &["cache_reutilisation_non_observable", "cache_control_absent"],
 };
 
+/// 5.2 : définition vidéo - poids et requêtes par écran
+pub const DEFINITION_VIDEO: DefinitionCheck = DefinitionCheck {
+    id: "definition-video@1",
+    reads: &[
+        "reseau.requete.content-type",
+        "reseau.requete.type",
+        "reseau.requete.url",
+    ],
+    motifs: &["definition_video_non_observable", "format_video_a_examiner"],
+};
+
+/// 5.4 : compression vidéo - codec performant
+pub const COMPRESSION_VIDEO: DefinitionCheck = DefinitionCheck {
+    id: "compression-video@1",
+    reads: &[
+        "reseau.requete.content-type",
+        "reseau.requete.type",
+        "reseau.requete.url",
+    ],
+    motifs: &["compression_video_non_observable", "codec_video_a_examiner"],
+};
+
+/// 5.5 : mode écoute seule
+pub const MODE_ECOUTE_SEULE: DefinitionCheck = DefinitionCheck {
+    id: "mode-ecoute-seule@1",
+    reads: &["reseau.requete.content-type", "reseau.requete.type"],
+    motifs: &["mode_ecoute_seule_non_observable"],
+};
+
+/// 5.5 : mode écoute seule - déclaration
+pub const MODE_ECOUTE_SEULE_DECL: DefinitionCheck = DefinitionCheck {
+    id: "mode-ecoute-seule-decl@1",
+    reads: &[],
+    motifs: &["mode_ecoute_seule_declaration"],
+};
+
+/// 5.6 : format audio
+pub const FORMAT_AUDIO: DefinitionCheck = DefinitionCheck {
+    id: "format-audio@1",
+    reads: &[
+        "reseau.requete.content-type",
+        "reseau.requete.type",
+        "reseau.requete.url",
+    ],
+    motifs: &["format_audio_non_observable", "format_audio_a_examiner"],
+};
+
+/// 5.7 : revue des médias - déclaration
+pub const REVUE_MEDIAS: DefinitionCheck = DefinitionCheck {
+    id: "revue-medias@1",
+    reads: &[],
+    motifs: &["revue_medias_declaration"],
+};
+
+/// 6.4 : images responsive
+pub const IMAGES_RESPONSIVE: DefinitionCheck = DefinitionCheck {
+    id: "images-responsive@1",
+    reads: &[
+        "reseau.requete.content-type",
+        "reseau.requete.type",
+        "reseau.requete.url",
+    ],
+    motifs: &[
+        "images_responsive_non_observable",
+        "image_responsive_a_examiner",
+    ],
+};
+
+/// 6.5 : ressources inutilisées
+pub const RESSOURCES_INUTILISEES: DefinitionCheck = DefinitionCheck {
+    id: "ressources-inutilisees@1",
+    reads: &["reseau.requete.type", "reseau.requete.url"],
+    motifs: &["prefetch_inutile", "preload_inutile"],
+};
+
+/// 6.4 : multi-écrans
+pub const MULTI_ECRANS: DefinitionCheck = DefinitionCheck {
+    id: "multi-ecrans@1",
+    reads: &[],
+    motifs: &["multi_ecrans_non_observable"],
+};
+
+/// 6.6 : capteurs terminaux
+pub const CAPTEURS_TERMINAUX: DefinitionCheck = DefinitionCheck {
+    id: "capteurs-terminaux@1",
+    reads: &[],
+    motifs: &["capteurs_terminaux_non_observables"],
+};
+
+/// 7.3 : traitement arrière-plan
+pub const TRAITEMENT_ARRIERE_PLAN: DefinitionCheck = DefinitionCheck {
+    id: "traitement-arriere-plan@1",
+    reads: &["reseau.requete.url", "reseau.requete.type"],
+    motifs: &["arriere_plan_non_observable"],
+};
+
+/// 4.1 : lecture automatique des médias
+pub const LECTURE_AUTOMATIQUE: DefinitionCheck = DefinitionCheck {
+    id: "lecture-automatique@1",
+    reads: &[
+        "reseau.requete.content-type",
+        "reseau.requete.type",
+        "reseau.requete.url",
+    ],
+    motifs: &["lecture_automatique_non_observable"],
+};
+
+/// 4.2 : exigence - pas de défilement infini
+pub const PAS_DEFILEMENT_INFINI: DefinitionCheck = DefinitionCheck {
+    id: "pas-defilement-infini@1",
+    reads: &["reseau.requete.url", "reseau.requete.type"],
+    motifs: &["defilement_infini_non_observable"],
+};
+
+/// 4.4 : tiers - services tiers
+pub const SERVICES_TIERS: DefinitionCheck = DefinitionCheck {
+    id: "services-tiers@1",
+    reads: &["reseau.requete.url", "reseau.requete.third_party"],
+    motifs: &[
+        "services_tiers_consentement_non_observable",
+        "service_tiers_detecte",
+    ],
+};
+
+/// 4.9 : performance - autocomplétion
+pub const PERFORMANCE_AUTOCOMPLETION: DefinitionCheck = DefinitionCheck {
+    id: "performance-autocompletion@1",
+    reads: &["reseau.requete.url", "reseau.requete.type"],
+    motifs: &["autocompletion_non_observable"],
+};
+
+/// 4.10 : format de saisie
+pub const FORMAT_SAISIE: DefinitionCheck = DefinitionCheck {
+    id: "format-saisie@1",
+    reads: &["reseau.requete.url", "reseau.requete.type"],
+    motifs: &["format_saisie_non_observable"],
+};
+
+/// 4.11 : images - poids et formats fichiers
+pub const IMAGES_FICHIERS: DefinitionCheck = DefinitionCheck {
+    id: "images-fichiers@1",
+    reads: &["reseau.requete.url", "reseau.requete.type"],
+    motifs: &["annonce_fichiers_non_observable"],
+};
+
+/// 4.13 : notifications
+pub const NOTIFICATIONS: DefinitionCheck = DefinitionCheck {
+    id: "notifications@1",
+    reads: &["reseau.requete.url", "reseau.requete.type"],
+    motifs: &["notifications_non_observable"],
+};
+
+/// 2.2 : exigence - profil matériel minimum
+pub const PROFIL_MATERIEL: DefinitionCheck = DefinitionCheck {
+    id: "profil-materiel@1",
+    reads: &[],
+    motifs: &["profil_materiel_declaration"],
+};
+
+/// 2.3 : connexion bas débit
+pub const CONNEXION_BAS_DEBIT: DefinitionCheck = DefinitionCheck {
+    id: "connexion-bas-debit@1",
+    reads: &["reseau.requete.octets_decodes"],
+    motifs: &["connexion_bas_debit_non_observable"],
+};
+
+/// 2.4 : navigateur - versions obsolètes
+pub const NAVIGATEUR_VERSION: DefinitionCheck = DefinitionCheck {
+    id: "navigateur-version@1",
+    reads: &[],
+    motifs: &["navigateur_version_non_observable"],
+};
+
+/// 2.5 : exigence - responsive
+pub const RESPONSIVE: DefinitionCheck = DefinitionCheck {
+    id: "responsive@1",
+    reads: &[],
+    motifs: &["responsive_non_observable"],
+};
+
+/// 1.9 : technologies standard interopérables — pas de technologies propriétaires.
+/// La preuve de page détecte les embeds propriétaires (Flash, Java, Silverlight)
+/// et les signale comme motif à examiner.
+pub const TECHNOLOGIES_STANDARDS: DefinitionCheck = DefinitionCheck {
+    id: "technologies-standards@1",
+    reads: &["page.embeds"],
+    motifs: &[
+        "embed_proprietaire_detecte",
+        "technologies_standards_a_confirmer",
+    ],
+};
+
+/// 4.5 : composants fonctionnels natifs majoritairement utilisés.
+/// Compare le nombre de composants non-natifs (ARIA roles) aux éléments natifs.
+pub const COMPOSANTS_NATIFS: DefinitionCheck = DefinitionCheck {
+    id: "composants-natifs@1",
+    reads: &["page.composants_non_natifs", "page.elements_natifs"],
+    motifs: &[
+        "composants_non_natifs_majoritaires",
+        "composants_natifs_a_confirmer",
+    ],
+};
+
+/// 4.6 : médias porteurs d'information uniquement (pas purement décoratifs).
+/// La preuve de page ne peut pas juger la pertinence éditoriale ; elle signale
+/// les médias sans contrôles, sans captions, ou en autoplay muet comme
+/// potentiellement décoratifs.
+pub const MEDIAS_PERTINENTS: DefinitionCheck = DefinitionCheck {
+    id: "medias-pertinents@1",
+    reads: &["page.media"],
+    motifs: &[
+        "media_sans_controles_ni_captions",
+        "media_autoplay_muet",
+        "medias_pertinents_a_confirmer",
+    ],
+};
+
+/// 4.10 : format de saisie attendu indiqué avant soumission.
+/// Vérifie que les champs de formulaire ont label, placeholder, pattern,
+/// aria-describedby ou title indiquant le format attendu.
+pub const FORMAT_SAISIE_PAGE: DefinitionCheck = DefinitionCheck {
+    id: "format-saisie-page@1",
+    reads: &["page.formulaires.champs"],
+    motifs: &["champ_sans_indice_format", "format_saisie_page_a_confirmer"],
+};
+
+/// 4.11 : poids et formats de fichiers annoncés avant transfert.
+/// Vérifie les liens de téléchargement pour la présence d'indices de poids
+/// (Ko, Mo, etc.) et d'extensions de fichier connues.
+pub const FICHIERS_ANNONCES: DefinitionCheck = DefinitionCheck {
+    id: "fichiers-annonces@1",
+    reads: &["page.telechargements"],
+    motifs: &[
+        "telechargement_sans_indice_poids",
+        "fichiers_annonces_a_confirmer",
+    ],
+};
+
+/// 4.12 : information d'impact environnemental sur fonctionnalités lourdes.
+/// Recherche des contrôles d'usage (sobriété, éco, impact, data saver) dans la page.
+pub const INFO_IMPACT: DefinitionCheck = DefinitionCheck {
+    id: "info-impact@1",
+    reads: &["page.controles_usage"],
+    motifs: &["controle_usage_absent", "info_impact_a_confirmer"],
+};
+
+/// 4.14 : pas de dark patterns (cases pré-cochées, fausse urgence, labyrinthe).
+/// Détecte les cases pré-cochées, les comptes à rebours, et signale à examiner.
+pub const PAS_DARK_PATTERNS: DefinitionCheck = DefinitionCheck {
+    id: "pas-dark-patterns@1",
+    reads: &["page.formulaires.champs", "page.preselectionnes"],
+    motifs: &["case_precochée_detectee", "dark_patterns_a_confirmer"],
+};
+
+/// 4.15 : moyens de contrôle des usages (sobriété, mode sombre, data saver).
+/// Vérifie la présence de contrôles d'usage identifiés dans la page.
+pub const CONTROLES_USAGE: DefinitionCheck = DefinitionCheck {
+    id: "controles-usage@1",
+    reads: &["page.controles_usage"],
+    motifs: &["controle_usage_absent", "controles_usage_a_confirmer"],
+};
+
+/// 5.3 : définition vidéo adaptée — sélecteur de qualité ou mode sobriété.
+/// Vérifie la présence de plusieurs sources vidéo ou d'un contrôle de qualité.
+pub const DEFINITION_VIDEO_PAGE: DefinitionCheck = DefinitionCheck {
+    id: "definition-video-page@1",
+    reads: &["page.media"],
+    motifs: &[
+        "video_sans_selecteur_qualite",
+        "definition_video_page_a_confirmer",
+    ],
+};
+
 pub const DEFINITIONS: &[DefinitionCheck] = &[
     COMPRESSION_TEXTE,
     POLICES_LIMITEES,
@@ -137,6 +410,37 @@ pub const DEFINITIONS: &[DefinitionCheck] = &[
     IPV6,
     TLS_1_3,
     CACHE_NOUVEL_ACCES,
+    DEFINITION_VIDEO,
+    COMPRESSION_VIDEO,
+    MODE_ECOUTE_SEULE,
+    MODE_ECOUTE_SEULE_DECL,
+    FORMAT_AUDIO,
+    REVUE_MEDIAS,
+    IMAGES_RESPONSIVE,
+    RESSOURCES_INUTILISEES,
+    MULTI_ECRANS,
+    CAPTEURS_TERMINAUX,
+    TRAITEMENT_ARRIERE_PLAN,
+    LECTURE_AUTOMATIQUE,
+    PAS_DEFILEMENT_INFINI,
+    SERVICES_TIERS,
+    PERFORMANCE_AUTOCOMPLETION,
+    FORMAT_SAISIE,
+    IMAGES_FICHIERS,
+    NOTIFICATIONS,
+    PROFIL_MATERIEL,
+    CONNEXION_BAS_DEBIT,
+    NAVIGATEUR_VERSION,
+    RESPONSIVE,
+    TECHNOLOGIES_STANDARDS,
+    COMPOSANTS_NATIFS,
+    MEDIAS_PERTINENTS,
+    FORMAT_SAISIE_PAGE,
+    FICHIERS_ANNONCES,
+    INFO_IMPACT,
+    PAS_DARK_PATTERNS,
+    CONTROLES_USAGE,
+    DEFINITION_VIDEO_PAGE,
 ];
 
 /// Seuils de 4.8, cités textuellement dans la fiche officielle (pas inventés).
@@ -218,12 +522,17 @@ fn hotes_controles(
 /// quitte l'outil dans un motif ou une observation.
 pub fn url_publique(url: &str) -> String {
     match url::Url::parse(url) {
-        Ok(parsed) => format!(
-            "{}://{}{}",
-            parsed.scheme(),
-            parsed.host_str().unwrap_or(""),
-            parsed.path()
-        ),
+        Ok(parsed) => {
+            let host = parsed
+                .host()
+                .map(|host| host.to_string())
+                .unwrap_or_default();
+            let port = parsed
+                .port()
+                .map(|port| format!(":{port}"))
+                .unwrap_or_default();
+            format!("{}://{host}{port}{}", parsed.scheme(), parsed.path())
+        }
         Err(_) => url.split(['?', '#']).next().unwrap_or_default().to_owned(),
     }
 }
@@ -743,6 +1052,1134 @@ pub fn cache_nouvel_acces(
     }
 }
 
+/// 5.2 : définition vidéo - poids et requêtes par écran
+/// La capture ne permet pas de mesurer la résolution réelle ; motif à examiner seulement.
+pub fn definition_video(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "definition-video@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    let mut motifs = vec![Motif::simple("definition_video_non_observable")];
+    let mut observations = Vec::new();
+    for request in &capture.requests {
+        if !est_video(request) {
+            continue;
+        }
+        observations.push(format!(
+            "{} : {}",
+            url_publique(&request.url),
+            content_type(request)
+        ));
+        motifs.push(Motif::sur(
+            "format_video_a_examiner",
+            url_publique(&request.url),
+        ));
+    }
+    ResultatCheck {
+        id: "definition-video@1",
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 5.4 : compression vidéo - codec performant
+/// La fiche admet un repli H.264 ; le silence ne vaut pas conformité.
+pub fn compression_video(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "compression-video@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    let mut motifs = vec![Motif::simple("compression_video_non_observable")];
+    let mut observations = Vec::new();
+    for request in &capture.requests {
+        if !est_video(request) {
+            continue;
+        }
+        observations.push(format!(
+            "{} : {}",
+            url_publique(&request.url),
+            content_type(request)
+        ));
+        let ct = content_type(request).to_ascii_lowercase();
+        let codec_performant = ct.contains("av1") || ct.contains("vp9") || ct.contains("hevc");
+        if !codec_performant {
+            motifs.push(Motif::sur(
+                "codec_video_a_examiner",
+                url_publique(&request.url),
+            ));
+        }
+    }
+    ResultatCheck {
+        id: "compression-video@1",
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 5.5 : mode écoute seule - déclaration
+/// Exigence de déclaration uniquement.
+pub fn mode_ecoute_seule_decl(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "mode-ecoute-seule-decl@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    ResultatCheck {
+        id: "mode-ecoute-seule-decl@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("mode_ecoute_seule_declaration")],
+        observations: vec!["vérification mode écoute seule (déclaration)".to_owned()],
+    }
+}
+
+/// 5.5 : mode écoute seule
+/// Non observable dans la capture ; déclaration requise.
+pub fn mode_ecoute_seule(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "mode-ecoute-seule@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    let observations = capture
+        .requests
+        .iter()
+        .filter(|r| est_video(r))
+        .map(|r| url_publique(&r.url))
+        .collect();
+    ResultatCheck {
+        id: "mode-ecoute-seule@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("mode_ecoute_seule_non_observable")],
+        observations,
+    }
+}
+
+/// 5.6 : format audio
+/// La fiche admet des formats de repli ; motif à examiner seulement.
+pub fn format_audio(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "format-audio@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    let mut motifs = vec![Motif::simple("format_audio_non_observable")];
+    let mut observations = Vec::new();
+    for request in &capture.requests {
+        if !est_audio(request) {
+            continue;
+        }
+        observations.push(format!(
+            "{} : {}",
+            url_publique(&request.url),
+            content_type(request)
+        ));
+        let ct = content_type(request).to_ascii_lowercase();
+        let format_recommande = ct.contains("opus") || ct.contains("mp3") || ct.contains("aac");
+        if !format_recommande {
+            motifs.push(Motif::sur(
+                "format_audio_a_examiner",
+                url_publique(&request.url),
+            ));
+        }
+    }
+    ResultatCheck {
+        id: "format-audio@1",
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 5.7 : revue des médias - déclaration
+/// Exigence de déclaration uniquement.
+pub fn revue_medias(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "revue-medias@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    ResultatCheck {
+        id: "revue-medias@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("revue_medias_declaration")],
+        observations: vec!["vérification revue médias".to_owned()],
+    }
+}
+
+/// 6.4 : images responsive
+/// Non observable dans la capture réseau seule ; nécessite analyse DOM.
+pub fn images_responsive(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "images-responsive@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    let mut motifs = vec![Motif::simple("images_responsive_non_observable")];
+    let mut observations = Vec::new();
+    for request in &capture.requests {
+        if !est_image(request) {
+            continue;
+        }
+        observations.push(format!(
+            "{} : {}",
+            url_publique(&request.url),
+            content_type(request)
+        ));
+        motifs.push(Motif::sur(
+            "image_responsive_a_examiner",
+            url_publique(&request.url),
+        ));
+    }
+    ResultatCheck {
+        id: "images-responsive@1",
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 6.5 : ressources inutilisées
+/// Un preload/prefetch suivi d'un chargement réel n'est pas un manquement.
+pub fn ressources_inutilisees(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "ressources-inutilisees@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    let chargements_reels: Vec<&str> = capture
+        .requests
+        .iter()
+        .filter(|r| !matches!(r.resource_type.as_deref(), Some("Preload" | "Prefetch")))
+        .map(|r| r.url.as_str())
+        .collect();
+    let mut motifs = Vec::new();
+    for request in &capture.requests {
+        let res_type = request.resource_type.as_deref().unwrap_or("");
+        if (res_type == "Preload" || res_type == "Prefetch")
+            && !chargements_reels.contains(&request.url.as_str())
+        {
+            motifs.push(Motif::sur(
+                if res_type == "Preload" {
+                    "preload_inutile"
+                } else {
+                    "prefetch_inutile"
+                },
+                url_publique(&request.url),
+            ));
+        }
+    }
+    if motifs.is_empty() {
+        return ResultatCheck {
+            id: "ressources-inutilisees@1",
+            issue: Issue::Conforme,
+            motifs: vec![],
+            observations: vec!["aucun preload/prefetch inutilisé détecté".to_owned()],
+        };
+    }
+    ResultatCheck {
+        id: "ressources-inutilisees@1",
+        issue: Issue::NonConforme,
+        motifs,
+        observations: vec!["vérification ressources inutilisées".to_owned()],
+    }
+}
+
+/// 6.4 : multi-écrans
+/// Non observable dans une capture unique ; nécessite rejeu multi-viewport.
+pub fn multi_ecrans(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "multi-ecrans@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    ResultatCheck {
+        id: "multi-ecrans@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("multi_ecrans_non_observable")],
+        observations: vec!["vérification multi-écrans".to_owned()],
+    }
+}
+
+/// 6.6 : capteurs terminaux
+/// Non observable dans la capture réseau ; déclaration requise.
+pub fn capteurs_terminaux(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "capteurs-terminaux@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    ResultatCheck {
+        id: "capteurs-terminaux@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("capteurs_terminaux_non_observables")],
+        observations: vec!["vérification capteurs terminaux".to_owned()],
+    }
+}
+
+/// 7.3 : traitement arrière-plan
+/// Seules les requêtes réseau sont visibles ; la nature du traitement reste opaque.
+pub fn traitement_arriere_plan(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "traitement-arriere-plan@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    for request in &capture.requests {
+        let res_type = request.resource_type.as_deref().unwrap_or("");
+        if res_type == "XHR" || res_type == "Fetch" {
+            let url = url_publique(&request.url);
+            observations.push(url.clone());
+            motifs.push(Motif::sur("arriere_plan_non_observable", url));
+        }
+    }
+    if motifs.is_empty() {
+        motifs.push(Motif::simple("arriere_plan_non_observable"));
+        observations.push("aucune requête XHR/Fetch détectée".to_owned());
+    }
+    ResultatCheck {
+        id: "traitement-arriere-plan@1",
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 4.1 : lecture automatique des médias
+/// La capture montre les médias chargés, pas le mécanisme de lecture ; motif à examiner.
+pub fn lecture_automatique(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "lecture-automatique@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    let observations: Vec<String> = capture
+        .requests
+        .iter()
+        .filter(|r| {
+            let ct = content_type(r).to_ascii_lowercase();
+            ct.starts_with("video/") || ct.starts_with("audio/")
+        })
+        .map(|r| format!("{} : {}", url_publique(&r.url), content_type(r)))
+        .collect();
+    ResultatCheck {
+        id: "lecture-automatique@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("lecture_automatique_non_observable")],
+        observations,
+    }
+}
+
+/// 4.2 : exigence - pas de défilement infini
+/// Non observable dans la capture réseau seule ; nécessite interaction DOM.
+pub fn pas_defilement_infini(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "pas-defilement-infini@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    ResultatCheck {
+        id: "pas-defilement-infini@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("defilement_infini_non_observable")],
+        observations: vec!["vérification défilement infini".to_owned()],
+    }
+}
+
+/// 4.4 : tiers - services tiers
+/// Le consentement n'est pas observable dans la capture ; motif à examiner seulement.
+pub fn services_tiers(capture: &NetworkCapture, hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "services-tiers@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    let hotes_controles = hotes_controles(capture, hotes);
+    let mut motifs = vec![Motif::simple("services_tiers_consentement_non_observable")];
+    let mut observations = Vec::new();
+    for request in &capture.requests {
+        let h = host(&request.url);
+        if !h.is_empty() && !hotes_controles.contains(&h) {
+            let url = url_publique(&request.url);
+            observations.push(url.clone());
+            motifs.push(Motif::sur("service_tiers_detecte", url));
+        }
+    }
+    ResultatCheck {
+        id: "services-tiers@1",
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 4.9 : performance - autocomplétion
+/// Le délai et le seuil ne sont pas mesurables dans une capture unique.
+pub fn performance_autocompletion(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "performance-autocompletion@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    let observations: Vec<String> = capture
+        .requests
+        .iter()
+        .filter(|request| {
+            let url = request.url.to_ascii_lowercase();
+            let res_type = request.resource_type.as_deref().unwrap_or("");
+            (url.contains("autocomplete") || url.contains("suggest") || url.contains("typeahead"))
+                && (res_type == "XHR" || res_type == "Fetch")
+        })
+        .map(|r| {
+            format!(
+                "{} : {}",
+                url_publique(&r.url),
+                r.resource_type.as_deref().unwrap_or("")
+            )
+        })
+        .collect();
+    ResultatCheck {
+        id: "performance-autocompletion@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("autocompletion_non_observable")],
+        observations,
+    }
+}
+
+/// 4.10 : format de saisie
+/// Non observable dans la capture réseau seule ; nécessite interaction formulaire.
+pub fn format_saisie(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "format-saisie@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    ResultatCheck {
+        id: "format-saisie@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("format_saisie_non_observable")],
+        observations: vec!["vérification format saisie".to_owned()],
+    }
+}
+
+/// 4.11 : images - poids et formats fichiers
+/// L'annonce préalable n'est pas observable dans la capture ; motif à examiner.
+pub fn images_fichiers(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "images-fichiers@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    let observations: Vec<String> = capture
+        .requests
+        .iter()
+        .filter(|request| {
+            let url = request.url.to_ascii_lowercase();
+            let res_type = request.resource_type.as_deref().unwrap_or("");
+            (res_type == "XHR" || res_type == "Fetch")
+                && (url.contains("upload")
+                    || url.contains("file")
+                    || url.contains("import")
+                    || url.contains("televers"))
+        })
+        .map(|r| {
+            format!(
+                "{} : {}",
+                url_publique(&r.url),
+                r.resource_type.as_deref().unwrap_or("")
+            )
+        })
+        .collect();
+    ResultatCheck {
+        id: "images-fichiers@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("annonce_fichiers_non_observable")],
+        observations,
+    }
+}
+
+/// 4.13 : notifications
+/// Le consentement et la fréquence ne sont pas observables dans la capture.
+pub fn notifications(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "notifications@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    let observations: Vec<String> = capture
+        .requests
+        .iter()
+        .filter(|request| {
+            let url = request.url.to_ascii_lowercase();
+            url.contains("push") || url.contains("notification") || url.contains("fcm")
+        })
+        .map(|r| format!("{} : {}", url_publique(&r.url), content_type(r)))
+        .collect();
+    ResultatCheck {
+        id: "notifications@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("notifications_non_observable")],
+        observations,
+    }
+}
+
+/// 2.2 : exigence - profil matériel minimum
+/// Déclaration requise.
+pub fn profil_materiel(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "profil-materiel@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    ResultatCheck {
+        id: "profil-materiel@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("profil_materiel_declaration")],
+        observations: vec!["vérification profil matériel".to_owned()],
+    }
+}
+
+/// 2.3 : connexion bas débit
+/// Le poids total est mesuré, mais l'utilisabilité réelle en bas débit exige un bridage.
+pub fn connexion_bas_debit(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "connexion-bas-debit@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    let total_octets: u64 = capture
+        .requests
+        .iter()
+        .filter_map(|r| r.decoded_bytes)
+        .sum();
+    ResultatCheck {
+        id: "connexion-bas-debit@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("connexion_bas_debit_non_observable")],
+        observations: vec![format!("poids total page : {total_octets} octets")],
+    }
+}
+
+/// 2.4 : navigateur - versions obsolètes
+/// Non observable dans la capture réseau.
+pub fn navigateur_version(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "navigateur-version@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    ResultatCheck {
+        id: "navigateur-version@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("navigateur_version_non_observable")],
+        observations: vec!["vérification version navigateur".to_owned()],
+    }
+}
+
+/// 2.5 : exigence - responsive
+/// Non observable dans une capture unique ; nécessite rejeu multi-viewport.
+pub fn responsive(capture: &NetworkCapture, _hotes: &[String]) -> ResultatCheck {
+    if !document_charge(capture) {
+        return ResultatCheck {
+            id: "responsive@1",
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["document non chargé".to_owned()],
+        };
+    }
+    ResultatCheck {
+        id: "responsive@1",
+        issue: Issue::SansObjet,
+        motifs: vec![Motif::simple("responsive_non_observable")],
+        observations: vec!["vérification responsive".to_owned()],
+    }
+}
+
+/// --- Contrôles basés sur la preuve de page (PageEvidence) ---
+/// 1.9 : technologies standard interopérables.
+/// Détecte les embeds propriétaires (Flash, Java applet, Silverlight) comme
+/// indices de non-interopérabilité. Ne peut pas prouver l'interopérabilité,
+/// seulement signaler des manquements manifestes.
+pub fn technologies_standards(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: TECHNOLOGIES_STANDARDS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: TECHNOLOGIES_STANDARDS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    for embed in &page.embeds {
+        if embed.proprietaire() {
+            motifs.push(Motif::sur(
+                "embed_proprietaire_detecte",
+                format!("{}: {}", embed.selecteur, embed.type_embed),
+            ));
+            observations.push(format!(
+                "embed propriétaire : {} ({})",
+                embed.selecteur, embed.type_embed
+            ));
+        }
+    }
+    if motifs.is_empty() {
+        motifs.push(Motif::simple("technologies_standards_a_confirmer"));
+        observations.push("aucun embed propriétaire détecté".to_owned());
+    }
+    ResultatCheck {
+        id: TECHNOLOGIES_STANDARDS.id,
+        issue: if motifs
+            .iter()
+            .any(|m| m.code == "embed_proprietaire_detecte")
+        {
+            Issue::NonConforme
+        } else {
+            Issue::SansObjet
+        },
+        motifs,
+        observations,
+    }
+}
+
+/// 4.5 : composants fonctionnels natifs majoritairement utilisés.
+/// Ratio composants non-natifs (ARIA roles) / éléments natifs.
+/// Seuil heuristique : > 30% de non-natifs = motif à examiner.
+pub fn composants_natifs(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: COMPOSANTS_NATIFS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: COMPOSANTS_NATIFS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let non_natifs = page.composants_non_natifs.len();
+    let natifs = page.elements_natifs;
+    let total = non_natifs + natifs;
+    let mut motifs = Vec::new();
+    let observations = vec![format!(
+        "composants non-natifs: {non_natifs}, éléments natifs: {natifs}"
+    )];
+    if total > 0 {
+        let ratio = non_natifs as f64 / total as f64;
+        if ratio > 0.3 {
+            motifs.push(Motif::sur(
+                "composants_non_natifs_majoritaires",
+                format!("{:.0}% de composants non-natifs", ratio * 100.0),
+            ));
+        }
+    }
+    if motifs.is_empty() {
+        motifs.push(Motif::simple("composants_natifs_a_confirmer"));
+    }
+    ResultatCheck {
+        id: COMPOSANTS_NATIFS.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 4.6 : médias porteurs d'information uniquement.
+/// Signale les médias sans contrôles, sans captions, ou en autoplay muet
+/// comme potentiellement décoratifs. Ne peut pas juger la pertinence éditoriale.
+pub fn medias_pertinents(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: MEDIAS_PERTINENTS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: MEDIAS_PERTINENTS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    for media in &page.media {
+        let suspect = !media.controls && !media.captions;
+        let autoplay_muet = media.autoplay && media.muted && media.paused == Some(false);
+        if suspect {
+            motifs.push(Motif::sur(
+                "media_sans_controles_ni_captions",
+                media.selecteur.clone(),
+            ));
+            observations.push(format!(
+                "média sans contrôles ni captions : {}",
+                media.selecteur
+            ));
+        }
+        if autoplay_muet {
+            motifs.push(Motif::sur("media_autoplay_muet", media.selecteur.clone()));
+            observations.push(format!("média en autoplay muet : {}", media.selecteur));
+        }
+    }
+    if motifs.is_empty() && !page.media.is_empty() {
+        motifs.push(Motif::simple("medias_pertinents_a_confirmer"));
+        observations.push("médias présents, pertinence éditoriale à confirmer".to_owned());
+    } else if page.media.is_empty() {
+        motifs.push(Motif::simple("medias_pertinents_a_confirmer"));
+        observations.push("aucun média détecté".to_owned());
+    }
+    ResultatCheck {
+        id: MEDIAS_PERTINENTS.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 4.10 : format de saisie attendu indiqué avant soumission.
+/// Vérifie que les champs ont label, placeholder, pattern, aria-describedby,
+/// title, autocomplete, min/max/step, minlength/maxlength comme indices de format.
+pub fn format_saisie_page(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: FORMAT_SAISIE_PAGE.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: FORMAT_SAISIE_PAGE.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    let mut total_champs = 0;
+    let mut champs_avec_indice = 0;
+    for champ in page.champs() {
+        total_champs += 1;
+        let a_indice = champ.a_label
+            || champ.a_aria_label
+            || champ.a_aria_describedby
+            || champ.a_title
+            || champ.placeholder
+            || champ.pattern
+            || champ.a_minlength
+            || champ.a_maxlength
+            || champ.a_min
+            || champ.a_max
+            || champ.a_step
+            || champ.autocomplete.is_some();
+        if a_indice {
+            champs_avec_indice += 1;
+        } else if !champ.desactive && champ.type_champ != "hidden" {
+            motifs.push(Motif::sur(
+                "champ_sans_indice_format",
+                champ.selecteur.clone(),
+            ));
+            observations.push(format!("champ sans indice de format : {}", champ.selecteur));
+        }
+    }
+    if total_champs > 0 {
+        observations.push(format!(
+            "champs analysés: {total_champs}, avec indice: {champs_avec_indice}"
+        ));
+    }
+    if motifs.is_empty() && total_champs > 0 {
+        motifs.push(Motif::simple("format_saisie_page_a_confirmer"));
+        observations.push("tous les champs ont un indice de format".to_owned());
+    } else if total_champs == 0 {
+        motifs.push(Motif::simple("format_saisie_page_a_confirmer"));
+        observations.push("aucun champ de formulaire détecté".to_owned());
+    }
+    ResultatCheck {
+        id: FORMAT_SAISIE_PAGE.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 4.11 : poids et formats de fichiers annoncés avant transfert.
+/// Vérifie les liens de téléchargement pour indice_poids et extension connue.
+pub fn fichiers_annonces(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: FICHIERS_ANNONCES.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: FICHIERS_ANNONCES.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    for dl in &page.telechargements {
+        if !dl.indice_poids {
+            motifs.push(Motif::sur(
+                "telechargement_sans_indice_poids",
+                dl.selecteur.clone(),
+            ));
+            observations.push(format!(
+                "téléchargement sans indice de poids : {} ({})",
+                dl.selecteur, dl.ext
+            ));
+        } else {
+            observations.push(format!(
+                "téléchargement avec indice de poids : {} ({})",
+                dl.selecteur, dl.ext
+            ));
+        }
+    }
+    if motifs.is_empty() && !page.telechargements.is_empty() {
+        motifs.push(Motif::simple("fichiers_annonces_a_confirmer"));
+        observations.push("tous les téléchargements ont un indice de poids".to_owned());
+    } else if page.telechargements.is_empty() {
+        motifs.push(Motif::simple("fichiers_annonces_a_confirmer"));
+        observations.push("aucun lien de téléchargement détecté".to_owned());
+    }
+    ResultatCheck {
+        id: FICHIERS_ANNONCES.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 4.12 : information d'impact environnemental sur fonctionnalités lourdes.
+/// Recherche des contrôles d'usage (sobriété, éco, impact, data saver).
+pub fn info_impact(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: INFO_IMPACT.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: INFO_IMPACT.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    if page.controles_usage.is_empty() {
+        motifs.push(Motif::simple("controle_usage_absent"));
+        observations.push("aucun contrôle d'usage (sobriété/éco) détecté".to_owned());
+    } else {
+        observations.push(format!(
+            "contrôles d'usage détectés: {}",
+            page.controles_usage.len()
+        ));
+        for c in &page.controles_usage {
+            observations.push(format!("  - {} ({})", c.selecteur, c.tag));
+        }
+    }
+    if motifs.is_empty() {
+        motifs.push(Motif::simple("info_impact_a_confirmer"));
+    }
+    ResultatCheck {
+        id: INFO_IMPACT.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 4.14 : pas de dark patterns (cases pré-cochées, fausse urgence, labyrinthe).
+/// Détecte les cases pré-cochées dans la page.
+pub fn pas_dark_patterns(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: PAS_DARK_PATTERNS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: PAS_DARK_PATTERNS.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    for sel in &page.preselectionnes {
+        motifs.push(Motif::sur("case_precochée_detectee", sel.clone()));
+        observations.push(format!("case pré-cochée détectée : {}", sel));
+    }
+    if motifs.is_empty() {
+        motifs.push(Motif::simple("dark_patterns_a_confirmer"));
+        observations.push("aucune case pré-cochée détectée".to_owned());
+    }
+    ResultatCheck {
+        id: PAS_DARK_PATTERNS.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 4.15 : moyens de contrôle des usages (sobriété, mode sombre, data saver).
+/// Vérifie la présence de contrôles d'usage identifiés dans la page.
+pub fn controles_usage(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: CONTROLES_USAGE.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: CONTROLES_USAGE.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    if page.controles_usage.is_empty() {
+        motifs.push(Motif::simple("controle_usage_absent"));
+        observations.push("aucun contrôle d'usage (sobriété/éco) détecté".to_owned());
+    } else {
+        observations.push(format!(
+            "contrôles d'usage détectés: {}",
+            page.controles_usage.len()
+        ));
+        for c in &page.controles_usage {
+            observations.push(format!("  - {} ({})", c.selecteur, c.tag));
+        }
+    }
+    if motifs.is_empty() {
+        motifs.push(Motif::simple("controles_usage_a_confirmer"));
+    }
+    ResultatCheck {
+        id: CONTROLES_USAGE.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+/// 5.3 : définition vidéo adaptée — sélecteur de qualité ou mode sobriété.
+/// Vérifie la présence de plusieurs sources vidéo (source_count > 1) ou
+/// d'un contrôle de qualité (pas directement observable, on signale l'absence).
+pub fn definition_video_page(
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> ResultatCheck {
+    let Some(page) = page else {
+        return ResultatCheck {
+            id: DEFINITION_VIDEO_PAGE.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page absente".to_owned()],
+        };
+    };
+    if page.est_vide() {
+        return ResultatCheck {
+            id: DEFINITION_VIDEO_PAGE.id,
+            issue: Issue::NonEvalue,
+            motifs: vec![],
+            observations: vec!["preuve de page vide (script non exécuté)".to_owned()],
+        };
+    }
+    let mut motifs = Vec::new();
+    let mut observations = Vec::new();
+    let mut videos_avec_sources = 0;
+    for media in &page.media {
+        if media.tag == "video" {
+            if media.source_count > 1 {
+                videos_avec_sources += 1;
+                observations.push(format!(
+                    "vidéo avec {} sources : {}",
+                    media.source_count, media.selecteur
+                ));
+            } else {
+                motifs.push(Motif::sur(
+                    "video_sans_selecteur_qualite",
+                    media.selecteur.clone(),
+                ));
+                observations.push(format!(
+                    "vidéo sans sélecteur de qualité (1 source) : {}",
+                    media.selecteur
+                ));
+            }
+        }
+    }
+    if motifs.is_empty() && videos_avec_sources > 0 {
+        motifs.push(Motif::simple("definition_video_page_a_confirmer"));
+        observations.push("toutes les vidéos ont plusieurs sources".to_owned());
+    } else if videos_avec_sources == 0 && !page.media.iter().any(|m| m.tag == "video") {
+        motifs.push(Motif::simple("definition_video_page_a_confirmer"));
+        observations.push("aucune vidéo détectée".to_owned());
+    }
+    ResultatCheck {
+        id: DEFINITION_VIDEO_PAGE.id,
+        issue: Issue::SansObjet,
+        motifs,
+        observations,
+    }
+}
+
+fn est_video(request: &NetworkRequest) -> bool {
+    let mime = content_type(request)
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    mime.starts_with("video/") || request.resource_type.as_deref() == Some("Media")
+}
+
+fn est_audio(request: &NetworkRequest) -> bool {
+    let mime = content_type(request)
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    mime.starts_with("audio/") || request.resource_type.as_deref() == Some("Media")
+}
+
 /// Exécute un contrôle par identifiant stable `nom@revision`. `None` pour un
 /// identifiant inconnu : un contrôle non déclaré n'est jamais un contrôle qui
 /// se tait (un outil absent n'est pas un succès).
@@ -761,6 +2198,53 @@ pub fn run(id: &str, capture: &NetworkCapture, hotes: &[String]) -> Option<Resul
         "ipv6" => Some(ipv6(capture, hotes)),
         "tls-1-3" => Some(tls_1_3(capture, hotes)),
         "cache-nouvel-acces" => Some(cache_nouvel_acces(capture, hotes)),
+        "definition-video" => Some(definition_video(capture, hotes)),
+        "compression-video" => Some(compression_video(capture, hotes)),
+        "mode-ecoute-seule" => Some(mode_ecoute_seule(capture, hotes)),
+        "mode-ecoute-seule-decl" => Some(mode_ecoute_seule_decl(capture, hotes)),
+        "format-audio" => Some(format_audio(capture, hotes)),
+        "revue-medias" => Some(revue_medias(capture, hotes)),
+        "images-responsive" => Some(images_responsive(capture, hotes)),
+        "ressources-inutilisees" => Some(ressources_inutilisees(capture, hotes)),
+        "multi-ecrans" => Some(multi_ecrans(capture, hotes)),
+        "capteurs-terminaux" => Some(capteurs_terminaux(capture, hotes)),
+        "traitement-arriere-plan" => Some(traitement_arriere_plan(capture, hotes)),
+        "lecture-automatique" => Some(lecture_automatique(capture, hotes)),
+        "pas-defilement-infini" => Some(pas_defilement_infini(capture, hotes)),
+        "services-tiers" => Some(services_tiers(capture, hotes)),
+        "performance-autocompletion" => Some(performance_autocompletion(capture, hotes)),
+        "format-saisie" => Some(format_saisie(capture, hotes)),
+        "images-fichiers" => Some(images_fichiers(capture, hotes)),
+        "notifications" => Some(notifications(capture, hotes)),
+        "profil-materiel" => Some(profil_materiel(capture, hotes)),
+        "connexion-bas-debit" => Some(connexion_bas_debit(capture, hotes)),
+        "navigateur-version" => Some(navigateur_version(capture, hotes)),
+        "responsive" => Some(responsive(capture, hotes)),
+        _ => None,
+    }
+}
+
+/// Exécute un contrôle basé sur la preuve de page (`PageEvidence`).
+/// Retourne `None` pour un identifiant inconnu ou si la preuve de page est requise
+/// mais non fournie.
+#[must_use]
+pub fn run_page(
+    id: &str,
+    _capture: &NetworkCapture,
+    _hotes: &[String],
+    page: Option<&crate::page::PageEvidence>,
+) -> Option<ResultatCheck> {
+    let nom = id.split('@').next().unwrap_or(id);
+    match nom {
+        "technologies-standards" => Some(technologies_standards(_capture, _hotes, page)),
+        "composants-natifs" => Some(composants_natifs(_capture, _hotes, page)),
+        "medias-pertinents" => Some(medias_pertinents(_capture, _hotes, page)),
+        "format-saisie-page" => Some(format_saisie_page(_capture, _hotes, page)),
+        "fichiers-annonces" => Some(fichiers_annonces(_capture, _hotes, page)),
+        "info-impact" => Some(info_impact(_capture, _hotes, page)),
+        "pas-dark-patterns" => Some(pas_dark_patterns(_capture, _hotes, page)),
+        "controles-usage" => Some(controles_usage(_capture, _hotes, page)),
+        "definition-video-page" => Some(definition_video_page(_capture, _hotes, page)),
         _ => None,
     }
 }
@@ -1219,13 +2703,156 @@ mod tests {
     }
 
     #[test]
-    fn les_quatre_controles_ont_des_identifiants_et_motifs_stables() {
+    fn les_nouveaux_controles_ne_produisent_que_des_motifs_a_revoir() {
+        let mut tierce = req(
+            "https://tiers.exemple.test/pixel.js",
+            "Script",
+            "application/javascript",
+            None,
+            100,
+        );
+        tierce.third_party = true;
+        let rich = capture(vec![
+            req(
+                "https://exemple.test/video.mp4",
+                "Media",
+                "video/mp4",
+                None,
+                1000,
+            ),
+            req(
+                "https://exemple.test/son.mp3",
+                "Media",
+                "audio/mpeg",
+                None,
+                1000,
+            ),
+            req(
+                "https://exemple.test/logo.png",
+                "Image",
+                "image/png",
+                None,
+                1000,
+            ),
+            req(
+                "https://exemple.test/api/autocomplete?q=te",
+                "XHR",
+                "application/json",
+                None,
+                100,
+            ),
+            req(
+                "https://exemple.test/api/upload",
+                "Fetch",
+                "application/json",
+                None,
+                100,
+            ),
+            req(
+                "https://exemple.test/push/register",
+                "Fetch",
+                "application/json",
+                None,
+                100,
+            ),
+            tierce,
+        ]);
+        let new_checks = [
+            "definition-video",
+            "compression-video",
+            "mode-ecoute-seule",
+            "mode-ecoute-seule-decl",
+            "format-audio",
+            "revue-medias",
+            "images-responsive",
+            "multi-ecrans",
+            "capteurs-terminaux",
+            "traitement-arriere-plan",
+            "lecture-automatique",
+            "pas-defilement-infini",
+            "services-tiers",
+            "performance-autocompletion",
+            "format-saisie",
+            "images-fichiers",
+            "notifications",
+            "profil-materiel",
+            "connexion-bas-debit",
+            "navigateur-version",
+            "responsive",
+        ];
+        for id in new_checks {
+            let resultat = run(id, &rich, &[]).expect("contrôle déclaré");
+            assert_eq!(
+                resultat.issue,
+                Issue::SansObjet,
+                "{id} : un contrôle non probant ne tranche pas"
+            );
+            assert!(!resultat.motifs.is_empty(), "{id} : motif attendu");
+        }
+    }
+
+    #[test]
+    fn ressources_inutilisees_distingue_preload_charge_et_orphelin() {
+        let charge = capture(vec![
+            req(
+                "https://exemple.test/a.js",
+                "Preload",
+                "application/javascript",
+                None,
+                100,
+            ),
+            req(
+                "https://exemple.test/a.js",
+                "Script",
+                "application/javascript",
+                None,
+                100,
+            ),
+        ]);
+        let resultat = ressources_inutilisees(&charge, &[]);
+        assert_eq!(resultat.issue, Issue::Conforme);
+        assert!(resultat.motifs.is_empty());
+
+        let orphelin = capture(vec![req(
+            "https://exemple.test/b.js",
+            "Preload",
+            "application/javascript",
+            None,
+            100,
+        )]);
+        let resultat = ressources_inutilisees(&orphelin, &[]);
+        assert_eq!(resultat.issue, Issue::NonConforme);
+        assert_eq!(resultat.motifs[0].code, "preload_inutile");
+    }
+
+    #[test]
+    fn les_definitions_ont_des_identifiants_et_motifs_stables() {
+        // Les contrôles de type "declaration" peuvent avoir reads vide
+        let declaration_only = [
+            "revue-medias@1",
+            "mode-ecoute-seule-decl@1",
+            "multi-ecrans@1",
+            "capteurs-terminaux@1",
+            "profil-materiel@1",
+            "navigateur-version@1",
+            "responsive@1",
+        ];
         for definition in DEFINITIONS {
             let (name, revision) = definition.id.split_once('@').expect("révision");
             assert!(!name.is_empty());
             assert_eq!(revision, "1");
-            assert!(!definition.reads.is_empty());
-            assert!(!definition.motifs.is_empty());
+            assert!(!definition.motifs.is_empty(), "{}", definition.id);
+            if !declaration_only.contains(&definition.id) {
+                assert!(!definition.reads.is_empty(), "{}", definition.id);
+            }
         }
+    }
+
+    #[test]
+    fn url_publique_preserve_le_port_sans_identifiants_ni_requete() {
+        assert_eq!(
+            url_publique("https://user:secret@example.test:8443/page?token=x#frag"),
+            "https://example.test:8443/page"
+        );
     }
 }

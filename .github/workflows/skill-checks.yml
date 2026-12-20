@@ -10,12 +10,26 @@ on:
   pull_request:
     paths:
       - "rgaa-rs/plugins/**"
+      - ".claude-plugin/marketplace.json"
+      - ".agents/plugins/marketplace.json"
+      - "manifest.json"
+      - "scripts/check-holo-agency-contract.py"
+      - "scripts/pack-mcpb.py"
+      - "scripts/test-pack-mcpb.sh"
+      - ".github/workflows/release.yml"
       - "docs/wayfinder/decouverte-agences/*.xlsx"
       - ".github/workflows/skill-checks.yml"
   push:
     branches: [master]
     paths:
       - "rgaa-rs/plugins/**"
+      - ".claude-plugin/marketplace.json"
+      - ".agents/plugins/marketplace.json"
+      - "manifest.json"
+      - "scripts/check-holo-agency-contract.py"
+      - "scripts/pack-mcpb.py"
+      - "scripts/test-pack-mcpb.sh"
+      - ".github/workflows/release.yml"
       - "docs/wayfinder/decouverte-agences/*.xlsx"
       - ".github/workflows/skill-checks.yml"
   workflow_dispatch:
@@ -46,6 +60,8 @@ jobs:
         rgaa-rs/plugins/rgaa-design/skills
         rgaa-rs/plugins/rgaa-video/skills
         rgaa-rs/plugins/rgaa-depot/skills
+        rgaa-rs/plugins/holo-agency/skills
+        rgaa-rs/plugins/holo-agency-codex/skills
       min-score: 70
       enforcement-mode: strict
       scan-mode: auto
@@ -56,6 +72,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y jq
       - run: bash rgaa-rs/plugins/tests/domain-plugin-contract.sh
+      - name: Validate Holo Agency distribution contract
+        run: |
+          python3 scripts/check-holo-agency-contract.py
+          bash scripts/test-pack-mcpb.sh
   prospection:
     runs-on: ubuntu-latest
     steps:
