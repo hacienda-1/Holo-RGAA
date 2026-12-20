@@ -6,6 +6,7 @@
 
 pub use rgaa_agent::AgentConfig;
 use rgaa_audit_rgesn::checks::{self, url_publique};
+use rgaa_audit_rgesn::page::PageEvidence;
 use rgaa_core::{BlocFiche, CriterionStatus, Exigence, LlmMode, ReferentielOfficiel};
 use rgaa_obscura::NetworkCapture;
 use rig_agent::agent::Agent;
@@ -240,6 +241,260 @@ impl PortableTool for CheckTool {
     }
 }
 
+/// Outil : preuve de page structurée (DOM, médias, formulaires, embeds, etc.).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PageEvidenceArgs {}
+
+/// Sortie de l'outil preuve de page.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PageEvidenceOutput {
+    pub url: Option<String>,
+    pub lang: Option<String>,
+    pub media: Vec<MediaSummary>,
+    pub formulaires: Vec<FormulaireSummary>,
+    pub images: Vec<ImageSummary>,
+    pub embeds: Vec<EmbedSummary>,
+    pub composants_non_natifs: Vec<ComposantSummary>,
+    pub elements_natifs: usize,
+    pub preselectionnes: Vec<String>,
+    pub telechargements: Vec<TelechargementSummary>,
+    pub controles_usage: Vec<ControleUsageSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaSummary {
+    pub selecteur: String,
+    pub tag: String,
+    pub src: Option<String>,
+    pub autoplay: bool,
+    pub muted: bool,
+    pub controls: bool,
+    pub captions: bool,
+    pub video_width: u32,
+    pub video_height: u32,
+    pub source_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FormulaireSummary {
+    pub selecteur: String,
+    pub has_submit: bool,
+    pub nb_champs: usize,
+    pub champs_sans_indice_format: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImageSummary {
+    pub selecteur: String,
+    pub src: Option<String>,
+    pub svg: bool,
+    pub largeur_naturelle: u32,
+    pub hauteur_naturelle: u32,
+    pub visible: bool,
+    pub variantes: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbedSummary {
+    pub selecteur: String,
+    pub tag: String,
+    pub type_embed: String,
+    pub url: Option<String>,
+    pub proprietaire: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ComposantSummary {
+    pub selecteur: String,
+    pub tag: String,
+    pub role: String,
+    pub onclick: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelechargementSummary {
+    pub selecteur: String,
+    pub url: Option<String>,
+    pub ext: String,
+    pub indice_poids: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ControleUsageSummary {
+    pub selecteur: String,
+    pub tag: String,
+}
+
+/// Outil Rig de lecture de la preuve de page.
+#[derive(Debug, Clone)]
+pub struct PageEvidenceTool {
+    page_evidence: Arc<Option<PageEvidence>>,
+}
+
+impl PageEvidenceTool {
+    pub fn new(page_evidence: Arc<Option<PageEvidence>>) -> Self {
+        Self { page_evidence }
+    }
+}
+
+impl PortableTool for PageEvidenceTool {
+    const NAME: &'static str = "read_page_evidence";
+    type Error = RgesnAgentError;
+    type Args = PageEvidenceArgs;
+    type Output = PageEvidenceOutput;
+
+    fn description(&self) -> String {
+        "Read the sanitized page evidence (DOM observations): media, forms, images, \
+         embeds, non-native components, downloads, and usage controls. No secrets or \
+         user content. Use this to check criteria like 1.9, 4.5, 4.6, 4.10, 4.11, \
+         4.12, 4.14, 4.15, 5.3."
+            .to_owned()
+    }
+
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::to_value(schemars::schema_for!(PageEvidenceArgs)).expect("schéma valide")
+    }
+
+    async fn call(&self, _args: Self::Args) -> Result<Self::Output, Self::Error> {
+        let Some(page) = self.page_evidence.as_ref() else {
+            return Ok(PageEvidenceOutput {
+                url: None,
+                lang: None,
+                media: Vec::new(),
+                formulaires: Vec::new(),
+                images: Vec::new(),
+                embeds: Vec::new(),
+                composants_non_natifs: Vec::new(),
+                elements_natifs: 0,
+                preselectionnes: Vec::new(),
+                telechargements: Vec::new(),
+                controles_usage: Vec::new(),
+            });
+        };
+        if page.est_vide() {
+            return Ok(PageEvidenceOutput {
+                url: page.url.clone(),
+                lang: page.lang.clone(),
+                media: Vec::new(),
+                formulaires: Vec::new(),
+                images: Vec::new(),
+                embeds: Vec::new(),
+                composants_non_natifs: Vec::new(),
+                elements_natifs: page.elements_natifs,
+                preselectionnes: page.preselectionnes.clone(),
+                telechargements: Vec::new(),
+                controles_usage: Vec::new(),
+            });
+        }
+        Ok(PageEvidenceOutput {
+            url: page.url.clone(),
+            lang: page.lang.clone(),
+            media: page
+                .media
+                .iter()
+                .map(|m| MediaSummary {
+                    selecteur: m.selecteur.clone(),
+                    tag: m.tag.clone(),
+                    src: m.src.clone(),
+                    autoplay: m.autoplay,
+                    muted: m.muted,
+                    controls: m.controls,
+                    captions: m.captions,
+                    video_width: m.video_width,
+                    video_height: m.video_height,
+                    source_count: m.source_count,
+                })
+                .collect(),
+            formulaires: page
+                .formulaires
+                .iter()
+                .map(|f| {
+                    let champs_sans_indice = f
+                        .champs
+                        .iter()
+                        .filter(|c| {
+                            !c.a_label
+                                && !c.a_aria_label
+                                && !c.a_aria_describedby
+                                && !c.a_title
+                                && !c.placeholder
+                                && !c.pattern
+                                && !c.a_minlength
+                                && !c.a_maxlength
+                                && !c.a_min
+                                && !c.a_max
+                                && !c.a_step
+                                && c.autocomplete.is_none()
+                                && !c.desactive
+                                && c.type_champ != "hidden"
+                        })
+                        .count();
+                    FormulaireSummary {
+                        selecteur: f.selecteur.clone(),
+                        has_submit: f.has_submit,
+                        nb_champs: f.champs.len(),
+                        champs_sans_indice_format: champs_sans_indice,
+                    }
+                })
+                .collect(),
+            images: page
+                .images
+                .iter()
+                .map(|i| ImageSummary {
+                    selecteur: i.selecteur.clone(),
+                    src: i.src.clone(),
+                    svg: i.svg,
+                    largeur_naturelle: i.largeur_naturelle,
+                    hauteur_naturelle: i.hauteur_naturelle,
+                    visible: i.visible,
+                    variantes: i.variantes,
+                })
+                .collect(),
+            embeds: page
+                .embeds
+                .iter()
+                .map(|e| EmbedSummary {
+                    selecteur: e.selecteur.clone(),
+                    tag: e.tag.clone(),
+                    type_embed: e.type_embed.clone(),
+                    url: e.url.clone(),
+                    proprietaire: e.proprietaire(),
+                })
+                .collect(),
+            composants_non_natifs: page
+                .composants_non_natifs
+                .iter()
+                .map(|c| ComposantSummary {
+                    selecteur: c.selecteur.clone(),
+                    tag: c.tag.clone(),
+                    role: c.role.clone(),
+                    onclick: c.onclick,
+                })
+                .collect(),
+            elements_natifs: page.elements_natifs,
+            preselectionnes: page.preselectionnes.clone(),
+            telechargements: page
+                .telechargements
+                .iter()
+                .map(|t| TelechargementSummary {
+                    selecteur: t.selecteur.clone(),
+                    url: t.url.clone(),
+                    ext: t.ext.clone(),
+                    indice_poids: t.indice_poids,
+                })
+                .collect(),
+            controles_usage: page
+                .controles_usage
+                .iter()
+                .map(|c| ControleUsageSummary {
+                    selecteur: c.selecteur.clone(),
+                    tag: c.tag.clone(),
+                })
+                .collect(),
+        })
+    }
+}
+
 /// Décision proposée par l'agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -273,6 +528,7 @@ pub struct PropositionIa {
 pub struct RgesnAgent {
     agent: Agent,
     capture: Arc<NetworkCapture>,
+    page_evidence: Arc<Option<PageEvidence>>,
 }
 
 /// Applique des propositions agentiques au rapport : elles restent
@@ -337,10 +593,12 @@ pub fn citations_valides(critere: &str, citations: &[String]) -> bool {
 }
 
 impl RgesnAgent {
-    /// Construit l'agent avec ses trois outils. Refuse un mode sans appel LLM.
+    /// Construit l'agent avec ses outils (référentiel, capture, contrôles, preuve de page).
+    /// Refuse un mode sans appel LLM.
     pub async fn new(
         config: &AgentConfig,
         capture: NetworkCapture,
+        page_evidence: Option<PageEvidence>,
     ) -> Result<Self, RgesnAgentError> {
         if matches!(config.mode, LlmMode::Off) {
             return Err(RgesnAgentError::Disabled);
@@ -357,26 +615,37 @@ impl RgesnAgent {
             .map_err(|error| RgesnAgentError::Agent(format!("client LLM : {error}")))?
             .completions_api();
         let capture = Arc::new(capture);
+        let page_evidence = Arc::new(page_evidence);
         let agent = client
             .agent(&config.model_tactical)
             .preamble(
                 "You are an RGESN éco-conception auditor. Use read_rgesn_fiche, \
-                 read_capture and run_check to gather evidence. Return only JSON \
-                 with exigence, decision (conforme|non_conforme|na), justification \
-                 and citations copied word for word from the fiche. Never claim \
-                 conformity without evidence. You are not allowed to sign anything.",
+                 read_capture, read_page_evidence and run_check to gather evidence. \
+                 Return only JSON with exigence, decision (conforme|non_conforme|na), \
+                 justification and citations copied word for word from the fiche. \
+                 Never claim conformity without evidence. You are not allowed to sign anything.",
             )
             .tool(ReferentielTool)
             .tool(CaptureTool::new(Arc::clone(&capture)))
+            .tool(PageEvidenceTool::new(Arc::clone(&page_evidence)))
             .tool(CheckTool::new(Arc::clone(&capture)))
             .default_max_turns(config.max_turns)
             .build();
-        Ok(Self { agent, capture })
+        Ok(Self {
+            agent,
+            capture,
+            page_evidence,
+        })
     }
 
     /// La capture utilisée par les outils.
     pub fn capture(&self) -> &NetworkCapture {
         &self.capture
+    }
+
+    /// La preuve de page utilisée par les outils.
+    pub fn page_evidence(&self) -> &Option<PageEvidence> {
+        &self.page_evidence
     }
 
     /// Demande une proposition pour une exigence. La proposition n'est jamais
@@ -458,5 +727,16 @@ mod tests {
             .expect("outil référentiel");
         assert!(out.intitule.contains("polices"));
         assert!(!out.exigences.is_empty());
+
+        let page = PageEvidence {
+            titre: Some("contenu utilisateur sensible".into()),
+            ..Default::default()
+        };
+        let out = PageEvidenceTool::new(Arc::new(Some(page)))
+            .call(PageEvidenceArgs {})
+            .await
+            .expect("outil preuve de page");
+        let serialized = serde_json::to_string(&out).expect("preuve sérialisable");
+        assert!(!serialized.contains("contenu utilisateur sensible"));
     }
 }
