@@ -124,7 +124,7 @@ fn rgesn_report(
         .map(serde_json::from_str)
         .transpose()
         .map_err(|error| McpFailure::invalid(format!("config JSON invalide : {error}")))?;
-    let rapport = RapportRgesn::auditer_avec(
+    let rapport = RapportRgesn::auditer_avec_config(
         Some(capture),
         page,
         config.as_ref(),
