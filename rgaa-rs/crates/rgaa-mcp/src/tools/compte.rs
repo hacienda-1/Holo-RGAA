@@ -1461,7 +1461,7 @@ mod tests {
         });
         let value = serde_json::to_value(&bundle).unwrap();
         let hash = rgaa_remediation::deliverable_hash(&serde_json::to_vec(&bundle).unwrap());
-        let report = format!("Bundle : {hash}");
+        let report = format!("Site : https://client.test/\nBundle : {hash}");
         assert!(verify_report_bundle(&value, "audit-1", &[], &report).is_ok());
         assert!(
             verify_report_bundle(&value, "audit-1", &["sha256:foreign".into()], &report).is_err()
