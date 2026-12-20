@@ -1439,6 +1439,7 @@ impl ToolServer {
             "compte_proposer_levier",
             "compte_proposer_recherche",
             "compte_demander_validation",
+            "compte.verifier_rapport",
         ]
     }
 
@@ -1504,6 +1505,7 @@ impl ToolServer {
             "compte_proposer_levier",
             "compte_proposer_recherche",
             "compte_demander_validation",
+            "compte.verifier_rapport",
         ]
     }
 
@@ -1838,6 +1840,10 @@ macro_rules! tool_router_impl {
                 #[tool(name = "compte_demander_validation", description = "Create a pending human validation request; this tool never decides, approves, signs or receives a token.")]
                 pub async fn compte_demander_validation(&self, request: rmcp::handler::server::wrapper::Parameters<CompteDemanderValidationInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteDemanderValidationResponse>, ErrorData> {
                     compte_demander_validation(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.verifier_rapport", description = "Vérifie l’empreinte canonique du rapport, la présence d’empreintes de preuves, le compte lié et la fraîcheur des versions des sources avant la revue humaine.")]
+                pub async fn compte_verifier_rapport(&self, request: rmcp::handler::server::wrapper::Parameters<CompteVerifierRapportInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteVerifierRapportResponse>, ErrorData> {
+                    compte_verifier_rapport(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.connecteur_connecter", description = "Demander le consentement OAuth en lecture seule d'un compte client, puis finaliser avec le state et le code de retour.")]
                 pub async fn connecteur_connecter(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorConnectInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {

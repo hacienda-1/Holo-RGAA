@@ -36,6 +36,8 @@ pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(
         | "compte_brief"
         | "auditer_compte_client"
         | "compte_demander_validation"
+        | "verifier_rapport"
+        | "compte.verifier_rapport"
         | "ajouter_actif"
         | "compte_add_asset"
         | "compte_proposer_recherche" => "compte_id",
@@ -110,6 +112,8 @@ mod tests {
             ("auditer_compte_client", Action::Collecter),
             ("compte_proposer_recherche", Action::Collecter),
             ("compte_demander_validation", Action::PoserRevue),
+            ("verifier_rapport", Action::Lire),
+            ("compte.verifier_rapport", Action::Lire),
             ("ajouter_actif", Action::GererCompte),
         ];
         for (name, action) in cases {

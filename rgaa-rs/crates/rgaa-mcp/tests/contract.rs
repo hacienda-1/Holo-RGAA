@@ -110,6 +110,7 @@ fn exposes_every_registered_agent_tool() {
         "compte_proposer_levier",
         "compte_proposer_recherche",
         "compte_demander_validation",
+        "compte.verifier_rapport",
     ];
     #[cfg(feature = "dev-explore")]
     expected.insert(0, "explore");

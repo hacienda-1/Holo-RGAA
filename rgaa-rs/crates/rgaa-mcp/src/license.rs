@@ -101,6 +101,7 @@ pub fn tool_license(tool: &str) -> Option<ToolLicense> {
         | "compte.connecteur_importer"
         | "compte.connecteur_revoquer"
         | "compte_demander_validation"
+        | "compte.verifier_rapport"
         | "initialize"
         | "tools/list" => Exempt,
         // shortcut: unmetered today (its handler never calls `admit`); decide whether it
