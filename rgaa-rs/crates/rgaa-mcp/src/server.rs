@@ -1530,7 +1530,7 @@ impl ToolServer {
             audit_service: audit,
             storage_service: storage,
             rgesn_bridge: Arc::new(LazyObscuraBridge::new(
-                rgaa_obscura::ObscuraBridge::from_env(),
+                rgaa_obscura::ObscuraBridge::from_env().with_deferred_ephemeral_port(),
             )),
             analysis_service: analysis,
             // Local default: tier gating from the installed licence, no

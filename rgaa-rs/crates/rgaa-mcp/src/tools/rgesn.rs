@@ -136,7 +136,12 @@ fn rgesn_report(
     let markdown = rendre(&rapport);
     let json = serde_json::to_value(&rapport)
         .map_err(|error| McpFailure::execution(format!("sérialisation du rapport : {error}")))?;
-    let hash = json["empreinte_capture"].as_str().unwrap_or_default();
+    let hash = rgaa_core::domain_observation_detail_sha256(&serde_json::json!({
+        "capture": json["empreinte_capture"],
+        "page": page,
+        "config": config,
+        "declaration": declaration,
+    }));
     let controls = rgaa_audit_rgesn::controles().ok();
     let control_states = json["criteres"]
         .as_array()
@@ -154,7 +159,7 @@ fn rgesn_report(
                 "id": id,
                 "source": control.map(|c| c.source.as_str()).unwrap_or("unavailable"),
                 "evidence_hash": hash,
-                "completeness": if hash.is_empty() || matches!(status, "needs_review" | "not_tested") { "unavailable" } else { "measured" },
+                "completeness": if json["empreinte_capture"].is_null() || matches!(status, "needs_review" | "not_tested") { "unavailable" } else { "measured" },
                 "automation_level": automation,
                 "review_state": if matches!(status, "needs_review" | "fail") { "to_review" } else { "recorded" },
                 "statut": criterion["statut"],
