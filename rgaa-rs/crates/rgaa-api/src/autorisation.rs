@@ -80,6 +80,15 @@ pub fn ensure_compte_autorise(
     }
 }
 
+/// Checks whether hosted-account agreements are configured, preserving local
+/// single-agency behavior when no agreement directory is installed.
+pub fn accords_clients_configures() -> Result<bool, StatusCode> {
+    match accords_configures() {
+        Ok(accords) => Ok(accords.is_some()),
+        Err(error) => Err(erreur_configuration(&error)),
+    }
+}
+
 /// Vérifie le droit de gérer les comptes clients eux-mêmes (création,
 /// import) : sans compte cible, l'identité doit tenir [`Action::GererCompte`]
 /// sur au moins un compte de l'organisation (y compris via `*`).

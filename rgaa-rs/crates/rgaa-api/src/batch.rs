@@ -585,6 +585,7 @@ impl BatchService {
         batch_id: &str,
         org_id: Uuid,
         compte_id: Option<Uuid>,
+        auth: Option<&crate::routes::AuthContext>,
     ) -> Result<BatchRecord, StatusCode> {
         let record = self
             .store
@@ -598,6 +599,21 @@ impl BatchService {
 
         if record.org_id != org_id || record.compte_id != compte_id {
             return Err(StatusCode::NOT_FOUND);
+        }
+        if crate::autorisation::accords_clients_configures()? {
+            let Some(compte_id) = record.compte_id else {
+                return Err(StatusCode::NOT_FOUND);
+            };
+            if auth.map_or(true, |auth| {
+                crate::autorisation::ensure_compte_autorise(
+                    auth,
+                    compte_id,
+                    rgaa_core::autorisation::Action::Lire,
+                )
+                .is_err()
+            }) {
+                return Err(StatusCode::NOT_FOUND);
+            }
         }
         if record.is_expired(self.now()) {
             // 410, not 404: the id was valid and the client's own poll loop
@@ -835,6 +851,15 @@ pub async fn create_batch(
         return bad_request("url is not an allowed audit target").into_response();
     }
     if let Some(compte_id) = payload.compte_id {
+        if let Some(Extension(auth)) = &auth {
+            if let Err(status) = crate::autorisation::ensure_compte_autorise(
+                auth,
+                compte_id,
+                rgaa_core::autorisation::Action::Collecter,
+            ) {
+                return status.into_response();
+            }
+        }
         match service
             .store
             .account_belongs_to_org(batch_org(&auth), compte_id)
@@ -1138,7 +1163,12 @@ pub async fn get_batch_status(
     Path(batch_id): Path<String>,
 ) -> Result<Json<BatchStatusResponse>, StatusCode> {
     let record = service
-        .load_live(&batch_id, batch_org(&auth), scope.compte_id)
+        .load_live(
+            &batch_id,
+            batch_org(&auth),
+            scope.compte_id,
+            auth.as_ref().map(|Extension(auth)| auth),
+        )
         .await?;
 
     let completed = count_state(&record, UrlState::Completed);
@@ -1167,7 +1197,12 @@ pub async fn get_batch_results(
     Path(batch_id): Path<String>,
 ) -> Result<Json<BatchResultsResponse>, StatusCode> {
     let record = service
-        .load_live(&batch_id, batch_org(&auth), scope.compte_id)
+        .load_live(
+            &batch_id,
+            batch_org(&auth),
+            scope.compte_id,
+            auth.as_ref().map(|Extension(auth)| auth),
+        )
         .await?;
 
     if record.state != BatchState::Completed {

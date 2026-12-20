@@ -731,7 +731,11 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
     let account_a = uuid::Uuid::new_v4();
     let account_b = uuid::Uuid::new_v4();
     let url = "https://shared-client-domain.test";
-    let runner = scripted(vec![(url, Ok(audit(url, 0.42)))]);
+    let mut first = audit(url, 0.42);
+    first.audit_id = "audit-account-a".into();
+    let mut second = audit(url, 0.84);
+    second.audit_id = "audit-account-b".into();
+    let runner = scripted(vec![(url, Ok(first)), (url, Ok(second))]);
     let clock = TestClock::new();
     let service = BatchService::new(
         store.clone(),
@@ -759,7 +763,7 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
         );
     }
     assert_ne!(ids[0], ids[1]);
-    for (id, compte_id) in ids.iter().zip([account_a, account_b]) {
+    for (index, (id, compte_id)) in ids.iter().zip([account_a, account_b]).enumerate() {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
             let body: Value = reqwest::get(format!(
@@ -809,7 +813,15 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
         assert_eq!(status_body["compte_id"], compte_id.to_string());
         assert_eq!(
             status_body["urls"][0]["audit_id"],
-            format!("audit-for-{url}")
+            if index == 0 {
+                "audit-account-a"
+            } else {
+                "audit-account-b"
+            }
+        );
+        assert_eq!(
+            status_body["urls"][0]["taux_global"],
+            if index == 0 { 0.42 } else { 0.84 }
         );
         let scoped_results_url =
             format!("http://{restarted_addr}/v1/batches/{id}/results?compte_id={compte_id}");
@@ -821,6 +833,10 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
             .expect("persisted results");
         assert_eq!(results_body["compte_id"], compte_id.to_string());
         assert_eq!(results_body["audited"], 1);
+        assert_eq!(
+            results_body["urls"][0]["audit_id"],
+            status_body["urls"][0]["audit_id"]
+        );
     }
 
     for (id, foreign_compte_id) in ids.iter().zip([account_b, account_a]) {
