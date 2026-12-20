@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "rgaa-mcp": {
+      "type": "stdio",
+      "command": "rgaa-mcp",
+      "description": "Serveur MCP local Holo Agency ; installez le binaire rgaa-mcp et rendez-le disponible dans PATH."
+    }
+  }
+}

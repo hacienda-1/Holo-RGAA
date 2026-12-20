@@ -1,4 +1,4 @@
-# Extension Claude Desktop
+# Holo Agency pour Claude Desktop
 
 Le paquet contient `rgaa-mcp` et les deux exécutables Obscura (`obscura` et `obscura-worker`). Les archives de modèles locaux ne sont pas incluses. Les sources restent locales ; les évaluations configurées avec un fournisseur distant lui transmettent les données envoyées à l’outil.
 
@@ -20,6 +20,12 @@ scripts/test-pack-mcpb.sh
 python3 scripts/pack-mcpb.py --dry-run --version latest
 python3 scripts/pack-mcpb.py --version latest --release-dir ./dist --output-dir ./dist/mcpb
 ```
+
+Les releases publient `holo-agency-<version>-<cible>.mcpb` et la somme
+`<paquet>.mcpb.sha256` pour Linux x86_64, macOS Intel, macOS Apple Silicon et
+Windows x86_64. Le paquet embarque `rgaa-mcp` et Obscura ; sa version est celle
+du crate `rgaa-mcp`, et une release échoue si le tag diverge. Vérifier la somme
+avant l'import avec `sha256sum -c <paquet>.mcpb.sha256` (ou `shasum -a 256` sur macOS).
 
 Le manifeste suit le schéma MCPB 0.1 publié par le projet MCPB. Aucun modèle local ni secret n’est versionné.
 
