@@ -35,7 +35,7 @@ def read_env(path: str) -> dict[str, str]:
 
 def main() -> int:
     if len(sys.argv) != 3:
-        raise ValueError("usage: instance-agence-config.py {url|hash|validate|user|database} ENV_FILE")
+        raise ValueError("usage: instance-agence-config.py {url|hash|validate|user|database|port} ENV_FILE")
     action, path = sys.argv[1:3]
     env = read_env(path)
     database_fields = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
@@ -62,6 +62,10 @@ def main() -> int:
         print(env["POSTGRES_USER"])
     elif action == "database":
         print(env["POSTGRES_DB"])
+    elif action == "port":
+        if not env.get("API_PORT"):
+            raise ValueError("API_PORT is required")
+        print(env["API_PORT"])
     elif action == "validate":
         return 0
     else:

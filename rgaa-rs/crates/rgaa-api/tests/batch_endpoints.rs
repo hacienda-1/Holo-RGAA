@@ -144,6 +144,63 @@ async fn create_for_account(
         .expect("create account batch")
 }
 
+#[tokio::test]
+async fn stale_account_batch_resumes_only_pending_items_and_keeps_checkpoint() {
+    let now = Utc::now();
+    let compte_id = uuid::Uuid::new_v4();
+    let org_id = uuid::Uuid::new_v4();
+    let store = Arc::new(InMemoryBatchStore::new());
+    let mut record = BatchRecord::new(
+        "resumable".into(),
+        vec!["https://done.test".into(), "https://pending.test".into()],
+        CrawlConfig::default(),
+        now,
+    );
+    record.compte_id = Some(compte_id);
+    record.org_id = org_id;
+    record.runner_lease_until = Some(now - ChronoDuration::seconds(1));
+    let completed = audit("https://done.test", 91.0);
+    record.record_outcome(0, Ok(&completed));
+    store.insert(&record).await.unwrap();
+
+    let clock: Clock = Arc::new(move || now);
+    let runner = ScriptedRunner {
+        outcomes: HashMap::from([(
+            "https://pending.test".into(),
+            Ok(audit("https://pending.test", 80.0)),
+        )]),
+        gate: None,
+        run_error: None,
+    };
+    let service = BatchService::new(
+        store.clone(),
+        Arc::new(runner),
+        clock,
+        Arc::new(LicenseGate::unrestricted()),
+    );
+
+    assert_eq!(service.reconcile_stale().await.unwrap(), 1);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let resumed = loop {
+        let record = store.load("resumable").await.unwrap().unwrap();
+        if record.state == BatchState::Completed {
+            break record;
+        }
+        assert!(std::time::Instant::now() < deadline, "batch did not resume");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(resumed.org_id, org_id);
+    assert_eq!(resumed.compte_id, Some(compte_id));
+    assert_eq!(
+        resumed.urls[0].audit_id.as_deref(),
+        Some("audit-for-https://done.test")
+    );
+    assert_eq!(
+        resumed.urls[1].audit_id.as_deref(),
+        Some("audit-for-https://pending.test")
+    );
+}
+
 async fn status(addr: SocketAddr, id: &str) -> reqwest::Response {
     reqwest::get(format!("http://{addr}/v1/batches/{id}"))
         .await
@@ -160,10 +217,25 @@ async fn results(addr: SocketAddr, id: &str) -> reqwest::Response {
 /// so a bare read right after a tick is inherently racy; a bounded poll
 /// keeps the assertion about the endpoint's eventual answer, and still
 /// fails loudly if the state never arrives.
-async fn poll_until(addr: SocketAddr, id: &str, predicate: impl Fn(&Value) -> bool) -> Value {
+async fn poll_until(
+    addr: SocketAddr,
+    id: &str,
+    compte_id: Option<uuid::Uuid>,
+    predicate: impl Fn(&Value) -> bool,
+) -> Value {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
-        let body: Value = status(addr, id).await.json().await.expect("status json");
+        let mut request = reqwest::Client::new().get(format!("http://{addr}/v1/batches/{id}"));
+        if let Some(compte_id) = compte_id {
+            request = request.query(&[("compte_id", compte_id)]);
+        }
+        let body: Value = request
+            .send()
+            .await
+            .expect("get status")
+            .json()
+            .await
+            .expect("status json");
         if predicate(&body) {
             return body;
         }
@@ -345,7 +417,7 @@ async fn status_reports_per_url_progress_as_each_url_finishes() {
     assert_eq!(initial["total"], 2);
 
     tx.send(()).await.expect("release first url");
-    let half = poll_until(addr, &id, |b| b["completed"] == 1).await;
+    let half = poll_until(addr, &id, None, |b| b["completed"] == 1).await;
     assert_eq!(half["state"], "running");
     assert_eq!(half["pending"], 1);
     let first = &half["urls"][0];
@@ -355,7 +427,7 @@ async fn status_reports_per_url_progress_as_each_url_finishes() {
     assert_eq!(first["taux_global"], 90.0);
 
     tx.send(()).await.expect("release second url");
-    let done = poll_until(addr, &id, |b| b["state"] == "completed").await;
+    let done = poll_until(addr, &id, None, |b| b["state"] == "completed").await;
     assert_eq!(done["completed"], 2);
     assert_eq!(done["pending"], 0);
 }
@@ -387,7 +459,7 @@ async fn final_results_are_refused_while_the_batch_is_still_running() {
     assert_eq!(results(addr, &id).await.status(), 409);
 
     tx.send(()).await.expect("release url");
-    poll_until(addr, &id, |b| b["state"] == "completed").await;
+    poll_until(addr, &id, None, |b| b["state"] == "completed").await;
     assert_eq!(results(addr, &id).await.status(), 200);
 }
 
@@ -413,7 +485,7 @@ async fn final_results_aggregate_only_the_urls_that_produced_an_audit() {
     .await
     .expect("create json");
     let id = body["batch_id"].as_str().expect("batch_id").to_string();
-    poll_until(addr, &id, |b| b["state"] == "completed").await;
+    poll_until(addr, &id, None, |b| b["state"] == "completed").await;
     let settled: Value = status(addr, &id).await.json().await.expect("status json");
     assert_eq!(settled["error"], Value::Null);
 
@@ -447,7 +519,7 @@ async fn a_batch_stops_being_readable_24_hours_after_creation() {
         .await
         .expect("create json");
     let id = body["batch_id"].as_str().expect("batch_id").to_string();
-    poll_until(addr, &id, |b| b["state"] == "completed").await;
+    poll_until(addr, &id, None, |b| b["state"] == "completed").await;
 
     clock.advance(ChronoDuration::hours(23));
     assert_eq!(status(addr, &id).await.status(), 200);
@@ -475,7 +547,7 @@ async fn a_run_that_fails_before_fan_out_settles_the_batch_instead_of_hanging() 
         .expect("create json");
     let id = body["batch_id"].as_str().expect("batch_id").to_string();
 
-    let done = poll_until(addr, &id, |b| b["state"] == "failed").await;
+    let done = poll_until(addr, &id, None, |b| b["state"] == "failed").await;
     assert_eq!(done["failed"], 1);
     assert_eq!(done["urls"][0]["error"], "obscura server failed to start");
 
@@ -555,14 +627,14 @@ async fn a_failed_progress_write_settles_the_batch_as_failed() {
         .await
         .expect("create json");
     let id = body["batch_id"].as_str().expect("batch_id").to_string();
-    let done = poll_until(addr, &id, |b| b["state"] == "failed").await;
+    let done = poll_until(addr, &id, None, |b| b["state"] == "failed").await;
     assert!(done["error"].as_str().unwrap().contains("persist"));
     // A failed batch must never serve an aggregated result.
     assert_eq!(results(addr, &id).await.status(), 409);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn reconciliation_settles_batches_left_running_by_a_restart() {
+async fn reconciliation_resumes_batches_left_running_by_a_restart() {
     let clock = TestClock::new();
     let store = Arc::new(InMemoryBatchStore::new());
     let stale = BatchRecord::new(
@@ -582,19 +654,27 @@ async fn reconciliation_settles_batches_left_running_by_a_restart() {
     store.insert(&settled).await.expect("insert settled");
     let service = BatchService::new(
         store.clone(),
-        Arc::new(scripted(vec![])),
+        Arc::new(scripted(vec![(
+            "https://a.test",
+            Ok(audit("https://a.test", 80.0)),
+        )])),
         clock.as_clock(),
         Arc::new(LicenseGate::unrestricted()),
     );
 
     assert_eq!(service.reconcile_stale().await.expect("reconcile"), 1);
-    let stale = store.load("stale").await.expect("load").expect("present");
-    assert_eq!(stale.state, BatchState::Failed);
-    assert!(stale.error.as_deref().unwrap().contains("restarted"));
-    assert!(stale
-        .urls
-        .iter()
-        .all(|u| u.state == rgaa_api::batch::UrlState::Failed));
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let stale = loop {
+        let stale = store.load("stale").await.expect("load").expect("present");
+        if stale.state == BatchState::Completed {
+            break stale;
+        }
+        assert!(std::time::Instant::now() < deadline, "batch did not resume");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(stale.state, BatchState::Completed);
+    assert!(stale.error.is_none());
+    assert_eq!(stale.urls[0].state, rgaa_api::batch::UrlState::Completed);
     let settled = store
         .load("already-done")
         .await
@@ -789,25 +869,10 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
     }
     assert_ne!(ids[0], ids[1]);
     for (id, compte_id) in ids.iter().zip([account_a, account_b]) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let body: Value = reqwest::get(format!(
-                "http://{addr}/v1/batches/{id}?compte_id={compte_id}"
-            ))
-            .await
-            .expect("get scheduled batch status")
-            .json()
-            .await
-            .expect("scheduled status JSON");
-            if body["state"] == "completed" {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "scheduled batch never completed: {body}"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        poll_until(addr, id, Some(compte_id), |body| {
+            body["state"] == "completed"
+        })
+        .await;
     }
 
     // Rebuild the service over the same durable-store seam as a process restart.

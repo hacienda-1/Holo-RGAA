@@ -345,6 +345,22 @@ async fn health_and_criteria_stay_open_with_an_invalid_licence() {
 }
 
 #[tokio::test]
+async fn diagnostic_health_exposes_failure_codes_without_connection_secrets() {
+    let app = app(gate(Licence::Garbage));
+    let response = send(&app, Method::GET, "/health/diagnostics", None, None).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = json_body(response).await;
+    assert_eq!(body["storage"]["failure"], "storage_unavailable");
+    assert_eq!(body["scheduler"]["status"], "healthy");
+    assert_eq!(body["license"]["failure"], "license_unavailable");
+    assert_eq!(body["license_state"], "invalid");
+    assert_eq!(body["scheduler_active_batches"], 0);
+    assert_eq!(body["providers"]["status"], "disabled");
+    assert!(!body.to_string().contains("postgres://"));
+    assert!(!body.to_string().contains("provider-key"));
+}
+
+#[tokio::test]
 async fn invalid_licence_refuses_v1_with_401() {
     let app = app(gate(Licence::Garbage));
     let r = send(&app, Method::GET, "/v1/audit-bundles", Some(KEY), None).await;

@@ -219,15 +219,15 @@ impl BatchRecord {
         self.runner_lease_until = None;
     }
 
-    /// Reconciliation after a restart: a batch left `Running` has no live
-    /// task behind it, so it must never be polled as if it were still working.
-    fn reconcile_after_restart(&mut self, error: &str, now: DateTime<Utc>) -> bool {
+    /// Claims a batch whose runner lease expired, preserving completed URL
+    /// checkpoints so restart recovery only resubmits unfinished work.
+    fn claim_after_restart(&mut self, now: DateTime<Utc>) -> bool {
         if self.state != BatchState::Running
             || self.runner_lease_until.is_some_and(|lease| lease > now)
         {
             return false;
         }
-        self.fail_pending_as(error, BatchState::Failed);
+        self.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
         true
     }
 }
@@ -273,8 +273,8 @@ pub trait BatchStore: Send + Sync {
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError>;
-    /// All batches still marked `Running`. Used once at startup to settle
-    /// batches whose detached task died with the previous process.
+    /// All batches still marked `Running`. Used by the lease reconciler to
+    /// resume work whose detached runner disappeared.
     async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError>;
     /// Drops records whose `expires_at` has passed. Reclaims storage; it is
     /// not what enforces expiry — [`BatchRecord::is_expired`] is, on every
@@ -574,6 +574,23 @@ impl BatchService {
         (self.clock)()
     }
 
+    /// Health probe for persisted batch scheduling; returns no batch details.
+    pub async fn active_batch_count(&self) -> Result<usize, BatchStoreError> {
+        self.store.list_active().await.map(|batches| batches.len())
+    }
+
+    /// Non-secret license state for operational diagnostics.
+    #[must_use]
+    pub fn license_status(&self) -> (&'static str, &'static str) {
+        let snapshot = self.license.snapshot();
+        let tier = match snapshot.tier {
+            rgaa_license::Tier::Free => "free",
+            rgaa_license::Tier::Professional => "professional",
+            rgaa_license::Tier::Team => "team",
+        };
+        (snapshot.status.as_str(), tier)
+    }
+
     /// Loads a batch, treating an expired one as absent.
     ///
     /// Expiry is enforced here rather than by a sweeper task: a sweeper that
@@ -624,14 +641,9 @@ impl BatchService {
         Ok(record)
     }
 
-    /// Settles batches left `Running` by a previous process. Their detached
-    /// tasks died with it, so no outcome will ever arrive; leaving them
-    /// `Running` makes clients poll until the 24h TTL instead of seeing a
-    /// definitive failure. Call this once at startup, before serving traffic.
-    /// A live batch can only exist after this returns, so reconciliation
-    /// cannot race an in-flight audit of this process.
+    /// Resumes batches whose runner lease expired, preserving persisted URL
+    /// results and their organization and client account scope.
     pub async fn reconcile_stale(&self) -> Result<usize, BatchStoreError> {
-        const REASON: &str = "server restarted before the batch finished";
         let now = self.now();
         let mut reconciled = 0;
         let mut failures = Vec::new();
@@ -646,15 +658,21 @@ impl BatchService {
                 .store
                 .update(&batch_id, &|r| {
                     did_reconcile.store(
-                        r.reconcile_after_restart(REASON, now),
+                        r.claim_after_restart(now),
                         std::sync::atomic::Ordering::Relaxed,
                     );
                 })
                 .await
             {
                 Ok(()) => {
-                    reconciled +=
-                        usize::from(did_reconcile.load(std::sync::atomic::Ordering::Relaxed));
+                    if did_reconcile.load(std::sync::atomic::Ordering::Relaxed) {
+                        if let Some(resumed) = self.store.load(&batch_id).await? {
+                            if resumed.state == BatchState::Running {
+                                reconciled += 1;
+                                spawn_batch(self.clone(), resumed);
+                            }
+                        }
+                    }
                 }
                 Err(e) => {
                     tracing::error!(batch_id, error = %e, "failed to reconcile stale batch");
@@ -1008,7 +1026,12 @@ pub async fn create_batch(
 /// `Arc`s, so it keeps running (and keeps reporting progress into the
 /// store) after the HTTP response has been sent.
 fn spawn_batch(service: BatchService, record: BatchRecord) {
-    let urls: Vec<String> = record.urls.iter().map(|u| u.url.clone()).collect();
+    let pending: Vec<_> = record
+        .urls
+        .iter()
+        .filter(|url| url.state == UrlState::Pending)
+        .collect();
+    let urls: Vec<String> = pending.iter().map(|u| u.url.clone()).collect();
     // Identity is captured once, from the submitted list. The observer can
     // only hand back a URL string; looking it up here binds it to the slot
     // allocated at creation, so a normalised or repeated URL cannot write
@@ -1016,6 +1039,7 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
     let item_ids: HashMap<String, usize> = record
         .urls
         .iter()
+        .filter(|slot| slot.state == UrlState::Pending)
         .map(|slot| (slot.url.clone(), slot.item_id))
         .collect();
     let batch_id = record.batch_id.clone();
@@ -1439,18 +1463,16 @@ mod tests {
     }
 
     #[test]
-    fn restart_reconciliation_settles_a_stale_running_batch_as_failed() {
+    fn restart_claim_preserves_checkpoints_and_only_pending_slots_resume() {
         let now = Utc::now();
         let mut record = record_at(now);
         record.runner_lease_until = Some(now - ChronoDuration::seconds(1));
-        record.record_outcome(0, Err("already settled"));
-        assert!(record.reconcile_after_restart("server restarted", now));
-        assert_eq!(record.state, BatchState::Failed);
-        assert_eq!(record.error.as_deref(), Some("server restarted"));
-        assert_eq!(record.urls[0].error.as_deref(), Some("already settled"));
-        assert_eq!(record.urls[1].error.as_deref(), Some("server restarted"));
-        // Idempotent: a second pass leaves the record alone.
-        assert!(!record.reconcile_after_restart("server restarted", now));
+        record.record_summary(0, Ok(("audit-1", 95.0, "conforme")));
+        assert!(record.claim_after_restart(now));
+        assert_eq!(record.state, BatchState::Running);
+        assert_eq!(record.urls[0].audit_id.as_deref(), Some("audit-1"));
+        assert_eq!(record.urls[1].state, UrlState::Pending);
+        assert!(!record.claim_after_restart(now));
     }
 
     #[test]
@@ -1458,7 +1480,7 @@ mod tests {
         let now = Utc::now();
         let mut record = record_at(now);
         record.runner_lease_until = Some(now + ChronoDuration::seconds(30));
-        assert!(!record.reconcile_after_restart("server restarted", now));
+        assert!(!record.claim_after_restart(now));
         assert_eq!(record.state, BatchState::Running);
     }
 

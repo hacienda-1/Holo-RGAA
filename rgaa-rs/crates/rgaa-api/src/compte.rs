@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Extension, Path, Query, State},
+    extract::{rejection::JsonRejection, Extension, Path, Query, State},
     http::StatusCode,
     Json,
 };
@@ -346,8 +346,8 @@ pub struct PurgeCandidate {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PurgeRequest {
-    pub org_id: Uuid,
     #[serde(default = "default_dry_run")]
     pub dry_run: bool,
 }
@@ -364,8 +364,11 @@ pub struct PurgeReport {
 
 pub async fn purge(
     State(state): State<AppState>,
-    Json(input): Json<PurgeRequest>,
+    Extension(auth): Extension<AuthContext>,
+    input: Result<Json<PurgeRequest>, JsonRejection>,
 ) -> Result<Json<PurgeReport>, StatusCode> {
+    let Json(input) = input.map_err(|_| StatusCode::BAD_REQUEST)?;
+    ensure_gestion_comptes_autorisee(&auth)?;
     let mut tx = state
         .storage
         .pool()
@@ -373,7 +376,7 @@ pub async fn purge(
         .await
         .map_err(|error| internal_error("begin account purge", error))?;
     let rows = sqlx::query("SELECT id, nom, statut, created_at, suivi_termine_at, mandat_date IS NOT NULL AS mandat_present FROM comptes_clients WHERE org_id = $1 ORDER BY id FOR UPDATE")
-        .bind(input.org_id).fetch_all(&mut *tx).await
+        .bind(auth.org_id).fetch_all(&mut *tx).await
         .map_err(|error| internal_error("list accounts for purge", error))?;
     let accounts = rows
         .iter()
@@ -399,12 +402,12 @@ pub async fn purge(
     if !input.dry_run && !candidates.is_empty() {
         let ids: Vec<Uuid> = candidates.iter().map(|candidate| candidate.id).collect();
         sqlx::query("DELETE FROM comptes_clients WHERE org_id = $1 AND id = ANY($2)")
-            .bind(input.org_id)
+            .bind(auth.org_id)
             .bind(&ids)
             .execute(&mut *tx)
             .await
             .map_err(|error| internal_error("purge accounts", error))?;
-        tracing::info!(org_id = %input.org_id, count = ids.len(), "purged eligible accounts");
+        tracing::info!(org_id = %auth.org_id, count = ids.len(), "purged eligible accounts");
     }
     tx.commit()
         .await
@@ -485,6 +488,27 @@ pub async fn get(
     .map_err(|error| internal_error("get account", error))?
     .ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(account_from_row(&row)?))
+}
+
+/// Deletes one owned account and cascades its account-scoped artifacts.
+pub async fn delete(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(compte_id): Path<Uuid>,
+) -> Result<StatusCode, StatusCode> {
+    ensure_compte_autorise(&auth, compte_id, Action::GererCompte)?;
+    let deleted: Option<(Uuid,)> =
+        sqlx::query_as("DELETE FROM comptes_clients WHERE id = $1 AND org_id = $2 RETURNING id")
+            .bind(compte_id)
+            .bind(auth.org_id)
+            .fetch_optional(state.storage.pool())
+            .await
+            .map_err(|error| {
+                internal_error("delete client account and retained artifacts", error)
+            })?;
+    deleted
+        .map(|_| StatusCode::NO_CONTENT)
+        .ok_or(StatusCode::NOT_FOUND)
 }
 
 pub async fn list_assets(

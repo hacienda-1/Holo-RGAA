@@ -271,6 +271,10 @@ pub fn build_app_with_api_keys(
     license: Arc<LicenseGate>,
     api_keys: Arc<dyn ApiKeyValidator>,
 ) -> Result<Router, CorsConfigError> {
+    let state = AppState {
+        batches: state.batches.clone().with_license(license.clone()),
+        ..state
+    };
     // CORS origins: comma-separated list from RGAA_API_CORS_ORIGINS, or empty
     // (no cross-origin access) in production. Never `*` — that exposes audit
     // bundles to any site a user visits while authenticated.
@@ -296,6 +300,7 @@ pub fn build_app_with_api_keys(
 
     let public_routes = Router::new()
         .route("/health", get(routes::health))
+        .route("/health/diagnostics", get(routes::health_diagnostics))
         .route("/criteria", get(routes::list_criteria));
 
     // Path captures are `:id`, not `{id}`. This crate is on axum 0.7, where
@@ -378,7 +383,7 @@ pub fn build_app_with_api_keys(
             "/v1/comptes/:id/opportunites/:opportunite_id/etat",
             post(opportunite::advance),
         )
-        .route("/v1/comptes/:id", get(compte::get))
+        .route("/v1/comptes/:id", get(compte::get).delete(compte::delete))
         .route(
             "/v1/comptes/:id/actifs",
             post(compte::add_asset).get(compte::list_assets),
