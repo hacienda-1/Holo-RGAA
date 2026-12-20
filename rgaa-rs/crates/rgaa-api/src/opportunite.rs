@@ -23,6 +23,7 @@ use crate::{
 };
 
 const MAX_ID_CHARS: usize = 200;
+const MAX_AUDIT_ID_BYTES: usize = 256;
 const MAX_PREUVES: usize = 100;
 
 /// Aucun champ de prix : un montant envoyé par le client est refusé (R9).
@@ -111,7 +112,8 @@ impl Ligne {
 fn valid_create(input: &CreateOpportunite) -> bool {
     let id = |value: &str| !value.trim().is_empty() && value.chars().count() <= MAX_ID_CHARS;
     id(&input.regle_id)
-        && id(&input.audit_id)
+        && !input.audit_id.trim().is_empty()
+        && input.audit_id.len() <= MAX_AUDIT_ID_BYTES
         && id(&input.offre_id)
         && id(&input.levier_id)
         && !input.preuves.is_empty()
@@ -154,8 +156,8 @@ pub async fn create(
     let (data,) = bundle.ok_or(StatusCode::BAD_REQUEST)?;
     let bundle = serde_json::from_value::<rgaa_core::AuditBundle>(data)
         .map_err(|error| internal_error("decode opportunity evidence bundle", error))?;
-    if bundle.url != input.actif || !bundle_contains_evidence(&bundle, &input.preuves) {
-        return Err(StatusCode::BAD_REQUEST);
+    if bundle.url != input.actif || !bundle.contains_evidence_hashes(&input.preuves) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
     let suivi = Suivi::nouveau(input.offre_id, Utc::now());
     let row: Ligne = sqlx::query_as("INSERT INTO opportunites (org_id, compte_id, audit_id, regle_id, offre_id, actif, levier_id, preuves, etat, proposee_le) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *")
@@ -173,26 +175,6 @@ pub async fn create(
         .await
         .map_err(|error| sql_error_status("create opportunity", error))?;
     Ok((StatusCode::CREATED, Json(row.decode()?)))
-}
-
-fn bundle_contains_evidence(bundle: &rgaa_core::AuditBundle, proofs: &[String]) -> bool {
-    let known: std::collections::HashSet<&str> = bundle
-        .findings
-        .iter()
-        .flat_map(|finding| {
-            finding
-                .evidence
-                .iter()
-                .map(|evidence| evidence.hash.as_str())
-        })
-        .chain(bundle.checkpoints.iter().flat_map(|checkpoint| {
-            checkpoint
-                .evidence
-                .iter()
-                .map(|evidence| evidence.hash.as_str())
-        }))
-        .collect();
-    proofs.iter().all(|proof| known.contains(proof.as_str()))
 }
 
 pub async fn list(
@@ -366,14 +348,8 @@ mod tests {
             )],
             summary: String::new(),
         });
-        assert!(bundle_contains_evidence(
-            &bundle,
-            &[format!("sha256:{}", "a".repeat(64))]
-        ));
-        assert!(!bundle_contains_evidence(
-            &bundle,
-            &[format!("sha256:{}", "b".repeat(64))]
-        ));
+        assert!(bundle.contains_evidence_hashes(&[format!("sha256:{}", "a".repeat(64))]));
+        assert!(!bundle.contains_evidence_hashes(&[format!("sha256:{}", "b".repeat(64))]));
     }
 
     #[test]

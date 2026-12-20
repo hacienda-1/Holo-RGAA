@@ -526,6 +526,7 @@ pub async fn get_account_bundle(
     Extension(auth): Extension<AuthContext>,
     Path((compte_id, audit_id)): Path<(Uuid, String)>,
 ) -> Result<Json<rgaa_core::AuditBundle>, StatusCode> {
+    ensure_compte_autorise(&auth, compte_id, Action::Lire)?;
     owned_account(&state, auth.org_id, compte_id).await?;
     let row: Option<(serde_json::Value,)> = sqlx::query_as(
         "SELECT data FROM audits WHERE audit_id = $1 AND org_id = $2 AND compte_id = $3 ORDER BY updated_at DESC LIMIT 1",
