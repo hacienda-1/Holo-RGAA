@@ -1,5 +1,6 @@
 pub mod audit_bundle;
 pub mod audit_type;
+pub mod autorisation;
 pub mod catalog;
 pub mod checkpoints;
 pub mod citations;
@@ -27,6 +28,9 @@ pub mod types;
 
 pub use audit_bundle::*;
 pub use audit_type::AuditType;
+pub use autorisation::{
+    Accord, Accords, Action, Decision, ErreurAccords, MotifRefus, Role, COMPTE_TOUS,
+};
 pub use catalog::RgaaCatalog;
 pub use checkpoints::*;
 pub use citations::Citation;

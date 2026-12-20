@@ -14,6 +14,9 @@ use std::io::{Cursor, Read};
 use uuid::Uuid;
 use zip::{CompressionMethod, ZipArchive};
 
+use rgaa_core::autorisation::Action;
+
+use crate::autorisation::ensure_compte_autorise;
 use crate::{routes::AuthContext, AppState};
 
 const MAX_EAA_DOSSIER_ARCHIVE_ENTRIES: usize = 4096;
@@ -33,6 +36,7 @@ pub async fn create(
     Path(compte_id): Path<Uuid>,
     body: Bytes,
 ) -> Result<axum::Json<EaaDossierCreated>, StatusCode> {
+    ensure_compte_autorise(&auth, compte_id, Action::GererCompte)?;
     let retention_days = state
         .eaa_retention_days
         .filter(|days| *days > 0)
@@ -69,6 +73,7 @@ pub async fn download(
     Extension(auth): Extension<AuthContext>,
     Path((compte_id, dossier_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, StatusCode> {
+    ensure_compte_autorise(&auth, compte_id, Action::Lire)?;
     let stored = state
         .storage
         .get_eaa_dossier(auth.org_id, compte_id, dossier_id)
