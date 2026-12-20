@@ -829,6 +829,11 @@ async fn call_tool(
             let McpJson(resp) = server.seo_evaluate(Parameters(req)).await?;
             resp
         }
+        "snapshot_on_audit_run" | "seo.snapshot_on_audit_run" => {
+            let req: rgaa_mcp::SeoSnapshotInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.seo_snapshot_on_audit_run(Parameters(req)).await?;
+            resp
+        }
         "collect_performance" | "seo.collect_performance" => {
             let req: rgaa_mcp::CollectPerformanceInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.seo_collect_performance(Parameters(req)).await?;
