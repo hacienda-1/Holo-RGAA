@@ -188,14 +188,12 @@ registering the local marketplace. The [agency kit](docs/wayfinder/decouverte-ag
 includes blank workbooks for recruitment and interview decisions. Follow the
 [setup guide](installation.md#holo-prospection) to keep campaign data private.
 
-### Codex plugin
+### Holo Agency plugin
 
-The Codex plugin packages the same local `rgaa-mcp` server with seven skills
-for audits, triage, remediation, verification, reports, guided tests, and
-criterion reference. From the repository root, add the local marketplace with
-`codex plugin marketplace add .`, then install `rgaa-accessibility-codex` from
-Codex desktop's Plugin Directory. See the
-[Codex plugin README](rgaa-rs/plugins/rgaa-codex/README.md) for setup details.
+The standard installer adds Holo Agency to Claude Code and Codex and installs
+the `rgaa-mcp` server it uses. Claude Desktop packages are published as
+checksummed `.mcpb` files; see the [installation guide](installation.md) for
+supported platforms and setup.
 
 ### Python (API)
 

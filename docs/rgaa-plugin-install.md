@@ -1,14 +1,13 @@
-# RGAA Accessibility Plugin - Installation Guide
+# Holo Agency - Guide d'installation
 
 ## Overview
 
-The RGAA Accessibility Plugin provides a complete workflow for auditing, triaging, remediating, and verifying accessibility issues against the RGAA (Référentiel Général d'Amélioration de l'Accessibilité) standard.
+Holo Agency fournit les outils d'agence pour les comptes clients, les audits, les preuves et les briefs.
 
 ## Prerequisites
 
 - **Rust 1.80+** - Install from [rustup.rs](https://rustup.rs/)
 - **Claude Code** - Latest version with MCP support, for the Claude plugin
-- **Node.js 18+** - For the Claude plugin hooks
 - **Codex desktop** - For the Codex plugin marketplace and installation
 
 ## Quick Start
@@ -28,11 +27,10 @@ The binaries will be in `target/release/`:
 
 ### 2. Install the Claude Code plugin
 
-The Claude Code plugin lives at `rgaa-rs/plugins/rgaa-consultant/`. The
-top-level `claude-plugin/` directory this guide used to install from is a
-deprecated pointer: it carries no manifest, and installing it gave you the
-stale `rgaa-audit` 0.1.0 fork instead of `rgaa-accessibility` 2.0.0. Codex has a
-separate package at `rgaa-rs/plugins/rgaa-codex/`.
+The Holo Agency Claude Code plugin lives at `rgaa-rs/plugins/holo-agency/` and
+declares its own `rgaa-mcp` server. Codex uses the matching
+`rgaa-rs/plugins/holo-agency-codex/` package; neither depends on the archived
+standalone account or accessibility plugins.
 
 The repository carries a marketplace manifest (`.claude-plugin/marketplace.json`),
 so the plugin installs through the normal plugin commands:
@@ -40,11 +38,11 @@ so the plugin installs through the normal plugin commands:
 ```bash
 # From GitHub
 claude plugin marketplace add jamon8888/Holo-RGAA
-claude plugin install rgaa-accessibility@holo-rgaa
+claude plugin install holo-agency@holo-rgaa
 
 # Or from this clone, for development
 claude plugin marketplace add ./
-claude plugin install rgaa-accessibility@holo-rgaa
+claude plugin install holo-agency@holo-rgaa
 
 # Or let the installer do it
 ./install.sh
@@ -57,7 +55,7 @@ claude plugin install rgaa-accessibility@holo-rgaa
 
 | App | What the installer does | Where |
 |---|---|---|
-| Claude Code (`claude` on `PATH`) | Registers the selected marketplace, then runs `claude plugin install rgaa-accessibility@holo-rgaa --scope user`. The plugin's `.mcp.json` starts `rgaa-mcp`; if registration or installation fails, `rgaa-mcp` alone is registered with `claude mcp add --scope user`. | `~/.claude/` |
+| Claude Code (`claude` on `PATH`) | Registers the selected marketplace, then runs `claude plugin install holo-agency@holo-rgaa --scope user`. The plugin's `.mcp.json` starts `rgaa-mcp`; if registration or installation fails, `rgaa-mcp` alone is registered with `claude mcp add --scope user`. | `~/.claude/` |
 | Claude Desktop (config folder present) | Merges an `rgaa-mcp` entry, with the absolute binary path, into `claude_desktop_config.json`; other servers and settings are kept. Restart Desktop afterwards. | macOS `~/Library/Application Support/Claude/`, Linux `~/.config/Claude/`, Windows `%APPDATA%\Claude\` |
 
 It also creates `~/.config/rgaa/.env` (directory mode 0700, file mode 0600)
@@ -69,15 +67,14 @@ Earlier installers symlinked the plugin into `~/.claude/plugins/` and wrote
 link (and the stale `rgaa-audit` copy) and `--uninstall` undoes everything
 above, Desktop entry included.
 
-Check it loaded with `claude plugin details rgaa-accessibility`, or `/plugin`
-inside Claude Code: `rgaa-accessibility` should be listed, with the
-`/audit-site`, `/audit-project` and `/generate-report` commands, four agents and
-two hooks. `claude plugin validate rgaa-rs/plugins/rgaa-consultant` validates the
-tree without installing it.
+Check it loaded with `claude plugin details holo-agency`, or `/plugin` inside
+Claude Code. The plugin provides `/onboarding`, `/audit` and `/brief`, plus the
+`agency` skill. `claude plugin validate rgaa-rs/plugins/holo-agency` validates
+the tree without installing it.
 
 ### 3. Install the Codex plugin
 
-The Codex plugin reuses the local `rgaa-mcp` binary and provides seven skills.
+The Codex plugin reuses the local `rgaa-mcp` binary and provides the `agency` skill.
 Install the binary from the repository root if it is not already on `PATH`:
 
 ```bash
@@ -92,10 +89,9 @@ and enables it. By default both plugins come from `jamon8888/Holo-RGAA` at
 `master`, or the tag set by `RGAA_VERSION`. This applies to both a downloaded
 script and one run from a checkout. Use `--local-plugins <checkout>` to select
 an explicit local source for both plugins. Restart Codex desktop after
-installation. To install manually, open Codex desktop's Plugin Directory, choose the `Holo RGAA Codex`
-marketplace, and install `rgaa-accessibility-codex`. The plugin README lists
-its MCP tools, skills and setup details:
-[`rgaa-rs/plugins/rgaa-codex/README.md`](../rgaa-rs/plugins/rgaa-codex/README.md).
+installation. To install manually, open Codex desktop's Plugin Directory, choose the `Holo Agency`
+marketplace, and install `holo-agency`. The plugin README lists its MCP setup:
+[`rgaa-rs/plugins/holo-agency-codex/README.md`](../rgaa-rs/plugins/holo-agency-codex/README.md).
 
 The `--uninstall` option removes this installer's Codex marketplace and its two
 Codex configuration entries while leaving other Codex marketplaces and plugins

@@ -28,11 +28,12 @@ CONFIG_DIR=".rgaa"
 # uninstall can clean it up.
 MCP_CONFIG="${HOME}/.claude/mcp.json"
 CLAUDE_MARKETPLACE="holo-rgaa"
-CLAUDE_PLUGIN_ID="rgaa-accessibility@${CLAUDE_MARKETPLACE}"
+CLAUDE_PLUGIN_ID="holo-agency@${CLAUDE_MARKETPLACE}"
 CODEX_HOME_DIR="${CODEX_HOME:-${HOME}/.codex}"
 CODEX_MARKETPLACE_DIR="${HOME}/.local/share/holo-rgaa-codex"
 CODEX_MARKETPLACE_NAME="holo-rgaa-codex"
-CODEX_PLUGIN_NAME="rgaa-accessibility-codex"
+CODEX_PLUGIN_NAME="holo-agency"
+CODEX_LEGACY_PLUGIN_NAME="rgaa-accessibility-codex"
 
 # Pinned browser substrate: default-render variant. Keep in sync with the
 # version gate in .github/workflows/ci.yml (e2e Prepare step).
@@ -406,6 +407,9 @@ install_claude_code() (
     fi
 
     info "Installing Claude Code plugin..."
+    for legacy in rgaa-compte rgaa-accessibility; do
+        claude plugin uninstall "${legacy}@${CLAUDE_MARKETPLACE}" --scope user >/dev/null 2>&1 || true
+    done
     local work_dir marketplace_src="${LOCAL_PLUGIN_ROOT:-${REPO}#${PLUGIN_REF}}"
     local bin_dir="$INSTALL_DIR"
     [[ "$bin_dir" = /* ]] || bin_dir="$(pwd -P)/${bin_dir}"
@@ -540,6 +544,7 @@ codex_config() {
     CODEX_MARKETPLACE_PATH="$CODEX_MARKETPLACE_DIR" \
     CODEX_MARKETPLACE_NAME="$CODEX_MARKETPLACE_NAME" \
     CODEX_PLUGIN_NAME="$CODEX_PLUGIN_NAME" \
+    CODEX_LEGACY_PLUGIN_NAME="$CODEX_LEGACY_PLUGIN_NAME" \
     python3 - <<'PY'
 import json
 import os
@@ -568,7 +573,8 @@ if action == "verify":
 kept = []
 skip = False
 prefix = []
-targets = [("marketplaces", marketplace), ("plugins", plugin)]
+targets = [("marketplaces", marketplace), ("plugins", plugin),
+           ("plugins", f'{os.environ["CODEX_LEGACY_PLUGIN_NAME"]}@{marketplace}')]
 for line in text.splitlines():
     prefix.append(line)
     if line.lstrip().startswith("["):
@@ -625,7 +631,7 @@ install_codex_plugin() {
         if curl -fSL -o "${codextmp}/repo.tar.gz" "https://codeload.github.com/${REPO}/tar.gz/${PLUGIN_REF}" \
             && tar -xzf "${codextmp}/repo.tar.gz" -C "$codextmp"; then
             repo_root="$(find "$codextmp" -maxdepth 1 -mindepth 1 -type d -name 'Holo-RGAA-*' | head -1)"
-            if [[ -n "$repo_root" && -d "${repo_root}/rgaa-rs/plugins/rgaa-codex" ]]; then
+            if [[ -n "$repo_root" && -d "${repo_root}/rgaa-rs/plugins/holo-agency-codex" ]]; then
                 fetched_root="$codextmp"
             fi
         fi
@@ -635,9 +641,9 @@ install_codex_plugin() {
             return
         fi
     fi
-    plugin_source="${repo_root}/rgaa-rs/plugins/rgaa-codex"
+    plugin_source="${repo_root}/rgaa-rs/plugins/holo-agency-codex"
 
-    local package_dir="${CODEX_MARKETPLACE_DIR}/rgaa-rs/plugins/rgaa-codex"
+    local package_dir="${CODEX_MARKETPLACE_DIR}/rgaa-rs/plugins/holo-agency-codex"
     rm -rf "$CODEX_MARKETPLACE_DIR"
     mkdir -p "$(dirname "$package_dir")" "${CODEX_MARKETPLACE_DIR}/.agents/plugins"
     cp -R "$plugin_source" "$package_dir"
@@ -670,10 +676,10 @@ PY
         cat > "${CODEX_MARKETPLACE_DIR}/.agents/plugins/marketplace.json" <<'JSON_EOF'
 {
   "name": "holo-rgaa-codex",
-  "interface": { "displayName": "Holo RGAA Codex" },
+  "interface": { "displayName": "Holo Agency" },
   "plugins": [{
-    "name": "rgaa-accessibility-codex",
-    "source": { "source": "local", "path": "./rgaa-rs/plugins/rgaa-codex" },
+    "name": "holo-agency",
+    "source": { "source": "local", "path": "./rgaa-rs/plugins/holo-agency-codex" },
     "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
     "category": "Accessibility"
   }]
@@ -686,6 +692,7 @@ JSON_EOF
     mkdir -p "$(dirname "$cache_dir")"
     rm -rf "$cache_dir"
     cp -R "$package_dir" "$cache_dir"
+    rm -rf "${CODEX_HOME_DIR}/plugins/cache/${CODEX_MARKETPLACE_NAME}/${CODEX_LEGACY_PLUGIN_NAME}"
     configure_codex_plugin
     ok "Codex plugin installed: ${package_dir}"
 }
@@ -854,7 +861,7 @@ verify_install() {
         ok "  Claude Desktop: rgaa-mcp registered"
     fi
 
-    if [[ -d "${CODEX_MARKETPLACE_DIR}/rgaa-rs/plugins/rgaa-codex" && \
+    if [[ -d "${CODEX_MARKETPLACE_DIR}/rgaa-rs/plugins/holo-agency-codex" && \
           -d "${CODEX_HOME_DIR}/plugins/cache/${CODEX_MARKETPLACE_NAME}/${CODEX_PLUGIN_NAME}/local" ]]; then
         if codex_config_available && codex_config verify; then
             ok "  Codex plugin: installed"
@@ -1007,9 +1014,9 @@ main() {
                 LOCAL_PLUGIN_ROOT="$(CDPATH='' cd -- "$2" && pwd -P)" \
                     || die "Cannot open local plugin checkout: $2"
                 [[ -f "${LOCAL_PLUGIN_ROOT}/.claude-plugin/marketplace.json" && \
-                   -f "${LOCAL_PLUGIN_ROOT}/rgaa-rs/plugins/rgaa-codex/.mcp.json" && \
-                   -f "${LOCAL_PLUGIN_ROOT}/rgaa-rs/plugins/rgaa-codex/.codex-plugin/plugin.json" ]] \
-                    || die "Local checkout must contain the Claude marketplace and Codex plugin: ${LOCAL_PLUGIN_ROOT}"
+                   -f "${LOCAL_PLUGIN_ROOT}/rgaa-rs/plugins/holo-agency/.mcp.json" && \
+                   -f "${LOCAL_PLUGIN_ROOT}/rgaa-rs/plugins/holo-agency-codex/.codex-plugin/plugin.json" ]] \
+                    || die "Local checkout must contain the Holo Agency Claude and Codex plugins: ${LOCAL_PLUGIN_ROOT}"
                 shift
                 ;;
             *)
