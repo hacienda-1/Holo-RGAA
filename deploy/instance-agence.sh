@@ -138,7 +138,7 @@ wait_api_ready() {
   deadline=$(($(date +%s) + 60))
   attempt=0
   while [ "$attempt" -lt 60 ] && [ "$(date +%s)" -lt "$deadline" ]; do
-    if curl --fail --silent --show-error --max-time 1 "http://127.0.0.1:${probe_port}/health" >/dev/null 2>&1; then return 0; fi
+    if curl --fail --silent --show-error --max-time 1 "http://127.0.0.1:${probe_port}/health/diagnostics" >/dev/null 2>&1; then return 0; fi
     attempt=$((attempt + 1))
     sleep 1
   done
@@ -253,7 +253,7 @@ SQL
       compose up --detach --remove-orphans
     else
       check_password_unchanged
-      old_port=$(docker compose --project-name "$project" --env-file "$env_file" -f "$compose_file" port api 8080 | sed 's/.*://')
+      old_port=$(docker compose --project-name "$project" --env-file "$env_file" -f "$compose_file" port api 3000 | sed 's/.*://')
       wait_api_ready "$old_port"
       old_image=$(current_api_image)
       compose pull

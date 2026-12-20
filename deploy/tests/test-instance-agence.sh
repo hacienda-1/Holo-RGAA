@@ -12,6 +12,8 @@ printf '%s API_IMAGE=%s\n' "$*" "${API_IMAGE-}" >> "$DOCKER_LOG"
 case "$*" in
   *pg_dump*) printf '%s\n' '-- PostgreSQL database dump' 'SELECT 1;' ;;
   *' ps --all -q api'*) echo api-container ;;
+  *' port api 3000'*) echo 3042 ;;
+  *' port api 8080'*) exit 42 ;;
   *'inspect --format'*) printf '%s\n' "${CURRENT_API_IMAGE:-registry.test/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" ;;
   *'ps --status running -q api'*)
     if [ "${MOCK_API_RUNNING:-0}" = 1 ]; then echo api-container; fi
@@ -24,6 +26,7 @@ EOF
 chmod +x "$tmp/bin/docker"
 cat > "$tmp/bin/curl" <<'EOF'
 #!/bin/sh
+printf '%s\n' "$*" >> "$CURL_LOG"
 exit 0
 EOF
 chmod +x "$tmp/bin/curl"
@@ -42,7 +45,8 @@ RGAA_LLM_PROVIDER=mistral
 EOF
 printf '%s=%s\n' POSTGRES_PASSWORD "'p@ss:/?#\$'" RGAA_BOOTSTRAP_SECRET initial-secret RGAA_LLM_API_KEY provider-key >> "$tmp/env"
 DOCKER_LOG=$tmp/docker.log
-export DOCKER_LOG
+CURL_LOG=$tmp/curl.log
+export DOCKER_LOG CURL_LOG
 
 url=$(python3 "$root/deploy/instance-agence-config.py" url "$tmp/env")
 test "$url" = 'postgres://user%40%2F:p%40ss%3A%2F%3F%23%24@postgres:5432/db%3Aname'
@@ -121,6 +125,12 @@ PATH="$tmp/bin:$PATH" AGENCY_ID=agence-test AGENCY_ENV_FILE=$tmp/env AGENCY_DATA
 # The shim records successful commands but intentionally does not run Compose.
 grep -F "compose --project-name holo-agence-test" "$DOCKER_LOG" >/dev/null
 test -f "$tmp/data/agence-test/.postgres-password.sha256"
+
+# A real update probes the published host port using the container's fixed 3000 port.
+PATH="$tmp/bin:$PATH" AGENCY_ID=agence-test AGENCY_ENV_FILE=$tmp/env AGENCY_DATA_DIR=$tmp/data \
+  "$root/deploy/instance-agence.sh" update
+grep -F "port api 3000" "$DOCKER_LOG" >/dev/null
+grep -F '/health/diagnostics' "$CURL_LOG" >/dev/null
 
 # Password rotation is rejected before any update reaches Docker.
 python3 - "$tmp/env" "$tmp/rotated.env" <<'PY'

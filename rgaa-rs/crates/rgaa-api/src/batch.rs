@@ -120,6 +120,9 @@ pub struct BatchRecord {
     /// Refreshed while a runner is alive so a rolling restart preserves it.
     #[serde(default)]
     pub runner_lease_until: Option<DateTime<Utc>>,
+    /// Identifies the runner allowed to refresh or settle this batch.
+    #[serde(default)]
+    pub runner_lease_id: Option<Uuid>,
 }
 
 impl BatchRecord {
@@ -156,6 +159,7 @@ impl BatchRecord {
                 .collect(),
             error: None,
             runner_lease_until: None,
+            runner_lease_id: Some(Uuid::new_v4()),
         }
     }
 
@@ -227,7 +231,15 @@ impl BatchRecord {
         {
             return false;
         }
-        self.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
+        if self.urls.iter().all(|url| url.state != UrlState::Pending) {
+            self.state = BatchState::Completed;
+            self.error = None;
+            self.runner_lease_until = None;
+            self.runner_lease_id = None;
+        } else {
+            self.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
+            self.runner_lease_id = Some(Uuid::new_v4());
+        }
         true
     }
 }
@@ -667,8 +679,8 @@ impl BatchService {
                 Ok(()) => {
                     if did_reconcile.load(std::sync::atomic::Ordering::Relaxed) {
                         if let Some(resumed) = self.store.load(&batch_id).await? {
+                            reconciled += 1;
                             if resumed.state == BatchState::Running {
-                                reconciled += 1;
                                 spawn_batch(self.clone(), resumed);
                             }
                         }
@@ -1050,6 +1062,7 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
     let lease_store = Arc::clone(&service.store);
     let lease_batch_id = batch_id.clone();
     let lease_clock = Arc::clone(&service.clock);
+    let lease_id = record.runner_lease_id;
 
     tokio::spawn(async move {
         let heartbeat = tokio::spawn(async move {
@@ -1062,7 +1075,9 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
                 interval.tick().await;
                 if let Err(error) = lease_store
                     .update(&lease_batch_id, &|record| {
-                        record.runner_lease_until = Some(lease_clock() + BATCH_RUNNER_LEASE);
+                        if record.runner_lease_id == lease_id {
+                            record.runner_lease_until = Some(lease_clock() + BATCH_RUNNER_LEASE);
+                        }
                     })
                     .await
                 {
@@ -1095,13 +1110,15 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
             while let Some((item_id, outcome)) = rx.recv().await {
                 let update = writer_store
                     .update(&writer_batch_id, &move |record: &mut BatchRecord| {
-                        record.record_summary(
-                            item_id,
-                            outcome
-                                .as_ref()
-                                .map(|(id, rate, state)| (id.as_str(), *rate, state.as_str()))
-                                .map_err(String::as_str),
-                        );
+                        if record.runner_lease_id == lease_id {
+                            record.record_summary(
+                                item_id,
+                                outcome
+                                    .as_ref()
+                                    .map(|(id, rate, state)| (id.as_str(), *rate, state.as_str()))
+                                    .map_err(String::as_str),
+                            );
+                        }
                     })
                     .await;
                 if let Err(e) = update {
@@ -1205,13 +1222,16 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
             match service
                 .store
                 .update(&batch_id, &|record: &mut BatchRecord| {
-                    if force || record.state != BatchState::Completed {
-                        record.fail_pending_as(&reason, state);
-                        if !force {
-                            record.error = None;
+                    if record.runner_lease_id == lease_id {
+                        if force || record.state != BatchState::Completed {
+                            record.fail_pending_as(&reason, state);
+                            if !force {
+                                record.error = None;
+                            }
                         }
+                        record.runner_lease_until = None;
+                        record.runner_lease_id = None;
                     }
-                    record.runner_lease_until = None;
                 })
                 .await
             {
@@ -1466,13 +1486,31 @@ mod tests {
     fn restart_claim_preserves_checkpoints_and_only_pending_slots_resume() {
         let now = Utc::now();
         let mut record = record_at(now);
+        let previous_lease = record.runner_lease_id;
         record.runner_lease_until = Some(now - ChronoDuration::seconds(1));
         record.record_summary(0, Ok(("audit-1", 95.0, "conforme")));
         assert!(record.claim_after_restart(now));
         assert_eq!(record.state, BatchState::Running);
         assert_eq!(record.urls[0].audit_id.as_deref(), Some("audit-1"));
         assert_eq!(record.urls[1].state, UrlState::Pending);
+        assert_ne!(record.runner_lease_id, previous_lease);
         assert!(!record.claim_after_restart(now));
+    }
+
+    #[test]
+    fn restart_claim_settles_when_every_url_is_already_checkpointed() {
+        let now = Utc::now();
+        let mut record = record_at(now);
+        record.record_summary(0, Ok(("audit-1", 95.0, "conforme")));
+        record.record_summary(1, Err("navigation failed"));
+        record.error = Some("stale runner".to_string());
+        record.runner_lease_until = Some(now - ChronoDuration::seconds(1));
+
+        assert!(record.claim_after_restart(now));
+        assert_eq!(record.state, BatchState::Completed);
+        assert!(record.error.is_none());
+        assert!(record.runner_lease_until.is_none());
+        assert!(record.runner_lease_id.is_none());
     }
 
     #[test]
