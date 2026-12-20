@@ -145,6 +145,7 @@ fn build_audit_result(criteria: Vec<CriterionResult>) -> AuditResult {
         .count();
 
     AuditResult {
+        audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
         navigateur_audit: None,
         url: "https://example.com".to_string(),
