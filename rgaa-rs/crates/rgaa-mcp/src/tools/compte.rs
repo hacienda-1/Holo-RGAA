@@ -717,27 +717,7 @@ async fn compte_brief_to(
             if bundle.audit_id != reference.audit_id || reference.preuves.is_empty() {
                 return Err(McpFailure::invalid("evidence bundle audit_id must match the reference and contain at least one proof"));
             }
-            let known: HashSet<&str> = bundle
-                .findings
-                .iter()
-                .flat_map(|finding| {
-                    finding
-                        .evidence
-                        .iter()
-                        .map(|evidence| evidence.hash.as_str())
-                })
-                .chain(bundle.checkpoints.iter().flat_map(|checkpoint| {
-                    checkpoint
-                        .evidence
-                        .iter()
-                        .map(|evidence| evidence.hash.as_str())
-                }))
-                .collect();
-            if bundle.url != reference.actif
-                || reference
-                    .preuves
-                    .iter()
-                    .any(|proof| !known.contains(proof.as_str()))
+            if bundle.url != reference.actif || !bundle.contains_evidence_hashes(&reference.preuves)
             {
                 return Err(McpFailure::invalid("evidence bundle or proof does not match this account asset; verify the audit_id, asset, and proof hashes"));
             }
@@ -975,7 +955,7 @@ async fn evaluate_brief_opportunities(
 
     let mut result = Vec::new();
     for reference in references {
-        if reference.audit_id.trim().is_empty() {
+        if reference.audit_id.trim().is_empty() || matches!(reference.audit_id.trim(), "." | "..") {
             return Err(McpFailure::invalid(
                 "unknown evidence bundle; provide an audit_id belonging to this account",
             ));

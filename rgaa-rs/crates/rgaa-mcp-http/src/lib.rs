@@ -82,10 +82,11 @@ impl AppState {
 ///
 /// If no non-blank token is configured, only serve this router on loopback.
 pub fn app(state: AppState) -> Router {
-    app_with_auth(
+    app_with_auth_complete(
         state,
         std::env::var("RGAA_CORS_ORIGINS").ok().as_deref(),
         std::env::var("RGAA_MCP_TOKEN").ok().as_deref(),
+        std::env::var(IDENTITES_ENV).ok().as_deref(),
     )
 }
 
@@ -96,10 +97,11 @@ pub fn app(state: AppState) -> Router {
 ///
 /// If no non-blank token is configured, only serve this router on loopback.
 pub fn app_with_cors(state: AppState, cors_origins: Option<&str>) -> Router {
-    app_with_auth(
+    app_with_auth_complete(
         state,
         cors_origins,
         std::env::var("RGAA_MCP_TOKEN").ok().as_deref(),
+        std::env::var(IDENTITES_ENV).ok().as_deref(),
     )
 }
 
@@ -137,7 +139,21 @@ pub fn app_with_license(
 /// listener must be configured with a non-blank token. Audit history reads
 /// require a valid token on every listener, including loopback.
 pub fn app_with_auth(state: AppState, cors_origins: Option<&str>, token: Option<&str>) -> Router {
-    let policy = Arc::new(AuthPolicy::new(cors_origins, token));
+    // Shared-token mode only: identity mode is opt-in through
+    // [`app_with_auth_complete`] and the `RGAA_MCP_IDENTITES` environment.
+    app_with_auth_complete(state, cors_origins, token, None)
+}
+
+/// Build the router with a caller-supplied CORS allowlist, bearer token and
+/// identity table (#1004). `identites_json` is the raw `RGAA_MCP_IDENTITES`
+/// value; `None` keeps the shared-token mode unchanged.
+pub fn app_with_auth_complete(
+    state: AppState,
+    cors_origins: Option<&str>,
+    token: Option<&str>,
+    identites_json: Option<&str>,
+) -> Router {
+    let policy = Arc::new(AuthPolicy::complete(cors_origins, token, identites_json));
 
     // The guarded routes live in their own router behind `route_layer`, not
     // on the whole tree behind `layer`. `layer` wraps *every* route the
@@ -163,7 +179,13 @@ pub fn app_with_auth(state: AppState, cors_origins: Option<&str>, token: Option<
         .with_state(state)
 }
 
-/// Request-side authorization for the MCP endpoints (issue #198).
+/// Environment variable holding the identity table (#1004): a JSON object
+/// mapping each bearer token to the identity it carries. Its presence
+/// replaces the single shared `RGAA_MCP_TOKEN`.
+pub const IDENTITES_ENV: &str = "RGAA_MCP_IDENTITES";
+
+/// Request-side authorization for the MCP endpoints (issue #198), extended
+/// with hosted identity mode (#1004).
 #[derive(Debug, Clone, Default)]
 pub struct AuthPolicy {
     /// Origins a browser is allowed to call from — the same list the CORS
@@ -171,6 +193,11 @@ pub struct AuthPolicy {
     allowed_origins: Vec<HeaderValue>,
     /// When set, every MCP request must carry `Authorization: Bearer <token>`.
     token: Option<String>,
+    /// Identity mode (#1004): when set, every MCP request must carry a
+    /// bearer token from this table, and the token resolves to the identity
+    /// used for client-account authorization. Replaces [`Self::token`]: a
+    /// deployment configures one or the other.
+    identites: Option<std::collections::BTreeMap<String, String>>,
 }
 
 /// Why a request was turned away, so the handler can answer with the status
@@ -195,7 +222,61 @@ impl AuthPolicy {
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
                 .map(ToOwned::to_owned),
+            identites: None,
         }
+    }
+
+    /// Build the full policy, including identity mode (#1004).
+    ///
+    /// `identites_json` is the raw `RGAA_MCP_IDENTITES` value: a JSON object
+    /// mapping each bearer token to the identity it carries. A value present
+    /// but unreadable fails closed — no token resolves, so every request is
+    /// refused — instead of silently falling back to the shared-token mode.
+    #[must_use]
+    pub fn complete(
+        cors_origins: Option<&str>,
+        token: Option<&str>,
+        identites_json: Option<&str>,
+    ) -> Self {
+        let policy = Self::new(cors_origins, token);
+        match identites_json.map(str::trim).filter(|v| !v.is_empty()) {
+            Some(raw) => {
+                match serde_json::from_str::<std::collections::BTreeMap<String, String>>(raw) {
+                    Ok(identites)
+                        if identites.iter().all(|(token, identite)| {
+                            !token.trim().is_empty()
+                                && !identite.trim().is_empty()
+                                && !token.chars().any(char::is_control)
+                                && !identite.chars().any(char::is_control)
+                        }) =>
+                    {
+                        policy.avec_identites(identites)
+                    }
+                    Ok(_) => {
+                        tracing::error!(
+                        "RGAA_MCP_IDENTITES contains an empty or invalid token or identity; refusing every bearer token"
+                    );
+                        policy.avec_identites(std::collections::BTreeMap::new())
+                    }
+                    Err(error) => {
+                        tracing::error!(
+                            error = %error,
+                            "RGAA_MCP_IDENTITES is unreadable; refusing every bearer token"
+                        );
+                        policy.avec_identites(std::collections::BTreeMap::new())
+                    }
+                }
+            }
+            None => policy,
+        }
+    }
+
+    /// Switch to identity mode: each configured bearer token resolves to an
+    /// identity name used for client-account authorization (#1004).
+    #[must_use]
+    pub fn avec_identites(mut self, identites: std::collections::BTreeMap<String, String>) -> Self {
+        self.identites = Some(identites);
+        self
     }
 
     /// Decide on one request from its headers alone.
@@ -213,22 +294,53 @@ impl AuthPolicy {
             }
         }
 
+        // Identity mode (#1004): the bearer must be one of the configured
+        // tokens. An empty table therefore refuses everyone — an operator
+        // who configured the variable and listed nobody meant nobody.
+        if let Some(identites) = &self.identites {
+            let presented = presented_token(headers).unwrap_or_default();
+            if !identites
+                .keys()
+                .any(|token| constant_time_eq(presented.as_bytes(), token.as_bytes()))
+            {
+                return Err(Denied::Token);
+            }
+            return Ok(());
+        }
+
         // No `Origin` means a direct client (the CLI, curl, another service).
         // CORS never constrained those, so the token is the only thing that
         // does — and when one is configured it is required of browsers too.
         if let Some(expected) = &self.token {
-            let presented = headers
-                .get(axum::http::header::AUTHORIZATION)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.strip_prefix("Bearer "))
-                .map(str::trim)
-                .unwrap_or_default();
+            let presented = presented_token(headers).unwrap_or_default();
             if !constant_time_eq(presented.as_bytes(), expected.as_bytes()) {
                 return Err(Denied::Token);
             }
         }
         Ok(())
     }
+
+    /// The identity carried by the presented token, when identity mode is
+    /// on (#1004). `None` in the shared-token mode: there is one anonymous
+    /// agency caller, nothing per-person to authorize.
+    #[must_use]
+    pub fn identite(&self, headers: &HeaderMap) -> Option<String> {
+        let identites = self.identites.as_ref()?;
+        let presented = presented_token(headers)?;
+        identites
+            .iter()
+            .find(|(token, _)| constant_time_eq(presented.as_bytes(), token.as_bytes()))
+            .map(|(_, identite)| identite.clone())
+    }
+}
+
+/// The bearer token of a request, without the `Bearer ` scheme prefix.
+fn presented_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
 }
 
 /// Compare without leaking the position of the first mismatch through timing.
@@ -246,12 +358,21 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 #[derive(Clone, Copy)]
 struct Authenticated;
 
+/// The identity the guard resolved for this request (#1004): the name the
+/// bearer token maps to in `RGAA_MCP_IDENTITES`. Only present in identity
+/// mode; the shared-token mode has no per-person identity to carry.
+#[derive(Clone)]
+struct Identite(String);
+
 /// Middleware that applies [`AuthPolicy`] before anything reaches a handler.
 async fn guard(policy: Arc<AuthPolicy>, mut req: Request, next: Next) -> Response {
     match policy.check(req.headers()) {
         Ok(()) => {
-            if policy.token.is_some() {
+            if policy.token.is_some() || policy.identites.is_some() {
                 req.extensions_mut().insert(Authenticated);
+            }
+            if let Some(identite) = policy.identite(req.headers()) {
+                req.extensions_mut().insert(Identite(identite));
             }
             next.run(req).await
         }
@@ -261,10 +382,17 @@ async fn guard(policy: Arc<AuthPolicy>, mut req: Request, next: Next) -> Respons
                     StatusCode::FORBIDDEN,
                     "origin not allowed; see --cors-origin / RGAA_CORS_ORIGINS",
                 ),
-                Denied::Token => (
-                    StatusCode::UNAUTHORIZED,
-                    "missing or invalid bearer token; see --auth-token / RGAA_MCP_TOKEN",
-                ),
+                Denied::Token => {
+                    // Identity mode names its own table: pointing at the
+                    // shared-token variable would send the operator to the
+                    // wrong configuration.
+                    let message = if policy.identites.is_some() {
+                        "missing or invalid bearer token; see RGAA_MCP_IDENTITES"
+                    } else {
+                        "missing or invalid bearer token; see --auth-token / RGAA_MCP_TOKEN"
+                    };
+                    (StatusCode::UNAUTHORIZED, message)
+                }
             };
             tracing::warn!(
                 status = status.as_u16(),
@@ -391,9 +519,151 @@ fn error_data_to_rpc(id: Option<Value>, error: ErrorData) -> Value {
     response
 }
 
+/// #1004 : per-request context for client-account authorization, built when
+/// identity mode resolves an identity and the accords directory is
+/// configured. Absent in the local single-agency mode, where nothing is
+/// checked.
+struct ContexteAutorisation {
+    identite: String,
+    accords: rgaa_mcp::autorisation::Accords,
+}
+
+/// Why a tool call was refused before dispatch (#1004).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RefusAppel {
+    /// The identity has no accord on the target account.
+    PasDAccord,
+    /// The identity has an accord on the account, but none of its roles
+    /// covers the action.
+    RoleInsuffisant,
+    /// Agency-level account management (creation, import) is not covered.
+    GestionComptes,
+    /// The accords directory is unreadable: fail closed.
+    Configuration,
+}
+
+impl RefusAppel {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Configuration => {
+                "client account accords configuration is unreadable; see RGAA_ACCORDS_CLIENTS"
+            }
+            Self::PasDAccord | Self::RoleInsuffisant => {
+                "identity not authorized for this client account; see RGAA_ACCORDS_CLIENTS"
+            }
+            Self::GestionComptes => {
+                "identity not authorized to manage client accounts; see RGAA_ACCORDS_CLIENTS"
+            }
+        }
+    }
+
+    fn status(self) -> StatusCode {
+        match self {
+            Self::Configuration => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::PasDAccord | Self::RoleInsuffisant | Self::GestionComptes => {
+                StatusCode::FORBIDDEN
+            }
+        }
+    }
+}
+
+/// Build the per-request authorization context (#1004).
+///
+/// `Ok(None)`: local single-agency mode — no directory configured, nothing
+/// to check or filter. A directory present but unreadable is an error: the
+/// call is refused rather than served unmetered.
+fn construire_contexte(identite: &str) -> Result<Option<ContexteAutorisation>, RefusAppel> {
+    match rgaa_mcp::autorisation::Accords::depuis_env(rgaa_mcp::autorisation::ACCORDS_CLIENTS_ENV) {
+        Ok(Some(accords)) => Ok(Some(ContexteAutorisation {
+            identite: identite.to_owned(),
+            accords,
+        })),
+        Ok(None) => Ok(None),
+        Err(error) => {
+            tracing::error!(
+                error = %error,
+                "client account accords configuration is unreadable; refusing tool calls"
+            );
+            Err(RefusAppel::Configuration)
+        }
+    }
+}
+
+/// Verify one tool call against the caller's identity before dispatch
+/// (#1004). Lists are not refused: their response is filtered to the granted
+/// accounts once the tool has run.
+fn verifier_appel(
+    tool: &str,
+    arguments: &Value,
+    contexte: &ContexteAutorisation,
+) -> Result<(), RefusAppel> {
+    use rgaa_mcp::autorisation::{
+        cible_compte_outil, est_outil_liste_comptes, outil_niveau_agence, Decision,
+    };
+    if est_outil_liste_comptes(tool) {
+        return Ok(());
+    }
+    if let Some((compte_id, action)) = cible_compte_outil(tool, arguments) {
+        return match contexte
+            .accords
+            .decider(&contexte.identite, &compte_id, action)
+        {
+            Decision::Accorde => Ok(()),
+            Decision::Refuse(rgaa_mcp::autorisation::MotifRefus::PasDAccord) => {
+                Err(RefusAppel::PasDAccord)
+            }
+            Decision::Refuse(rgaa_mcp::autorisation::MotifRefus::RoleInsuffisant) => {
+                Err(RefusAppel::RoleInsuffisant)
+            }
+        };
+    }
+    if let Some(action) = outil_niveau_agence(tool) {
+        if contexte
+            .accords
+            .accorde_niveau_agence(&contexte.identite, action)
+        {
+            return Ok(());
+        }
+        return Err(RefusAppel::GestionComptes);
+    }
+    Ok(())
+}
+
+/// #1004: keep only the accounts granted to the caller in a list response.
+/// A `*` accord keeps everything; an identity without any accord keeps
+/// nothing.
+fn filtrer_liste_comptes(value: &mut Value, contexte: &ContexteAutorisation) {
+    let Some(visibles) = contexte.accords.comptes_visibles(&contexte.identite) else {
+        // Accord `*` : tous les comptes de l'agence restent visibles.
+        return;
+    };
+    let Value::Array(comptes) = value else {
+        // Shape unexpected: leave the response untouched rather than
+        // guessing at a filter.
+        return;
+    };
+    comptes.retain(|compte| {
+        compte
+            .get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| visibles.iter().any(|visible| visible == id))
+    });
+}
+
+/// A refusal before dispatch, as a JSON-RPC error with the status that tells
+/// the caller what to change (403 for a right, 500 for a broken config).
+fn reponse_refus(id: Option<Value>, refus: RefusAppel) -> Response {
+    (
+        refus.status(),
+        Json(rpc_err(id, ErrorCode::INVALID_REQUEST.0, refus.message())),
+    )
+        .into_response()
+}
+
 async fn jsonrpc(
     State(state): State<AppState>,
     authenticated: Option<Extension<Authenticated>>,
+    identite: Option<Extension<Identite>>,
     body: String,
 ) -> Response {
     let request: JsonRpcRequest = match serde_json::from_str(&body) {
@@ -448,6 +718,28 @@ async fn jsonrpc(
                 )
                     .into_response();
             }
+            // #1004 : identité → comptes clients. Le mode local
+            // mono-agence (identité non résolue) ne vérifie rien et garde
+            // exactement le comportement du jeton partagé.
+            let contexte = match identite {
+                Some(Extension(identite)) => match construire_contexte(&identite.0) {
+                    Ok(contexte) => contexte,
+                    Err(refus) => return reponse_refus(id, refus),
+                },
+                None => None,
+            };
+            if let Some(contexte) = &contexte {
+                let arguments = Value::Object(params.arguments.clone().unwrap_or_default());
+                if let Err(refus) = verifier_appel(name, &arguments, contexte) {
+                    tracing::warn!(
+                        identite = %contexte.identite,
+                        tool = %name,
+                        refus = ?refus,
+                        "tool call refused before dispatch"
+                    );
+                    return reponse_refus(id, refus);
+                }
+            }
             let tool_name = params.name.to_string();
             let _ = state.events.send(ProgressEvent {
                 event: "tool_started",
@@ -456,9 +748,13 @@ async fn jsonrpc(
             // The tool method makes the licence decision itself (one check
             // for stdio and HTTP); capturing it here gives the HTTP response
             // the refusal's status and headers without checking twice.
-            let (outcome, licence) =
-                rgaa_mcp::capture_license_outcome(call_tool(&state.server, name, params.arguments))
-                    .await;
+            let (outcome, licence) = rgaa_mcp::capture_license_outcome(call_tool(
+                &state.server,
+                name,
+                params.arguments,
+                contexte.as_ref(),
+            ))
+            .await;
             let _ = state.events.send(ProgressEvent {
                 event: "tool_completed",
                 tool: tool_name.clone(),
@@ -518,6 +814,9 @@ async fn call_tool(
     server: &ToolServer,
     name: &str,
     arguments: Option<serde_json::Map<String, Value>>,
+    // #1004 : present in hosted mode with a configured accords directory;
+    // used to filter account-list responses to the granted accounts.
+    contexte: Option<&ContexteAutorisation>,
 ) -> Result<Value, ErrorData> {
     let arguments = Value::Object(arguments.unwrap_or_default());
     let value: Value = match name {
@@ -657,9 +956,15 @@ async fn call_tool(
         "list_comptes_clients" | "compte_list" => {
             let req: rgaa_mcp::CompteListInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.compte_list(Parameters(req)).await?;
-            serde_json::to_value(resp).map_err(|e| {
+            let mut value = serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize compte_list response: {e}"), None)
-            })?
+            })?;
+            // #1004 : the caller only sees the accounts they have an accord
+            // on; a `*` accord keeps the whole agency list.
+            if let Some(contexte) = contexte {
+                filtrer_liste_comptes(&mut value, contexte);
+            }
+            value
         }
         "get_compte_client" | "compte_get" => {
             let req: rgaa_mcp::CompteGetInput = parse_args(name, arguments)?;
@@ -880,6 +1185,14 @@ pub enum ServeError {
     /// Secret loading failed before the server started.
     #[error("secret configuration failed: {0}")]
     Configuration(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// #1004: the client-account accords directory is configured but no
+    /// identity source is — per-account authorization needs identities to
+    /// check against, so the server refuses to start in that half-configured
+    /// state rather than serving unmetered account tools.
+    #[error(
+        "RGAA_ACCORDS_CLIENTS is configured without identities: set RGAA_MCP_IDENTITES to authorize client accounts per person"
+    )]
+    AccordsSansIdentites,
     #[error("cannot bind {addr}: {source}")]
     Bind {
         addr: String,
@@ -937,14 +1250,27 @@ async fn run_inner(args: McpServerArgs, on_ready: impl FnOnce()) -> Result<(), S
         return run_stdio().await;
     }
 
+    let identites = std::env::var(IDENTITES_ENV)
+        .ok()
+        .filter(|valeur| !valeur.trim().is_empty());
     let has_auth_token = args
         .auth_token
         .as_deref()
-        .is_some_and(|token| !token.trim().is_empty());
+        .is_some_and(|token| !token.trim().is_empty())
+        || identites.is_some();
     if !has_auth_token && !is_loopback(&args.host) {
         return Err(ServeError::AuthRequired {
             host: args.host.clone(),
         });
+    }
+    // #1004 : un répertoire d'accords sans source d'identité ne peut pas
+    // décider pour qui : refus de démarrer plutôt que d'exposer les outils
+    // de comptes sans vérification par personne.
+    let accords_configures = std::env::var(rgaa_mcp::autorisation::ACCORDS_CLIENTS_ENV)
+        .ok()
+        .is_some_and(|valeur| !valeur.trim().is_empty());
+    if accords_configures && identites.is_none() {
+        return Err(ServeError::AccordsSansIdentites);
     }
     // Hosted HTTP: tier gating *and* the daily quota (#87). stdio keeps the
     // tool server's local default, which does not meter.
@@ -953,10 +1279,11 @@ async fn run_inner(args: McpServerArgs, on_ready: impl FnOnce()) -> Result<(), S
         rgaa_mcp::upgrade_url_from_env(),
     ));
     let state = AppState::with_license(default_tool_server(), gate);
-    let app = app_with_auth(
+    let app = app_with_auth_complete(
         state.clone(),
         args.cors_origin.as_deref(),
         args.auth_token.as_deref(),
+        identites.as_deref(),
     );
     let addr = format!("{}:{}", args.host, args.port);
     let listener = tokio::net::TcpListener::bind(&addr)
@@ -1400,6 +1727,240 @@ mod auth_tests {
         assert!(!is_loopback("myserver"));
         assert!(is_loopback("localhost"));
         assert!(is_loopback("LOCALHOST"));
+    }
+}
+
+#[cfg(test)]
+mod identity_authorization_tests {
+    use super::*;
+    use rgaa_mcp::autorisation::{Accord, Role};
+    use std::collections::BTreeMap;
+
+    fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(
+                axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                HeaderValue::from_str(v).unwrap(),
+            );
+        }
+        h
+    }
+
+    fn identites() -> BTreeMap<String, String> {
+        BTreeMap::from([
+            ("jeton-alice".to_owned(), "alice".to_owned()),
+            ("jeton-bob".to_owned(), "bob".to_owned()),
+        ])
+    }
+
+    fn contexte(accords: Vec<Accord>, identite: &str) -> ContexteAutorisation {
+        ContexteAutorisation {
+            identite: identite.to_owned(),
+            accords: rgaa_mcp::autorisation::Accords::depuis(accords),
+        }
+    }
+
+    fn accord(identite: &str, compte: &str, role: Role) -> Accord {
+        Accord {
+            identite: identite.into(),
+            compte_id: compte.into(),
+            role,
+        }
+    }
+
+    #[test]
+    fn identity_mode_accepts_only_its_configured_tokens() {
+        let policy = AuthPolicy::new(None, None).avec_identites(identites());
+        assert_eq!(
+            policy.check(&headers(&[("authorization", "Bearer jeton-alice")])),
+            Ok(())
+        );
+        assert_eq!(
+            policy.check(&headers(&[("authorization", "Bearer inconnu")])),
+            Err(Denied::Token)
+        );
+        assert_eq!(policy.check(&HeaderMap::new()), Err(Denied::Token));
+    }
+
+    #[test]
+    fn identity_mode_resolves_the_carried_identity() {
+        let policy = AuthPolicy::new(None, None).avec_identites(identites());
+        assert_eq!(
+            policy.identite(&headers(&[("authorization", "Bearer jeton-bob")])),
+            Some("bob".to_owned())
+        );
+        assert_eq!(
+            policy.identite(&headers(&[("authorization", "Bearer inconnu")])),
+            None
+        );
+        // Shared-token mode carries no per-person identity.
+        assert_eq!(
+            AuthPolicy::new(None, Some("s3cret")).identite(&HeaderMap::new()),
+            None
+        );
+    }
+
+    #[test]
+    fn an_empty_identity_table_refuses_everyone() {
+        let policy = AuthPolicy::new(None, None).avec_identites(BTreeMap::new());
+        assert_eq!(
+            policy.check(&headers(&[("authorization", "Bearer jeton-alice")])),
+            Err(Denied::Token)
+        );
+    }
+
+    #[test]
+    fn empty_identity_tokens_or_names_fail_closed() {
+        for raw in [r#"{"":"alice"}"#, r#"{"token":" "}"#] {
+            let policy = AuthPolicy::complete(None, None, Some(raw));
+            assert_eq!(
+                policy.check(&headers(&[("authorization", "Bearer token")])),
+                Err(Denied::Token)
+            );
+        }
+    }
+
+    /// A configured but unreadable table must not fall back to the
+    /// shared-token mode: no token resolves, every request is refused.
+    #[test]
+    fn an_unreadable_identity_table_fails_closed() {
+        let policy = AuthPolicy::complete(None, None, Some("{pas du JSON"));
+        assert!(policy.identites.is_some());
+        assert_eq!(
+            policy.check(&headers(&[("authorization", "Bearer jeton-alice")])),
+            Err(Denied::Token)
+        );
+        assert_eq!(
+            policy.identite(&headers(&[("authorization", "Bearer x")])),
+            None
+        );
+    }
+
+    #[test]
+    fn a_blank_identity_variable_keeps_the_shared_token_mode() {
+        let policy = AuthPolicy::complete(None, Some("s3cret"), Some("   "));
+        assert!(policy.identites.is_none());
+        assert_eq!(
+            policy.check(&headers(&[("authorization", "Bearer s3cret")])),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_list_tool_is_never_refused_but_filtered() {
+        let contexte = contexte(vec![accord("alice", "compte-a", Role::Collecte)], "alice");
+        for tool in ["list_comptes_clients", "compte_list"] {
+            assert_eq!(
+                verifier_appel(tool, &serde_json::json!({}), &contexte),
+                Ok(())
+            );
+        }
+    }
+
+    #[test]
+    fn a_compte_tool_is_refused_without_the_right_role() {
+        let contexte = contexte(vec![accord("alice", "compte-a", Role::Revue)], "alice");
+        let arguments = serde_json::json!({"compte_id": "compte-a"});
+        // Read: the revue role covers it.
+        assert_eq!(
+            verifier_appel(
+                "get_compte_client",
+                &serde_json::json!({"id": "compte-a"}),
+                &contexte
+            ),
+            Ok(())
+        );
+        // Collection on an account she only reviews: refused.
+        assert_eq!(
+            verifier_appel("auditer_compte_client", &arguments, &contexte),
+            Err(RefusAppel::RoleInsuffisant)
+        );
+        // Another account entirely: no accord at all.
+        assert_eq!(
+            verifier_appel(
+                "auditer_compte_client",
+                &serde_json::json!({"compte_id": "compte-b"}),
+                &contexte
+            ),
+            Err(RefusAppel::PasDAccord)
+        );
+    }
+
+    #[test]
+    fn agency_level_tools_need_management_on_some_account() {
+        let revue = contexte(vec![accord("alice", "compte-a", Role::Revue)], "alice");
+        assert_eq!(
+            verifier_appel(
+                "creer_compte_client",
+                &serde_json::json!({"nom": "x"}),
+                &revue
+            ),
+            Err(RefusAppel::GestionComptes)
+        );
+        let administration = contexte(
+            vec![accord("alice", "compte-a", Role::Administration)],
+            "alice",
+        );
+        assert_eq!(
+            verifier_appel(
+                "importer_comptes_clients",
+                &serde_json::json!({"urls": []}),
+                &administration
+            ),
+            Ok(())
+        );
+        // Tools without a compte target are nobody's business here.
+        assert_eq!(
+            verifier_appel("analyze", &serde_json::json!({"url": "x"}), &revue),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_wildcard_accord_keeps_the_whole_list() {
+        let contexte = contexte(vec![accord("alice", "*", Role::Collecte)], "alice");
+        let mut value = serde_json::json!([{"id": "compte-a"}, {"id": "compte-b"}]);
+        filtrer_liste_comptes(&mut value, &contexte);
+        assert_eq!(value.as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_limited_identity_only_sees_its_granted_accounts() {
+        let contexte = contexte(
+            vec![
+                accord("alice", "compte-a", Role::Revue),
+                accord("alice", "compte-c", Role::Approbation),
+            ],
+            "alice",
+        );
+        let mut value = serde_json::json!([
+            {"id": "compte-a"},
+            {"id": "compte-b"},
+            {"id": "compte-c"},
+            {"nom": "sans identifiant"},
+        ]);
+        filtrer_liste_comptes(&mut value, &contexte);
+        assert_eq!(
+            value,
+            serde_json::json!([{"id": "compte-a"}, {"id": "compte-c"}])
+        );
+    }
+
+    #[test]
+    fn an_identity_without_accords_sees_no_account() {
+        let contexte = contexte(vec![accord("bob", "compte-a", Role::Revue)], "alice");
+        let mut value = serde_json::json!([{"id": "compte-a"}]);
+        filtrer_liste_comptes(&mut value, &contexte);
+        assert_eq!(value, serde_json::json!([]));
+    }
+
+    #[test]
+    fn an_unexpected_list_shape_is_left_untouched() {
+        let contexte = contexte(vec![accord("alice", "compte-a", Role::Revue)], "alice");
+        let mut value = serde_json::json!({"erreur": "instance injoignable"});
+        filtrer_liste_comptes(&mut value, &contexte);
+        assert_eq!(value, serde_json::json!({"erreur": "instance injoignable"}));
     }
 }
 

@@ -97,3 +97,343 @@ motifs = ["cache_reutilisation_non_observable", "cache_control_absent"]
 source = "capture réseau : en-têtes cache-control des ressources statiques (#608)"
 preuve = "fiche 6.2 : cache côté utilisateur (cache HTTP), vérifié par accès répété"
 limite = "Obscura 0.2.4 n'expose pas Network.requestServedFromCache : une capture unique ne prouve pas la réutilisation effective"
+
+[[controles]]
+id = "rgesn.definition.video"
+critere = "rgesn:5.2"
+automatisation = "assiste"
+check = "definition-video@1"
+etablit_conformite = false
+motifs = ["definition_video_non_observable", "format_video_a_examiner"]
+source = "capture réseau : content-type, type et URL des vidéos"
+preuve = "la fiche demande une définition adaptée au contenu et au contexte"
+limite = "la capture ne permet pas de mesurer la résolution réelle ; motif à examiner seulement"
+
+[[controles]]
+id = "rgesn.compression.video"
+critere = "rgesn:5.4"
+automatisation = "assiste"
+check = "compression-video@1"
+etablit_conformite = false
+motifs = ["compression_video_non_observable", "codec_video_a_examiner"]
+source = "capture réseau : content-type, type et URL des vidéos"
+preuve = "fiche 5.4 : codec efficace (AV1, VP9, HEVC) avec repli H.264"
+limite = "la fiche admet un repli H.264 ; le silence ne vaut pas conformité"
+
+[[controles]]
+id = "rgesn.mode.ecoute"
+critere = "rgesn:5.5"
+automatisation = "irreductible"
+check = "mode-ecoute-seule@1"
+etablit_conformite = false
+motifs = ["mode_ecoute_seule_non_observable"]
+source = "capture réseau : content-type des médias"
+preuve = "la fiche demande un mode écoute seule pour les vidéos"
+limite = "non observable dans la capture ; déclaration requise"
+
+[[controles]]
+id = "rgesn.mode.ecoute.decl"
+critere = "rgesn:5.5"
+automatisation = "irreductible"
+check = "mode-ecoute-seule-decl@1"
+etablit_conformite = false
+motifs = ["mode_ecoute_seule_declaration"]
+source = "déclaration d'écoconception"
+preuve = "la fiche demande un mode écoute seule pour les vidéos"
+limite = "exigence de déclaration uniquement"
+
+[[controles]]
+id = "rgesn.format.audio"
+critere = "rgesn:5.6"
+automatisation = "assiste"
+check = "format-audio@1"
+etablit_conformite = false
+motifs = ["format_audio_non_observable", "format_audio_a_examiner"]
+source = "capture réseau : content-type, type et URL des audios"
+preuve = "la fiche recommande des formats audio efficaces"
+limite = "la fiche admet des formats de repli ; motif à examiner seulement"
+
+[[controles]]
+id = "rgesn.revue.medias"
+critere = "rgesn:5.7"
+automatisation = "irreductible"
+check = "revue-medias@1"
+etablit_conformite = false
+motifs = ["revue_medias_declaration"]
+source = "déclaration d'écoconception"
+preuve = "la fiche demande une revue de l'accessibilité des médias"
+limite = "exigence de déclaration uniquement"
+
+[[controles]]
+id = "rgesn.images.responsive"
+critere = "rgesn:6.4"
+automatisation = "irreductible"
+check = "images-responsive@1"
+etablit_conformite = false
+motifs = ["images_responsive_non_observable", "image_responsive_a_examiner"]
+source = "capture réseau : content-type, type et URL des images"
+preuve = "la fiche demande des images adaptées aux écrans"
+limite = "non observable dans la capture réseau seule ; nécessite analyse DOM"
+
+[[controles]]
+id = "rgesn.ressources.inutilisees"
+critere = "rgesn:6.5"
+automatisation = "automatique"
+check = "ressources-inutilisees@1"
+etablit_conformite = true
+motifs = ["prefetch_inutile", "preload_inutile"]
+source = "capture réseau : type de ressource (prefetch/preload) et URL"
+preuve = "la fiche demande d'éviter le chargement de ressources inutilisées"
+limite = "un preload/prefetch suivi d'un chargement réel n'est pas un manquement"
+
+[[controles]]
+id = "rgesn.multi.ecrans"
+critere = "rgesn:6.4"
+automatisation = "irreductible"
+check = "multi-ecrans@1"
+etablit_conformite = false
+motifs = ["multi_ecrans_non_observable"]
+source = "rejeu multi-viewport requis"
+preuve = "la fiche demande des images adaptées aux écrans"
+limite = "non observable dans une capture unique ; nécessite rejeu multi-viewport"
+
+[[controles]]
+id = "rgesn.capteurs.terminaux"
+critere = "rgesn:6.6"
+automatisation = "irreductible"
+check = "capteurs-terminaux@1"
+etablit_conformite = false
+motifs = ["capteurs_terminaux_non_observables"]
+source = "accès aux capteurs terminaux (géoloc, caméra, micro)"
+preuve = "la fiche demande de restreindre l'accès aux capteurs"
+limite = "non observable dans la capture réseau ; déclaration requise"
+
+[[controles]]
+id = "rgesn.traitement.arriere-plan"
+critere = "rgesn:7.3"
+automatisation = "assiste"
+check = "traitement-arriere-plan@1"
+etablit_conformite = false
+motifs = ["arriere_plan_non_observable"]
+source = "capture réseau : requêtes XHR/fetch en arrière-plan"
+preuve = "la fiche demande d'informer l'utilisateur des traitements en arrière-plan"
+limite = "seules les requêtes réseau sont visibles ; la nature du traitement reste opaque"
+[[controles]]
+id = "rgesn.lecture.automatique"
+critere = "rgesn:4.1"
+automatisation = "assiste"
+check = "lecture-automatique@1"
+etablit_conformite = false
+motifs = ["lecture_automatique_non_observable"]
+source = "capture réseau : content-type et URL des médias vidéo/audio"
+preuve = "la fiche demande de désactiver la lecture automatique des médias"
+limite = "la capture liste les médias chargés mais ne montre pas leur lecture automatique"
+
+[[controles]]
+id = "rgesn.pas.defilement.infini"
+critere = "rgesn:4.2"
+automatisation = "irreductible"
+check = "pas-defilement-infini@1"
+etablit_conformite = false
+motifs = ["defilement_infini_non_observable"]
+source = "analyse DOM (scroll infini, bouton voir plus)"
+preuve = "la fiche exige un chargement à la demande ou pagination"
+limite = "non observable dans la capture réseau seule ; nécessite interaction DOM"
+
+[[controles]]
+id = "rgesn.services.tiers"
+critere = "rgesn:4.4"
+automatisation = "assiste"
+check = "services-tiers@1"
+etablit_conformite = false
+motifs = ["services_tiers_consentement_non_observable", "service_tiers_detecte"]
+source = "capture réseau : hôtes tiers hors domaine contrôlé"
+preuve = "la fiche exige un consentement explicite avant activation des services tiers"
+limite = "le consentement n'est pas observable dans la capture ; les hôtes tiers sont listés à examiner"
+
+[[controles]]
+id = "rgesn.performance.autocompletion"
+critere = "rgesn:4.9"
+automatisation = "assiste"
+check = "performance-autocompletion@1"
+etablit_conformite = false
+motifs = ["autocompletion_non_observable"]
+source = "capture réseau : requêtes XHR/Fetch d'autocomplétion"
+preuve = "la fiche exige un délai >= 500 ms et un seuil >= 3 caractères"
+limite = "le délai et le seuil ne sont pas mesurables dans une capture unique"
+
+[[controles]]
+id = "rgesn.format.saisie"
+critere = "rgesn:4.10"
+automatisation = "irreductible"
+check = "format-saisie@1"
+etablit_conformite = false
+motifs = ["format_saisie_non_observable"]
+source = "analyse formulaire (validation côté client, attributs pattern/required)"
+preuve = "la fiche exige l'information du format avant soumission"
+limite = "non observable dans la capture réseau seule ; nécessite analyse DOM"
+
+[[controles]]
+id = "rgesn.images.fichiers"
+critere = "rgesn:4.11"
+automatisation = "assiste"
+check = "images-fichiers@1"
+etablit_conformite = false
+motifs = ["annonce_fichiers_non_observable"]
+source = "capture réseau : requêtes candidates d'envoi de fichier (XHR/Fetch)"
+preuve = "la fiche exige l'annonce des limites de poids et formats avant transfert"
+limite = "l'annonce préalable et le corps multipart ne sont pas observables dans la capture"
+
+[[controles]]
+id = "rgesn.notifications"
+critere = "rgesn:4.13"
+automatisation = "assiste"
+check = "notifications@1"
+etablit_conformite = false
+motifs = ["notifications_non_observable"]
+source = "capture réseau : requêtes push/notification (FCM, etc.)"
+preuve = "la fiche exige de limiter les notifications et permettre leur désactivation"
+limite = "le consentement et la fréquence ne sont pas observables dans la capture"
+
+[[controles]]
+id = "rgesn.profil.materiel"
+critere = "rgesn:2.2"
+automatisation = "irreductible"
+check = "profil-materiel@1"
+etablit_conformite = false
+motifs = ["profil_materiel_declaration"]
+source = "déclaration d'écoconception"
+preuve = "la fiche exige l'affichage du profil minimum dans la déclaration"
+limite = "exigence de déclaration uniquement"
+
+[[controles]]
+id = "rgesn.connexion.bas.debit"
+critere = "rgesn:2.3"
+automatisation = "assiste"
+check = "connexion-bas-debit@1"
+etablit_conformite = false
+motifs = ["connexion_bas_debit_non_observable"]
+source = "capture réseau : octets décodés totaux de la page"
+preuve = "la fiche exige l'utilisabilité en 512 Kbit/s fixe ou 3G mobile"
+limite = "le poids seul ne prouve pas l'utilisabilité ; le test réel nécessite un bridage réseau"
+
+[[controles]]
+id = "rgesn.navigateur.version"
+critere = "rgesn:2.4"
+automatisation = "irreductible"
+check = "navigateur-version@1"
+etablit_conformite = false
+motifs = ["navigateur_version_non_observable"]
+source = "test multi-navigateur (versions -2 ans)"
+preuve = "la fiche exige le fonctionnement sur navigateurs datés d'au moins 2 ans"
+limite = "non observable dans la capture réseau ; nécessite rejeu multi-navigateur"
+
+[[controles]]
+id = "rgesn.responsive"
+critere = "rgesn:2.5"
+automatisation = "irreductible"
+check = "responsive@1"
+etablit_conformite = false
+motifs = ["responsive_non_observable"]
+source = "rejeu multi-viewport (mobile, tablette, desktop)"
+preuve = "la fiche exige l'adaptation aux différentes tailles d'affichage"
+limite = "non observable dans une capture unique ; nécessite rejeu multi-viewport"
+
+[[controles]]
+id = "rgesn.technologies.standards"
+critere = "rgesn:1.9"
+automatisation = "assiste"
+check = "technologies-standards@1"
+etablit_conformite = false
+motifs = ["embed_proprietaire_detecte", "technologies_standards_a_confirmer"]
+source = "preuve de page : embeds (object, embed, applet) et leur type MIME"
+preuve = "la fiche exige des technologies standard interopérables (Web App), pas de technologies propriétaires"
+limite = "l'absence d'embed propriétaire ne prouve pas l'interopérabilité ; seul un manquement manifeste est détectable"
+
+[[controles]]
+id = "rgesn.composants.natifs"
+critere = "rgesn:4.5"
+automatisation = "assiste"
+check = "composants-natifs@1"
+etablit_conformite = false
+motifs = ["composants_non_natifs_majoritaires", "composants_natifs_a_confirmer"]
+source = "preuve de page : éléments avec role ARIA non-natif vs éléments HTML natifs"
+preuve = "la fiche exige le recours majoritaire aux composants natifs du navigateur/système"
+limite = "ratio heuristique (>30% non-natifs) ; la nécessité technique de composants non-natifs demande un jugement humain"
+
+[[controles]]
+id = "rgesn.medias.pertinents"
+critere = "rgesn:4.6"
+automatisation = "assiste"
+check = "medias-pertinents@1"
+etablit_conformite = false
+motifs = ["media_sans_controles_ni_captions", "media_autoplay_muet", "medias_pertinents_a_confirmer"]
+source = "preuve de page : médias (video, audio) avec contrôles, captions, autoplay/muted"
+preuve = "la fiche exige que les médias soient porteurs d'information, pas purement décoratifs"
+limite = "la pertinence éditoriale ne se juge pas automatiquement ; signale seulement les médias suspects (sans contrôles, autoplay muet)"
+
+[[controles]]
+id = "rgesn.format.saisie.page"
+critere = "rgesn:4.10"
+automatisation = "assiste"
+check = "format-saisie-page@1"
+etablit_conformite = false
+motifs = ["champ_sans_indice_format", "format_saisie_page_a_confirmer"]
+source = "preuve de page : champs de formulaire (label, placeholder, pattern, aria-describedby, title, autocomplete, min/max/step, minlength/maxlength)"
+preuve = "la fiche exige l'information du format de saisie attendu avant soumission"
+limite = "la présence d'un indice ne garantit pas sa clarté ni son exhaustivité ; jugement humain requis"
+
+[[controles]]
+id = "rgesn.fichiers.annonces"
+critere = "rgesn:4.11"
+automatisation = "assiste"
+check = "fichiers-annonces@1"
+etablit_conformite = false
+motifs = ["telechargement_sans_indice_poids", "fichiers_annonces_a_confirmer"]
+source = "preuve de page : liens de téléchargement avec indice de poids (Ko, Mo, etc.) et extension"
+preuve = "la fiche exige l'annonce des poids et formats avant transfert (>=10 Mo pour téléchargements)"
+limite = "l'indice de poids est détecté par regex dans le texte environnant ; ne vérifie pas l'exactitude"
+
+[[controles]]
+id = "rgesn.info.impact"
+critere = "rgesn:4.12"
+automatisation = "assiste"
+check = "info-impact@1"
+etablit_conformite = false
+motifs = ["controle_usage_absent", "info_impact_a_confirmer"]
+source = "preuve de page : contrôles d'usage (sobriété, éco, impact, data saver, mode sombre)"
+preuve = "la fiche exige d'informer l'utilisateur des impacts environnementaux des fonctionnalités lourdes"
+limite = "recherche par mots-clés dans les boutons/liens ; ne valide pas la qualité de l'information"
+
+[[controles]]
+id = "rgesn.pas.dark.patterns"
+critere = "rgesn:4.14"
+automatisation = "assiste"
+check = "pas-dark-patterns@1"
+etablit_conformite = false
+motifs = ["case_precochée_detectee", "dark_patterns_a_confirmer"]
+source = "preuve de page : cases pré-cochées (checkbox/radio checked), présélectionnés"
+preuve = "la fiche interdit les dark patterns (cases pré-cochées, fausse urgence, labyrinthe)"
+limite = "ne détecte que les cases pré-cochées statiques ; fausse urgence et labyrinthe demandent interaction"
+
+[[controles]]
+id = "rgesn.controles.usage"
+critere = "rgesn:4.15"
+automatisation = "assiste"
+check = "controles-usage@1"
+etablit_conformite = false
+motifs = ["controle_usage_absent", "controles_usage_a_confirmer"]
+source = "preuve de page : contrôles d'usage (sobriété, éco, impact, data saver, mode sombre)"
+preuve = "la fiche exige un mode d'affichage/usage sobre et l'information sur l'empreinte environnementale"
+limite = "même détection que 4.12 ; ne valide pas les gains environnementaux associés"
+
+[[controles]]
+id = "rgesn.definition.video.page"
+critere = "rgesn:5.3"
+automatisation = "assiste"
+check = "definition-video-page@1"
+etablit_conformite = false
+motifs = ["video_sans_selecteur_qualite", "definition_video_page_a_confirmer"]
+source = "preuve de page : éléments video avec plusieurs sources (source_count > 1)"
+preuve = "la fiche exige une définition adaptée par terminal et un mode sobriété accessible"
+limite = "ne détecte que la présence de multiples sources ; le mode sobriété et la mémorisation du choix ne sont pas observables"

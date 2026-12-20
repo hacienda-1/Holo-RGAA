@@ -24,7 +24,7 @@ jobs:
     # Fork PRs get no secrets, and must not spend the NIM quota.
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     environment: ocr
     steps:
       # A manual run carries no PR in its payload: the action needs base and head too.
@@ -36,6 +36,8 @@ jobs:
           PR: ${{ inputs.pr_number }}
         run: gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '"base=" + .base.ref, "head=" + .head.sha' >> "$GITHUB_OUTPUT"
       - name: Run OpenCodeReview with NIM
+        # Advisory review: findings are posted as comments; a NIM outage/timeout must not turn CI red.
+        continue-on-error: true
         uses: alibaba/open-code-review@814bc27283301154d6cc056709fe1df8de157870 # v1.14.15
         with:
           llm_url: https://integrate.api.nvidia.com/v1
@@ -46,6 +48,9 @@ jobs:
           language: French
           review_concurrency: '1'
           effort: low
+          # NIM glm-5.3-flash is slow: default 15 min review / 300 s per request kept timing out.
+          review_task_timeout: '40'
+          llm_timeout: '600'
           max_tokens_budget: '0'
           sticky_summary: 'true'
           incremental: 'true'
