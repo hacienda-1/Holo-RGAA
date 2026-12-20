@@ -929,7 +929,7 @@ async fn call_tool(
                 )
             })?
         }
-        "compte.connecteur_connecter" => {
+        "connecteur_connecter" | "compte.connecteur_connecter" => {
             let req: rgaa_mcp::tools::connector_context::ConnectorConnectInput =
                 parse_args(name, arguments)?;
             let McpJson(resp) = server.connecteur_connecter(Parameters(req)).await?;
