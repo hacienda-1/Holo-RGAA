@@ -32,7 +32,7 @@ fn capture_temoin() -> NetworkCapture {
 fn audit_complet_sur_le_jeu_temoin_sans_reseau() {
     let attendu: Attendu =
         serde_json::from_str(include_str!("witness/attendu.json")).expect("attendu valide");
-    let rapport = RapportRgesn::auditer(Some(&capture_temoin()));
+    let rapport = RapportRgesn::auditer(Some(&capture_temoin()), None);
 
     assert_eq!(rapport.criteres.len(), 78);
     assert!(rapport
@@ -68,7 +68,7 @@ fn audit_complet_sur_le_jeu_temoin_sans_reseau() {
 
 #[test]
 fn le_rapport_markdown_du_jeu_temoin_est_lisible_sans_score() {
-    let rapport = RapportRgesn::auditer(Some(&capture_temoin()));
+    let rapport = RapportRgesn::auditer(Some(&capture_temoin()), None);
     let markdown = rendre(&rapport);
     assert_eq!(markdown.matches("| `rgesn:").count(), 78);
     assert!(markdown.contains("non conforme"));
