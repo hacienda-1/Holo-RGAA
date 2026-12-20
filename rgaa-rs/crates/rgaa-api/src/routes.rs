@@ -256,34 +256,44 @@ pub struct HealthDiagnostics {
 pub async fn health_diagnostics(
     State(state): State<AppState>,
 ) -> (StatusCode, Json<HealthDiagnostics>) {
-    let storage =
-        match sqlx::query_scalar::<_, bool>("SELECT to_regclass('public.audits') IS NOT NULL")
-            .fetch_one(state.storage.pool())
-            .await
-        {
-            Ok(true) => HealthComponent {
-                status: "healthy",
-                failure: None,
-                action: None,
-            },
-            Ok(false) => HealthComponent {
+    let storage = match tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        sqlx::query_scalar::<_, bool>("SELECT to_regclass('public.audits') IS NOT NULL")
+            .fetch_one(state.storage.pool()),
+    )
+    .await
+    {
+        Ok(Ok(true)) => HealthComponent {
+            status: "healthy",
+            failure: None,
+            action: None,
+        },
+        Ok(Ok(false)) => HealthComponent {
+            status: "failed",
+            failure: Some("audit_schema_missing"),
+            action: Some("Run the database migrations."),
+        },
+        Ok(Err(error)) => {
+            tracing::error!(error = %error, "health check could not reach storage");
+            HealthComponent {
                 status: "failed",
-                failure: Some("audit_schema_missing"),
-                action: Some("Run the database migrations."),
-            },
-            Err(error) => {
-                tracing::error!(error = %error, "health check could not reach storage");
-                HealthComponent {
-                    status: "failed",
-                    failure: Some("storage_unavailable"),
-                    action: Some(
-                        "Check PostgreSQL availability and protected connection settings.",
-                    ),
-                }
+                failure: Some("storage_unavailable"),
+                action: Some("Check PostgreSQL availability and protected connection settings."),
             }
-        };
-    let (scheduler, scheduler_active_batches) = match state.batches.active_batch_count().await {
-        Ok(active) => (
+        }
+        Err(_) => HealthComponent {
+            status: "failed",
+            failure: Some("storage_unavailable"),
+            action: Some("Check PostgreSQL availability and protected connection settings."),
+        },
+    };
+    let (scheduler, scheduler_active_batches) = match tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        state.batches.active_batch_count(),
+    )
+    .await
+    {
+        Ok(Ok(active)) => (
             HealthComponent {
                 status: "healthy",
                 failure: None,
@@ -291,7 +301,7 @@ pub async fn health_diagnostics(
             },
             Some(active),
         ),
-        Err(error) => {
+        Ok(Err(error)) => {
             tracing::error!(error = %error, "health check could not read scheduled batches");
             (
                 HealthComponent {
@@ -302,6 +312,14 @@ pub async fn health_diagnostics(
                 None,
             )
         }
+        Err(_) => (
+            HealthComponent {
+                status: "failed",
+                failure: Some("batch_store_unavailable"),
+                action: Some("Check database migrations and batch store connectivity."),
+            },
+            None,
+        ),
     };
     let (license_status, license_tier) = state.batches.license_status();
     let license_failed = matches!(license_status, "invalid" | "expired" | "grace_exceeded");

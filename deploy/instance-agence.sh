@@ -134,10 +134,11 @@ current_api_image() {
   printf '%s\n' "$image"
 }
 wait_api_ready() {
+  probe_port=${1:-$API_PORT}
   deadline=$(($(date +%s) + 60))
   attempt=0
   while [ "$attempt" -lt 60 ] && [ "$(date +%s)" -lt "$deadline" ]; do
-    if curl --fail --silent --show-error --max-time 1 "http://127.0.0.1:${API_PORT}/health" >/dev/null 2>&1; then return 0; fi
+    if curl --fail --silent --show-error --max-time 1 "http://127.0.0.1:${probe_port}/health" >/dev/null 2>&1; then return 0; fi
     attempt=$((attempt + 1))
     sleep 1
   done
@@ -252,7 +253,8 @@ SQL
       compose up --detach --remove-orphans
     else
       check_password_unchanged
-      wait_api_ready
+      old_port=$(docker compose --project-name "$project" --env-file "$env_file" -f "$compose_file" port api 8080 | sed 's/.*://')
+      wait_api_ready "$old_port"
       old_image=$(current_api_image)
       compose pull
       compose up --detach --remove-orphans || { switch_api_image "$old_image" || :; exit 1; }
@@ -260,8 +262,11 @@ SQL
         switch_api_image "$old_image" || { echo "rollback failed; API remains unavailable" >&2; exit 1; }
         exit 1
       fi
-      printf '%s\n' "$old_image" > "$previous_api_image.tmp"
-      mv "$previous_api_image.tmp" "$previous_api_image"
+      new_image=$(current_api_image)
+      if [ "$new_image" != "$old_image" ]; then
+        printf '%s\n' "$old_image" > "$previous_api_image.tmp"
+        mv "$previous_api_image.tmp" "$previous_api_image"
+      fi
     fi
     ;;
   rollback)

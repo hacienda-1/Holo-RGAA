@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Extension, Path, Query, State},
+    extract::{rejection::JsonRejection, Extension, Path, Query, State},
     http::StatusCode,
     Json,
 };
@@ -365,8 +365,10 @@ pub struct PurgeReport {
 pub async fn purge(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
-    Json(input): Json<PurgeRequest>,
+    input: Result<Json<PurgeRequest>, JsonRejection>,
 ) -> Result<Json<PurgeReport>, StatusCode> {
+    let Json(input) = input.map_err(|_| StatusCode::BAD_REQUEST)?;
+    ensure_gestion_comptes_autorisee(&auth)?;
     let mut tx = state
         .storage
         .pool()
@@ -494,6 +496,7 @@ pub async fn delete(
     Extension(auth): Extension<AuthContext>,
     Path(compte_id): Path<Uuid>,
 ) -> Result<StatusCode, StatusCode> {
+    ensure_compte_autorise(&auth, compte_id, Action::GererCompte)?;
     let deleted: Option<(Uuid,)> =
         sqlx::query_as("DELETE FROM comptes_clients WHERE id = $1 AND org_id = $2 RETURNING id")
             .bind(compte_id)

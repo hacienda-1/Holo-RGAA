@@ -83,6 +83,13 @@ PATH="$tmp/bin:$PATH" AGENCY_ID=agence-test AGENCY_ENV_FILE=$tmp/env AGENCY_DATA
   "$root/deploy/instance-agence.sh" --dry-run status > "$tmp/status"
 grep -F "'ps'" "$tmp/status" >/dev/null
 
+PATH="$tmp/bin:$PATH" AGENCY_ID=agence-test AGENCY_BACKUP_DIR=$tmp/backups \
+  "$root/deploy/instance-agence.sh" --dry-run purge > "$tmp/purge" 2>&1
+grep -F 'database retention' "$tmp/purge" >/dev/null
+
+test ! -s "$DOCKER_LOG"
+test ! -e "$tmp/data/agence-test"
+
 # A rollback switches only to a previously verified, immutable API image and
 # keeps the current version as the next rollback target.
 mkdir -p "$tmp/data/agence-test"
@@ -92,12 +99,6 @@ PATH="$tmp/bin:$PATH" AGENCY_ID=agence-test AGENCY_ENV_FILE=$tmp/env AGENCY_DATA
   "$root/deploy/instance-agence.sh" rollback
 grep -F 'API_IMAGE=registry.test/api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' "$DOCKER_LOG" >/dev/null
 grep -Fx 'registry.test/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$tmp/data/agence-test/.previous-api-image" >/dev/null
-PATH="$tmp/bin:$PATH" AGENCY_ID=agence-test AGENCY_BACKUP_DIR=$tmp/backups \
-  "$root/deploy/instance-agence.sh" --dry-run purge > "$tmp/purge" 2>&1
-grep -F 'database retention' "$tmp/purge" >/dev/null
-
-test ! -s "$DOCKER_LOG"
-test ! -e "$tmp/data/agence-test"
 
 # Verify the case-insensitive detector catches conventional uppercase keys.
 printf '%s=%s\n' POSTGRES_PASSWORD secret-value > "$tmp/secret.fixture"
