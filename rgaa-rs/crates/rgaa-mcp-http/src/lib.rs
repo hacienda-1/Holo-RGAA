@@ -929,6 +929,36 @@ async fn call_tool(
                 )
             })?
         }
+        "connecteur_connecter" | "compte.connecteur_connecter" => {
+            let req: rgaa_mcp::tools::connector_context::ConnectorConnectInput =
+                parse_args(name, arguments)?;
+            let McpJson(resp) = server.connecteur_connecter(Parameters(req)).await?;
+            resp
+        }
+        "connecteur_lister" | "compte.connecteur_lister" => {
+            let req: rgaa_mcp::tools::connector_context::ConnectorAccountInput =
+                parse_args(name, arguments)?;
+            let McpJson(resp) = server.connecteur_lister(Parameters(req)).await?;
+            resp
+        }
+        "connecteur_importer" | "compte.connecteur_importer" => {
+            let req: rgaa_mcp::tools::connector_context::ConnectorImportInput =
+                parse_args(name, arguments)?;
+            let McpJson(resp) = server.connecteur_importer(Parameters(req)).await?;
+            resp
+        }
+        "connecteur_inspecter" | "compte.connecteur_inspecter" => {
+            let req: rgaa_mcp::tools::connector_context::ConnectorInspectInput =
+                parse_args(name, arguments)?;
+            let McpJson(resp) = server.connecteur_inspecter(Parameters(req)).await?;
+            resp
+        }
+        "connecteur_revoquer" | "compte.connecteur_revoquer" => {
+            let req: rgaa_mcp::tools::connector_context::ConnectorRevokeInput =
+                parse_args(name, arguments)?;
+            let McpJson(resp) = server.connecteur_revoquer(Parameters(req)).await?;
+            resp
+        }
         "list_analysis_plugins" | "a11y.list_analysis_plugins" => {
             let McpJson(resp) = server.list_analysis_plugins()?;
             serde_json::to_value(resp).map_err(|e| {
