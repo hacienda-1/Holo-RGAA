@@ -5,13 +5,13 @@
 //! primary engine; the other layers (axe rules, deterministic checks, Holo role,
 //! human residual) are the supporting detail.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 const ENGINE_PLAN_JSON: &str = include_str!("../data/rgaa-4.1.2/engine_plan.json");
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, Hash)]
 pub enum PlanEngine {
     /// axe-core rules decide.
     AxeCore,
@@ -23,7 +23,7 @@ pub enum PlanEngine {
     Human,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct EnginePlanEntry {
     pub criterion_id: String,
     pub primary: PlanEngine,

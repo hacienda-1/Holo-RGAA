@@ -805,6 +805,19 @@ impl LazyObscuraBridge {
             .await
             .map_err(classify_obscura_error)
     }
+
+    pub(crate) async fn capture_network_with_evidence(
+        &self,
+        url: &str,
+        host_is_public: &(dyn Fn(&str) -> bool + Sync),
+        script: &str,
+    ) -> Result<(rgaa_obscura::NetworkCapture, Option<serde_json::Value>), McpFailure> {
+        self.ensure_started()
+            .await?
+            .capture_network_with_evidence(url, Some(host_is_public), script)
+            .await
+            .map_err(McpFailure::execution)
+    }
 }
 
 fn classify_obscura_error(error: rgaa_obscura::ObscuraError) -> McpFailure {
@@ -1357,6 +1370,7 @@ pub struct ToolServer {
     guided_service: Arc<dyn GuidedService>,
     audit_service: Arc<dyn AuditOrchestrationService>,
     storage_service: Arc<dyn AuditStorageService>,
+    rgesn_bridge: Arc<LazyObscuraBridge>,
     analysis_service: Arc<dyn AnalysisService>,
     license: Arc<LicenseGate>,
     group_gate: Arc<dyn GroupGate>,
@@ -1364,7 +1378,7 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 53] {
+    pub const fn tool_names() -> [&'static str; 58] {
         [
             "seo.list_controls",
             "seo.evaluate",
@@ -1396,6 +1410,11 @@ impl ToolServer {
             "compte.auditer_compte_client",
             "compte.opportunites_compte_client",
             "compte.veille_ecarts",
+            "compte.connecteur_connecter",
+            "compte.connecteur_lister",
+            "compte.connecteur_importer",
+            "compte.connecteur_inspecter",
+            "compte.connecteur_revoquer",
             "analyze",
             "remediate",
             "igt",
@@ -1423,7 +1442,7 @@ impl ToolServer {
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 54] {
+    pub const fn tool_names() -> [&'static str; 59] {
         [
             "explore",
             "seo.list_controls",
@@ -1456,6 +1475,11 @@ impl ToolServer {
             "compte.auditer_compte_client",
             "compte.opportunites_compte_client",
             "compte.veille_ecarts",
+            "compte.connecteur_connecter",
+            "compte.connecteur_lister",
+            "compte.connecteur_importer",
+            "compte.connecteur_inspecter",
+            "compte.connecteur_revoquer",
             "analyze",
             "remediate",
             "igt",
@@ -1517,6 +1541,9 @@ impl ToolServer {
             guided_service: guided,
             audit_service: audit,
             storage_service: storage,
+            rgesn_bridge: Arc::new(LazyObscuraBridge::new(
+                rgaa_obscura::ObscuraBridge::from_env().with_deferred_ephemeral_port(),
+            )),
             analysis_service: analysis,
             // Local default: tier gating from the installed licence, no
             // quota (a counter in a user-writable file is not enforceable on
@@ -1691,10 +1718,10 @@ macro_rules! tool_router_impl {
                     self.admit("eaa.get_requirement")?;
                     get_eaa_requirement(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
-                #[tool(name = "a11y.rgesn_audit", description = "Audit RGESN des 78 critères à partir d'une capture réseau JSON fournie, avec déclaration d'équipe facultative. Aucun réseau, aucun navigateur, aucun score ; la déclaration ne propose qu'un verdict et une confirmation humaine l'établit. Retourne le rapport JSON et Markdown.")]
-                pub fn a11y_rgesn_audit(&self, request: rmcp::handler::server::wrapper::Parameters<RgesnAuditInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                #[tool(name = "a11y.rgesn_audit", description = "Audit RGESN des 78 critères sur une URL publique ou depuis une capture JSON de fixture, avec rattachement facultatif à un audit_run. La capture URL inclut réseau et preuve de page en un seul passage. Aucun score n'est calculé ; les critères incomplets restent à revoir.")]
+                pub async fn a11y_rgesn_audit(&self, request: rmcp::handler::server::wrapper::Parameters<RgesnAuditInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("a11y.rgesn_audit")?;
-                    rgesn_audit(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                    crate::tools::rgesn_audit_run(request.0, &self.rgesn_bridge).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.cartographier_compte_client", description = "Cartographier les actifs d'un compte client en lecture seule.")]
                 pub async fn cartographier_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<CompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
@@ -1780,6 +1807,31 @@ macro_rules! tool_router_impl {
                 #[tool(name = "compte.verifier_rapport", description = "Vérifie l’empreinte canonique du rapport, la présence d’empreintes de preuves, le compte lié et la fraîcheur des versions des sources avant la revue humaine.")]
                 pub async fn compte_verifier_rapport(&self, request: rmcp::handler::server::wrapper::Parameters<CompteVerifierRapportInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteVerifierRapportResponse>, ErrorData> {
                     compte_verifier_rapport(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.connecteur_connecter", description = "Demander le consentement OAuth en lecture seule d'un compte client, puis finaliser avec le state et le code de retour.")]
+                pub async fn connecteur_connecter(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorConnectInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("compte.connecteur_connecter")?;
+                    crate::tools::connector_context::connect(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.connecteur_lister", description = "Lister les connexions actives et les observations importées d'un compte client.")]
+                pub async fn connecteur_lister(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorAccountInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("compte.connecteur_lister")?;
+                    crate::tools::connector_context::list(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.connecteur_importer", description = "Importer une période datée de Search Console ou GA4 en lecture seule et conserver sa provenance dans le compte.")]
+                pub async fn connecteur_importer(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorImportInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("compte.connecteur_importer")?;
+                    crate::tools::connector_context::import(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.connecteur_inspecter", description = "Inspecter une observation et sa provenance dans le compte propriétaire.")]
+                pub async fn connecteur_inspecter(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorInspectInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("compte.connecteur_inspecter")?;
+                    crate::tools::connector_context::inspect(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.connecteur_revoquer", description = "Révoquer la connexion fournisseur d'un compte client.")]
+                pub async fn connecteur_revoquer(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorRevokeInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("compte.connecteur_revoquer")?;
+                    crate::tools::connector_context::revoke(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
                 }
                 #[tool(
                     name = "a11y.analyze",

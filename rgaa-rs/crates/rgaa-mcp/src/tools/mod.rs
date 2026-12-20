@@ -1,5 +1,6 @@
 pub mod analyze;
 pub mod compte;
+pub mod connector_context;
 pub mod eaa;
 #[cfg(feature = "dev-explore")]
 pub mod explore;
@@ -14,6 +15,7 @@ pub mod verify_fix;
 
 pub use analyze::*;
 pub use compte::*;
+pub use connector_context::*;
 pub use eaa::*;
 #[cfg(feature = "dev-explore")]
 pub use explore::*;

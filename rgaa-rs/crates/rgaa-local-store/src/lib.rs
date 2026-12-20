@@ -67,6 +67,21 @@ pub struct ResearchClusterRow {
     pub org_id: String,
 }
 
+/// Observation importée d'un connecteur, isolée par compte et inspectable après redémarrage.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectorObservation {
+    pub id: String,
+    pub compte_id: String,
+    pub fournisseur: String,
+    pub identifiant_externe: String,
+    pub portee: String,
+    pub periode: String,
+    pub reference_autorisation: String,
+    pub collecte_le: String,
+    pub provenance_sha256: String,
+    pub donnees: String,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
     #[error("database error: {0}")]
@@ -192,7 +207,104 @@ impl Storage {
             "CREATE INDEX IF NOT EXISTS research_clusters_plan_id ON research_clusters (plan_id)",
             [],
         )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS connector_observations (
+                id TEXT PRIMARY KEY,
+                compte_id TEXT NOT NULL,
+                fournisseur TEXT NOT NULL,
+                identifiant_externe TEXT NOT NULL,
+                portee TEXT NOT NULL,
+                periode TEXT NOT NULL,
+                reference_autorisation TEXT NOT NULL,
+                collecte_le TEXT NOT NULL,
+                provenance_sha256 TEXT NOT NULL,
+                donnees TEXT NOT NULL
+            )",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS connector_observations_compte ON connector_observations (compte_id, collecte_le)",
+            [],
+        )?;
         Ok(Self { conn })
+    }
+
+    /// Persists a connector observation without allowing one account to overwrite another.
+    pub fn save_connector_observation(
+        &self,
+        observation: &ConnectorObservation,
+    ) -> Result<(), StorageError> {
+        self.conn.execute(
+            "INSERT INTO connector_observations (id, compte_id, fournisseur, identifiant_externe, portee, periode, reference_autorisation, collecte_le, provenance_sha256, donnees) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            rusqlite::params![observation.id, observation.compte_id, observation.fournisseur, observation.identifiant_externe, observation.portee, observation.periode, observation.reference_autorisation, observation.collecte_le, observation.provenance_sha256, observation.donnees],
+        )?;
+        Ok(())
+    }
+
+    /// Lists only observations owned by `compte_id`.
+    pub fn list_connector_observations(
+        &self,
+        compte_id: &str,
+    ) -> Result<Vec<ConnectorObservation>, StorageError> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, compte_id, fournisseur, identifiant_externe, portee, periode, reference_autorisation, collecte_le, provenance_sha256, donnees FROM connector_observations WHERE compte_id = ?1 ORDER BY collecte_le, id",
+        )?;
+        let rows = statement.query_map([compte_id], |row| {
+            Ok(ConnectorObservation {
+                id: row.get(0)?,
+                compte_id: row.get(1)?,
+                fournisseur: row.get(2)?,
+                identifiant_externe: row.get(3)?,
+                portee: row.get(4)?,
+                periode: row.get(5)?,
+                reference_autorisation: row.get(6)?,
+                collecte_le: row.get(7)?,
+                provenance_sha256: row.get(8)?,
+                donnees: row.get(9)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Lists observation IDs without loading their report payloads.
+    pub fn list_connector_observation_ids(
+        &self,
+        compte_id: &str,
+    ) -> Result<Vec<String>, StorageError> {
+        let mut statement = self.conn.prepare(
+            "SELECT id FROM connector_observations WHERE compte_id = ?1 ORDER BY collecte_le, id",
+        )?;
+        let rows = statement.query_map([compte_id], |row| row.get(0))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Fetches an observation only when it belongs to the requested account.
+    pub fn get_connector_observation(
+        &self,
+        compte_id: &str,
+        id: &str,
+    ) -> Result<Option<ConnectorObservation>, StorageError> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, compte_id, fournisseur, identifiant_externe, portee, periode, reference_autorisation, collecte_le, provenance_sha256, donnees FROM connector_observations WHERE compte_id = ?1 AND id = ?2",
+        )?;
+        let mut rows = statement.query(params![compte_id, id])?;
+        rows.next()?
+            .map(|row| {
+                Ok::<_, rusqlite::Error>(ConnectorObservation {
+                    id: row.get(0)?,
+                    compte_id: row.get(1)?,
+                    fournisseur: row.get(2)?,
+                    identifiant_externe: row.get(3)?,
+                    portee: row.get(4)?,
+                    periode: row.get(5)?,
+                    reference_autorisation: row.get(6)?,
+                    collecte_le: row.get(7)?,
+                    provenance_sha256: row.get(8)?,
+                    donnees: row.get(9)?,
+                })
+            })
+            .transpose()
+            .map_err(Into::into)
     }
 
     /// Stores `audit` under its own `audit_id` and returns that id (ADR 0009:
@@ -758,6 +870,7 @@ mod tests {
 
     fn audit(url: &str, taux: f64) -> rgaa_core::AuditResult {
         rgaa_core::AuditResult {
+            audit_run: None,
             // One pipeline id per audit, as the orchestrator assigns.
             audit_id: format!("pipeline-{url}"),
             navigateur_audit: None,

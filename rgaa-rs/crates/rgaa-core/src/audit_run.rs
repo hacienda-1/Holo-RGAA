@@ -86,6 +86,142 @@ pub enum AuditRunError {
 }
 
 impl AuditRun {
+    /// Builds the reusable RGAA observation from the existing audit output without
+    /// recalculating or replacing any criterion verdict.
+    #[must_use]
+    pub fn from_rgaa_result(
+        audit: &crate::AuditResult,
+        organization_id: impl Into<String>,
+        account_id: impl Into<String>,
+    ) -> Self {
+        let criteria: Vec<_> = audit
+            .pages
+            .iter()
+            .flat_map(|page| {
+                page.criteria
+                    .iter()
+                    .map(move |criterion| (criterion, page.url.as_str()))
+            })
+            .chain(
+                audit
+                    .site_criteria
+                    .iter()
+                    .map(|criterion| (criterion, crate::types::TRANSVERSE_PAGE_URL)),
+            )
+            .map(|(criterion, page_url)| {
+                let plan = crate::EnginePlan::get(&criterion.criterion_id);
+                serde_json::json!({
+                    "criterion_id": criterion.criterion_id,
+                    "title": criterion.title,
+                    "mechanism": criterion.source,
+                    "engine": plan.map(|entry| entry.primary),
+                    "status": criterion.status,
+                    "automated_verdict": criterion.automated_verdict,
+                    "verified_status": criterion.verified_status,
+                    "verdict_basis": criterion.verdict_basis,
+                    "coverage": criterion.tests,
+                    "source": criterion.source,
+                    "evidence": criterion.evidence,
+                    "evidence_identity": criterion.evidence.iter().map(|evidence| &evidence.hash).collect::<Vec<_>>(),
+                    "review_required": criterion.review_required,
+                    "review_reason": criterion.review_reason,
+                    "review_events": criterion.review_events,
+                    "page_url": page_url,
+                })
+            })
+            .collect();
+        let payload = serde_json::json!({
+            "referential_version": "RGAA 4.1.2",
+            "engine_plan": crate::EnginePlan::owned_by(crate::PlanEngine::Deterministic)
+                .into_iter()
+                .chain(crate::EnginePlan::owned_by(crate::PlanEngine::AxeCore))
+                .chain(crate::EnginePlan::owned_by(crate::PlanEngine::Holo))
+                .chain(crate::EnginePlan::owned_by(crate::PlanEngine::Human))
+                .map(|id| crate::EnginePlan::get(id).expect("owned plan criterion exists"))
+                .collect::<Vec<_>>(),
+            "engine_capabilities": {
+                "obscura_version": audit.navigateur_audit,
+                "chrome_route": "not used by current pipeline",
+                "axe_core": true,
+                "holo": {
+                    // shortcut: mode read from env (same source as the pipeline), not carried on AuditResult; upgrade if envelopes are built in another process.
+                    "coverage_mode": crate::LlmCoverage::from_env().as_str(),
+                    "eligible_unresolved_only": crate::LlmCoverage::from_env() == crate::LlmCoverage::Owned,
+                    "used": criteria.iter().any(|finding| {
+                        let is_agent = |source: &Value| source.as_str().is_some_and(|source| {
+                            source == "agent" || source.starts_with("agent-")
+                        });
+                        is_agent(&finding["source"])
+                            || finding["coverage"].as_array().is_some_and(|tests| {
+                                tests.iter().any(|test| is_agent(&test["source"]))
+                            })
+                    })
+                }
+            },
+            "page_sample_scope": {
+                "pages": audit.pages.iter().map(|page| &page.url).collect::<Vec<_>>(),
+                "complete": audit.audit_complete,
+                "audit_type": audit.audit_type,
+                "page_count": audit.pages.len()
+            },
+            "criteria": criteria,
+            "summary": {
+                "audit_complete": audit.audit_complete,
+                "automatic_verdict_coverage_percent": audit.automatic_verdict_coverage_percent,
+                "test_evidence_coverage_percent": audit.test_evidence_coverage_percent
+            }
+        });
+        let canonical_hash = crate::domain_observation_detail_sha256(&payload);
+        let capture_payload = serde_json::json!({
+            "referential_version": "RGAA 4.1.2",
+            "engine_capabilities": payload["engine_capabilities"],
+            "page_sample_scope": payload["page_sample_scope"]
+        });
+        let capture_hash = crate::domain_observation_detail_sha256(&capture_payload);
+        let now = chrono::Utc::now().to_rfc3339();
+        Self {
+            schema_version: AUDIT_RUN_SCHEMA_VERSION,
+            run_id: audit.audit_id.clone(),
+            organization_id: organization_id.into(),
+            account_id: account_id.into(),
+            asset_id: audit.url.clone(),
+            source: AuditRunSource::Url,
+            created_at: now.clone(),
+            updated_at: now,
+            lifecycle: AuditRunLifecycle::Completed,
+            captures: vec![AuditRunRecord {
+                domain: "rgaa".into(),
+                source: "obscura".into(),
+                completeness: if audit.audit_complete {
+                    "complete"
+                } else {
+                    "incomplete"
+                }
+                .into(),
+                provenance: audit.url.clone(),
+                canonical_hash: capture_hash,
+                payload: Some(capture_payload),
+            }],
+            observations: vec![AuditRunRecord {
+                domain: "rgaa".into(),
+                source: "rgaa-orchestrator".into(),
+                completeness: if audit.audit_complete {
+                    "complete"
+                } else {
+                    "incomplete"
+                }
+                .into(),
+                provenance: audit.url.clone(),
+                canonical_hash: canonical_hash.clone(),
+                payload: Some(payload),
+            }],
+            evidence_bundles: Vec::new(),
+            review_decisions: Vec::new(),
+            remediation_references: Vec::new(),
+            report_fingerprint: Some(canonical_hash),
+        }
+    }
+
     /// Rejects runs whose schema version differs from the supported one.
     pub fn validate_schema(&self) -> Result<(), AuditRunError> {
         if self.schema_version != AUDIT_RUN_SCHEMA_VERSION {
