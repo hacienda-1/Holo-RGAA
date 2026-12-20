@@ -763,7 +763,7 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
         );
     }
     assert_ne!(ids[0], ids[1]);
-    for (index, (id, compte_id)) in ids.iter().zip([account_a, account_b]).enumerate() {
+    for (id, compte_id) in ids.iter().zip([account_a, account_b]) {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
             let body: Value = reqwest::get(format!(
@@ -801,7 +801,8 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
         let _ = axum::serve(listener, app).await;
     });
 
-    for (index, (id, compte_id)) in ids.iter().zip([account_a, account_b]).enumerate() {
+    let mut audit_ids = Vec::new();
+    for (id, compte_id) in ids.iter().zip([account_a, account_b]) {
         let scoped_status_url =
             format!("http://{restarted_addr}/v1/batches/{id}?compte_id={compte_id}");
         let status_body: Value = reqwest::get(scoped_status_url)
@@ -811,18 +812,19 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
             .await
             .expect("persisted status");
         assert_eq!(status_body["compte_id"], compte_id.to_string());
-        assert_eq!(
-            status_body["urls"][0]["audit_id"],
-            if index == 0 {
-                "audit-account-a"
-            } else {
-                "audit-account-b"
-            }
-        );
-        assert_eq!(
-            status_body["urls"][0]["taux_global"],
-            if index == 0 { 0.42 } else { 0.84 }
-        );
+        // The two batches run concurrently, so which scripted audit each one gets is racy:
+        // check each batch kept a coherent (audit_id, taux) pair, and both audits survived.
+        let audit_id = status_body["urls"][0]["audit_id"]
+            .as_str()
+            .expect("audit_id")
+            .to_owned();
+        let expected_taux = if audit_id == "audit-account-a" {
+            0.42
+        } else {
+            0.84
+        };
+        assert_eq!(status_body["urls"][0]["taux_global"], expected_taux);
+        audit_ids.push(audit_id);
         let scoped_results_url =
             format!("http://{restarted_addr}/v1/batches/{id}/results?compte_id={compte_id}");
         let results_body: Value = reqwest::get(scoped_results_url)
@@ -843,6 +845,8 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
             "legacy batch-id-only handle remains readable"
         );
     }
+    audit_ids.sort();
+    assert_eq!(audit_ids, ["audit-account-a", "audit-account-b"]);
 
     for (id, foreign_compte_id) in ids.iter().zip([account_b, account_a]) {
         let response = reqwest::get(format!(
