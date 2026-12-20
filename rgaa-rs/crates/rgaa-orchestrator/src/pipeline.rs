@@ -591,6 +591,7 @@ pub fn assemble_site_audit(
     );
 
     AuditResult {
+        audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
         navigateur_audit: None,
         url,
@@ -1236,6 +1237,7 @@ impl Orchestrator {
                         .await
                         .expect("semaphore is never closed");
 
+                    let include_rgaa_run = !est_seo_uniquement(&config.domains);
                     let audit_outcome = audit_one(
                         agent,
                         tool_ctx,
@@ -1247,6 +1249,15 @@ impl Orchestrator {
                     .await
                     .map(|mut audit| {
                         audit.navigateur_audit = navigateur_audit;
+                        if include_rgaa_run {
+                            if let Some((organization_id, Some(account_id))) = org_id {
+                                audit.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(
+                                    &audit,
+                                    organization_id.to_string(),
+                                    account_id.to_string(),
+                                ));
+                            }
+                        }
                         audit
                     });
 
@@ -1766,6 +1777,7 @@ fn seo_only_audit(
     audit_type: AuditType,
 ) -> AuditResult {
     AuditResult {
+        audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
         url: url.to_owned(),
         navigateur_audit: None,

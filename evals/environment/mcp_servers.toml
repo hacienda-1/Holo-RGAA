@@ -1,6 +1,16 @@
 # Environment SkillEvaluator Tier 3, fixture-only.
-# Le serveur n'est lancé qu'en évaluation ; aucune base ni donnée de compte client.
-[mcp_servers.holo-mcp]
+# Format attendu par SkillEvaluator : tableau [[mcp_servers]] avec `name` et
+# `command`/`url` (voir docs « Eval Datasets » de SkillEvaluator). Le serveur
+# n'est lancé qu'en évaluation ; aucune base ni donnée de compte client.
+#
+# Les tâches de lift de `evals/tasks/golden-accounts.json` évaluent des fixtures
+# locales sans serveur MCP : `scripts/run-tier3-lift.sh` ne stage pas cette
+# déclaration. Elle reste la déclaration d'environnement pour les exécutions qui
+# stagent l'espace de travail rgaa-rs (RGAA_EVAL_FIXTURES pointe le corpus
+# fictif des comptes dorés).
+[[mcp_servers]]
+name = "holo-mcp"
+transport = "stdio"
 command = "cargo"
 args = ["run", "--manifest-path", "rgaa-rs/Cargo.toml", "-p", "rgaa-mcp", "--", "stdio"]
 env = { RGAA_EVAL_FIXTURES = "rgaa-rs/crates/rgaa-test-corpus/golden-accounts" }

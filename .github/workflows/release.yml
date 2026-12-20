@@ -16,7 +16,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -36,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          ref: ${{ github.sha }}
       - name: Reject malformed tag
         run: |
           re='^(latest|v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?)$'
@@ -56,12 +56,110 @@ jobs:
     with:
       image: ghcr.io/nvidia/skillevaluator-tier1@sha256:8302f0d2674759782bc8f59ed78ce4a1ba3de1c4bd01e3c1c17025780f92d674
       paths: |
+        rgaa-rs/plugins/rgaa-consultant/skills
+        rgaa-rs/plugins/acces-accessibility/skills
+        rgaa-rs/plugins/rgaa-codex/skills
+        rgaa-rs/plugins/rgaa-compte/skills
+        rgaa-rs/plugins/holo-prospection/skills
+        rgaa-rs/plugins/rgaa-deliv/skills
+        rgaa-rs/plugins/rgaa-secu/skills
+        rgaa-rs/plugins/rgaa-obso/skills
+        rgaa-rs/plugins/rgaa-ia/skills
+        rgaa-rs/plugins/rgaa-moteurs-ia/skills
+        rgaa-rs/plugins/rgaa-traceurs/skills
+        rgaa-rs/plugins/rgaa-perf/skills
+        rgaa-rs/plugins/rgaa-design/skills
+        rgaa-rs/plugins/rgaa-video/skills
+        rgaa-rs/plugins/rgaa-depot/skills
         rgaa-rs/plugins/holo-agency/skills
         rgaa-rs/plugins/holo-agency-codex/skills
       min-score: 70
       enforcement-mode: strict
       scan-mode: auto
       llm: false
+
+  # ─── SkillEvaluator release gate (issue #1005) ─────────────────────────────
+  # Le Tier 1 des skills agence est validé par validate-agency-skills ci-dessus.
+  # Cette porte ajoute, pour toute la surface Holo Agency : les gardes sans clé
+  # (couverture du catalogue, hygiène des jeux de données — AC2/AC5) et les
+  # Tier 2/3 de skill-checks.yml. Tier 3 reste non bloquant (ADR 0006) ; les
+  # Tier 2/3 avec clé de fournisseur sont bloquants dès qu'ils peuvent tourner,
+  # et s'arrêtent proprement sans clé (convention judge-promotion.yml).
+
+  skill-guards:
+    name: SkillEvaluator guards (coverage + dataset hygiene)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Couverture SkillEvaluator et épingles
+        run: python3 scripts/check-skill-eval-coverage.py
+      - name: Hygiène des jeux de données (aucune donnée client)
+        run: python3 scripts/check-eval-datasets.py
+      - name: Tests du constructeur de jeux Tier 3
+        run: python3 -m unittest discover -s scripts/tests -p 'test_build_tier3_datasets.py' -v
+
+  skill-tier2:
+    name: SkillEvaluator Tier 2 (catalogue, release gate)
+    # Les gardes d'hygiène précèdent tout envoi de données au fournisseur.
+    needs: [skill-guards, validate-agency-skills]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installer SkillEvaluator épinglé
+        run: python -m pip install "skillevaluator[tier2]==1.4.0"
+      - name: Mesurer le recouvrement du catalogue de la suite
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: bash scripts/run-tier2-catalog.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: skillevaluator-release-tier2
+          path: eval-reports/
+          if-no-files-found: warn
+          retention-days: 30
+
+  # Volontairement hors de la chaîne `needs` de « release » : Tier 3 mesure un
+  # apport, il ne prouve rien (ADR 0006) ; le job tourne en parallèle et son
+  # échec ne bloque ni la publication ni le verdict du run (continue-on-error).
+  # Il attend seulement skill-guards : pas d'envoi de jeu de données au
+  # fournisseur si l'hygiène des jeux est rompue.
+  skill-tier3:
+    name: SkillEvaluator Tier 3 (apport, non bloquant)
+    needs: [skill-guards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installer SkillEvaluator épinglé
+        run: python -m pip install "skillevaluator[tier3]==1.4.0"
+      - name: Valider les jeux et mesurer l'apport sur les comptes dorés fictifs
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: bash scripts/run-tier3-lift.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: skillevaluator-release-tier3
+          path: eval-reports/
+          if-no-files-found: warn
+          retention-days: 30
 
   # ─── Build ─────────────────────────────────────────────────────────────────
 
@@ -99,7 +197,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Install Windows build deps (Perl + NASM for aws-lc-sys)
         if: runner.os == 'Windows'
@@ -226,7 +324,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Build the Chrome extension zip
         working-directory: rgaa-rs/plugins/rgaa-chrome
@@ -251,7 +349,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          ref: ${{ github.sha }}
       - uses: actions/download-artifact@v4
         with:
           pattern: rgaa-rs-${{ env.TAG }}-*
@@ -546,14 +644,18 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build, smoke, installer-e2e, package-chrome, package-mcpb]
+    # skill-guards et skill-tier2 : porte SkillEvaluator de l'issue #1005
+    # (gardes sans clé + Tier 2 catalogue, bloquants dès qu'ils peuvent
+    # tourner). skill-tier3 reste volontairement hors de cette liste.
+    needs: [build, smoke, installer-e2e, package-chrome, package-mcpb, skill-guards, skill-tier2]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -599,7 +701,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          ref: ${{ github.sha }}
 
       - uses: actions/setup-node@v4
         with:

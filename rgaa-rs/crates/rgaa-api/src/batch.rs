@@ -602,6 +602,7 @@ impl BatchService {
         batch_id: &str,
         org_id: Uuid,
         compte_id: Option<Uuid>,
+        auth: Option<&crate::routes::AuthContext>,
     ) -> Result<BatchRecord, StatusCode> {
         let record = self
             .store
@@ -613,8 +614,24 @@ impl BatchService {
             })?
             .ok_or(StatusCode::NOT_FOUND)?;
 
-        if record.org_id != org_id || record.compte_id != compte_id {
+        if record.org_id != org_id || compte_id.is_some_and(|scope| record.compte_id != Some(scope))
+        {
             return Err(StatusCode::NOT_FOUND);
+        }
+        if crate::autorisation::accords_clients_configures()? {
+            let Some(compte_id) = record.compte_id else {
+                return Err(StatusCode::NOT_FOUND);
+            };
+            if auth.is_none_or(|auth| {
+                crate::autorisation::ensure_compte_autorise(
+                    auth,
+                    compte_id,
+                    rgaa_core::autorisation::Action::Lire,
+                )
+                .is_err()
+            }) {
+                return Err(StatusCode::NOT_FOUND);
+            }
         }
         if record.is_expired(self.now()) {
             // 410, not 404: the id was valid and the client's own poll loop
@@ -676,6 +693,8 @@ impl BatchService {
 
 #[derive(Deserialize)]
 pub struct CreateBatchRequest {
+    #[serde(default)]
+    pub batch_id: Option<String>,
     pub urls: Vec<String>,
     #[serde(default)]
     pub compte_id: Option<Uuid>,
@@ -853,6 +872,15 @@ pub async fn create_batch(
         return bad_request("url is not an allowed audit target").into_response();
     }
     if let Some(compte_id) = payload.compte_id {
+        if let Some(Extension(auth)) = &auth {
+            if let Err(status) = crate::autorisation::ensure_compte_autorise(
+                auth,
+                compte_id,
+                rgaa_core::autorisation::Action::Collecter,
+            ) {
+                return status.into_response();
+            }
+        }
         match service
             .store
             .account_belongs_to_org(batch_org(&auth), compte_id)
@@ -862,6 +890,31 @@ pub async fn create_batch(
             Ok(false) => return StatusCode::NOT_FOUND.into_response(),
             Err(error) => {
                 tracing::error!(%error, "batch account validation failed");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        }
+    }
+    if let Some(batch_id) = payload.batch_id.as_deref() {
+        match service.store.load(batch_id).await {
+            Ok(Some(existing))
+                if existing.org_id == batch_org(&auth)
+                    && existing.compte_id == payload.compte_id =>
+            {
+                return (
+                    StatusCode::ACCEPTED,
+                    Json(CreateBatchResponse {
+                        batch_id: existing.batch_id,
+                        state: existing.state,
+                        url_count: existing.urls.len(),
+                        expires_at: existing.expires_at,
+                    }),
+                )
+                    .into_response();
+            }
+            Ok(Some(_)) => return StatusCode::NOT_FOUND.into_response(),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::error!(%error, "idempotent batch lookup failed");
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             }
         }
@@ -907,8 +960,11 @@ pub async fn create_batch(
     if let Some(audit_type) = payload.audit_type {
         config.audit_type = audit_type;
     }
+    let idempotent = payload.batch_id.is_some();
     let mut record = BatchRecord::new(
-        uuid::Uuid::new_v4().to_string(),
+        payload
+            .batch_id
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
         payload.urls.clone(),
         config,
         now,
@@ -921,6 +977,23 @@ pub async fn create_batch(
     // docs/plugin-integration.md): usage is never refunded, so a reported
     // event never has to be withdrawn.
     if let Err(e) = service.store.insert(&record).await {
+        if idempotent {
+            if let Ok(Some(existing)) = service.store.load(&record.batch_id).await {
+                if existing.org_id == record.org_id && existing.compte_id == record.compte_id {
+                    return (
+                        StatusCode::ACCEPTED,
+                        Json(CreateBatchResponse {
+                            batch_id: existing.batch_id,
+                            state: existing.state,
+                            url_count: existing.urls.len(),
+                            expires_at: existing.expires_at,
+                        }),
+                    )
+                        .into_response();
+                }
+                return StatusCode::NOT_FOUND.into_response();
+            }
+        }
         tracing::error!(error = %e, "batch store insert failed");
         let mut response = (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1162,7 +1235,12 @@ pub async fn get_batch_status(
     Path(batch_id): Path<String>,
 ) -> Result<Json<BatchStatusResponse>, StatusCode> {
     let record = service
-        .load_live(&batch_id, batch_org(&auth), scope.compte_id)
+        .load_live(
+            &batch_id,
+            batch_org(&auth),
+            scope.compte_id,
+            auth.as_ref().map(|Extension(auth)| auth),
+        )
         .await?;
 
     let completed = count_state(&record, UrlState::Completed);
@@ -1191,7 +1269,12 @@ pub async fn get_batch_results(
     Path(batch_id): Path<String>,
 ) -> Result<Json<BatchResultsResponse>, StatusCode> {
     let record = service
-        .load_live(&batch_id, batch_org(&auth), scope.compte_id)
+        .load_live(
+            &batch_id,
+            batch_org(&auth),
+            scope.compte_id,
+            auth.as_ref().map(|Extension(auth)| auth),
+        )
         .await?;
 
     if record.state != BatchState::Completed {

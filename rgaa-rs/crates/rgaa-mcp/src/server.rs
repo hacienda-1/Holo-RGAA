@@ -805,6 +805,19 @@ impl LazyObscuraBridge {
             .await
             .map_err(classify_obscura_error)
     }
+
+    pub(crate) async fn capture_network_with_evidence(
+        &self,
+        url: &str,
+        host_is_public: &(dyn Fn(&str) -> bool + Sync),
+        script: &str,
+    ) -> Result<(rgaa_obscura::NetworkCapture, Option<serde_json::Value>), McpFailure> {
+        self.ensure_started()
+            .await?
+            .capture_network_with_evidence(url, Some(host_is_public), script)
+            .await
+            .map_err(McpFailure::execution)
+    }
 }
 
 fn classify_obscura_error(error: rgaa_obscura::ObscuraError) -> McpFailure {
@@ -1357,17 +1370,20 @@ pub struct ToolServer {
     guided_service: Arc<dyn GuidedService>,
     audit_service: Arc<dyn AuditOrchestrationService>,
     storage_service: Arc<dyn AuditStorageService>,
+    rgesn_bridge: Arc<LazyObscuraBridge>,
     analysis_service: Arc<dyn AnalysisService>,
     license: Arc<LicenseGate>,
     group_gate: Arc<dyn GroupGate>,
+    seo_import_provider: Arc<dyn crate::tools::seo::SeoImportProvider>,
 }
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 52] {
+    pub const fn tool_names() -> [&'static str; 58] {
         [
             "seo.list_controls",
             "seo.evaluate",
+            "seo.snapshot_on_audit_run",
             "seo.collect_performance",
             "eaa.get_profile",
             "eaa.get_requirement",
@@ -1396,6 +1412,11 @@ impl ToolServer {
             "compte.auditer_compte_client",
             "compte.opportunites_compte_client",
             "compte.veille_ecarts",
+            "compte.connecteur_connecter",
+            "compte.connecteur_lister",
+            "compte.connecteur_importer",
+            "compte.connecteur_inspecter",
+            "compte.connecteur_revoquer",
             "analyze",
             "remediate",
             "igt",
@@ -1422,11 +1443,12 @@ impl ToolServer {
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 53] {
+    pub const fn tool_names() -> [&'static str; 59] {
         [
             "explore",
             "seo.list_controls",
             "seo.evaluate",
+            "seo.snapshot_on_audit_run",
             "seo.collect_performance",
             "eaa.get_profile",
             "eaa.get_requirement",
@@ -1455,6 +1477,11 @@ impl ToolServer {
             "compte.auditer_compte_client",
             "compte.opportunites_compte_client",
             "compte.veille_ecarts",
+            "compte.connecteur_connecter",
+            "compte.connecteur_lister",
+            "compte.connecteur_importer",
+            "compte.connecteur_inspecter",
+            "compte.connecteur_revoquer",
             "analyze",
             "remediate",
             "igt",
@@ -1515,6 +1542,9 @@ impl ToolServer {
             guided_service: guided,
             audit_service: audit,
             storage_service: storage,
+            rgesn_bridge: Arc::new(LazyObscuraBridge::new(
+                rgaa_obscura::ObscuraBridge::from_env().with_deferred_ephemeral_port(),
+            )),
             analysis_service: analysis,
             // Local default: tier gating from the installed licence, no
             // quota (a counter in a user-writable file is not enforceable on
@@ -1522,6 +1552,7 @@ impl ToolServer {
             // with a metering gate through `with_license`.
             license: Arc::clone(&license),
             group_gate: Arc::new(LicenseGroups::new(Arc::clone(&license))),
+            seo_import_provider: Arc::new(crate::tools::seo::NoSeoImports),
         }
     }
 
@@ -1539,6 +1570,15 @@ impl ToolServer {
     /// Replaces the installed-plugin/licence gate used for tool discovery.
     pub fn with_group_gate(mut self, gate: Arc<dyn GroupGate>) -> Self {
         self.group_gate = gate;
+        self
+    }
+
+    /// Replaces the account-scoped, read-only provider used to enrich SEO snapshots.
+    pub fn with_seo_import_provider(
+        mut self,
+        provider: Arc<dyn crate::tools::seo::SeoImportProvider>,
+    ) -> Self {
+        self.seo_import_provider = provider;
         self
     }
 
@@ -1674,6 +1714,30 @@ macro_rules! tool_router_impl {
                         .map(rmcp::handler::server::wrapper::Json)
                         .map_err(McpFailure::into_error_data)
                 }
+                #[tool(name = "seo.snapshot_on_audit_run", description = "Freeze and deterministically evaluate a bounded SEO snapshot inside the shared global audit run. SEO observations are separate from RGAA findings and compliance rates; absent Search Console, GA4, PSI, CrUX and Matomo inputs remain explicit.")]
+                pub async fn seo_snapshot_on_audit_run(&self, request: rmcp::handler::server::wrapper::Parameters<SeoSnapshotInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("seo.snapshot_on_audit_run")?;
+                    let input = request.0;
+                    crate::tools::seo::validate_seo_site(&input.snapshot)
+                        .map_err(McpFailure::into_error_data)?;
+                    let resolved = self.seo_import_provider
+                        .resolve_binding(&input.run_id)
+                        .await
+                        .map_err(|e| McpFailure::execution(format!("liaison audit run : {e}")))
+                        .map_err(McpFailure::into_error_data)?;
+                    let binding = crate::tools::seo::validate_run_binding(&input, resolved)
+                        .map_err(McpFailure::into_error_data)?;
+                    let imports = self.seo_import_provider
+                        .import(&binding.account_id)
+                        .await
+                        .map_err(|e| McpFailure::execution(format!("import SEO : {e}")))
+                        .map_err(McpFailure::into_error_data)?;
+                    let result = tokio::task::spawn_blocking(move || crate::tools::seo::seo_snapshot(input, binding, imports))
+                        .await
+                        .map_err(|e| McpFailure::execution(format!("instantané SEO interrompu : {e}")).into_error_data())?
+                        .map_err(McpFailure::into_error_data)?;
+                    Ok(rmcp::handler::server::wrapper::Json(result))
+                }
                 #[tool(name = "seo.collect_performance", description = "Collect PageSpeed Insights (mobile and desktop: performance, SEO, accessibility audits) and CrUX field data (URL, then origin) for one public URL with the agency Google API key, and return the `psi`, `crux` and `crux_absents` snapshot sections to merge before `seo.evaluate`. Reads no client data.")]
                 pub async fn seo_collect_performance(&self, request: rmcp::handler::server::wrapper::Parameters<CollectPerformanceInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("seo.collect_performance")?;
@@ -1689,10 +1753,10 @@ macro_rules! tool_router_impl {
                     self.admit("eaa.get_requirement")?;
                     get_eaa_requirement(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
-                #[tool(name = "a11y.rgesn_audit", description = "Audit RGESN des 78 critères à partir d'une capture réseau JSON fournie, avec déclaration d'équipe facultative. Aucun réseau, aucun navigateur, aucun score ; la déclaration ne propose qu'un verdict et une confirmation humaine l'établit. Retourne le rapport JSON et Markdown.")]
-                pub fn a11y_rgesn_audit(&self, request: rmcp::handler::server::wrapper::Parameters<RgesnAuditInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                #[tool(name = "a11y.rgesn_audit", description = "Audit RGESN des 78 critères sur une URL publique ou depuis une capture JSON de fixture, avec rattachement facultatif à un audit_run. La capture URL inclut réseau et preuve de page en un seul passage. Aucun score n'est calculé ; les critères incomplets restent à revoir.")]
+                pub async fn a11y_rgesn_audit(&self, request: rmcp::handler::server::wrapper::Parameters<RgesnAuditInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("a11y.rgesn_audit")?;
-                    rgesn_audit(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                    crate::tools::rgesn_audit_run(request.0, &self.rgesn_bridge).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.cartographier_compte_client", description = "Cartographier les actifs d'un compte client en lecture seule.")]
                 pub async fn cartographier_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<CompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
@@ -1774,6 +1838,31 @@ macro_rules! tool_router_impl {
                 #[tool(name = "compte_demander_validation", description = "Create a pending human validation request; this tool never decides, approves, signs or receives a token.")]
                 pub async fn compte_demander_validation(&self, request: rmcp::handler::server::wrapper::Parameters<CompteDemanderValidationInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteDemanderValidationResponse>, ErrorData> {
                     compte_demander_validation(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.connecteur_connecter", description = "Demander le consentement OAuth en lecture seule d'un compte client, puis finaliser avec le state et le code de retour.")]
+                pub async fn connecteur_connecter(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorConnectInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("compte.connecteur_connecter")?;
+                    crate::tools::connector_context::connect(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.connecteur_lister", description = "Lister les connexions actives et les observations importées d'un compte client.")]
+                pub async fn connecteur_lister(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorAccountInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("compte.connecteur_lister")?;
+                    crate::tools::connector_context::list(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.connecteur_importer", description = "Importer une période datée de Search Console ou GA4 en lecture seule et conserver sa provenance dans le compte.")]
+                pub async fn connecteur_importer(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorImportInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("compte.connecteur_importer")?;
+                    crate::tools::connector_context::import(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.connecteur_inspecter", description = "Inspecter une observation et sa provenance dans le compte propriétaire.")]
+                pub async fn connecteur_inspecter(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorInspectInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("compte.connecteur_inspecter")?;
+                    crate::tools::connector_context::inspect(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.connecteur_revoquer", description = "Révoquer la connexion fournisseur d'un compte client.")]
+                pub async fn connecteur_revoquer(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorRevokeInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("compte.connecteur_revoquer")?;
+                    crate::tools::connector_context::revoke(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::execution).map_err(McpFailure::into_error_data)
                 }
                 #[tool(
                     name = "a11y.analyze",

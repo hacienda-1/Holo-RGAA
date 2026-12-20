@@ -51,3 +51,11 @@ prospects.xlsx
 prospects.xlsx.bak
 holo-AG???-*.eml
 holo-AG???-*.ics
+
+# Bytecode Python des scripts et tests (scripts/, scripts/tests/).
+__pycache__/
+
+# Sorties locales des évaluations SkillEvaluator Tier 2/3 (rapports, catalogues
+# d'embeddings, jeux staged). En CI, le même répertoire est téléversé comme
+# artefact du run ; jamais versionné.
+eval-reports/
