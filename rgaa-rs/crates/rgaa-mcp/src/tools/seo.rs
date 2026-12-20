@@ -104,6 +104,8 @@ pub(crate) fn seo_snapshot(
             &a.external_identifier,
             &a.evidence_hash,
             a.data.to_string(),
+            &a.collected_at,
+            &a.authorization_reference,
         )
             .cmp(&(
                 &b.provider,
@@ -112,6 +114,8 @@ pub(crate) fn seo_snapshot(
                 &b.external_identifier,
                 &b.evidence_hash,
                 b.data.to_string(),
+                &b.collected_at,
+                &b.authorization_reference,
             ))
     });
     let mut sections_seen = std::collections::BTreeSet::new();
@@ -149,6 +153,14 @@ pub(crate) fn seo_snapshot(
             })?;
             existing.append(incoming);
             existing.sort_by_key(Value::to_string);
+        } else if let Some(existing) = object.get(section) {
+            let existing =
+                serde_json::to_value(existing).map_err(|e| McpFailure::invalid(e.to_string()))?;
+            if existing != import.data {
+                return Err(McpFailure::invalid(format!(
+                    "imports SEO {section} incompatibles"
+                )));
+            }
         } else {
             object.insert(section.into(), import.data.clone());
         }
@@ -195,7 +207,10 @@ pub(crate) fn seo_snapshot(
     let record = rgaa_core::AuditRunRecord {
         domain: "seo".into(),
         source: input.source.clone(),
-        completeness: if sections.values().all(|state| *state == "present") {
+        completeness: if ["gsc", "ga4", "psi", "crux"]
+            .iter()
+            .all(|section| sections.get(section) == Some(&"present"))
+        {
             "complete".into()
         } else {
             "incomplete".into()
