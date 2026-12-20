@@ -1,0 +1,607 @@
+# Déclaration d'écoconception — Template RGESN 2024
+# -------------------------------------------------
+# Remplissez chaque réponse, puis signez les confirmations avec ReviewSigningKey
+# Une confirmation signée établit le verdict ; sans signature = proposition seulement
+version: 1
+# service: votre-service.fr  # Remplacez par votre domaine
+reponses:
+  - exigence: "1.1/etude-impact"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "1.2/etude-impact"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "1.3/contact-publie"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "1.4/declaration"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "1.5/etude-impact"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "1.6/donnees"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "1.7/profils"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "1.8/declaration"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "1.10/api"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "2.1/profils"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "2.6/etude-impact"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "2.7/maintenance"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "2.8/etude-impact"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "2.9/etude-impact"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "2.10/etude-impact"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "3.1/etude-impact"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "3.3/adequation-protocoles"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "3.3/protocoles-documentes"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "3.4/declaration"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "4.3/donnees"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "4.7/profils"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "5.8/strategie"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "6.1/budget-affiche"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "6.2/strategie-cache-documentee"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "8.1/declaration"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "8.2/materiels"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "8.3/objectifs"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "8.4/objectifs"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "8.5/fournisseurs"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "8.6/exigence"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "8.7/fournisseurs"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "8.9/profils"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "8.10/etude-impact"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "9.1/declaration"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "9.2/exigence"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "9.3/objectifs"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "9.4/donnees"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "9.5/profils"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "9.6/declaration"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+  - exigence: "9.7/profils"
+    decision: a_revoir  # conforme | non_conforme | sans_objet | a_revoir
+    justification: ""  # Justifiez la décision
+    publication: ""  # URL ou référence publique (optionnel)
+    par: "équipe"  # Auteur de la réponse
+    le: "2026-12-19"  # Date de la réponse (AAAA-MM-JJ)
+    expire_le: "2027-12-19"  # Date d'expiration (optionnel)
+
+confirmations:
+  - exigence: "1.1/etude-impact"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "1.2/etude-impact"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "1.3/contact-publie"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "1.4/declaration"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "1.5/etude-impact"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "1.6/donnees"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "1.7/profils"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "1.8/declaration"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "1.10/api"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "2.1/profils"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "2.6/etude-impact"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "2.7/maintenance"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "2.8/etude-impact"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "2.9/etude-impact"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "2.10/etude-impact"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "3.1/etude-impact"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "3.3/adequation-protocoles"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "3.3/protocoles-documentes"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "3.4/declaration"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "4.3/donnees"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "4.7/profils"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "5.8/strategie"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "6.1/budget-affiche"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "6.2/strategie-cache-documentee"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "8.1/declaration"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "8.2/materiels"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "8.3/objectifs"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "8.4/objectifs"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "8.5/fournisseurs"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "8.6/exigence"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "8.7/fournisseurs"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "8.9/profils"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "8.10/etude-impact"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "9.1/declaration"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "9.2/exigence"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "9.3/objectifs"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "9.4/donnees"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "9.5/profils"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "9.6/declaration"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey
+
+  - exigence: "9.7/profils"
+    decision: conforme  # Doit correspondre à la réponse ci-dessus
+    par: "responsable RSE"  # Signataire
+    le: "2026-12-19"  # Date de signature
+    empreinte_reponse: "sha256:..."  # Généré par l'outil après signature
+    signature: "..."  # HMAC-SHA256 avec ReviewSigningKey

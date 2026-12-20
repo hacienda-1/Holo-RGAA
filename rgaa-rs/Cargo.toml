@@ -60,6 +60,7 @@ members = [
     "crates/rgaa-analysis-research",
     "crates/rgaa-seo",
     "crates/rgaa-robots",
+    "crates/rgaa-config-collector",
 ]
 
 [workspace.package]

@@ -1,5 +1,7 @@
 pub mod audit_bundle;
+pub mod audit_run;
 pub mod audit_type;
+pub mod autorisation;
 pub mod catalog;
 pub mod checkpoints;
 pub mod citations;
@@ -26,7 +28,14 @@ pub mod test_plan;
 pub mod types;
 
 pub use audit_bundle::*;
+pub use audit_run::{
+    AuditRun, AuditRunError, AuditRunLifecycle, AuditRunRecord, AuditRunSource,
+    AUDIT_RUN_SCHEMA_VERSION,
+};
 pub use audit_type::AuditType;
+pub use autorisation::{
+    Accord, Accords, Action, Decision, ErreurAccords, MotifRefus, Role, COMPTE_TOUS,
+};
 pub use catalog::RgaaCatalog;
 pub use checkpoints::*;
 pub use citations::Citation;
@@ -70,10 +79,11 @@ pub use test_plan::{CoverageLevel, TestRoute, TestRoutePlan};
 pub use types::{
     is_deterministic_source, is_site_level_criterion, pages_with_site_criteria,
     reduce_test_outcomes, AuditDomain, AuditResult, AutomatedVerdict, Classification,
-    ConformityStatus, CrawlConfig, CriterionResult, CriterionStatus, DomainObservation,
-    DomainObservationState, PageResult, ReviewEvent, TestOutcome, VerdictBasis, Violation,
-    ViolationTarget, SITE_LEVEL_CRITERIA, SITE_LEVEL_NOT_EVALUATED, SITE_LEVEL_TOO_FEW_PAGES,
-    SOURCE_CONTROLE_SEO, TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE,
+    ConfigEvaluationResult, ConformityStatus, CrawlConfig, CriterionResult, CriterionStatus,
+    DomainObservation, DomainObservationState, PageResult, ReviewEvent, TestOutcome, VerdictBasis,
+    Violation, ViolationTarget, SITE_LEVEL_CRITERIA, SITE_LEVEL_NOT_EVALUATED,
+    SITE_LEVEL_TOO_FEW_PAGES, SOURCE_CONTROLE_SEO, TRANSVERSE_PAGE_URL,
+    TRANSVERSE_REFERENCE_SOURCE,
 };
 pub use types::{
     ApprovalState, ReviewDecision as CoreReviewDecision, ReviewOutcome,

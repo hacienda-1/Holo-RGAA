@@ -157,6 +157,15 @@ pub async fn run_audit(
     Extension(auth): Extension<AuthContext>,
     Json(payload): Json<AuditRequest>,
 ) -> Result<Json<AuditResponse>, StatusCode> {
+    // #1004 : un audit rattaché à un compte client exige le rôle de collecte
+    // sur ce compte ; sans rattachement, la portée reste celle de l'agence.
+    if let Some(compte_id) = payload.compte_id {
+        crate::autorisation::ensure_compte_autorise(
+            &auth,
+            compte_id,
+            rgaa_core::autorisation::Action::Collecter,
+        )?;
+    }
     validate_audit_url(&payload.url).await?;
     let config = CrawlConfig {
         audit_type: payload.audit_type,

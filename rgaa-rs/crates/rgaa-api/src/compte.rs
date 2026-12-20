@@ -11,6 +11,11 @@ use std::{fmt::Display, time::Instant};
 use url::Url;
 use uuid::Uuid;
 
+use rgaa_core::autorisation::Action;
+
+use crate::autorisation::{
+    ensure_compte_autorise, ensure_gestion_comptes_autorisee, filtre_liste_comptes,
+};
 use crate::{routes::AuthContext, AppState};
 
 const MAX_IMPORT_BYTES: usize = 1_048_576;
@@ -86,6 +91,14 @@ pub async fn active_action(
     Path((id, action)): Path<(Uuid, String)>,
 ) -> Result<StatusCode, StatusCode> {
     let action = parse_active_action(&action).ok_or(StatusCode::NOT_FOUND)?;
+    // #1004 : le mandat client autorise l'agence ; le rôle de l'identité
+    // autorise la personne. La gestion des connecteurs suit son propre rôle.
+    let action_autorisation = if matches!(action, ActiveAction::Connector) {
+        Action::GererConnecteurs
+    } else {
+        Action::GererCompte
+    };
+    ensure_compte_autorise(&auth, id, action_autorisation)?;
     let row = sqlx::query(
         "SELECT statut, mandat_portees, mandat_date, mandat_signataire, mandat_document FROM comptes_clients WHERE org_id = $1 AND id = $2",
     )
@@ -408,6 +421,8 @@ pub async fn create(
     Extension(auth): Extension<AuthContext>,
     Json(input): Json<CreateCompte>,
 ) -> Result<(StatusCode, Json<Compte>), StatusCode> {
+    // Création de compte : sans cible, le droit se décide au niveau agence.
+    ensure_gestion_comptes_autorisee(&auth)?;
     let nom = input.nom.trim();
     if !valid_compte_name(nom) || !valid_initial_status(input.statut.as_deref()) {
         return Err(StatusCode::BAD_REQUEST);
@@ -460,6 +475,7 @@ pub async fn get(
     Extension(auth): Extension<AuthContext>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Compte>, StatusCode> {
+    ensure_compte_autorise(&auth, id, Action::Lire)?;
     let row = sqlx::query(
         "SELECT id, nom, statut, created_at, suivi_termine_at, mandat_date IS NOT NULL AS mandat_present FROM comptes_clients WHERE org_id = $1 AND id = $2",
     )
@@ -497,6 +513,7 @@ pub async fn list_assets(
     Extension(auth): Extension<AuthContext>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<Actif>>, StatusCode> {
+    ensure_compte_autorise(&auth, id, Action::Lire)?;
     owned_account(&state, auth.org_id, id).await?;
     let rows = sqlx::query("SELECT id, compte_id, type, valeur FROM actifs WHERE org_id = $1 AND compte_id = $2 ORDER BY created_at, id")
         .bind(auth.org_id)
@@ -530,6 +547,7 @@ pub async fn get_account_bundle(
     Extension(auth): Extension<AuthContext>,
     Path((compte_id, audit_id)): Path<(Uuid, String)>,
 ) -> Result<Json<rgaa_core::AuditBundle>, StatusCode> {
+    ensure_compte_autorise(&auth, compte_id, Action::Lire)?;
     owned_account(&state, auth.org_id, compte_id).await?;
     let row: Option<(serde_json::Value,)> = sqlx::query_as(
         "SELECT data FROM audits WHERE audit_id = $1 AND org_id = $2 AND compte_id = $3 ORDER BY updated_at DESC LIMIT 1",
@@ -558,6 +576,18 @@ pub async fn list(
         .fetch_all(state.storage.pool())
         .await
         .map_err(|error| internal_error("list accounts", error))?;
+    // #1004 : en déploiement hébergé, une identité ne lit que les comptes
+    // sur lesquels elle a un accord (accord `*` : aucun filtrage).
+    let rows = match filtre_liste_comptes(&auth)? {
+        Some(visibles) => rows
+            .into_iter()
+            .filter(|row| {
+                row.try_get::<Uuid, _>("id")
+                    .is_ok_and(|id| visibles.contains(&id.to_string()))
+            })
+            .collect::<Vec<_>>(),
+        None => rows,
+    };
     rows.iter()
         .map(account_from_row)
         .collect::<Result<Vec<_>, _>>()
@@ -589,6 +619,7 @@ pub async fn add_asset(
     Path(id): Path<Uuid>,
     Json(input): Json<CreateActif>,
 ) -> Result<(StatusCode, Json<Actif>), StatusCode> {
+    ensure_compte_autorise(&auth, id, Action::GererCompte)?;
     let kind = input.type_actif.as_str();
     let mut value = input.valeur.trim().to_owned();
     let host = if kind == "url" {
@@ -649,6 +680,7 @@ pub async fn record_mandate(
     Path(id): Path<Uuid>,
     Json(input): Json<CreateMandate>,
 ) -> Result<StatusCode, StatusCode> {
+    ensure_compte_autorise(&auth, id, Action::GererCompte)?;
     let today = chrono::Utc::now().date_naive();
     if input.portees.is_empty()
         || input.portees.iter().any(|scope| {
@@ -718,6 +750,7 @@ pub async fn end_follow_up(
     Path(id): Path<Uuid>,
     Json(input): Json<EndFollowUp>,
 ) -> Result<StatusCode, StatusCode> {
+    ensure_compte_autorise(&auth, id, Action::GererCompte)?;
     let mut tx = state
         .storage
         .pool()
@@ -759,6 +792,8 @@ pub async fn import(
     Extension(auth): Extension<AuthContext>,
     Json(input): Json<ImportPortfolio>,
 ) -> Result<Json<ImportResult>, StatusCode> {
+    // Import de portefeuille : création de comptes, droit au niveau agence.
+    ensure_gestion_comptes_autorisee(&auth)?;
     let started = Instant::now();
     let ParsedImport {
         lines,
