@@ -950,7 +950,7 @@ async fn call_tool(
         }
         "rgesn_audit" | "a11y.rgesn_audit" => {
             let req: rgaa_mcp::RgesnAuditInput = parse_args(name, arguments)?;
-            let McpJson(resp) = server.a11y_rgesn_audit(Parameters(req))?;
+            let McpJson(resp) = server.a11y_rgesn_audit(Parameters(req)).await?;
             resp
         }
         "list_comptes_clients" | "compte_list" => {
