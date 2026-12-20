@@ -275,29 +275,12 @@ fn verify_report_bundle(
         .map_err(|_| McpFailure::execution("Compte API returned an invalid evidence bundle"))?;
     let bytes = serde_json::to_vec(&bundle)
         .map_err(|_| McpFailure::execution("cannot fingerprint evidence bundle"))?;
-    let has_evidence = bundle
-        .findings
-        .iter()
-        .flat_map(|finding| &finding.evidence)
-        .chain(
-            bundle
-                .checkpoints
-                .iter()
-                .flat_map(|checkpoint| &checkpoint.evidence),
-        )
-        .any(|evidence| !evidence.hash.is_empty());
     let bundle_fingerprint = rgaa_remediation::deliverable_hash(&bytes);
-    let known: HashSet<&str> = bundle
-        .findings
-        .iter()
-        .flat_map(|f| &f.evidence)
-        .chain(bundle.checkpoints.iter().flat_map(|c| &c.evidence))
-        .map(|e| e.hash.as_str())
-        .collect();
     if bundle.audit_id != audit_id
         || !report.contains(&bundle.url)
-        || !has_evidence
-        || proofs.iter().any(|p| !known.contains(p.as_str()))
+        || proofs.is_empty()
+        || proofs.iter().any(|proof| proof.trim().is_empty())
+        || !bundle.contains_evidence_hashes(proofs)
         || !report.contains(&bundle_fingerprint)
     {
         return Err(McpFailure::invalid(
@@ -335,6 +318,15 @@ pub(crate) async fn compte_demander_validation(
     if input.cible.trim().is_empty() || input.motif.trim().is_empty() {
         return Err(McpFailure::invalid(
             "validation request fields must not be empty",
+        ));
+    }
+    if !input
+        .opportunites
+        .iter()
+        .any(|reference| reference.audit_id == input.audit_id)
+    {
+        return Err(McpFailure::invalid(
+            "audit_id must match an audit referenced by the verified report",
         ));
     }
     let path = std::env::var("RGAA_COMPTE_VALIDATIONS")
@@ -1442,7 +1434,8 @@ mod tests {
         let value = serde_json::to_value(&bundle).unwrap();
         let hash = rgaa_remediation::deliverable_hash(&serde_json::to_vec(&bundle).unwrap());
         let report = format!("Site : https://client.test/\nBundle : {hash}");
-        assert!(verify_report_bundle(&value, "audit-1", &[], &report).is_ok());
+        let proof = format!("sha256:{}", "a".repeat(64));
+        assert!(verify_report_bundle(&value, "audit-1", &[proof], &report).is_ok());
         assert!(
             verify_report_bundle(&value, "audit-1", &["sha256:foreign".into()], &report).is_err()
         );
@@ -1456,6 +1449,26 @@ mod tests {
             &report
         )
         .is_err());
+    }
+
+    #[tokio::test]
+    async fn validation_refuse_un_audit_id_non_reference_avant_verification() {
+        let result = compte_demander_validation(CompteDemanderValidationInput {
+            compte_id: "00000000-0000-0000-0000-000000000001".into(),
+            cible: "critere:1.1".into(),
+            audit_id: "audit-b".into(),
+            opportunites: vec![BriefOpportunityReference {
+                audit_id: "audit-a".into(),
+                regle_id: String::new(),
+                actif: "https://client.test/".into(),
+                preuves: vec!["sha256:proof".into()],
+            }],
+            rapport: "report".into(),
+            empreinte_attendue: rgaa_remediation::deliverable_hash(b"report"),
+            motif: "motif".into(),
+        })
+        .await;
+        assert!(result.is_err());
     }
 
     #[test]

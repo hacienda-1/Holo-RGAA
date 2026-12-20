@@ -264,14 +264,14 @@ async fn compte_demander_validation_is_dispatched_over_http() {
         serde_json::json!({
             "jsonrpc":"2.0","id":10,"method":"tools/call",
             "params":{"name":"compte_demander_validation","arguments":{
-                "compte_id":"pas-un-uuid","cible":"c","audit_id":"audit","opportunites":[],"empreinte":"e","motif":"m"
+                "compte_id":"pas-un-uuid","cible":"c","audit_id":"audit","opportunites":[],"rapport":"r","empreinte_attendue":"e","motif":"m"
             }}
         }),
     )
     .await;
     let message = resp["error"]["message"].as_str().unwrap_or_default();
     assert!(
-        resp["error"].is_object() && !message.contains("unknown tool"),
+        resp["error"].is_object() && message.contains("invalid account identifier"),
         "must reach the handler and fail on the account id: {resp}"
     );
 }

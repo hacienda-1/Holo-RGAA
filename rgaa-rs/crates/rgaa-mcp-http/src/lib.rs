@@ -1915,6 +1915,17 @@ mod identity_authorization_tests {
             ),
             Err(RefusAppel::PasDAccord)
         );
+        for tool in ["verifier_rapport", "compte.verifier_rapport"] {
+            assert_eq!(
+                verifier_appel(
+                    tool,
+                    &serde_json::json!({"compte_id": "compte-b"}),
+                    &contexte
+                ),
+                Err(RefusAppel::PasDAccord),
+                "{tool}"
+            );
+        }
     }
 
     #[test]
