@@ -117,13 +117,15 @@ class BuildTier3DatasetsTests(unittest.TestCase):
                 (REPO_ROOT / "evals" / "tasks" / "golden-accounts.json").read_text(encoding="utf-8")
             )
             staged_names = sorted(path.name for path in staging.iterdir())
-            expected_names = sorted(f"{task['plugin']}-{task['skill']}" for task in tasks["tasks"])
+            expected_names = sorted({f"{task['plugin']}-{task['skill']}" for task in tasks["tasks"]})
             self.assertEqual(staged_names, expected_names)
-            for task in tasks["tasks"]:
-                dataset_path = staging / f"{task['plugin']}-{task['skill']}" / "evals" / "evals.json"
+            for pair in {(task["plugin"], task["skill"]) for task in tasks["tasks"]}:
+                plugin, skill = pair
+                dataset_path = staging / f"{plugin}-{skill}" / "evals" / "evals.json"
                 dataset = json.loads(dataset_path.read_text(encoding="utf-8"))
-                self.assertEqual(dataset["skill_name"], task["skill"])
-                self.assertEqual([case["id"] for case in dataset["evals"]], [task["id"]])
+                self.assertEqual(dataset["skill_name"], skill)
+                expected_ids = [task["id"] for task in tasks["tasks"] if (task["plugin"], task["skill"]) == pair]
+                self.assertEqual([case["id"] for case in dataset["evals"]], expected_ids)
 
     def test_missing_skill_fails_loudly(self):
         with tempfile.TemporaryDirectory() as directory:

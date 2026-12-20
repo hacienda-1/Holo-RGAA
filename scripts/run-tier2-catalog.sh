@@ -85,6 +85,7 @@ echo "Collection Tier 2 : $skill_count skills dans $COLLECTION"
 # cette étape sont rapportées (advisory) ; le verdict bloquant est celui du
 # tier2 par skill ci-dessous. Un catalogue absent est une échec franche.
 CATALOG="$OUT/skill-catalog.json"
+rm -f "$CATALOG"
 sim_status=0
 "$BIN" similarity-check "$COLLECTION" --type skill --save-catalog "$CATALOG" \
   -r "$REPORT_FORMATS" -o "$OUT/similarity" || sim_status=$?

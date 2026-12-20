@@ -27,7 +27,7 @@ Ces fixtures sont consommées par la CI — plus aucune entrée orpheline :
 | `release.yml` → `skill-guards` / `skill-tier2` / `skill-tier3` | les mêmes, porte de publication | idem | idem |
 
 Sans clé de fournisseur, les jobs Tier 2/3 s'arrêtent proprement (trace dans
-`eval-reports/evaluator-metadata.json`) : même convention que
+`eval-reports/tier2/evaluator-metadata.json` et `eval-reports/tier3/evaluator-metadata.json`) : même convention que
 `judge-promotion.yml`. Le contrat de données Tier 3 (`skillevaluator tier3
 validate --strict`) est validé à chaque run, clé ou non.
 

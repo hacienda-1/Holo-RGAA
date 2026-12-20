@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -63,6 +64,8 @@ def build_datasets(repo_root: Path, tasks_path: Path, staging: Path) -> list[Pat
             )
 
         account = task["account"]
+        if not isinstance(account, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", account):
+            raise ValueError(f"tâche {task_id}: identifiant de compte invalide : {account!r}")
         fixture = golden_dir / f"{account}.json"
         if not fixture.is_file():
             raise ValueError(f"tâche {task_id}: fixture absente : {fixture}")

@@ -41,7 +41,7 @@ PII_PATTERNS = (
     (
         "secret",
         re.compile(
-            r"""(?i)(?:api[_-]?key|secret|token)\s*[:=]\s*['"]?[A-Za-z0-9_\-]{16,}|(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})"""
+            r"""(?i)(?:api[_-]?key|secret|token)["']?\s*[:=]\s*['"]?[A-Za-z0-9_\-*]{16,}|(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})"""
         ),
     ),
 )
@@ -63,7 +63,7 @@ def dataset_files(repo: Path) -> list[Path]:
     files = [path for path in sorted((repo / "evals").rglob("*")) if path.is_file()]
     golden = repo / "rgaa-rs" / "crates" / "rgaa-test-corpus" / "golden-accounts"
     if golden.is_dir():
-        files += [path for path in sorted(golden.glob("*.json")) if path.is_file()]
+        files += [path for path in sorted(golden.rglob("*.json")) if path.is_file()]
     return files
 
 
@@ -124,8 +124,8 @@ def check_tasks(repo: Path) -> list[str]:
             problems.append(f"golden-accounts.json [{task_id}] : « assertions » doit être une liste non vide")
 
         account = task.get("account")
-        if not isinstance(account, str) or not account:
-            problems.append(f"golden-accounts.json [{task_id}] : « account » requis")
+        if not isinstance(account, str) or not CASE_ID_RE.fullmatch(account):
+            problems.append(f"golden-accounts.json [{task_id}] : « account » invalide")
         else:
             fixture = (
                 repo
@@ -211,6 +211,8 @@ def check_all(repo: Path) -> list[str]:
 
 def self_check() -> None:
     """Preuve que les détections mordent, sur des violations synthétiques."""
+    assert find_client_data_forms('{"api_key": "***REDACTED_SECRET_ASSIGNMENT***"}') == ["secret"]
+    assert find_client_data_forms("api_key: ***REDACTED_SECRET_ASSIGNMENT***") == ["secret"]
     assert "e-mail" in find_client_data_forms("contact : pierre@example.com")
     assert "téléphone" in find_client_data_forms("tel 06 12 34 56 78 90")
     assert "téléphone" in find_client_data_forms("call 555-123-4567 now")

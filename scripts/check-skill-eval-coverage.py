@@ -113,12 +113,13 @@ def check_pinning(workflows: dict[str, str]) -> list[str]:
     problems: list[str] = []
     for name, text in sorted(workflows.items()):
         for number, line in enumerate(text.splitlines(), start=1):
-            if "NVIDIA/SkillEvaluator" in line and f"@{PINNED_WORKFLOW_SHA}" not in line:
+            code = line.split("#", 1)[0].rstrip()
+            if "nvidia/skillevaluator/" in code.lower() and not code.endswith(f"@{PINNED_WORKFLOW_SHA}"):
                 problems.append(
                     f"{name}:{number}: référence NVIDIA/SkillEvaluator sans le SHA épinglé "
                     f"@{PINNED_WORKFLOW_SHA}"
                 )
-            if "ghcr.io/nvidia/skillevaluator" in line and PINNED_IMAGE_DIGEST not in line:
+            if "ghcr.io/nvidia/skillevaluator" in code.lower() and PINNED_IMAGE_DIGEST not in code:
                 problems.append(
                     f"{name}:{number}: image ghcr.io/nvidia/skillevaluator sans le digest épinglé "
                     f"@{PINNED_IMAGE_DIGEST}"
@@ -153,6 +154,8 @@ def self_check() -> None:
             )
         }
     ) == []
+    assert check_pinning({"x.yml": "uses: nvidia/skillevaluator/.github/workflows/evaluate-skills.yml@deadbeef"})
+    assert check_pinning({"x.yml": f"uses: NVIDIA/SkillEvaluator/workflow.yml@deadbeef # @{PINNED_WORKFLOW_SHA}"})
 
 
 def main() -> int:

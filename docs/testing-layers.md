@@ -245,5 +245,5 @@ extension de navigateur, sans skills : hors champ). Issue #1005, ADR 0006.
   `skillevaluator tier1 <skill> --no-llm` (scanners à installer pour une couverture complète) et
   `bash scripts/run-tier3-lift.sh` (sans clé : construction + validation des jeux seulement).
 - Rapports et jeux : aucune donnée client, version de l'évaluateur et commit enregistrés
-  (`evals/README.md`, `eval-reports/evaluator-metadata.json` en artefact de chaque run).
+  (`evals/README.md`, `eval-reports/tier2/evaluator-metadata.json` et `eval-reports/tier3/evaluator-metadata.json` en artefacts de chaque run).
 

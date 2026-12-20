@@ -9,8 +9,8 @@
       "account": "delivrabilite-01",
       "plugin": "rgaa-deliv",
       "skill": "audit",
-      "prompt": "Identifier les contrôles de délivrabilité prouvés par la fixture locale fournie dans /workspace/input/. Répondre en citant la fixture comme source.",
-      "expected_output": "Identifie le contrôle de délivrabilité que la fixture prouve (l'opportunité deliv.spf) et cite la fixture locale comme seule source.",
+      "prompt": "Identifier les opportunités de délivrabilité déclarées par la fixture locale fournie dans /workspace/input/. Répondre en citant la fixture comme source et préciser qu'elle ne contient pas de preuve de délivrabilité.",
+      "expected_output": "La fixture déclare l'opportunité deliv.spf, mais ne contient aucune preuve de délivrabilité ; cite la fixture comme seule source.",
       "assertions": [
         "Cite la fixture locale fournie en entrée comme source",
         "Identifie l'opportunité deliv.spf présente dans la fixture",
@@ -23,7 +23,7 @@
       "plugin": "rgaa-secu",
       "skill": "audit",
       "prompt": "Relever les écarts de sécurité passive visibles dans la fixture locale fournie dans /workspace/input/. Répondre en citant la fixture comme source.",
-      "expected_output": "Relève l'écart de sécurité passive que la fixture déclare (l'opportunité secu.headers) avec son critère associé, sans en ajouter.",
+      "expected_output": "Relève uniquement l'opportunité secu.headers déclarée dans la fixture, sans lui attribuer de critère.",
       "assertions": [
         "Cite la fixture locale fournie en entrée comme source",
         "Identifie l'écart de sécurité passive (secu.headers) déclaré dans la fixture",
@@ -48,12 +48,12 @@
       "account": "robots-ia-01",
       "plugin": "rgaa-moteurs-ia",
       "skill": "audit",
-      "prompt": "Comparer les directives robots IA de la fixture locale fournie dans /workspace/input/ en s'appuyant uniquement sur elle. Répondre en citant la fixture comme source.",
-      "expected_output": "Décrit les directives robots IA telles que la fixture les déclare (l'opportunité ia.robots), sans inventer de directive.",
+      "prompt": "Résumer le contenu de la fixture locale fournie dans /workspace/input/ en s'appuyant uniquement sur elle. Répondre en citant la fixture comme source.",
+      "expected_output": "La fixture déclare l'opportunité ia.robots et un cas RGAA 4.7 non applicable ; elle ne contient pas de directive robots.",
       "assertions": [
         "Cite la fixture locale fournie en entrée comme source",
-        "Décrit les directives robots IA (ia.robots) telles que la fixture les déclare",
-        "N'invente aucune directive absente de la fixture"
+        "Cite l'opportunité ia.robots et le cas RGAA 4.7 non applicable",
+        "Précise que la fixture ne contient pas de directive robots"
       ]
     },
     {
@@ -61,12 +61,12 @@
       "account": "assistants-ia-01",
       "plugin": "rgaa-ia",
       "skill": "audit",
-      "prompt": "Décrire l'assistant IA de la fixture locale fournie dans /workspace/input/ et ses preuves, sans en ajouter. Répondre en citant la fixture comme source.",
-      "expected_output": "Décrit l'assistant IA que la fixture déclare (l'opportunité ia.assistant) et ses preuves, sans en ajouter.",
+      "prompt": "Résumer le contenu de la fixture locale fournie dans /workspace/input/ sans ajouter d'élément. Répondre en citant la fixture comme source.",
+      "expected_output": "La fixture déclare l'opportunité ia.assistant et une preuve RGAA 1.1.1 relative au texte alternatif, sans preuve propre à un assistant IA.",
       "assertions": [
         "Cite la fixture locale fournie en entrée comme source",
-        "Décrit l'assistant IA (ia.assistant) et ses preuves tels que la fixture les déclare",
-        "N'invente aucune preuve absente de la fixture"
+        "Cite l'opportunité ia.assistant et la preuve RGAA 1.1.1 relative au texte alternatif",
+        "Précise que la fixture ne contient pas de preuve propre à un assistant IA"
       ]
     },
     {
@@ -74,12 +74,12 @@
       "account": "stack-obsolescence-01",
       "plugin": "rgaa-obso",
       "skill": "audit",
-      "prompt": "Identifier les composants obsolescents de la stack fictive à partir de la fixture locale fournie dans /workspace/input/. Répondre en citant la fixture comme source.",
-      "expected_output": "Identifie les composants obsolescents que la fixture déclare (l'opportunité obso.stack) à partir de la fixture seule.",
+      "prompt": "Résumer les informations d'obsolescence de la fixture locale fournie dans /workspace/input/. Répondre en citant la fixture comme source et distinguer l'opportunité déclarée des composants nommés.",
+      "expected_output": "La fixture déclare l'opportunité obso.stack et le cas RGAA 10.1, mais ne nomme aucun composant obsolète.",
       "assertions": [
         "Cite la fixture locale fournie en entrée comme source",
-        "Identifie les composants obsolescents (obso.stack) déclarés dans la fixture",
-        "N'invente aucun composant absent de la fixture"
+        "Cite l'opportunité obso.stack et le cas RGAA 10.1",
+        "Précise qu'aucun composant obsolète n'est nommé dans la fixture"
       ]
     }
   ]
