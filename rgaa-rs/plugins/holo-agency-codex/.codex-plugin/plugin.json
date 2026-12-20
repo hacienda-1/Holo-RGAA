@@ -1,0 +1,10 @@
+{
+  "name": "holo-agency",
+  "version": "0.2.0",
+  "description": "Espace de travail agence Holo : comptes clients, audits, preuves et briefs.",
+  "author": { "name": "Holo RGAA", "url": "https://github.com/jamon8888/Holo-RGAA" },
+  "license": "MIT",
+  "keywords": ["agence", "comptes", "audit", "preuves"],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}

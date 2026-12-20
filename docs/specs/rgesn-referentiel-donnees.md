@@ -71,7 +71,7 @@
     relit `capture.json` du jeu et réécrit évaluation + rapport, sans navigateur.
   - **Mode capture existante** : `rgaa rgesn audit --capture <capture.json>
     [--format md|json] [--out <fichier>] [mêmes options déclaration/seuils/clé/date]`.
-  - **Mode agentique** (option `--agentique`, `--agentique-max`) : un agent Rig
+  - **Mode agentique** (option `--agentique`, alias `--ia`, `--agentique-max`) : un agent Rig
     (crate `rgaa-rgesn-agent`) utilise trois outils — lecture de la fiche, résumé
     sanitisé de la capture, exécution d'un contrôle enregistré — pour proposer un
     verdict par exigence sans preuve. Les propositions vont dans

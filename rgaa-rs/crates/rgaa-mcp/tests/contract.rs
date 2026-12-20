@@ -111,6 +111,24 @@ fn exposes_every_registered_agent_tool() {
 }
 
 #[test]
+fn holo_agency_account_and_audit_surface_is_registered() {
+    let names = ToolServer::tool_names();
+    for required in [
+        "compte.get_compte_client",
+        "compte.creer_compte_client",
+        "compte.auditer_compte_client",
+        "compte.brief_de_compte",
+        "a11y.audit_url",
+        "a11y.get_audit_result",
+    ] {
+        assert!(
+            names.contains(&required),
+            "missing Holo Agency MCP tool: {required}"
+        );
+    }
+}
+
+#[test]
 fn tools_list_exposes_no_review_decision_writer() {
     let tools = ToolServer::tool_router().list_all();
     let tools = serde_json::to_value(tools).expect("serialize tools/list");

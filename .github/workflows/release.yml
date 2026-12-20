@@ -34,6 +34,9 @@ jobs:
     name: Validate release tag
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
       - name: Reject malformed tag
         run: |
           re='^(latest|v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?)$'
@@ -42,6 +45,23 @@ jobs:
             exit 1
           fi
         shell: bash
+      - name: Validate Holo Agency package and MCP versions
+        run: |
+          python3 scripts/check-holo-agency-contract.py --release-version "$TAG"
+          python3 scripts/pack-mcpb.py --dry-run --version "$TAG"
+
+  validate-agency-skills:
+    name: Holo Agency SkillEvaluator Tier 1
+    uses: NVIDIA/SkillEvaluator/.github/workflows/evaluate-skills.yml@4ed3aecd24d368b74e9e9ea21fac08a104723667
+    with:
+      image: ghcr.io/nvidia/skillevaluator-tier1@sha256:8302f0d2674759782bc8f59ed78ce4a1ba3de1c4bd01e3c1c17025780f92d674
+      paths: |
+        rgaa-rs/plugins/holo-agency/skills
+        rgaa-rs/plugins/holo-agency-codex/skills
+      min-score: 70
+      enforcement-mode: strict
+      scan-mode: auto
+      llm: false
 
   # ─── Build ─────────────────────────────────────────────────────────────────
 
@@ -67,6 +87,10 @@ jobs:
             target: aarch64-apple-darwin
             cross: false
             tarball: rgaa-rs-${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'latest' }}-aarch64-apple-darwin.tar.gz
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            cross: false
+            tarball: rgaa-rs-${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'latest' }}-x86_64-apple-darwin.tar.gz
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             cross: false
@@ -218,6 +242,36 @@ jobs:
           path: |
             rgaa-rs/plugins/rgaa-chrome/dist/rgaa-chrome-*.zip
             rgaa-rs/plugins/rgaa-chrome/dist/rgaa-chrome-*.zip.sha256
+          if-no-files-found: error
+
+  package-mcpb:
+    name: Package Holo Agency for Claude Desktop
+    needs: [validate-tag, validate-agency-skills, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rgaa-rs-${{ env.TAG }}-*
+          path: dist
+          merge-multiple: true
+      - name: Download pinned Obscura binaries
+        run: |
+          curl -fSL -o dist/obscura-x86_64-linux.tar.gz https://github.com/h4ckf0r0day/obscura/releases/download/v0.2.4/obscura-x86_64-linux.tar.gz
+          curl -fSL -o dist/obscura-x86_64-macos.tar.gz https://github.com/h4ckf0r0day/obscura/releases/download/v0.2.4/obscura-x86_64-macos.tar.gz
+          curl -fSL -o dist/obscura-aarch64-macos.tar.gz https://github.com/h4ckf0r0day/obscura/releases/download/v0.2.4/obscura-aarch64-macos.tar.gz
+          curl -fSL -o dist/obscura-x86_64-windows.zip https://github.com/h4ckf0r0day/obscura/releases/download/v0.2.4/obscura-x86_64-windows.zip
+      - name: Build packages and checksums
+        run: |
+          python3 scripts/pack-mcpb.py --version "$TAG" --release-dir dist --output-dir dist/mcpb
+          cd dist/mcpb
+          for package in *.mcpb; do sha256sum "$package" > "$package.sha256"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: holo-agency-${{ env.TAG }}-mcpb
+          path: dist/mcpb/*
           if-no-files-found: error
 
   # ─── Smoke test ───────────────────────────────────────────────────────────
@@ -492,7 +546,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build, smoke, installer-e2e, package-chrome]
+    needs: [build, smoke, installer-e2e, package-chrome, package-mcpb]
     runs-on: ubuntu-latest
     permissions:
       contents: write
