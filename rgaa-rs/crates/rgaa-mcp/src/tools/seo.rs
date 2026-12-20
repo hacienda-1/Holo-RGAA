@@ -365,18 +365,6 @@ fn valid_sha256(value: &str) -> bool {
         .is_some_and(|digest| digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::valid_sha256;
-
-    #[test]
-    fn accepts_only_complete_sha256_digests() {
-        assert!(valid_sha256(&format!("sha256:{}", "a".repeat(64))));
-        assert!(!valid_sha256("sha256:abc"));
-        assert!(!valid_sha256(&format!("sha256:{}g", "a".repeat(63))));
-    }
-}
-
 pub(crate) async fn seo_collect_performance(
     input: CollectPerformanceInput,
 ) -> Result<Value, McpFailure> {
@@ -436,4 +424,16 @@ pub async fn collecter_performance(
         }
     }
     Ok(json!({ "psi": psi, "crux": crux, "crux_absents": absents }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_sha256;
+
+    #[test]
+    fn accepts_only_complete_sha256_digests() {
+        assert!(valid_sha256(&format!("sha256:{}", "a".repeat(64))));
+        assert!(!valid_sha256("sha256:abc"));
+        assert!(!valid_sha256(&format!("sha256:{}g", "a".repeat(63))));
+    }
 }
