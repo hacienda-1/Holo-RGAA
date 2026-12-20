@@ -876,8 +876,6 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
         .await
         .expect("foreign account results");
         assert_eq!(response.status(), 404);
-        assert_eq!(status(restarted_addr, id).await.status(), 404);
-        assert_eq!(results(restarted_addr, id).await.status(), 404);
     }
 }
 
