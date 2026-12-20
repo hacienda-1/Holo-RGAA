@@ -177,4 +177,27 @@ mod tests {
         );
         std::env::remove_var(ACCORDS_CLIENTS_ENV);
     }
+
+    #[test]
+    fn hosted_audit_visibility_is_limited_to_readable_accounts() {
+        let _guard = ENV.lock().unwrap_or_else(|error| error.into_inner());
+        let identity = Uuid::from_u128(8);
+        let visible = Uuid::from_u128(9);
+        let hidden = Uuid::from_u128(10);
+        std::env::set_var(
+            ACCORDS_CLIENTS_ENV,
+            format!(r#"[{{"identite":"{identity}","compte_id":"{visible}","role":"revue"}}]"#),
+        );
+        let auth = auth(identity);
+        assert_eq!(
+            filtre_liste_comptes(&auth).expect("configured grants"),
+            Some(vec![visible.to_string()])
+        );
+        assert_eq!(ensure_compte_autorise(&auth, visible, Action::Lire), Ok(()));
+        assert_eq!(
+            ensure_compte_autorise(&auth, hidden, Action::Lire),
+            Err(StatusCode::FORBIDDEN)
+        );
+        std::env::remove_var(ACCORDS_CLIENTS_ENV);
+    }
 }

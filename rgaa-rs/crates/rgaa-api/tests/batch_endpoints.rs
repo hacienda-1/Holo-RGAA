@@ -837,6 +837,11 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
             results_body["urls"][0]["audit_id"],
             status_body["urls"][0]["audit_id"]
         );
+        assert_eq!(
+            status(restarted_addr, id).await.status(),
+            200,
+            "legacy batch-id-only handle remains readable"
+        );
     }
 
     for (id, foreign_compte_id) in ids.iter().zip([account_b, account_a]) {
@@ -855,4 +860,34 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
         assert_eq!(status(restarted_addr, id).await.status(), 404);
         assert_eq!(results(restarted_addr, id).await.status(), 404);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retrying_scheduled_batch_id_does_not_start_duplicate_work() {
+    let account = uuid::Uuid::new_v4();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let service = BatchService::new(
+        Arc::new(InMemoryBatchStore::new()),
+        Arc::new(AccountEchoRunner(tx)),
+        TestClock::new().as_clock(),
+        Arc::new(LicenseGate::unrestricted()),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, batch_router(service)).await;
+    });
+    let request = || {
+        reqwest::Client::new().post(format!("http://{addr}/v1/batches"))
+        .json(&json!({"batch_id":"veille-retry-key", "compte_id":account, "urls":["https://a.test"]})).send()
+    };
+    assert_eq!(request().await.expect("first request").status(), 202);
+    assert_eq!(rx.recv().await, Some(Some(account)));
+    assert_eq!(request().await.expect("retry").status(), 202);
+    assert!(
+        rx.try_recv().is_err(),
+        "idempotent retry does not launch a second batch"
+    );
 }
