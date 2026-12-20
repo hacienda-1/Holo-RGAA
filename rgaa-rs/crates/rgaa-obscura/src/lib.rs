@@ -526,7 +526,25 @@ impl ObscuraBridge {
         url: &str,
         host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
     ) -> Result<NetworkCapture, String> {
-        Ok(self.capture_page(url, host_is_public, None).await?.avant)
+        Ok(self
+            .capture_page(url, host_is_public, None, false)
+            .await?
+            .avant)
+    }
+
+    /// Same capture, plus the value of one read-only `script` evaluated once
+    /// after the page is quiet. The script must not act on the page; it is
+    /// never re-run, and the network capture remains the pre-action capture.
+    pub async fn capture_network_with_evidence(
+        &self,
+        url: &str,
+        host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
+        script: &str,
+    ) -> Result<(NetworkCapture, Option<serde_json::Value>), String> {
+        let capture = self
+            .capture_page(url, host_is_public, Some(script), true)
+            .await?;
+        Ok((capture.avant, capture.resultat))
     }
 
     /// Same capture, split around one action. Once the page is quiet, `script` is evaluated until
@@ -539,7 +557,8 @@ impl ObscuraBridge {
         host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
         script: &str,
     ) -> Result<ActionCapture, String> {
-        self.capture_page(url, host_is_public, Some(script)).await
+        self.capture_page(url, host_is_public, Some(script), false)
+            .await
     }
 
     async fn capture_page(
@@ -547,6 +566,7 @@ impl ObscuraBridge {
         url: &str,
         host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
         script: Option<&str>,
+        single_shot: bool,
     ) -> Result<ActionCapture, String> {
         let Some(host_is_public) = host_is_public else {
             return Ok(ActionCapture::default());
@@ -700,6 +720,11 @@ impl ObscuraBridge {
                         let value = &message["result"]["result"]["value"];
                         if !value.is_null() {
                             resultat = Some(value.clone());
+                        }
+                        if single_shot {
+                            // Read-only evidence script: one evaluation is the
+                            // whole answer; never re-run it or split the capture.
+                            break;
                         }
                         acted = value["fait"] == serde_json::json!(true);
                         let wait = if acted {

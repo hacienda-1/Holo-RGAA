@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn le_rapport_contient_les_78_criteres_sans_score() {
-        let markdown = rendre(&RapportRgesn::auditer(None));
+        let markdown = rendre(&RapportRgesn::auditer(None, None));
         assert_eq!(markdown.matches("| `rgesn:").count(), 78);
         assert!(markdown.contains("Aucun score de conformité"));
         assert!(!markdown.contains("Score :"));
@@ -204,7 +204,7 @@ mod tests {
             ],
             cookies: None,
         };
-        let markdown = rendre(&RapportRgesn::auditer(Some(&capture)));
+        let markdown = rendre(&RapportRgesn::auditer(Some(&capture), None));
         assert!(markdown.contains("`texte_non_compresse`"));
         assert!(markdown.contains("activer la compression"));
         assert!(markdown.contains("Empreinte de la capture : `sha256:"));

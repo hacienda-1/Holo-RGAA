@@ -21,6 +21,9 @@ pub struct RgesnAuditInput {
     /// Déclaration d'équipe YAML (`reponses` / `confirmations`), facultative.
     #[serde(default)]
     pub declaration_yaml: Option<String>,
+    /// Évidence de configuration JSON (infra, CI/CD, DB) pour critères configuration.
+    #[serde(default)]
+    pub config_json: Option<String>,
     /// Date d'évaluation `AAAA-MM-JJ` (défaut : date du système).
     #[serde(default)]
     pub date: Option<String>,
@@ -71,8 +74,16 @@ pub(crate) fn rgesn_audit(input: RgesnAuditInput) -> Result<serde_json::Value, M
             "date invalide {date:?} : attendu AAAA-MM-JJ (date du calendrier)"
         )));
     }
-    let rapport = RapportRgesn::auditer_avec(
+    let config = input
+        .config_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|error| McpFailure::invalid(format!("config JSON invalide : {error}")))?;
+    let rapport = RapportRgesn::auditer_avec_config(
         Some(&capture),
+        None, // MCP: pas de preuve de page fournie
+        config.as_ref(),
         declaration.as_ref(),
         &date,
         seuils.as_ref(),
@@ -91,6 +102,7 @@ mod tests {
     fn capture_vide() -> RgesnAuditInput {
         RgesnAuditInput {
             capture_json: r#"{"requests":[],"cookies":null}"#.to_owned(),
+            config_json: None,
             declaration_yaml: None,
             date: Some("2026-12-17".to_owned()),
             seuils_toml: None,
