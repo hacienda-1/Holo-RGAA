@@ -605,7 +605,7 @@ impl BatchService {
             let Some(compte_id) = record.compte_id else {
                 return Err(StatusCode::NOT_FOUND);
             };
-            if auth.map_or(true, |auth| {
+            if auth.is_none_or(|auth| {
                 crate::autorisation::ensure_compte_autorise(
                     auth,
                     compte_id,

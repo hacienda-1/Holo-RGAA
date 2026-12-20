@@ -801,7 +801,7 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
         let _ = axum::serve(listener, app).await;
     });
 
-    for (id, compte_id) in ids.iter().zip([account_a, account_b]) {
+    for (index, (id, compte_id)) in ids.iter().zip([account_a, account_b]).enumerate() {
         let scoped_status_url =
             format!("http://{restarted_addr}/v1/batches/{id}?compte_id={compte_id}");
         let status_body: Value = reqwest::get(scoped_status_url)
