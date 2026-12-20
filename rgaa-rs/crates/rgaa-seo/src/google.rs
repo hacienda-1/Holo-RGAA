@@ -4,7 +4,7 @@ use crate::pages::{cle, somme_par, Contexte};
 use crate::schema::noeuds_page;
 use crate::site::{date_w3c, sitemaps_robots};
 use crate::texte::{contient, est_question, mots, occurrences};
-use crate::{sha256, Instantane, LigneGa4, LigneGsc, Sortie};
+use crate::{empreinte_requete as empreinte, Instantane, LigneGa4, LigneGsc, Sortie};
 use rgaa_robots::RobotsTxt;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,10 +51,6 @@ const COMMERCIAL: &[&str] = &[
     "alternative",
     "alternatives",
 ];
-
-fn empreinte(requete: &str) -> String {
-    format!("sha256:{}", sha256(requete.as_bytes()))
-}
 
 fn assistant(source: &str) -> Option<(&'static str, Option<&'static str>)> {
     let s = source.to_lowercase();
