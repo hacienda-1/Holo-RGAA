@@ -1,0 +1,10 @@
+{
+  "name": "holo-agency",
+  "description": "Espace de travail agence Holo : comptes clients, audits, preuves et briefs.",
+  "version": "0.2.0",
+  "author": { "name": "Holo RGAA" },
+  "license": "MIT",
+  "keywords": ["agence", "comptes", "audit", "preuves"],
+  "commands": "./commands/",
+  "skills": "./skills/"
+}

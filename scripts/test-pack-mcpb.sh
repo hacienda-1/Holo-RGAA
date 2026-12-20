@@ -11,6 +11,7 @@ grep -q 'x86_64-unknown-linux-gnu' "$tmp/plan"
 grep -q 'x86_64-apple-darwin' "$tmp/plan"
 grep -q 'aarch64-apple-darwin' "$tmp/plan"
 grep -q 'x86_64-pc-windows-msvc' "$tmp/plan"
+grep -q 'holo-agency-latest-x86_64-pc-windows-msvc.mcpb' "$tmp/plan"
 [[ ! -e "$tmp/out" ]]
 
 python3 - "$root/manifest.json" <<'PY'
@@ -32,8 +33,17 @@ import importlib.util
 spec = importlib.util.spec_from_file_location("pack_mcpb", sys.argv[1].replace("manifest.json", "scripts/pack-mcpb.py"))
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-assert json.loads(module.manifest_for(False, "latest"))["version"] == "0.1.0"
-assert json.loads(module.manifest_for(True, "v2.3.4"))["version"] == "2.3.4"
+assert json.loads(module.manifest_for(False, "latest"))["version"] == "0.2.0"
+assert json.loads(module.manifest_for(True, "v0.2.0"))["version"] == "0.2.0"
+try:
+    module.manifest_for(True, "v2.3.4")
+except ValueError:
+    pass
+else:
+    raise AssertionError("release tag drift was accepted")
+assert json.loads(module.manifest_for(False, "latest"))["name"] == "holo-agency"
 PY
+
+python3 "$root/scripts/check-holo-agency-contract.py"
 
 echo "MCPB dry-run and manifest structure checks passed"
