@@ -6,26 +6,26 @@ use sha2::{Digest, Sha256};
 /// Fingerprint a domain-observation detail independently of JSON object key order.
 #[must_use]
 pub fn detail_sha256(detail: &Value) -> String {
-    let canonical = canonical_value(detail);
+    let canonical = canonical_value(detail.clone());
     format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&canonical).expect("JSON value is serializable"))
     )
 }
 
-fn canonical_value(value: &Value) -> Value {
+pub(crate) fn canonical_value(value: Value) -> Value {
     match value {
         Value::Object(object) => {
-            let mut keys: Vec<_> = object.keys().collect();
-            keys.sort_unstable();
+            let mut entries: Vec<_> = object.into_iter().collect();
+            entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
             let mut canonical = serde_json::Map::new();
-            for key in keys {
-                canonical.insert(key.clone(), canonical_value(&object[key]));
+            for (key, value) in entries {
+                canonical.insert(key, canonical_value(value));
             }
             Value::Object(canonical)
         }
-        Value::Array(values) => Value::Array(values.iter().map(canonical_value).collect()),
-        _ => value.clone(),
+        Value::Array(values) => Value::Array(values.into_iter().map(canonical_value).collect()),
+        other => other,
     }
 }
 
