@@ -5,20 +5,31 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-package=rgaa-rs/plugins/rgaa-codex
+package=rgaa-rs/plugins/holo-agency-codex
 marketplace=.agents/plugins/marketplace.json
 fixture() {
     local root="$1" label="$2"
-    mkdir -p "$root/$package/.codex-plugin" "$root/.agents/plugins" "$root/.claude-plugin"
+    mkdir -p "$root/$package/.codex-plugin" "$root/$package/skills/agency" "$root/rgaa-rs/plugins/holo-agency/.claude-plugin" "$root/rgaa-rs/plugins/holo-agency/commands" "$root/rgaa-rs/plugins/holo-agency/skills/agency" "$root/.agents/plugins" "$root/.claude-plugin"
     printf '{"mcpServers":{"rgaa-mcp":{"args":["%s"]}}}\n' "$label" > "$root/$package/.mcp.json"
     printf '{"name":"%s"}\n' "$label" > "$root/$package/.codex-plugin/plugin.json"
     printf '{"name":"%s"}\n' "$label" > "$root/$marketplace"
-    printf '{"name":"holo-rgaa","plugins":[]}\n' > "$root/.claude-plugin/marketplace.json"
+    printf '{"name":"holo-rgaa","plugins":[{"name":"holo-agency"}]}\n' > "$root/.claude-plugin/marketplace.json"
+    printf '{"mcpServers":{"rgaa-mcp":{}}}\n' > "$root/rgaa-rs/plugins/holo-agency/.mcp.json"
+    printf '{"name":"holo-agency"}\n' > "$root/rgaa-rs/plugins/holo-agency-codex/.codex-plugin/plugin.json"
 }
 fixture "$tmp/project" project
 fixture "$tmp/local checkout" local
 fixture "$tmp/Holo-RGAA-fixture" distribution
 tar -czf "$tmp/distribution.tar.gz" -C "$tmp" Holo-RGAA-fixture
+mkdir -p "$tmp/codex"
+cat > "$tmp/codex/config.toml" <<'TOML'
+[marketplaces.holo-rgaa-codex]
+source_type = "local"
+source = "/obsolete"
+
+[plugins."rgaa-accessibility-codex@holo-rgaa-codex"]
+enabled = true
+TOML
 
 run_installer() (
     cd "$tmp/project"
@@ -50,10 +61,14 @@ run_installer() (
 run_installer
 grep -Fx 'https://codeload.github.com/jamon8888/Holo-RGAA/tar.gz/v1.2.3' "$tmp/downloads"
 grep -Fx 'plugin marketplace add jamon8888/Holo-RGAA#v1.2.3 --scope user' "$tmp/claude"
-grep -Fx 'plugin install rgaa-accessibility@holo-rgaa --scope user' "$tmp/claude"
+grep -Fx 'plugin install holo-agency@holo-rgaa --scope user' "$tmp/claude"
 grep -q distribution "$tmp/marketplace/$marketplace"
-grep -q distribution "$tmp/codex/plugins/cache/holo-rgaa-codex/rgaa-accessibility-codex/local/.mcp.json"
+grep -q distribution "$tmp/codex/plugins/cache/holo-rgaa-codex/holo-agency/local/.mcp.json"
 grep -Fx 'enabled = true' "$tmp/codex/config.toml"
+if grep -q 'rgaa-accessibility-codex@holo-rgaa-codex' "$tmp/codex/config.toml"; then
+    echo 'legacy Codex plugin remains enabled after Holo Agency installation' >&2
+    exit 1
+fi
 
 : > "$tmp/downloads"
 : > "$tmp/claude"
@@ -61,7 +76,7 @@ run_installer --local-plugins '../local checkout'
 [[ ! -s "$tmp/downloads" ]]
 grep -Fx "plugin marketplace add $tmp/local checkout --scope user" "$tmp/claude"
 grep -q local "$tmp/marketplace/$marketplace"
-grep -q local "$tmp/codex/plugins/cache/holo-rgaa-codex/rgaa-accessibility-codex/local/.mcp.json"
+grep -q local "$tmp/codex/plugins/cache/holo-rgaa-codex/holo-agency/local/.mcp.json"
 
 : > "$tmp/claude"
 FAIL_SOURCES=1 run_installer

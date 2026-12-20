@@ -109,7 +109,7 @@ pub const SCRIPT_PREUVE_PAGE: &str = r#"
       requis: a(el, 'required'),
       pattern: a(el, 'pattern'),
       placeholder: a(el, 'placeholder'),
-      a_label: !!(el.closest('label') || (el.id && labelsParFor.has(el.id)) || (el.id && document.querySelector('label[for="' + el.id.replace(/"/g, '\\"') + '"]'))),
+      a_label: !!(el.closest('label') || (el.id && labelsParFor.has(el.id))),
       a_aria_label: a(el, 'aria-label'),
       a_aria_describedby: a(el, 'aria-describedby'),
       a_title: a(el, 'title'),
@@ -425,6 +425,8 @@ impl PageEvidence {
 
     /// Retire toute query/fragment des URL conservées et borne les listes.
     pub fn nettoyer(&mut self) {
+        // The title is page-owned text; never persist it in evidence artifacts.
+        self.titre = None;
         if let Some(url) = &mut self.url {
             *url = crate::checks::url_publique(url);
         }
@@ -498,6 +500,7 @@ mod tests {
         assert!(SCRIPT_PREUVE_PAGE.contains("slice(0, 300)"));
         assert!(!SCRIPT_PREUVE_PAGE.contains(".value"));
         assert!(!SCRIPT_PREUVE_PAGE.contains("innerHTML"));
+        assert!(!SCRIPT_PREUVE_PAGE.contains("querySelector('label[for="));
     }
 
     #[test]
@@ -532,6 +535,7 @@ mod tests {
             evidence.telechargements[0].url.as_deref(),
             Some("https://exemple.test/doc.pdf")
         );
+        assert_eq!(evidence.titre, None);
         assert_eq!(evidence.media_en_lecture().count(), 1);
         assert!(!serde_json::to_string(&evidence).unwrap().contains("secret"));
     }

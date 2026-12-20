@@ -522,10 +522,11 @@ L'installeur effectue les étapes suivantes :
 
 - il installe `rgaa` (TUI), `rgaa-cli`, `rgaa-api` et `rgaa-mcp` dans `~/.local/bin` ;
 - il télécharge et vérifie `obscura 0.2.4` ;
-- il installe le plugin Claude Code `rgaa-accessibility` (depuis
-  `rgaa-rs/plugins/rgaa-consultant`) et supprime l'ancien `~/.claude/plugins/rgaa-audit` ;
-- il déclare `rgaa-mcp` dans `~/.claude/mcp.json`, avec `RGAA_OBSCURA_BIN` ;
-- il prépare le plugin Codex `rgaa-accessibility-codex` dans une marketplace locale
+- il installe le plugin Claude Code `holo-agency` (qui déclare `rgaa-mcp`) et
+  supprime les anciennes copies locales de plugins ;
+- le plugin Holo Agency déclare `rgaa-mcp` ; si Claude Code ne peut pas installer
+  le plugin, l'installeur enregistre le serveur MCP seul ;
+- il prépare le plugin Codex `holo-agency` dans une marketplace locale
   et l'enregistre dans `~/.codex/config.toml`.
 
 Variables d'environnement prises en compte : `RGAA_VERSION` (tag de release) et
@@ -543,8 +544,8 @@ cargo install --path rgaa-rs/crates/rgaa-mcp
 
 # Plugin Claude Code via la marketplace du dépôt
 claude plugin marketplace add ./
-claude plugin install rgaa-accessibility@holo-rgaa
-claude plugin details rgaa-accessibility
+claude plugin install holo-agency@holo-rgaa
+claude plugin details holo-agency
 
 # Plugin Codex
 codex plugin marketplace add .
@@ -552,7 +553,7 @@ codex plugin marketplace list
 ```
 
 Dans Codex desktop, ouvrez **Plugin Directory**, sélectionnez la marketplace
-`Holo RGAA`, puis installez `rgaa-accessibility-codex`.
+`Holo Agency`, puis installez `holo-agency`.
 
 Le guide détaillé des plugins se trouve dans `docs/rgaa-plugin-install.md`.
 
@@ -564,9 +565,10 @@ avoir enregistré la marketplace locale, installer le plugin avec
 `claude plugin install holo-prospection@holo-rgaa`. Si un autre dossier fournit
 déjà cette marketplace, utiliser la session locale ci-dessous.
 
-Pour Claude Desktop, les distributions proposent deux archives distinctes.
-Importer `holo-prospection.zip` comme plugin et extraire `holo-agences.zip` pour
-obtenir les deux modèles vierges et leurs guides.
+Pour Claude Desktop, importer le `.mcpb` `holo-agency-<version>-<cible>.mcpb`
+de la release et vérifier sa somme SHA-256 avant l'installation. Les plateformes
+et noms d'artefacts sont listés dans [docs/mcpb.md](docs/mcpb.md). Le plugin
+historique `holo-prospection.zip` reste facultatif.
 
 Pour Claude Code, depuis la racine du dépôt, préparer une copie privée du
 [kit de découverte](docs/wayfinder/decouverte-agences/README.md).
@@ -654,5 +656,5 @@ gh auth status
 obscura --version                     # obscura 0.2.4
 cd rgaa-rs && make check              # vert = installation de dev complète
 ~/.local/bin/rgaa-cli --version && ~/.local/bin/rgaa-mcp --help | head -3
-claude plugin details rgaa-accessibility
+claude plugin details holo-agency
 ```

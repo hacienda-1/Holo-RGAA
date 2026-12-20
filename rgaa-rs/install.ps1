@@ -19,10 +19,11 @@ $InstallDir = "$env:LOCALAPPDATA\rgaa\bin"
 $CodexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE ".codex" }
 $CodexMarketplaceDir = Join-Path $env:LOCALAPPDATA "rgaa\codex-marketplace"
 $CodexMarketplaceName = "holo-rgaa-codex"
-$CodexPluginName = "rgaa-accessibility-codex"
+$CodexPluginName = "holo-agency"
+$CodexLegacyPluginName = "rgaa-accessibility-codex"
+$ClaudePluginId = "holo-agency@holo-rgaa"
 $CodexPluginCache = Join-Path $CodexHome "plugins\cache\$CodexMarketplaceName\$CodexPluginName\local"
 $TmpDir = [System.IO.Path]::GetTempPath()
-$McpConfig = "$env:USERPROFILE\.claude\mcp.json"
 
 function Write-Step([string]$msg) {
     Write-Host ""
@@ -60,7 +61,8 @@ function Test-CodexRegistrationHeader {
         }
     }
     return (($parts[0] -ceq 'marketplaces' -and $parts[1] -ceq $CodexMarketplaceName) -or
-        ($parts[0] -ceq 'plugins' -and $parts[1] -ceq "$CodexPluginName@$CodexMarketplaceName"))
+        ($parts[0] -ceq 'plugins' -and $parts[1] -ceq "$CodexPluginName@$CodexMarketplaceName") -or
+        ($parts[0] -ceq 'plugins' -and $parts[1] -ceq "$CodexLegacyPluginName@$CodexMarketplaceName"))
 }
 
 function Remove-CodexPluginRegistration {
@@ -78,7 +80,7 @@ function Remove-CodexPluginRegistration {
 function Register-CodexPlugin {
     param([Parameter(Mandatory = $true)][string]$PluginSource)
 
-    $packageDir = Join-Path $CodexMarketplaceDir "rgaa-rs\plugins\rgaa-codex"
+    $packageDir = Join-Path $CodexMarketplaceDir "rgaa-rs\plugins\holo-agency-codex"
     if (Test-Path $CodexMarketplaceDir) { Remove-Item $CodexMarketplaceDir -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $packageDir | Out-Null
     Copy-Item (Join-Path $PluginSource "*") $packageDir -Recurse -Force
@@ -92,10 +94,10 @@ function Register-CodexPlugin {
     } else {
         $manifest = @{
             name = $CodexMarketplaceName
-            interface = @{ displayName = "Holo RGAA Codex" }
+            interface = @{ displayName = "Holo Agency" }
             plugins = @(@{
                 name = $CodexPluginName
-                source = @{ source = "local"; path = "./rgaa-rs/plugins/rgaa-codex" }
+                source = @{ source = "local"; path = "./rgaa-rs/plugins/holo-agency-codex" }
                 policy = @{ installation = "AVAILABLE"; authentication = "ON_INSTALL" }
                 category = "Accessibility"
             })
@@ -138,6 +140,8 @@ function Register-CodexPlugin {
     [System.IO.File]::WriteAllText($configPath, $updated, [System.Text.UTF8Encoding]::new($false))
     New-Item -ItemType Directory -Force -Path (Split-Path $CodexPluginCache) | Out-Null
     if (Test-Path $CodexPluginCache) { Remove-Item $CodexPluginCache -Recurse -Force }
+    $legacyCache = Join-Path $CodexHome "plugins\cache\$CodexMarketplaceName\$CodexLegacyPluginName"
+    if (Test-Path $legacyCache) { Remove-Item $legacyCache -Recurse -Force }
     Copy-Item $packageDir $CodexPluginCache -Recurse -Force
     Write-Host "  Codex plugin registered and enabled: $configPath" -ForegroundColor Green
 }
@@ -154,6 +158,8 @@ function Uninstall-Rgaa {
     }
     $pluginCacheRoot = Split-Path $CodexPluginCache -Parent
     if (Test-Path $pluginCacheRoot) { Remove-Item $pluginCacheRoot -Recurse -Force }
+    $legacyCache = Join-Path $CodexHome "plugins\cache\$CodexMarketplaceName\$CodexLegacyPluginName"
+    if (Test-Path $legacyCache) { Remove-Item $legacyCache -Recurse -Force }
     Remove-CodexPluginRegistration
     Write-Host "  Uninstall complete." -ForegroundColor Green
 }
@@ -250,13 +256,17 @@ try {
 
 # Claude Code plugin
 Write-Step "Installing Claude Code plugin..."
-$PluginDir = "$env:USERPROFILE\.claude\plugins\rgaa-accessibility"
 # Installs from before the plugin trees were deduplicated put the old
 # `rgaa-audit` copy here; left in place, Claude Code loads both.
 $LegacyPluginDir = "$env:USERPROFILE\.claude\plugins\rgaa-audit"
 if (Test-Path $LegacyPluginDir) {
     Remove-Item $LegacyPluginDir -Recurse -Force
     Write-Host "  Removed superseded plugin: $LegacyPluginDir" -ForegroundColor Yellow
+}
+$OldPluginDir = "$env:USERPROFILE\.claude\plugins\rgaa-accessibility"
+if (Test-Path $OldPluginDir) {
+    Remove-Item $OldPluginDir -Recurse -Force
+    Write-Host "  Removed archived plugin copy: $OldPluginDir" -ForegroundColor Yellow
 }
 try {
     $pluginTmp = Join-Path $TmpDir "rgaa-plugin-fetch"
@@ -266,28 +276,33 @@ try {
     Invoke-WebRequest -Uri "https://codeload.github.com/${Repo}/tar.gz/${pluginRef}" -OutFile $pluginTarball -UserAgent "rgaa-install"
     tar -xzf $pluginTarball -C $pluginTmp
     $repoRoot = Get-ChildItem -Path $pluginTmp -Directory | Where-Object { $_.Name -like "Holo-RGAA-*" } | Select-Object -First 1
-    # The canonical tree is rgaa-rs/plugins/rgaa-consultant. A tag from before
-    # the dedup has no such directory, and its claude-plugin/ is still a real
-    # plugin, so that path stays as a fallback.
-    $pluginSource = $null
-    if ($repoRoot) {
-        $canon = Join-Path $repoRoot.FullName "rgaa-rs/plugins/rgaa-consultant"
-        $legacy = Join-Path $repoRoot.FullName "claude-plugin"
-        if (Test-Path $canon) {
-            $pluginSource = $canon
-        } elseif (Test-Path (Join-Path $legacy ".claude-plugin/plugin.json")) {
-            $pluginSource = $legacy
+    if (Get-Command claude -ErrorAction SilentlyContinue) {
+        claude plugin uninstall "rgaa-compte@holo-rgaa" --scope user 2>$null | Out-Null
+        claude plugin uninstall "rgaa-accessibility@holo-rgaa" --scope user 2>$null | Out-Null
+        $pluginInstalled = $false
+        Push-Location $pluginTmp
+        try {
+            & claude plugin marketplace add "${Repo}#$pluginRef" --scope user
+            if ($LASTEXITCODE -eq 0) {
+                & claude plugin install $ClaudePluginId --scope user
+                $pluginInstalled = ($LASTEXITCODE -eq 0)
+            }
+        } finally {
+            Pop-Location
         }
-    }
-    if ($pluginSource) {
-        if (Test-Path $PluginDir) { Remove-Item $PluginDir -Recurse -Force }
-        New-Item -ItemType Directory -Force -Path (Split-Path $PluginDir) | Out-Null
-        Copy-Item $pluginSource $PluginDir -Recurse -Force
-        Write-Host "  Plugin installed: $PluginDir" -ForegroundColor Green
+        if ($pluginInstalled) {
+            Write-Host "  Claude Code plugin installed: $ClaudePluginId" -ForegroundColor Green
+        } else {
+            $mcpBin = Join-Path $InstallDir "rgaa-mcp.exe"
+            $obscuraBin = Join-Path $InstallDir "obscura.exe"
+            & claude mcp remove rgaa-mcp --scope user 2>$null | Out-Null
+            & claude mcp add rgaa-mcp --scope user -e "RGAA_OBSCURA_BIN=$obscuraBin" -- $mcpBin
+            if ($LASTEXITCODE -ne 0) { Write-Host "  WARNING: rgaa-mcp could not be registered with Claude Code." -ForegroundColor Yellow }
+        }
     } else {
-        Write-Host "  WARNING: plugin not in tarball; continuing without plugin." -ForegroundColor Yellow
+        Write-Host "  Claude Code CLI not found; install later with: claude plugin marketplace add ${Repo}#$pluginRef --scope user" -ForegroundColor Yellow
     }
-    $codexPluginSource = if ($repoRoot) { Join-Path $repoRoot.FullName "rgaa-rs/plugins/rgaa-codex" } else { $null }
+    $codexPluginSource = if ($repoRoot) { Join-Path $repoRoot.FullName "rgaa-rs/plugins/holo-agency-codex" } else { $null }
     if ($codexPluginSource -and (Test-Path $codexPluginSource)) {
         Register-CodexPlugin -PluginSource $codexPluginSource
         Write-Host "  Codex plugin installed: $CodexMarketplaceDir" -ForegroundColor Green
@@ -356,31 +371,6 @@ if (Test-Path $obscuraBin) {
     } else {
         Write-Host "  obscura version: $ov"
     }
-}
-
-# MCP config for Claude Code
-Write-Step "Configuring MCP server..."
-$mcpDir = Split-Path $McpConfig
-New-Item -ItemType Directory -Force -Path $mcpDir | Out-Null
-$rgaaMcp = (Join-Path $InstallDir "rgaa-mcp.exe").Replace('\', '\\')
-$obscuraPath = (Join-Path $InstallDir "obscura.exe").Replace('\', '\\')
-$mcpJson = @"
-{
-  "mcpServers": {
-    "rgaa-mcp": {
-      "command": "$rgaaMcp",
-      "env": {
-        "RGAA_OBSCURA_BIN": "$obscuraPath"
-      }
-    }
-  }
-}
-"@
-if (Test-Path $McpConfig) {
-    Write-Host "  MCP config exists at $McpConfig — merge the rgaa-mcp entry manually."
-} else {
-    Set-Content -Path $McpConfig -Value $mcpJson -Encoding UTF8
-    Write-Host "  MCP config written to $McpConfig"
 }
 
 if ($env:Path -notlike "*$InstallDir*") {
