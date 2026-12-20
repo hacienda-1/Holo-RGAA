@@ -36,6 +36,8 @@ jobs:
           PR: ${{ inputs.pr_number }}
         run: gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '"base=" + .base.ref, "head=" + .head.sha' >> "$GITHUB_OUTPUT"
       - name: Run OpenCodeReview with NIM
+        # Advisory review: findings are posted as comments; a NIM outage/timeout must not turn CI red.
+        continue-on-error: true
         uses: alibaba/open-code-review@814bc27283301154d6cc056709fe1df8de157870 # v1.14.15
         with:
           llm_url: https://integrate.api.nvidia.com/v1

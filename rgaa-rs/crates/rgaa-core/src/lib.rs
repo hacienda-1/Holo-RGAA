@@ -1,4 +1,5 @@
 pub mod audit_bundle;
+pub mod audit_run;
 pub mod audit_type;
 pub mod autorisation;
 pub mod catalog;
@@ -27,6 +28,10 @@ pub mod test_plan;
 pub mod types;
 
 pub use audit_bundle::*;
+pub use audit_run::{
+    AuditRun, AuditRunError, AuditRunLifecycle, AuditRunRecord, AuditRunSource,
+    AUDIT_RUN_SCHEMA_VERSION,
+};
 pub use audit_type::AuditType;
 pub use autorisation::{
     Accord, Accords, Action, Decision, ErreurAccords, MotifRefus, Role, COMPTE_TOUS,
