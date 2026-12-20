@@ -1081,11 +1081,24 @@ async fn opportunity_lifecycle_feeds_dashboard_and_stays_in_its_organization() {
     let id: Uuid = sqlx::Row::try_get(&row, "id").expect("account id");
     sqlx::query("INSERT INTO actifs (org_id, compte_id, type, valeur) VALUES ($1, $2, 'domaine', 'fixture.invalid')")
         .bind(ORG_A).bind(id).execute(storage.pool()).await.expect("test account asset");
+    let audit_id = "audit-opportunite-fixture";
+    let proof = format!("sha256:{}", "a1".repeat(32));
+    let mut bundle = AuditBundle::new(audit_id, "fixture.invalid", AuditConfig::default());
+    bundle.checkpoints.push(rgaa_core::CheckpointResult {
+        checkpoint_id: "fixture".into(),
+        criterion_id: "1.1".into(),
+        status: rgaa_core::CriterionStatus::Fail,
+        evidence: vec![rgaa_core::EvidenceRef::new("fixture", proof.clone())],
+        summary: String::new(),
+    });
+    sqlx::query("INSERT INTO audits (id, url, data, taux_global, etat_conformite, audit_id, org_id, compte_id) VALUES ($1, $2, $3, 0, 'partielle', $4, $5, $6)")
+        .bind(audit_id).bind("fixture.invalid").bind(serde_json::to_value(bundle).expect("bundle JSON"))
+        .bind(audit_id).bind(ORG_A).bind(id).execute(storage.pool()).await.expect("test evidence bundle");
     let app = app_with_storage(storage.clone());
     let base = format!("/v1/comptes/{id}/opportunites");
     let nouvelle = serde_json::json!({
-        "regle_id": "regle-fixture", "offre_id": "offre-fixture", "actif": "fixture.invalid",
-        "levier_id": "levier-fixture", "preuves": [format!("sha256:{}", "a1".repeat(32))]
+        "audit_id": audit_id, "regle_id": "regle-fixture", "offre_id": "offre-fixture", "actif": "fixture.invalid",
+        "levier_id": "levier-fixture", "preuves": [proof]
     });
     let post = |path: String, key: &'static str, body: serde_json::Value| {
         let app = app.clone();

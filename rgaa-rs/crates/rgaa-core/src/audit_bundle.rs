@@ -112,6 +112,43 @@ pub struct AuditBundle {
 }
 
 impl AuditBundle {
+    /// Returns whether this bundle contains every requested evidence hash.
+    pub fn contains_evidence_hashes(&self, hashes: &[String]) -> bool {
+        let known: HashSet<&str> = self
+            .findings
+            .iter()
+            .flat_map(|finding| finding.evidence.iter())
+            .chain(
+                self.checkpoints
+                    .iter()
+                    .flat_map(|checkpoint| checkpoint.evidence.iter()),
+            )
+            .chain(self.pages.iter().flat_map(|page| {
+                page.findings
+                    .iter()
+                    .flat_map(|finding| finding.evidence.iter())
+                    .chain(page.criteria.iter().flat_map(|criterion| {
+                        criterion.evidence.iter().chain(
+                            criterion
+                                .review_events
+                                .iter()
+                                .flat_map(|event| event.evidence.iter()),
+                        )
+                    }))
+            }))
+            .chain(self.site_criteria.iter().flat_map(|criterion| {
+                criterion.evidence.iter().chain(
+                    criterion
+                        .review_events
+                        .iter()
+                        .flat_map(|event| event.evidence.iter()),
+                )
+            }))
+            .map(|evidence| evidence.hash.as_str())
+            .collect();
+        hashes.iter().all(|hash| known.contains(hash.as_str()))
+    }
+
     pub fn new(audit_id: impl Into<String>, url: impl Into<String>, config: AuditConfig) -> Self {
         Self {
             schema_version: CURRENT_SCHEMA_VERSION.to_owned(),
@@ -567,6 +604,7 @@ mod tests {
 
     fn sample_audit_result() -> crate::AuditResult {
         crate::AuditResult {
+            audit_run: None,
             audit_id: "audit-1".into(),
             url: "https://example.test".into(),
             navigateur_audit: None,

@@ -929,6 +929,36 @@ async fn call_tool(
                 )
             })?
         }
+        "connecteur_connecter" | "compte.connecteur_connecter" => {
+            let req: rgaa_mcp::tools::connector_context::ConnectorConnectInput =
+                parse_args(name, arguments)?;
+            let McpJson(resp) = server.connecteur_connecter(Parameters(req)).await?;
+            resp
+        }
+        "connecteur_lister" | "compte.connecteur_lister" => {
+            let req: rgaa_mcp::tools::connector_context::ConnectorAccountInput =
+                parse_args(name, arguments)?;
+            let McpJson(resp) = server.connecteur_lister(Parameters(req)).await?;
+            resp
+        }
+        "connecteur_importer" | "compte.connecteur_importer" => {
+            let req: rgaa_mcp::tools::connector_context::ConnectorImportInput =
+                parse_args(name, arguments)?;
+            let McpJson(resp) = server.connecteur_importer(Parameters(req)).await?;
+            resp
+        }
+        "connecteur_inspecter" | "compte.connecteur_inspecter" => {
+            let req: rgaa_mcp::tools::connector_context::ConnectorInspectInput =
+                parse_args(name, arguments)?;
+            let McpJson(resp) = server.connecteur_inspecter(Parameters(req)).await?;
+            resp
+        }
+        "connecteur_revoquer" | "compte.connecteur_revoquer" => {
+            let req: rgaa_mcp::tools::connector_context::ConnectorRevokeInput =
+                parse_args(name, arguments)?;
+            let McpJson(resp) = server.connecteur_revoquer(Parameters(req)).await?;
+            resp
+        }
         "list_analysis_plugins" | "a11y.list_analysis_plugins" => {
             let McpJson(resp) = server.list_analysis_plugins()?;
             serde_json::to_value(resp).map_err(|e| {
@@ -950,7 +980,7 @@ async fn call_tool(
         }
         "rgesn_audit" | "a11y.rgesn_audit" => {
             let req: rgaa_mcp::RgesnAuditInput = parse_args(name, arguments)?;
-            let McpJson(resp) = server.a11y_rgesn_audit(Parameters(req))?;
+            let McpJson(resp) = server.a11y_rgesn_audit(Parameters(req)).await?;
             resp
         }
         "list_comptes_clients" | "compte_list" => {
