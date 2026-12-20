@@ -929,6 +929,12 @@ async fn call_tool(
                 )
             })?
         }
+        "compte.connecteur_connecter" => {
+            let req: rgaa_mcp::tools::connector_context::ConnectorConnectInput =
+                parse_args(name, arguments)?;
+            let McpJson(resp) = server.connecteur_connecter(Parameters(req)).await?;
+            resp
+        }
         "list_analysis_plugins" | "a11y.list_analysis_plugins" => {
             let McpJson(resp) = server.list_analysis_plugins()?;
             serde_json::to_value(resp).map_err(|e| {
