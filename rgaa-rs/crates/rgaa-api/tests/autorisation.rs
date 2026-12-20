@@ -843,6 +843,7 @@ async fn les_opportunites_suivent_le_role_d_approbation() {
         "revue"
     )]));
     let create = json!({
+        "audit_id": "audit-a",
         "regle_id": "regle-a",
         "offre_id": "offre-a",
         "actif": "https://example.test/",
