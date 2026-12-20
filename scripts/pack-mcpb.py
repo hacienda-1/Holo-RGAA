@@ -85,7 +85,10 @@ def manifest_for(windows, version):
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     cargo = (ROOT / "rgaa-rs/crates/rgaa-mcp/Cargo.toml").read_text(encoding="utf-8")
     release_version = re.search(r'^version = "([^"]+)"', cargo, re.MULTILINE).group(1)
-    manifest["version"] = release_version if version == "latest" else version.removeprefix("v")
+    release_tag_version = version.removeprefix("v")
+    if version != "latest" and release_tag_version != release_version:
+        raise ValueError(f"release tag {version} does not match rgaa-mcp {release_version}")
+    manifest["version"] = release_version
     manifest["server"]["entry_point"] = "bin/rgaa-mcp.exe" if windows else "bin/rgaa-mcp"
     return (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
 
@@ -100,7 +103,7 @@ def main():
 
     for target, (extension, obscura_asset, windows) in TARGETS.items():
         filename = f"rgaa-rs-{args.version}-{target}.{extension}"
-        output = args.output_dir / f"rgaa-mcp-{args.version}-{target}.mcpb"
+        output = args.output_dir / f"holo-agency-{args.version}-{target}.mcpb"
         print(f"{target}: {filename} + {obscura_asset} -> {output}")
         if args.dry_run:
             continue

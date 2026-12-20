@@ -1,4 +1,5 @@
 pub mod alertes;
+pub mod autorisation;
 pub mod batch;
 pub mod compte;
 pub mod eaa_dossiers;

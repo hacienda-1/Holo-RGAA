@@ -8,6 +8,7 @@ use axum::{
     Json,
 };
 use chrono::{DateTime, Utc};
+use rgaa_core::autorisation::Action;
 use rgaa_opportunites::cycle::{
     indicateur_o2, offres_phares, ErreurTransition, Etat, IndicateurO2, OffrePhare, Suivi,
 };
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
+    autorisation::{ensure_compte_autorise, filtre_liste_comptes},
     compte::{internal_error, owned_account, sql_error_status},
     routes::AuthContext,
     AppState,
@@ -127,6 +129,7 @@ pub async fn create(
     Path(compte_id): Path<Uuid>,
     Json(input): Json<CreateOpportunite>,
 ) -> Result<(StatusCode, Json<Opportunite>), StatusCode> {
+    ensure_compte_autorise(&auth, compte_id, Action::Approuver)?;
     if !valid_create(&input) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -197,6 +200,7 @@ pub async fn list(
     Extension(auth): Extension<AuthContext>,
     Path(compte_id): Path<Uuid>,
 ) -> Result<Json<Vec<Opportunite>>, StatusCode> {
+    ensure_compte_autorise(&auth, compte_id, Action::Lire)?;
     owned_account(&state, auth.org_id, compte_id).await?;
     let rows: Vec<Ligne> = sqlx::query_as(
         "SELECT * FROM opportunites WHERE org_id = $1 AND compte_id = $2 ORDER BY proposee_le, id",
@@ -227,6 +231,7 @@ pub async fn advance(
     Path((compte_id, opportunite_id)): Path<(Uuid, Uuid)>,
     Json(input): Json<Transition>,
 ) -> Result<Json<Opportunite>, StatusCode> {
+    ensure_compte_autorise(&auth, compte_id, Action::Approuver)?;
     let mut tx = state
         .storage
         .pool()
@@ -290,6 +295,13 @@ pub async fn dashboard(
         .fetch_all(state.storage.pool())
         .await
         .map_err(|error| internal_error("list portfolio opportunities", error))?;
+    let rows = match filtre_liste_comptes(&auth)? {
+        Some(visibles) => rows
+            .into_iter()
+            .filter(|row| visibles.contains(&row.compte_id.to_string()))
+            .collect(),
+        None => rows,
+    };
     let suivis = rows
         .into_iter()
         .map(|row| row.decode().map(|opportunite| opportunite.suivi))

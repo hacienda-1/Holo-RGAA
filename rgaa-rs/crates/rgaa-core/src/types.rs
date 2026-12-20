@@ -1159,3 +1159,33 @@ mod tests {
         );
     }
 }
+
+/// Résultat d'évaluation d'un critère de nature `configuration`.
+/// Utilisé par le collecteur de configuration sans créer de dépendance cyclique.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigEvaluationResult {
+    pub criterion: String,
+    pub requirement: String,
+    pub status: CriterionStatus,
+    pub evidence: Vec<String>,
+    pub remediation: Option<String>,
+}
+
+#[cfg(test)]
+mod config_eval_tests {
+    use super::*;
+
+    #[test]
+    fn config_evaluation_result_serializes() {
+        let result = ConfigEvaluationResult {
+            criterion: "rgesn:3.2".into(),
+            requirement: "3.2/exigence".into(),
+            status: CriterionStatus::Pass,
+            evidence: vec!["HPA détecté".into()],
+            remediation: None,
+        };
+        let json = serde_json::to_string(&result).unwrap();
+        assert!(json.contains("rgesn:3.2"));
+        assert!(json.contains("\"pass\""));
+    }
+}

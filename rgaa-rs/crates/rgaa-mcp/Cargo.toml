@@ -58,6 +58,7 @@ rgaa-license = { path = "../rgaa-license", default-features = false }
 rgaa-linter = { path = "../rgaa-linter" }
 rgaa-local-store = { path = "../rgaa-local-store" }
 rgaa-obscura = { path = "../rgaa-obscura" }
+rgaa-config-collector = { path = "../rgaa-config-collector" }
 rgaa-audit-rgesn = { path = "../rgaa-audit-rgesn" }
 rgaa-audit-performance = { path = "../rgaa-audit-performance" }
 rgaa-orchestrator = { path = "../rgaa-orchestrator" }
