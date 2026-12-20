@@ -80,6 +80,15 @@ pub fn ensure_compte_autorise(
     }
 }
 
+/// Checks whether hosted-account agreements are configured, preserving local
+/// single-agency behavior when no agreement directory is installed.
+pub fn accords_clients_configures() -> Result<bool, StatusCode> {
+    match accords_configures() {
+        Ok(accords) => Ok(accords.is_some()),
+        Err(error) => Err(erreur_configuration(&error)),
+    }
+}
+
 /// Vérifie le droit de gérer les comptes clients eux-mêmes (création,
 /// import) : sans compte cible, l'identité doit tenir [`Action::GererCompte`]
 /// sur au moins un compte de l'organisation (y compris via `*`).
@@ -165,6 +174,29 @@ mod tests {
         assert_eq!(
             ensure_compte_autorise(&auth(Uuid::from_u128(2)), Uuid::from_u128(3), Action::Lire),
             Err(StatusCode::INTERNAL_SERVER_ERROR)
+        );
+        std::env::remove_var(ACCORDS_CLIENTS_ENV);
+    }
+
+    #[test]
+    fn hosted_audit_visibility_is_limited_to_readable_accounts() {
+        let _guard = ENV.lock().unwrap_or_else(|error| error.into_inner());
+        let identity = Uuid::from_u128(8);
+        let visible = Uuid::from_u128(9);
+        let hidden = Uuid::from_u128(10);
+        std::env::set_var(
+            ACCORDS_CLIENTS_ENV,
+            format!(r#"[{{"identite":"{identity}","compte_id":"{visible}","role":"revue"}}]"#),
+        );
+        let auth = auth(identity);
+        assert_eq!(
+            filtre_liste_comptes(&auth).expect("configured grants"),
+            Some(vec![visible.to_string()])
+        );
+        assert_eq!(ensure_compte_autorise(&auth, visible, Action::Lire), Ok(()));
+        assert_eq!(
+            ensure_compte_autorise(&auth, hidden, Action::Lire),
+            Err(StatusCode::FORBIDDEN)
         );
         std::env::remove_var(ACCORDS_CLIENTS_ENV);
     }

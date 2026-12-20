@@ -311,6 +311,20 @@ impl Storage for PostgresStorage {
         Ok(row.map(|(data,)| data.0))
     }
 
+    async fn audit_compte_for_org(
+        &self,
+        org_id: Uuid,
+        id: &str,
+    ) -> Result<Option<Option<Uuid>>, StorageError> {
+        let row: Option<(Option<Uuid>,)> =
+            sqlx::query_as("SELECT compte_id FROM audits WHERE id = $1 AND org_id = $2")
+                .bind(id)
+                .bind(org_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(row.map(|(compte_id,)| compte_id))
+    }
+
     async fn list_audits_for_org(
         &self,
         org_id: Uuid,
@@ -334,6 +348,28 @@ impl Storage for PostgresStorage {
         .fetch_all(&self.pool)
         .await?;
 
+        Ok(rows
+            .into_iter()
+            .map(|r| AuditSummary {
+                id: r.id,
+                url: r.url,
+                taux_global: r.taux_global,
+                etat_conformite: r.etat_conformite,
+                created_at: r.created_at,
+            })
+            .collect())
+    }
+
+    async fn list_audits_for_comptes(
+        &self,
+        org_id: Uuid,
+        comptes: &[Uuid],
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<AuditSummary>, StorageError> {
+        let rows: Vec<AuditSummaryDbRow> = sqlx::query_as(
+            "SELECT id, url, taux_global, etat_conformite, created_at FROM audits WHERE org_id = $1 AND compte_id = ANY($2) ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4"
+        ).bind(org_id).bind(comptes).bind(limit.clamp(1, MAX_LIST_PAGE_SIZE) as i64).bind(offset.min(i64::MAX as usize) as i64).fetch_all(&self.pool).await?;
         Ok(rows
             .into_iter()
             .map(|r| AuditSummary {

@@ -131,6 +131,19 @@ async fn create(addr: SocketAddr, urls: &[&str]) -> reqwest::Response {
         .expect("create batch")
 }
 
+async fn create_for_account(
+    addr: SocketAddr,
+    compte_id: uuid::Uuid,
+    urls: &[&str],
+) -> reqwest::Response {
+    reqwest::Client::new()
+        .post(format!("http://{addr}/v1/batches"))
+        .json(&json!({ "urls": urls, "compte_id": compte_id }))
+        .send()
+        .await
+        .expect("create account batch")
+}
+
 async fn status(addr: SocketAddr, id: &str) -> reqwest::Response {
     reqwest::get(format!("http://{addr}/v1/batches/{id}"))
         .await
@@ -237,6 +250,30 @@ impl BatchRunner for GatedRunner {
             .map_err(|_| "test stopped receiving runner starts".to_string())?;
         self.receiver.lock().await.recv().await;
         self.active.fetch_sub(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// Answers each URL with the audit scripted for the calling account, so a test can
+/// tell which account's result a batch persisted.
+struct PerAccountRunner(HashMap<uuid::Uuid, AuditResult>);
+
+#[async_trait::async_trait]
+impl BatchRunner for PerAccountRunner {
+    async fn run(
+        &self,
+        _org_id: uuid::Uuid,
+        compte_id: Option<uuid::Uuid>,
+        urls: Vec<String>,
+        _config: CrawlConfig,
+        on_url: rgaa_orchestrator::BatchObserver,
+    ) -> Result<(), String> {
+        for url in urls {
+            match compte_id.and_then(|id| self.0.get(&id)) {
+                Some(result) => on_url(&url, Ok(result)),
+                None => on_url(&url, Err("no scripted outcome for account")),
+            }
+        }
         Ok(())
     }
 }
@@ -711,4 +748,164 @@ async fn batch_refuses_an_account_outside_the_org_and_forwards_an_owned_one() {
     let accepted = post(owned).await.expect("owned");
     assert_eq!(accepted.status(), 202);
     assert_eq!(rx.recv().await, Some(Some(owned)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() {
+    let store = Arc::new(InMemoryBatchStore::new());
+    let account_a = uuid::Uuid::new_v4();
+    let account_b = uuid::Uuid::new_v4();
+    let url = "https://shared-client-domain.test";
+    let mut first = audit(url, 0.42);
+    first.audit_id = "audit-account-a".into();
+    let mut second = audit(url, 0.84);
+    second.audit_id = "audit-account-b".into();
+    let runner = PerAccountRunner(HashMap::from([(account_a, first), (account_b, second)]));
+    let clock = TestClock::new();
+    let service = BatchService::new(
+        store.clone(),
+        Arc::new(runner),
+        clock.as_clock(),
+        Arc::new(LicenseGate::unrestricted()),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, batch_router(service)).await;
+    });
+
+    let mut ids = Vec::new();
+    for compte_id in [account_a, account_b] {
+        let response = create_for_account(addr, compte_id, &[url]).await;
+        assert_eq!(response.status(), 202);
+        ids.push(
+            response.json::<Value>().await.expect("batch response")["batch_id"]
+                .as_str()
+                .expect("batch id")
+                .to_owned(),
+        );
+    }
+    assert_ne!(ids[0], ids[1]);
+    for (id, compte_id) in ids.iter().zip([account_a, account_b]) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let body: Value = reqwest::get(format!(
+                "http://{addr}/v1/batches/{id}?compte_id={compte_id}"
+            ))
+            .await
+            .expect("get scheduled batch status")
+            .json()
+            .await
+            .expect("scheduled status JSON");
+            if body["state"] == "completed" {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "scheduled batch never completed: {body}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    // Rebuild the service over the same durable-store seam as a process restart.
+    let restarted = BatchService::new(
+        store,
+        Arc::new(scripted(vec![])),
+        clock.as_clock(),
+        Arc::new(LicenseGate::unrestricted()),
+    );
+    let app = batch_router(restarted);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind restarted API");
+    let restarted_addr = listener.local_addr().expect("restarted addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    for (id, compte_id) in ids.iter().zip([account_a, account_b]) {
+        let scoped_status_url =
+            format!("http://{restarted_addr}/v1/batches/{id}?compte_id={compte_id}");
+        let status_body: Value = reqwest::get(scoped_status_url)
+            .await
+            .expect("get scoped status")
+            .json()
+            .await
+            .expect("persisted status");
+        assert_eq!(status_body["compte_id"], compte_id.to_string());
+        let (expected_audit, expected_taux) = if compte_id == account_a {
+            ("audit-account-a", 0.42)
+        } else {
+            ("audit-account-b", 0.84)
+        };
+        assert_eq!(status_body["urls"][0]["audit_id"], expected_audit);
+        assert_eq!(status_body["urls"][0]["taux_global"], expected_taux);
+        let scoped_results_url =
+            format!("http://{restarted_addr}/v1/batches/{id}/results?compte_id={compte_id}");
+        let results_body: Value = reqwest::get(scoped_results_url)
+            .await
+            .expect("get scoped results")
+            .json()
+            .await
+            .expect("persisted results");
+        assert_eq!(results_body["compte_id"], compte_id.to_string());
+        assert_eq!(results_body["audited"], 1);
+        assert_eq!(
+            results_body["urls"][0]["audit_id"],
+            status_body["urls"][0]["audit_id"]
+        );
+        assert_eq!(
+            status(restarted_addr, id).await.status(),
+            200,
+            "legacy batch-id-only handle remains readable"
+        );
+    }
+
+    for (id, foreign_compte_id) in ids.iter().zip([account_b, account_a]) {
+        let response = reqwest::get(format!(
+            "http://{restarted_addr}/v1/batches/{id}?compte_id={foreign_compte_id}"
+        ))
+        .await
+        .expect("foreign account status");
+        assert_eq!(response.status(), 404);
+        let response = reqwest::get(format!(
+            "http://{restarted_addr}/v1/batches/{id}/results?compte_id={foreign_compte_id}"
+        ))
+        .await
+        .expect("foreign account results");
+        assert_eq!(response.status(), 404);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retrying_scheduled_batch_id_does_not_start_duplicate_work() {
+    let account = uuid::Uuid::new_v4();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let service = BatchService::new(
+        Arc::new(InMemoryBatchStore::new()),
+        Arc::new(AccountEchoRunner(tx)),
+        TestClock::new().as_clock(),
+        Arc::new(LicenseGate::unrestricted()),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, batch_router(service)).await;
+    });
+    let request = || {
+        reqwest::Client::new().post(format!("http://{addr}/v1/batches"))
+        .json(&json!({"batch_id":"veille-retry-key", "compte_id":account, "urls":["https://a.test"]})).send()
+    };
+    assert_eq!(request().await.expect("first request").status(), 202);
+    assert_eq!(rx.recv().await, Some(Some(account)));
+    assert_eq!(request().await.expect("retry").status(), 202);
+    assert!(
+        rx.try_recv().is_err(),
+        "idempotent retry does not launch a second batch"
+    );
 }

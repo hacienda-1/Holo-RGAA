@@ -182,6 +182,14 @@ pub trait Storage: Send + Sync {
         org_id: Uuid,
         id: &str,
     ) -> Result<Option<AuditResult>, StorageError>;
+    async fn audit_compte_for_org(
+        &self,
+        org_id: Uuid,
+        id: &str,
+    ) -> Result<Option<Option<Uuid>>, StorageError> {
+        let _ = (org_id, id);
+        Ok(None)
+    }
     /// Lists only audits owned by `org_id`, newest first.
     ///
     /// # Errors
@@ -193,6 +201,16 @@ pub trait Storage: Send + Sync {
         limit: usize,
         offset: usize,
     ) -> Result<Vec<AuditSummary>, StorageError>;
+    async fn list_audits_for_comptes(
+        &self,
+        org_id: Uuid,
+        comptes: &[Uuid],
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<AuditSummary>, StorageError> {
+        let _ = (org_id, comptes, limit, offset);
+        Ok(Vec::new())
+    }
     /// Deletes only when the row belongs to `org_id`. A missing or foreign
     /// row is reported as [`StorageError::NotFound`] so callers can answer
     /// 404 without revealing that the id exists in another organization.

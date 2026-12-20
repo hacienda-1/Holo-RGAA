@@ -206,6 +206,7 @@ pub async fn get_audit(
     Extension(auth): Extension<AuthContext>,
     Path(audit_id): Path<String>,
 ) -> Result<Json<AuditResponse>, StatusCode> {
+    ensure_audit_read(&state, &auth, &audit_id).await?;
     state
         .storage
         .get_audit_for_org(auth.org_id, &audit_id)
@@ -717,6 +718,7 @@ pub async fn get_audit_result(
     Extension(auth): Extension<AuthContext>,
     Path(id): Path<String>,
 ) -> Result<Json<AuditResult>, StatusCode> {
+    ensure_audit_read(&state, &auth, &id).await?;
     state
         .storage
         .get_audit_for_org(auth.org_id, &id)
@@ -733,12 +735,49 @@ pub async fn list_audit_results(
 ) -> Result<Json<Vec<rgaa_storage::AuditSummary>>, StatusCode> {
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let offset = query.offset.unwrap_or(0);
-    let rows = state
-        .storage
-        .list_audits_for_org(auth.org_id, limit, offset)
-        .await
-        .map_err(map_storage_error)?;
+    let rows = match crate::autorisation::filtre_liste_comptes(&auth)? {
+        None => {
+            state
+                .storage
+                .list_audits_for_org(auth.org_id, limit, offset)
+                .await
+        }
+        Some(ids) => {
+            let ids = ids
+                .iter()
+                .filter_map(|id| Uuid::parse_str(id).ok())
+                .collect::<Vec<_>>();
+            state
+                .storage
+                .list_audits_for_comptes(auth.org_id, &ids, limit, offset)
+                .await
+        }
+    }
+    .map_err(map_storage_error)?;
     Ok(Json(rows))
+}
+
+pub(crate) async fn ensure_audit_read(
+    state: &AppState,
+    auth: &AuthContext,
+    id: &str,
+) -> Result<(), StatusCode> {
+    if !crate::autorisation::accords_clients_configures()? {
+        return Ok(());
+    }
+    let compte_id = state
+        .storage
+        .audit_compte_for_org(auth.org_id, id)
+        .await
+        .map_err(map_storage_error)?
+        .flatten()
+        .ok_or(StatusCode::NOT_FOUND)?;
+    crate::autorisation::ensure_compte_autorise(
+        auth,
+        compte_id,
+        rgaa_core::autorisation::Action::Lire,
+    )
+    .map_err(|_| StatusCode::NOT_FOUND)
 }
 
 pub async fn get_audit_bundle(
@@ -746,6 +785,7 @@ pub async fn get_audit_bundle(
     Extension(auth): Extension<AuthContext>,
     Path(id): Path<String>,
 ) -> Result<Json<AuditBundle>, StatusCode> {
+    ensure_audit_read(&state, &auth, &id).await?;
     state
         .storage
         .get_bundle_for_org(auth.org_id, &id)
@@ -763,11 +803,25 @@ pub async fn list_audit_bundles(
     let limit = query.limit.unwrap_or(50);
     let offset = query.offset.unwrap_or(0);
 
-    let rows = state
-        .storage
-        .list_audits_for_org(auth.org_id, limit, offset)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let rows = match crate::autorisation::filtre_liste_comptes(&auth)? {
+        None => {
+            state
+                .storage
+                .list_audits_for_org(auth.org_id, limit, offset)
+                .await
+        }
+        Some(ids) => {
+            let ids = ids
+                .iter()
+                .filter_map(|id| Uuid::parse_str(id).ok())
+                .collect::<Vec<_>>();
+            state
+                .storage
+                .list_audits_for_comptes(auth.org_id, &ids, limit, offset)
+                .await
+        }
+    }
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let bundles = rows
         .into_iter()

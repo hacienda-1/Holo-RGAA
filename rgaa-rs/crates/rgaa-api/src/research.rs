@@ -142,6 +142,19 @@ pub async fn cross_check_gsc(
     Path(audit_id): Path<String>,
     body: Bytes,
 ) -> Result<Json<CrossCheckGscResponse>, (StatusCode, String)> {
+    crate::routes::ensure_audit_read(&state, &auth, &audit_id)
+        .await
+        .map_err(|status| {
+            (
+                status,
+                if status == StatusCode::NOT_FOUND {
+                    "audit inconnu"
+                } else {
+                    "autorisation indisponible"
+                }
+                .into(),
+            )
+        })?;
     let export = rgaa_research::importer_json(&body).map_err(|_| {
         (
             StatusCode::UNPROCESSABLE_ENTITY,
