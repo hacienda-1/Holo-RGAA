@@ -86,7 +86,10 @@ impl PortableTool for RemediateTool {
                 criteria: args.criteria.clone().unwrap_or_default(),
                 framework: None,
             };
-            rgaa_remediation::read_server_source(root, &probe)
+            let root = root.clone();
+            tokio::task::spawn_blocking(move || rgaa_remediation::read_server_source(&root, &probe))
+                .await
+                .map_err(|error| RemediateError::RemediationFailed(error.to_string()))?
                 .map_err(|error| RemediateError::RemediationFailed(error.to_string()))?
         } else {
             args.element_html.clone()

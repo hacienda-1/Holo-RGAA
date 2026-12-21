@@ -489,6 +489,19 @@ mod contract_tests {
     }
 
     #[test]
+    fn multiple_buttons_need_review_instead_of_editing_the_first_one() {
+        let mut button = issue("ambiguous-button");
+        button.rule = "button-name".into();
+        button.element_html =
+            "import React from \"react\"; <button></button><button></button>".into();
+        assert!(matches!(
+            ReactAdapter.propose(&button, &button.element_html),
+            Err(RemediationError::NeedsReview { reason, .. })
+                if reason.contains("correspondence is ambiguous")
+        ));
+    }
+
+    #[test]
     fn policy_can_make_approval_optional_without_marking_required() {
         let policy = RemediationPolicy {
             require_approval: false,
@@ -675,5 +688,30 @@ mod contract_tests {
                 Err(RemediationError::NeedsReview { .. })
             ));
         }
+    }
+
+    #[test]
+    fn server_source_read_stops_at_the_safety_bound() {
+        let root = std::env::temp_dir().join(format!(
+            "rgaa-remediation-bound-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).expect("create temporary source root");
+        std::fs::write(root.join("source.html"), vec![b'a'; 64 * 1024 + 1])
+            .expect("write oversized source");
+        let mut finding = issue("oversized-source");
+        finding.source_locations[0].file = "source.html".into();
+
+        let result = read_server_source(&root, &finding);
+        std::fs::remove_dir_all(&root).expect("remove temporary source root");
+        assert!(matches!(
+            result,
+            Err(RemediationError::NeedsReview { reason, .. })
+                if reason.contains("64 KiB")
+        ));
     }
 }

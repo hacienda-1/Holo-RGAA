@@ -17,6 +17,7 @@ impl Default for RemediationPolicy {
             allow_remote_ai: false,
             use_remote_ai: false,
             allowed_frameworks: vec![
+                Framework::Html,
                 Framework::React,
                 Framework::Next,
                 Framework::Vue,
@@ -196,6 +197,7 @@ impl RemediationPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SourceLocation;
     use rgaa_core::{AuditBundle, AuditConfig, CriterionStatus, EvidenceRef, Finding};
 
     fn make_bundle(findings: Vec<Finding>) -> AuditBundle {
@@ -286,5 +288,26 @@ mod tests {
         assert_eq!(result.failures.len(), 1);
         assert_eq!(result.failures[0].rule, "unchanged_failure");
         assert_eq!(result.failures[0].finding_ids, ["current"]);
+    }
+
+    #[test]
+    fn default_policy_allows_plain_html_remediation() {
+        let policy = RemediationPolicy::default();
+        let issue = RemediationIssue {
+            id: "html-1".into(),
+            rule: "button-name".into(),
+            element_html: "<button></button>".into(),
+            page_url: "https://example.test".into(),
+            source_locations: vec![SourceLocation {
+                file: "index.html".into(),
+                line: 1,
+                column: None,
+            }],
+            summary: "button has no accessible name".into(),
+            remediation: "add an accessible name".into(),
+            criteria: vec!["7.1".into()],
+            framework: Some(Framework::Html),
+        };
+        assert!(policy.check(&issue).is_ok());
     }
 }

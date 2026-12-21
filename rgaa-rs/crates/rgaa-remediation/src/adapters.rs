@@ -107,6 +107,12 @@ fn propose_for(
                 issue_id: issue.id.clone(),
                 reason: "control element is ambiguous".into(),
             })?;
+        if has_multiple_opening_tags(trimmed, tag_name) {
+            return Err(RemediationError::NeedsReview {
+                issue_id: issue.id.clone(),
+                reason: "control correspondence is ambiguous".into(),
+            });
+        }
         let tag = opening_tag(trimmed, tag_name).ok_or_else(|| RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
             reason: "control source is incomplete".into(),
@@ -146,6 +152,12 @@ fn propose_for(
             &issue.id,
         )?
     } else if issue.rule.contains("button") && trimmed.contains("<button") {
+        if has_multiple_opening_tags(trimmed, "button") {
+            return Err(RemediationError::NeedsReview {
+                issue_id: issue.id.clone(),
+                reason: "button correspondence is ambiguous".into(),
+            });
+        }
         let tag = opening_tag(trimmed, "button").ok_or_else(|| RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
             reason: "button source is incomplete".into(),
@@ -226,6 +238,10 @@ fn propose_for(
 
 fn opening_tag<'a>(source: &'a str, name: &str) -> Option<&'a str> {
     source.split(&format!("<{name}")).nth(1)?.split('>').next()
+}
+
+fn has_multiple_opening_tags(source: &str, name: &str) -> bool {
+    source.match_indices(&format!("<{name}")).nth(1).is_some()
 }
 
 fn insert_attribute(

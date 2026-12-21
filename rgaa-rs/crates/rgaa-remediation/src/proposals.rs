@@ -3,7 +3,7 @@ use hmac::{Hmac, Mac};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::{io::Read, path::Path};
 use subtle::ConstantTimeEq;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
@@ -353,10 +353,13 @@ pub fn read_server_source(
             reason: "source file is outside the allowed root".into(),
         });
     }
-    let source = std::fs::read_to_string(&file).map_err(|error| RemediationError::NeedsReview {
-        issue_id: issue.id.clone(),
-        reason: format!("source file cannot be read: {error}"),
-    })?;
+    let mut source = String::new();
+    std::fs::File::open(&file)
+        .and_then(|file| file.take(64 * 1024 + 1).read_to_string(&mut source))
+        .map_err(|error| RemediationError::NeedsReview {
+            issue_id: issue.id.clone(),
+            reason: format!("source file cannot be read: {error}"),
+        })?;
     if source.len() > 64 * 1024 {
         return Err(RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
