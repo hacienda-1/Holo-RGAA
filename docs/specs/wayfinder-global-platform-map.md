@@ -18,6 +18,20 @@ Faire converger MCP, API, CLI, orchestrateur, spider, stockage, rapports, plugin
 - aucun client supporté sans test d’installation, découverte, appel et erreur d’authentification ;
 - aucune surface MCP unique imposée à tous les personas.
 
+## Périmètre produit confirmé
+
+Les capacités suivantes sont explicitement **dans le périmètre production** :
+
+- score global AEO/GEO ;
+- automatisation juridique EAA ;
+- actions d’écriture via connecteurs ;
+- remédiation automatique ;
+- connecteur ChatGPT validé ;
+- campagnes multi-domaines consolidées ;
+- déclarations automatiques.
+
+Elles ne sont pas des raccourcis permissifs : chacune doit avoir un contrat de preuve, une autorisation, une version, une stratégie de reprise et un gate de publication. Une automatisation peut préparer, exécuter ou proposer une décision, mais elle ne doit pas fabriquer une preuve absente ni masquer une incertitude.
+
 ## Décisions et questions résolues
 
 ### D1 — Batch
@@ -62,6 +76,16 @@ RGAA, SEO/AEO/GEO, RGESN, EAA, sécurité, performance, contenu, design system e
 
 RGAA : `#180 #183 #247 #330 #500`; SEO/AEO : `#626 #835–#837 #942`; EAA : `#171 #811 #815–#820`; agence/RGESN : `#996 #1003 #1030`; qualité/ops : `#1051 #1044`.
 
+### Train E — capacités avancées de production
+
+- AEO/GEO : score global reproductible, mais séparé du RGAA et accompagné de couverture, providers, langue, région et date.
+- EAA : moteur de décision juridique versionné, avec sources, juridiction, échéance et approbation opposable.
+- Connecteurs : écritures sous scopes minimaux, dry-run, idempotence, journal, rollback ou compensation.
+- Remédiation : application automatique limitée à une allowlist, avec diff, tests, branche/PR et rollback.
+- ChatGPT : connecteur officiellement validé avec auth, profils, limites de données et smoke tests.
+- Multi-domaines : campagne consolidée avec séparation des domaines, déduplication, score par domaine et score de campagne documenté.
+- Déclarations : génération automatique conditionnée par les gates, signature/revue et version des preuves.
+
 ## Matrice d’état
 
 | Domaine | Déjà présent | Trou à combler | Priorité |
@@ -87,6 +111,16 @@ RGAA : `#180 #183 #247 #330 #500`; SEO/AEO : `#626 #835–#837 #942`; EAA : `#17
 - [#1049](https://github.com/hacienda-1/Holo-RGAA/issues/1049) — parité MCP stdio/HTTP — P1
 - [#1050](https://github.com/hacienda-1/Holo-RGAA/issues/1050) — matrice clients/personas/distribution — P1
 - [#1051](https://github.com/hacienda-1/Holo-RGAA/issues/1051) — RLS, rétention, quotas, observabilité — P2
+
+## Questions de grilling pour le périmètre avancé
+
+- AEO/GEO : le score mesure-t-il la préparation technique, la visibilité observée, ou deux scores séparés ?
+- EAA : l’automatisation peut-elle publier une conclusion juridique, ou seulement préparer une décision soumise à approbation ?
+- Connecteurs : quelles écritures sont autorisées en première version et lesquelles exigent une confirmation interactive ?
+- Remédiation : quelles classes de corrections sont autorisées en auto-application, et la sortie est-elle un patch local ou une PR ?
+- ChatGPT : le connecteur cible-t-il un serveur HTTP distant, un package local, ou les deux ?
+- Multi-domaines : veut-on un score de campagne pondéré, une matrice de scores, ou les deux ?
+- Déclarations : qui signe, quelle preuve est exigée et quelle réouverture invalide automatiquement la déclaration ?
 
 ## Critères de sortie
 
