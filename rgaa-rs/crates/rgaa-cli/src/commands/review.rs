@@ -114,6 +114,7 @@ pub fn apply_review(
         reviewed_at: reviewed_at.to_rfc3339_opts(SecondsFormat::Secs, true),
         reason: reason.to_owned(),
         evidence: result.evidence.clone(),
+        ..Default::default()
     });
     Ok(())
 }

@@ -808,6 +808,7 @@ mod tests {
                             reviewed_at: "2026-12-03T10:00:00Z".into(),
                             reason: "manual criterion reviewed".into(),
                             evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:review")],
+                            ..Default::default()
                         });
                     }
                     criterion
@@ -840,6 +841,7 @@ mod tests {
             reviewed_at: "2026-12-03T10:00:00Z".into(),
             reason: "shared header failure confirmed".into(),
             evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:header")],
+            ..Default::default()
         });
         let transverse = PageResult {
             url: rgaa_core::TRANSVERSE_PAGE_URL.into(),
@@ -895,6 +897,7 @@ mod tests {
             reviewed_at: "2026-11-30T10:00:00Z".into(),
             reason: "checked by hand".into(),
             evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:reviewed")],
+            ..Default::default()
         });
         let mut legacy_deterministic = result("1.3", CriterionStatus::Pass);
         legacy_deterministic.source = "axe-core".into();
@@ -931,6 +934,7 @@ mod tests {
             reviewed_at: "2026-11-30T09:00:00Z".into(),
             reason: "alternative checked by hand".into(),
             evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:first")],
+            ..Default::default()
         });
         assert_eq!(verified_status_for(&criterion), Some(CriterionStatus::Pass));
 
@@ -940,6 +944,7 @@ mod tests {
             reviewed_at: "2026-11-30T10:00:00Z".into(),
             reason: "alternative is not relevant".into(),
             evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:second")],
+            ..Default::default()
         });
         assert_eq!(verified_status_for(&criterion), Some(CriterionStatus::Fail));
         assert_eq!(criterion.automated_verdict, Some(AutomatedVerdict::Fail));
@@ -965,6 +970,7 @@ mod tests {
             reviewed_at: "2026-11-30T10:00:00Z".into(),
             reason: "pending".into(),
             evidence: criterion.evidence.clone(),
+            ..Default::default()
         });
         assert_eq!(verified_status_for(&criterion), None);
     }

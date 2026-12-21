@@ -69,6 +69,39 @@ pub struct ReviewEvent {
     /// Evidence the reviewer used for this decision.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<crate::EvidenceRef>,
+    /// Target of the review. `None` keeps legacy events readable; migration
+    /// helpers assign those events to an RGAA test target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<crate::review_decision::ReviewTarget>,
+    /// Personal reviewer account, distinct from legacy free-text `author`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// Evidence fingerprint the decision was made against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_digest: Option<String>,
+    /// Version of the control or referential used for the decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_version: Option<String>,
+    /// Reviewer signature; agents never create this value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+}
+
+impl Default for ReviewEvent {
+    fn default() -> Self {
+        Self {
+            status: CriterionStatus::NotTested,
+            author: String::new(),
+            reviewed_at: String::new(),
+            reason: String::new(),
+            evidence: Vec::new(),
+            target: None,
+            account: None,
+            evidence_digest: None,
+            control_version: None,
+            signature: None,
+        }
+    }
 }
 
 /// Generic approval state for any deliverable (research plans, patches, briefs, etc.).
@@ -710,6 +743,39 @@ mod tests {
     }
 
     #[test]
+    fn review_event_supports_multi_target_metadata_and_legacy_defaults() -> serde_json::Result<()> {
+        let legacy: ReviewEvent = serde_json::from_str(
+            r#"{"status":"fail","author":"auditrice","reviewed_at":"2026-10-07T10:00:00Z","reason":"alternative absente"}"#,
+        )?;
+        assert!(legacy.target.is_none());
+        assert!(legacy.account.is_none());
+        assert!(legacy.evidence_digest.is_none());
+        assert!(legacy.control_version.is_none());
+        assert!(legacy.signature.is_none());
+
+        let extended: ReviewEvent = serde_json::from_value(serde_json::json!({
+            "status": "pass",
+            "author": "auditrice",
+            "reviewed_at": "2026-10-07T10:00:00Z",
+            "reason": "contrôle relu",
+            "target": { "kind": "control", "control_id": "ctl-1", "page": "/accueil" },
+            "account": "reviewer@example.test",
+            "evidence_digest": "sha256:abc",
+            "control_version": "seo-2026-12",
+            "signature": "hmac:signature"
+        }))?;
+        assert!(matches!(
+            extended.target,
+            Some(crate::ReviewTarget::Control { .. })
+        ));
+        assert_eq!(extended.account.as_deref(), Some("reviewer@example.test"));
+        assert_eq!(extended.evidence_digest.as_deref(), Some("sha256:abc"));
+        assert_eq!(extended.control_version.as_deref(), Some("seo-2026-12"));
+        assert_eq!(extended.signature.as_deref(), Some("hmac:signature"));
+        Ok(())
+    }
+
+    #[test]
     fn criterion_assessment_fields_round_trip_without_verifying_model_estimate(
     ) -> serde_json::Result<()> {
         let mut result: CriterionResult = serde_json::from_str(LEGACY_CRITERION_JSON)?;
@@ -742,6 +808,7 @@ mod tests {
             reviewed_at: "2026-10-07T10:00:00Z".into(),
             reason: "alternative absente".into(),
             evidence: vec![crate::EvidenceRef::new("dom", "sha256:test")],
+            ..Default::default()
         }];
         let decoded: CriterionResult = serde_json::from_str(&serde_json::to_string(&result)?)?;
         assert_eq!(decoded, result);

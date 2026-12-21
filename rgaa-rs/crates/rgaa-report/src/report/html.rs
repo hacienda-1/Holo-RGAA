@@ -1047,6 +1047,7 @@ mod tests {
             reviewed_at: "2026-10-07T12:00:00Z".into(),
             reason: "Alternative incomplète".into(),
             evidence: vec![EvidenceRef::new("dom", "sha256:test")],
+            ..Default::default()
         });
         bundle.pages.push(PageAudit {
             page_id: "p1".into(),

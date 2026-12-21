@@ -147,14 +147,23 @@ impl ReviewDecision {
         {
             return None;
         }
+        let target = ReviewTarget::Control {
+            control_id,
+            page: Some(page),
+        };
+        let account = Some(event.author.clone());
+        let evidence_digest = Some(evidence_digest);
+        let control_version = Some(control_version);
+        let mut event = event;
+        event.target = Some(target.clone());
+        event.account = account.clone();
+        event.evidence_digest = evidence_digest.clone();
+        event.control_version = control_version.clone();
         Some(Self {
-            target: ReviewTarget::Control {
-                control_id,
-                page: Some(page),
-            },
-            account: Some(event.author.clone()),
-            evidence_digest: Some(evidence_digest),
-            control_version: Some(control_version),
+            target,
+            account,
+            evidence_digest,
+            control_version,
             signature: None,
             business_impact: None,
             geste: Some(geste),
@@ -164,13 +173,15 @@ impl ReviewDecision {
     }
 
     fn signing_payload(&self) -> Vec<u8> {
+        let mut event = self.event.clone();
+        event.signature = None;
         let mut payload = serde_json::to_vec(&(
             &self.target,
             &self.account,
             &self.evidence_digest,
             &self.control_version,
             &self.business_impact,
-            &self.event,
+            &event,
         ))
         .expect("review decision fields are serializable");
         // Appended only when set, so that older signatures stay valid.
@@ -186,6 +197,7 @@ impl ReviewDecision {
         mac.update(b"rgaa-review-v1\0");
         mac.update(&self.signing_payload());
         self.signature = Some(hex(mac.finalize().into_bytes()));
+        self.event.signature = self.signature.clone();
         self
     }
 
@@ -194,6 +206,14 @@ impl ReviewDecision {
         let Some(signature) = &self.signature else {
             return false;
         };
+        if self
+            .event
+            .signature
+            .as_ref()
+            .is_some_and(|event_signature| event_signature != signature)
+        {
+            return false;
+        }
         let mut mac = Hmac::<Sha256>::new_from_slice(&key.0).expect("HMAC accepts any key length");
         mac.update(b"rgaa-review-v1\0");
         mac.update(&self.signing_payload());
@@ -206,7 +226,11 @@ impl ReviewDecision {
     }
     /// Reads an existing event as a decision on an RGAA criterion, with no
     /// fingerprint and no version: it can never be carried forward.
-    pub fn from_legacy(criterion_id: &str, event: ReviewEvent) -> Self {
+    pub fn from_legacy(criterion_id: &str, mut event: ReviewEvent) -> Self {
+        event.target = Some(ReviewTarget::RgaaTest {
+            criterion_id: criterion_id.to_string(),
+            test_key: None,
+        });
         Self {
             target: ReviewTarget::RgaaTest {
                 criterion_id: criterion_id.to_string(),
@@ -256,6 +280,7 @@ mod tests {
             reviewed_at: "2026-10-07T10:00:00Z".to_string(),
             reason: "alternative présente".to_string(),
             evidence: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -315,8 +340,12 @@ mod tests {
         let json = r#"{"status":"fail","author":"auditrice","reviewed_at":"2026-10-07T10:00:00Z","reason":"alternative absente"}"#;
         let legacy: ReviewEvent = serde_json::from_str(json)?;
         let d = ReviewDecision::from_legacy("1.1", legacy.clone());
-        assert_eq!(d.event, legacy);
+        assert_eq!(d.event.author, legacy.author);
         assert!(matches!(d.target, ReviewTarget::RgaaTest { .. }));
+        assert!(matches!(
+            d.event.target,
+            Some(ReviewTarget::RgaaTest { .. })
+        ));
         assert!(d.carry_forward("sha256:aa", "v1").is_none());
         // A free-text author is not a verified account.
         assert_eq!(d.account, None);
@@ -333,6 +362,9 @@ mod tests {
         assert!(!signed.verify_signature(&ReviewSigningKey::new(b"other".to_vec())));
         let mut changed = signed.clone();
         changed.event.reason.push('x');
+        assert!(!changed.verify_signature(&key));
+        changed = signed;
+        changed.event.signature = Some("tampered".to_string());
         assert!(!changed.verify_signature(&key));
     }
 
@@ -366,6 +398,10 @@ mod tests {
         let signed = sur_page("/a", Geste::Retenir, CriterionStatus::Fail)
             .expect("decision")
             .sign(&key);
+        assert_eq!(signed.event.account, signed.account);
+        assert_eq!(signed.event.evidence_digest, signed.evidence_digest);
+        assert_eq!(signed.event.control_version, signed.control_version);
+        assert_eq!(signed.event.signature, signed.signature);
         let carried = signed.carry_forward("sha256:aa", "1").expect("carried");
         assert!(carried.verify_signature(&key));
         assert_eq!(carried.target, signed.target);

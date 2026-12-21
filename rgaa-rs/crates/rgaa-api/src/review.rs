@@ -83,23 +83,30 @@ pub(crate) async fn submit(
     }
     let is_control = matches!(target, ReviewTarget::Control { .. });
     let account = auth.email.clone();
+    let control_version = input.control_version.filter(|v| !v.trim().is_empty());
+    let event = ReviewEvent {
+        status: decision_status,
+        author: account.clone(),
+        reviewed_at: Utc::now().to_rfc3339(),
+        reason: input.reason,
+        evidence: Vec::new(),
+        target: Some(target.clone()),
+        account: Some(account.clone()),
+        evidence_digest: evidence_digest.clone(),
+        control_version: control_version.clone(),
+        ..Default::default()
+    };
     let decision = ReviewDecision {
         target,
         account: Some(account.clone()),
         evidence_digest,
-        control_version: input.control_version.filter(|v| !v.trim().is_empty()),
+        control_version,
         signature: None,
         // Documented as control-only; the page form always posts an impact.
         business_impact: input.impact.filter(|_| is_control),
         geste: None,
         carried_from: None,
-        event: ReviewEvent {
-            status: decision_status,
-            author: account,
-            reviewed_at: Utc::now().to_rfc3339(),
-            reason: input.reason,
-            evidence: Vec::new(),
-        },
+        event,
     };
     let key = review_key(auth.id).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
     let decision = decision.sign(&key);

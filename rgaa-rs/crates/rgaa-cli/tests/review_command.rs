@@ -156,6 +156,7 @@ fn applying_review_preserves_prediction_confidence_and_evidence() {
             reviewed_at: "2026-10-07T12:34:56Z".to_owned(),
             reason: "missing description".to_owned(),
             evidence: evidence.clone(),
+            ..Default::default()
         }]
     );
 }
