@@ -1934,6 +1934,65 @@ mod identity_authorization_tests {
     }
 
     #[test]
+    fn connector_tools_are_refused_for_an_ungranted_account() {
+        let revue_context = contexte(vec![accord("alice", "compte-a", Role::Revue)], "alice");
+        let arguments = serde_json::json!({"compte_id": "compte-b"});
+        for tool in [
+            "connecteur_connecter",
+            "compte.connecteur_connecter",
+            "connecteur_lister",
+            "compte.connecteur_lister",
+            "connecteur_importer",
+            "compte.connecteur_importer",
+            "connecteur_inspecter",
+            "compte.connecteur_inspecter",
+            "connecteur_revoquer",
+            "compte.connecteur_revoquer",
+        ] {
+            assert_eq!(
+                verifier_appel(tool, &arguments, &revue_context),
+                Err(RefusAppel::PasDAccord),
+                "{tool}"
+            );
+        }
+        let granted = serde_json::json!({"compte_id": "compte-a"});
+        for tool in [
+            "connecteur_connecter",
+            "compte.connecteur_connecter",
+            "connecteur_importer",
+            "compte.connecteur_importer",
+            "connecteur_revoquer",
+            "compte.connecteur_revoquer",
+        ] {
+            assert_eq!(
+                verifier_appel(tool, &granted, &revue_context),
+                Err(RefusAppel::RoleInsuffisant),
+                "{tool}"
+            );
+        }
+        let connector = contexte(
+            vec![accord("alice", "compte-a", Role::Connecteurs)],
+            "alice",
+        );
+        for tool in [
+            "connecteur_connecter",
+            "compte.connecteur_connecter",
+            "connecteur_lister",
+            "compte.connecteur_lister",
+            "connecteur_inspecter",
+            "compte.connecteur_inspecter",
+            "connecteur_revoquer",
+            "compte.connecteur_revoquer",
+        ] {
+            assert_eq!(verifier_appel(tool, &granted, &connector), Ok(()), "{tool}");
+        }
+        let collector = contexte(vec![accord("alice", "compte-a", Role::Collecte)], "alice");
+        for tool in ["connecteur_importer", "compte.connecteur_importer"] {
+            assert_eq!(verifier_appel(tool, &granted, &collector), Ok(()), "{tool}");
+        }
+    }
+
+    #[test]
     fn agency_level_tools_need_management_on_some_account() {
         let revue = contexte(vec![accord("alice", "compte-a", Role::Revue)], "alice");
         assert_eq!(
