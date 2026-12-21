@@ -17,6 +17,7 @@ Faire converger MCP, API, CLI, orchestrateur, spider, stockage, rapports, plugin
 
 - [Inventaire MCP](https://github.com/hacienda-1/Holo-RGAA/issues/1045) : la surface annoncée mélange noms canoniques, alias et outil développeur ; les alias ne peuvent pas être supprimés sans compatibilité.
 - [Spec capacités avancées](./wayfinder-advanced-production-capabilities.md) : AEO/GEO, EAA, écritures, remédiation, ChatGPT, campagnes multi-domaines et déclarations sont dans le périmètre avec approbation et réouverture adaptées.
+- [Spec publiée #1059](https://github.com/hacienda-1/Holo-RGAA/issues/1059) : version tracker prête à être découpée et exécutée.
 
 ## Not yet specified
 
