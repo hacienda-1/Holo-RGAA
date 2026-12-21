@@ -2,6 +2,8 @@
 
 Statut : spécification priorisée, dérivée de l’inventaire du serveur MCP au commit `9710e04`.
 
+Recherche Wayfinder : [`docs/wayfinder/research/mcp-surface-inventory.md`](../wayfinder/research/mcp-surface-inventory.md).
+
 ## Problème
 
 Le serveur MCP expose 59 noms en production et 60 avec la feature `explore`. La surface réelle est plus petite : la liste contient des opérations métier et environ 23 alias historiques (`analyze`/`a11y.analyze`, `compte_list`/`compte.list_comptes_clients`, etc.). Les alias, les outils de lecture et les actions sensibles sont présentés au même niveau.
@@ -18,6 +20,15 @@ Conséquences : sélection d’outil moins fiable, descriptions plus coûteuses 
 6. Les outils d’écriture de compte et de connecteurs sont isolés dans un profil authentifié distinct.
 7. Aucun outil existant n’est supprimé de son implémentation avant que le contrat de compatibilité et les tests de dispatch soient passés.
 
+## Questions résolues
+
+- Les 60 noms ne sont pas 60 capacités : la liste comprend des alias et `explore`.
+- Les alias sont déjà utilisés par le transport HTTP : ils doivent être dépréciés, pas supprimés brutalement.
+- Le filtrage actuel par `group_gate` n’est pas un profil de découverte.
+- La pagination MCP actuelle ne réduit pas la surface : `list_tools()` renvoie tout.
+- Le multi-audit existe côté API/orchestrateur mais n’est pas exposé comme workflow MCP.
+- Les règles de licence `compte.*` contiennent encore un raccourci `Exempt` à arbitrer.
+
 ## Priorité
 
 ### P0 — réduire le risque immédiat
@@ -25,12 +36,14 @@ Conséquences : sélection d’outil moins fiable, descriptions plus coûteuses 
 - P0.1 : catalogue canonique namespacé et retrait des alias de `tools/list`.
 - P0.2 : exclure `explore` de la surface production.
 - P0.3 : test contractuel garantissant l’unicité d’un nom canonique par opération et la cohérence licence/groupe/dispatch.
+- P0.4 : décider et tester explicitement la politique de compatibilité HTTP des alias.
 
 ### P1 — rendre la surface opérable
 
 - P1.1 : profils de capacités (`minimal`, `a11y`, `seo`, `account`, `developer`).
 - P1.2 : workflow batch (`audit.batch_run`, `audit.batch_status`, `audit.batch_result`, éventuellement `audit.batch_compare`).
 - P1.3 : regrouper les lectures de référentiel sous `catalog.search` ou ressources.
+- P1.4 : spécifier le contrat de cohérence entre le batch API/orchestrateur et les outils MCP.
 
 ### P2 — réduire la dette de contrat
 
@@ -63,6 +76,7 @@ Les profils spécialisés ajoutent uniquement leurs outils métier. La cible est
 ## Critères de sortie
 
 - Le serveur production n’annonce aucun alias historique.
+- Les alias HTTP sont testés pendant leur période de compatibilité et ont une date de retrait.
 - La liste développeur est distincte de la liste production.
 - Chaque opération a un seul nom canonique, un groupe, une règle de licence et un test.
 - Un client peut choisir un profil sans recompiler le moteur.
