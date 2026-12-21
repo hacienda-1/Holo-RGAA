@@ -7,7 +7,6 @@ use serde::Serialize;
 use crate::guard::RechercheAuto;
 use crate::{ExportPack, ReportError};
 
-const DEFAULT_PAGE_SIZE: usize = 100;
 const MAX_PAGE_SIZE: usize = 1_000;
 
 #[derive(Debug, Serialize)]
@@ -86,18 +85,7 @@ pub fn render_auto_research_json(
 
 /// Serializes an [`ExportPack`] while keeping Auto Research under its own section.
 pub fn render_export_pack_json(pack: &ExportPack) -> Result<String, ReportError> {
-    let mut value = serde_json::to_value(pack)
-        .map_err(|error| ReportError::execution(format!("export pack JSON : {error}")))?;
-    if let Some(recherche) = &pack.recherche_auto {
-        let section = serde_json::from_str::<serde_json::Value>(&render_auto_research_json(
-            recherche,
-            1,
-            DEFAULT_PAGE_SIZE,
-        )?)
-        .map_err(|error| ReportError::execution(format!("section Auto Research : {error}")))?;
-        value["recherche_auto"] = section;
-    }
-    serde_json::to_string_pretty(&value)
+    serde_json::to_string_pretty(pack)
         .map_err(|error| ReportError::execution(format!("export pack JSON : {error}")))
 }
 
@@ -114,8 +102,15 @@ fn csv_field(value: &str) -> String {
     }
 }
 
-fn csv_row(out: &mut impl Write, kind: &str, plan_id: &str, id: &str, asset: &str, evidence: &str) {
-    let _ = writeln!(
+fn csv_row(
+    out: &mut impl Write,
+    kind: &str,
+    plan_id: &str,
+    id: &str,
+    asset: &str,
+    evidence: &str,
+) -> Result<(), ReportError> {
+    writeln!(
         out,
         "{},{},{},{},{}",
         csv_field(kind),
@@ -123,7 +118,8 @@ fn csv_row(out: &mut impl Write, kind: &str, plan_id: &str, id: &str, asset: &st
         csv_field(id),
         csv_field(asset),
         csv_field(evidence),
-    );
+    )
+    .map_err(|error| ReportError::execution(format!("export Auto Research CSV : {error}")))
 }
 
 /// Writes Auto Research rows without requiring an intermediate collection.
@@ -141,7 +137,7 @@ pub fn write_auto_research_csv(
             &format!("cluster-{index}"),
             &cluster.requete_principale,
             &cluster.cible,
-        );
+        )?;
     }
     for (index, constat) in recherche.constats.iter().enumerate() {
         csv_row(
@@ -151,7 +147,7 @@ pub fn write_auto_research_csv(
             &format!("constat-{index}"),
             &constat.actif,
             &constat.empreinte_preuve,
-        );
+        )?;
     }
     for opportunite in &recherche.opportunites {
         csv_row(
@@ -161,7 +157,7 @@ pub fn write_auto_research_csv(
             &opportunite.regle_id,
             &opportunite.actif,
             &opportunite.levier_id,
-        );
+        )?;
     }
     Ok(())
 }
@@ -292,6 +288,51 @@ mod tests {
         let csv = render_auto_research_csv(&research()).unwrap();
         assert!(csv.contains("'=danger"));
         assert!(csv.contains("\"https://example.test/page,1\""));
+    }
+
+    #[test]
+    fn csv_writer_propage_les_erreurs_de_ligne() {
+        struct FailAfterHeader {
+            writes: usize,
+        }
+
+        impl std::fmt::Write for FailAfterHeader {
+            fn write_str(&mut self, _: &str) -> std::fmt::Result {
+                unreachable!("write_fmt is overridden")
+            }
+
+            fn write_fmt(&mut self, _: std::fmt::Arguments<'_>) -> std::fmt::Result {
+                if self.writes == 0 {
+                    self.writes = 1;
+                    Ok(())
+                } else {
+                    Err(std::fmt::Error)
+                }
+            }
+        }
+
+        let mut out = FailAfterHeader { writes: 0 };
+        assert!(write_auto_research_csv(&research(), &mut out).is_err());
+        assert_eq!(out.writes, 1);
+    }
+
+    #[test]
+    fn export_pack_json_preserve_la_section_auto_research() {
+        let pack = ExportPack {
+            pages: Vec::new(),
+            contact: None,
+            derogations: Vec::new(),
+            non_soumis: Vec::new(),
+            site_petit_justification: None,
+            conservation: None,
+            presomption: None,
+            extensions: serde_json::json!({}),
+            recherche_auto: Some(research()),
+        };
+
+        let json = render_export_pack_json(&pack).unwrap();
+        let restored: ExportPack = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, pack);
     }
 
     #[test]
