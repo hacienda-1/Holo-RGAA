@@ -111,6 +111,13 @@ RGAA : `#180 #183 #247 #330 #500`; SEO/AEO : `#626 #835–#837 #942`; EAA : `#17
 - [#1049](https://github.com/hacienda-1/Holo-RGAA/issues/1049) — parité MCP stdio/HTTP — P1
 - [#1050](https://github.com/hacienda-1/Holo-RGAA/issues/1050) — matrice clients/personas/distribution — P1
 - [#1051](https://github.com/hacienda-1/Holo-RGAA/issues/1051) — RLS, rétention, quotas, observabilité — P2
+- [#1052](https://github.com/hacienda-1/Holo-RGAA/issues/1052) — score global AEO/GEO — P1
+- [#1053](https://github.com/hacienda-1/Holo-RGAA/issues/1053) — automatisation juridique EAA — P1
+- [#1054](https://github.com/hacienda-1/Holo-RGAA/issues/1054) — écritures connecteurs — P0
+- [#1055](https://github.com/hacienda-1/Holo-RGAA/issues/1055) — remédiation automatique — P1
+- [#1056](https://github.com/hacienda-1/Holo-RGAA/issues/1056) — connecteur ChatGPT — P1
+- [#1057](https://github.com/hacienda-1/Holo-RGAA/issues/1057) — campagnes multi-domaines — P1
+- [#1058](https://github.com/hacienda-1/Holo-RGAA/issues/1058) — déclarations automatiques — P0
 
 ## Questions de grilling pour le périmètre avancé
 
