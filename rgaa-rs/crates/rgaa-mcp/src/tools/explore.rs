@@ -4,14 +4,14 @@
 //! behind the `dev-explore` feature and off by default so it cannot become
 //! part of the audited MCP surface by accident.
 
-use rgaa_explore::{ExploreOptions, ObservationKind};
+use rgaa_explore::{ExploreOptions, ObservationKind, ReplayActionInput};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
 use std::str::FromStr;
 
 /// Input for the exploratory study tool.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ExploreRequest {
     /// Public http(s) URL to study.
@@ -36,6 +36,14 @@ pub struct ExploreRequest {
     pub namespace: Option<String>,
     /// Isolated agent-browser session name.
     pub session: Option<String>,
+    /// Finding identity for a replayable, finding-scoped trace.
+    pub finding_id: Option<String>,
+    /// Stable target selector from the audit finding.
+    pub target_selector: Option<String>,
+    pub target_role: Option<String>,
+    pub target_name: Option<String>,
+    /// Typed actions; mutable actions must be followed by snapshot/assert_state.
+    pub actions: Option<Vec<ReplayActionInput>>,
 }
 
 impl ExploreRequest {
