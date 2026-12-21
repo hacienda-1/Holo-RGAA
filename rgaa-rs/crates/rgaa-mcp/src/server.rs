@@ -3,7 +3,7 @@ use futures_util::StreamExt;
 use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{env, path::PathBuf, sync::Arc};
 
 pub type ScreenshotWriter = Arc<dyn Fn(&[u8]) -> Result<(), String> + Send + Sync>;
 
@@ -883,9 +883,18 @@ impl AnalyzeService for ObscuraAnalyzeService {
     }
 }
 
-#[derive(Default)]
 pub struct RemediationServiceImpl {
     policy: rgaa_remediation::RemediationPolicy,
+    source_root: Option<PathBuf>,
+}
+
+impl Default for RemediationServiceImpl {
+    fn default() -> Self {
+        Self {
+            policy: Default::default(),
+            source_root: env::var_os("RGAA_SOURCE_ROOT").map(PathBuf::from),
+        }
+    }
 }
 
 impl RemediationService for RemediationServiceImpl {
@@ -894,7 +903,11 @@ impl RemediationService for RemediationServiceImpl {
         issues: Vec<rgaa_remediation::RemediationIssue>,
     ) -> Result<Vec<rgaa_remediation::RemediationOutcome>, McpFailure> {
         let mut outcomes = Vec::with_capacity(issues.len());
-        for issue in issues {
+        for mut issue in issues {
+            if let Some(root) = &self.source_root {
+                issue.element_html = rgaa_remediation::read_server_source(root, &issue)
+                    .map_err(|error| McpFailure::execution(error.to_string()))?;
+            }
             let framework = match issue.framework {
                 Some(framework) => framework,
                 None => rgaa_remediation::detect_framework(&issue.element_html)

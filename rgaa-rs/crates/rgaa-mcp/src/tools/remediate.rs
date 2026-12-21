@@ -90,6 +90,7 @@ pub struct PatchProposalDto {
     pub validation_commands: Vec<String>,
     pub expected_effect: String,
     pub proposal_hash: String,
+    pub source_anchor: Option<rgaa_remediation::SourceAnchor>,
     /// No token here, on purpose: the approval token needs the reviewer's key, which this
     /// server (and so any agent calling it) never holds. The reviewer gets it with `rgaa approve`.
     pub approval_state: ApprovalStateDto,
@@ -116,6 +117,7 @@ impl From<rgaa_remediation::PatchProposal> for PatchProposalDto {
             validation_commands: proposal.validation_commands,
             expected_effect: proposal.expected_effect,
             proposal_hash: proposal.proposal_hash,
+            source_anchor: proposal.source_anchor,
             approval_state,
         }
     }

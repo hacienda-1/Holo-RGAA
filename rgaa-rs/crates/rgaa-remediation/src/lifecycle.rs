@@ -44,6 +44,8 @@ pub enum RemediationError {
     UnsupportedFramework { issue_id: String },
     #[error("source location not available for issue {issue_id}")]
     MissingSourceLocation { issue_id: String },
+    #[error("source changed since proposal for issue {issue_id}")]
+    SourceChanged { issue_id: String },
     #[error("proposal for issue {issue_id} has not been approved")]
     MissingApproval { issue_id: String },
     #[error("approval for issue {issue_id} is invalid")]
@@ -99,9 +101,11 @@ impl FindingLifecycle {
     pub fn apply_approved(
         &mut self,
         proposal: &crate::PatchProposal,
+        current_source: &str,
         key: &crate::ApprovalKey,
         actor: &str,
     ) -> Result<(), RemediationError> {
+        proposal.validate_source(current_source)?;
         proposal.ensure_approved(key)?;
         self.transition(FindingState::Applied, actor, "approved correction applied")
     }

@@ -122,16 +122,16 @@ mod tests {
     fn issue(id: &str, criterion_id: &str) -> RemediationIssue {
         RemediationIssue {
             id: id.into(),
-            rule: "image-alt".into(),
-            element_html: "import React from \"react\"; <img src=\"hero.png\">".into(),
+            rule: "button-name".into(),
+            element_html: "import React from \"react\"; <button></button>".into(),
             page_url: "https://example.test".into(),
             source_locations: vec![SourceLocation {
                 file: "src/App.tsx".into(),
                 line: 10,
                 column: Some(4),
             }],
-            summary: "Image has no alternative text".into(),
-            remediation: "Add an alt attribute".into(),
+            summary: "Button has no accessible name".into(),
+            remediation: "Add an accessible name".into(),
             criteria: vec![criterion_id.into()],
             framework: Some(Framework::React),
         }

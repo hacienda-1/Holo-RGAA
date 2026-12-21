@@ -1,9 +1,12 @@
-use crate::{PatchProposal, RemediationError, RemediationIssue, SourceLocation};
+use crate::{
+    source_hash, PatchProposal, RemediationError, RemediationIssue, SourceAnchor, SourceLocation,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Framework {
+    Html,
     React,
     Next,
     Vue,
@@ -25,9 +28,11 @@ pub struct ReactAdapter;
 pub struct NextAdapter;
 pub struct VueAdapter;
 pub struct AngularAdapter;
+pub struct HtmlAdapter;
 
 pub fn adapter_for(framework: Framework) -> &'static dyn FrameworkAdapter {
     match framework {
+        Framework::Html => &HtmlAdapter,
         Framework::React => &ReactAdapter,
         Framework::Next => &NextAdapter,
         Framework::Vue => &VueAdapter,
@@ -46,7 +51,7 @@ fn propose_for(
             issue_id: issue.id.clone(),
         });
     }
-    if detected != Some(framework) {
+    if framework != Framework::Html && detected != Some(framework) {
         return Err(RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
             reason: "source does not safely identify the requested framework".into(),
@@ -59,36 +64,37 @@ fn propose_for(
             reason: "source is empty".into(),
         });
     }
-
-    let diff = if issue.rule.contains("image") && trimmed.contains("<img") {
-        let tag = opening_tag(trimmed, "img").ok_or_else(|| RemediationError::NeedsReview {
+    if source.len() > 64 * 1024 {
+        return Err(RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
-            reason: "image source is incomplete".into(),
-        })?;
-        let compact_tag = compact(tag);
-        if compact_tag.contains("[src")
-            || compact_tag.contains(":src")
-            || compact_tag.contains("v-bind:src")
-            || compact_tag.contains("src={")
-            || compact_tag.contains("{{")
-            || compact_tag.contains("bind:src")
-            || compact_tag.contains("bind-src")
-        {
-            return Err(RemediationError::NeedsReview {
-                issue_id: issue.id.clone(),
-                reason: "image source uses a dynamic binding".into(),
-            });
-        }
-        if tag.contains(" alt=")
-            || tag.contains(" aria-label=")
-            || tag.contains(" aria-labelledby=")
-        {
-            return Err(RemediationError::NeedsReview {
-                issue_id: issue.id.clone(),
-                reason: "image already has an accessible name".into(),
-            });
-        }
-        insert_attribute(source, "img", " alt=\"\"", &issue.id)?
+            reason: "source excerpt exceeds the 64 KiB safety bound".into(),
+        });
+    }
+    if issue.source_locations.len() != 1 {
+        return Err(RemediationError::NeedsReview {
+            issue_id: issue.id.clone(),
+            reason: "source location is not unique".into(),
+        });
+    }
+
+    let diff = if issue.rule.contains("image") {
+        let reason = opening_tag(trimmed, "img")
+            .map(compact)
+            .filter(|tag| {
+                tag.contains("[src")
+                    || tag.contains(":src")
+                    || tag.contains("v-bind:src")
+                    || tag.contains("src={")
+                    || tag.contains("{{")
+                    || tag.contains("bind:src")
+                    || tag.contains("bind-src")
+            })
+            .map(|_| "image source uses a dynamic binding")
+            .unwrap_or("image meaning is semantic and requires human review");
+        return Err(RemediationError::NeedsReview {
+            issue_id: issue.id.clone(),
+            reason: reason.into(),
+        });
     } else if issue.rule.contains("label")
         || issue.rule.contains("input")
         || issue.rule.contains("control")
@@ -186,19 +192,19 @@ fn propose_for(
             reason: "remediation would not change the source".into(),
         });
     }
-    let file = issue
-        .source_locations
-        .first()
-        .ok_or_else(|| RemediationError::MissingSourceLocation {
+    let [location] = issue.source_locations.as_slice() else {
+        return Err(RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
-        })?
-        .file
-        .clone();
+            reason: "source location is not unique".into(),
+        });
+    };
+    let file = location.file.clone();
+    let line_count = source.lines().count().max(1) as u32;
     Ok(PatchProposal::new(
         format!("{}-proposal", issue.id),
         vec![issue.id.clone()],
-        diff,
-        vec![file],
+        diff.clone(),
+        vec![file.clone()],
         format!(
             "apply the high-confidence {} remediation for {:?}",
             issue.rule, framework
@@ -206,7 +212,16 @@ fn propose_for(
         vec!["verify rendered accessibility semantics".into()],
         vec!["run the focused accessibility test".into()],
         "removes the reported accessibility violation",
-    ))
+    )
+    .with_source_anchor(SourceAnchor {
+        file,
+        start_line: location.line,
+        end_line: location.line.saturating_add(line_count - 1),
+        expected: source.to_owned(),
+        replacement: diff,
+        source_hash: source_hash(source),
+        confidence: "high".into(),
+    }))
 }
 
 fn opening_tag<'a>(source: &'a str, name: &str) -> Option<&'a str> {
@@ -367,6 +382,12 @@ pub fn detect_framework(source: &str) -> Option<Framework> {
     {
         return Some(Framework::Angular);
     }
+    if ["<html", "<body", "<button", "<input", "<img", "<form"]
+        .iter()
+        .any(|tag| source.contains(tag))
+    {
+        return Some(Framework::Html);
+    }
     None
 }
 
@@ -397,6 +418,28 @@ adapter_impl!(ReactAdapter, Framework::React);
 adapter_impl!(NextAdapter, Framework::Next);
 adapter_impl!(VueAdapter, Framework::Vue);
 adapter_impl!(AngularAdapter, Framework::Angular);
+
+impl FrameworkAdapter for HtmlAdapter {
+    fn framework(&self) -> Framework {
+        Framework::Html
+    }
+
+    fn detect(&self, source: &str) -> Option<Framework> {
+        (detect_framework(source) == Some(Framework::Html)).then_some(Framework::Html)
+    }
+
+    fn locate(&self, _source: &str, issue: &RemediationIssue) -> Vec<SourceLocation> {
+        issue.source_locations.clone()
+    }
+
+    fn propose(
+        &self,
+        issue: &RemediationIssue,
+        source: &str,
+    ) -> Result<PatchProposal, RemediationError> {
+        propose_for(Framework::Html, issue, source)
+    }
+}
 
 #[cfg(test)]
 mod insert_attribute_tests {

@@ -412,6 +412,7 @@ fn approval_state_and_token_are_surfaced_in_response_dto() {
         } => {
             assert_eq!(issue_id, "approval");
             assert_eq!(proposal.approval_state, ApprovalStateDto::Required);
+            assert!(proposal.source_anchor.is_some());
             // An agent must not be handed what it would need to approve its own patch.
             let wire = serde_json::to_string(&proposal).expect("serialize proposal");
             assert!(
