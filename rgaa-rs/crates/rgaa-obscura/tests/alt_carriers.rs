@@ -6,9 +6,9 @@
 //! verrait qu'une fois — cf. le défaut des 64 octets de `rgaa-holo` (#353).
 
 use std::io::{Read, Write};
-use std::time::Duration;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use base64::Engine;
 use rgaa_holo::HoloClient;
@@ -58,7 +58,12 @@ fn serve(dir: PathBuf) -> std::io::Result<u16> {
 const CARRIERS: &[(&str, &str, &str, &str)] = &[
     ("1.3.1", "img", "img", "ALT-IMG"),
     ("1.3.2", "area (dans une map)", "area", "ALT-AREA"),
-    ("1.3.3", "input type=image", "input[type=image]", "ALT-INPUT"),
+    (
+        "1.3.3",
+        "input type=image",
+        "input[type=image]",
+        "ALT-INPUT",
+    ),
     ("1.3.4", "object type=image/*", "object", "ALT-OBJECT"),
     ("1.3.5", "embed type=image/*", "embed", "ALT-EMBED"),
     ("1.3.6", "svg (title/desc)", "svg", "ALT-SVG"),
@@ -125,7 +130,9 @@ async fn page_context_extracts_every_alt_carrier_of_criterion_1_3() {
             .iter()
             .any(|(a, has)| *has && a.is_some_and(|a| a.contains(alt)))
         {
-            failures.push(format!("{test} ({carrier}) : alternative {alt} non extraite"));
+            failures.push(format!(
+                "{test} ({carrier}) : alternative {alt} non extraite"
+            ));
         }
         // Absence d'alternative : exactement un homologue sans texte, signalé par
         // `has_alt: false` — distinct d'un échec d'extraction.
