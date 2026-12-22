@@ -378,7 +378,12 @@ fn schema_des_mesures_sans_statut_ni_verdict() {
     assert!(texte.contains("alt-nom-fichier") || texte.contains("regles"));
 }
 
-async fn indice_clip(classe: &str, similarite: f64, ancre: f64, alt: &str) -> rgaa_analysis::Indice {
+async fn indice_clip(
+    classe: &str,
+    similarite: f64,
+    ancre: f64,
+    alt: &str,
+) -> rgaa_analysis::Indice {
     let clip = FakeClip {
         mesures: ClipMesures {
             classe: classe.to_owned(),
@@ -437,8 +442,13 @@ async fn clip_decorative_sans_alt_est_rassurant() {
 
 #[tokio::test]
 async fn clip_decorative_avec_alt_est_suspect_1_2() {
-    let indice =
-        indice_clip("un motif décoratif, un séparateur", 0.4, 0.2, "séparateur orné").await;
+    let indice = indice_clip(
+        "un motif décoratif, un séparateur",
+        0.4,
+        0.2,
+        "séparateur orné",
+    )
+    .await;
     assert!(
         matches!(&indice, rgaa_analysis::Indice::Suspect { raison } if raison.contains("1.2")),
         "{indice:?}"
