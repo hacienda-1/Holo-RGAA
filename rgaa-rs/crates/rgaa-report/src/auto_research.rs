@@ -1,6 +1,7 @@
 //! Exports déterministes de la section Auto Research du rapport.
 
-use std::fmt::Write;
+use std::fmt::Write as FmtWrite;
+use std::io::Write;
 
 use serde::Serialize;
 
@@ -170,9 +171,10 @@ pub fn write_auto_research_csv(
 
 /// Convenience wrapper around [`write_auto_research_csv`].
 pub fn render_auto_research_csv(recherche: &RechercheAuto) -> Result<String, ReportError> {
-    let mut output = String::new();
+    let mut output = Vec::new();
     write_auto_research_csv(recherche, &mut output)?;
-    Ok(output)
+    String::from_utf8(output)
+        .map_err(|error| ReportError::execution(format!("export Auto Research CSV : {error}")))
 }
 
 /// Renders the Auto Research section as accessible HTML suitable for PDF conversion.
@@ -304,18 +306,18 @@ mod tests {
             writes: usize,
         }
 
-        impl std::fmt::Write for FailAfterWrites {
-            fn write_str(&mut self, _: &str) -> std::fmt::Result {
-                unreachable!("write_fmt is overridden")
-            }
-
-            fn write_fmt(&mut self, _: std::fmt::Arguments<'_>) -> std::fmt::Result {
+        impl std::io::Write for FailAfterWrites {
+            fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
                 if self.writes < self.allowed {
                     self.writes += 1;
-                    Ok(())
+                    Ok(buffer.len())
                 } else {
-                    Err(std::fmt::Error)
+                    Err(std::io::Error::other("simulated writer failure"))
                 }
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
             }
         }
 
