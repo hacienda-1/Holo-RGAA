@@ -250,6 +250,10 @@ invisible to others.
   (a rebase, a branch switch) if you need the index current *right now* rather than on the
   next edit.
 
+**Disque et caches.** Seuils d'alerte, caches supprimables vs utiles aux builds, GC observable et
+récupération d'un index corrompu : [docs/exploitation-disque-basemind.md](docs/exploitation-disque-basemind.md).
+Diagnostic non destructif : `scripts/diag-disque-basemind.sh`.
+
 **Live code map.** `docs/CODEMAP.md` is the generated, agent-facing state-of-code snapshot
 (languages, crates, entry points, largest/most-imported files, routes, recent commits).
 Read it before opening source files. The Orca automation `Refresh CODEMAP (fleet)` rebuilds

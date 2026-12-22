@@ -37,11 +37,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y shellcheck
-      - run: shellcheck -S warning install.sh
+      - run: shellcheck -S warning install.sh scripts/diag-disque-basemind.sh scripts/tests/diag-disque-basemind.test.sh
       - run: bash -n install.sh
       - run: bash scripts/tests/install-plugin-sources.test.sh
       - run: python3 scripts/check-tracked-api-keys.py
       - run: bash scripts/tests/check-pinned-actions.test.sh
+      - run: bash scripts/tests/diag-disque-basemind.test.sh
       - run: bash scripts/check-pinned-actions.sh
 
   explore-boundary:
