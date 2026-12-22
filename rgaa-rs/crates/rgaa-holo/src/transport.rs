@@ -190,6 +190,11 @@ impl ChatTransport {
             code: Some("INVALID_IMAGE".to_string()),
         };
 
+        // Une image vide passerait la boucle ci-dessous sans un seul bloc et partirait en
+        // `data:image/png;base64,` : le modèle jugerait une alternative sans image (#354).
+        if img.trim().is_empty() {
+            return Err(invalid("empty image"));
+        }
         let bytes = img.as_bytes();
         let mut buf = [0u8; BUF_BYTES];
         let last = bytes.len().div_ceil(CHUNK_CHARS).saturating_sub(1);
@@ -596,6 +601,18 @@ mod tests {
         );
         let err = ChatTransport::multimodal_messages("p", Some(&img)).unwrap_err();
         assert!(matches!(err, RgaaError::Llm { code: Some(ref c), .. } if c == "INVALID_IMAGE"));
+    }
+
+    /// Un rendu vide (échec silencieux de capture) ne doit pas être transmis au modèle.
+    #[test]
+    fn multimodal_messages_reject_empty_image() {
+        for img in ["", "  \n"] {
+            let err = ChatTransport::multimodal_messages("p", Some(img)).unwrap_err();
+            assert!(
+                matches!(err, RgaaError::Llm { code: Some(ref c), .. } if c == "INVALID_IMAGE"),
+                "image vide {img:?} acceptée"
+            );
+        }
     }
 
     #[test]

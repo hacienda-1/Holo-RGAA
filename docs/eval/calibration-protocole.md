@@ -75,12 +75,24 @@ Sept porteurs, dont l'alternative et l'image rendue diffèrent : `<img>`, `<area
 `<map>`, `<input type="image">`, `<object>` (contenu interne), `<embed>`, `<svg>`
 (`<title>`/`<desc>`), `<canvas>` (contenu de replacement).
 
-Chaque porteur a sa fixture : **alternative correctement extraite**, **image rendue et
-transmise au modèle non vide**, et **cas d'absence d'alternative** distinct d'un échec
-d'extraction. La suite tourne en CI à chaque commit : le défaut des 64 octets de
-`rgaa-holo` ([#353](https://github.com/jamon8888/Holo-RGAA/pull/353)) rejetait toute image
-réelle et n'aurait été trouvé par aucune campagne d'étiquetage. Voir
-`rgaa-rs/crates/rgaa-obscura/tests/alt_carriers.rs`.
+Ce que la suite prouve, à chaque commit (`rgaa-rs/crates/rgaa-obscura/tests/alt_carriers.rs`,
+fixture `alt-carriers.html`, job `E2E (navigateur)`) :
+
+- **alternative correctement extraite**, par porteur : l'entrée du bon `carrier` porte le texte
+  attendu (`has_alt: true`), et non seulement « le texte figure quelque part dans le contexte » ;
+- **cas d'absence d'alternative**, par porteur : chaque porteur est suivi d'un homologue sans
+  alternative, qui doit sortir en `has_alt: false` et `alt: null` — distinct d'un échec
+  d'extraction ;
+- **image rendue non vide, transmise au modèle** : la capture est décodable, non uniforme, et
+  le client modèle réel (`HoloClient`, face à un serveur factice) la transmet intacte en
+  `data:image/png;base64,…`. Côté `rgaa-holo`, une image vide est rejetée
+  (`INVALID_IMAGE`) au lieu de partir en `data:image/png;base64,` ; le défaut des 64 octets
+  ([#353](https://github.com/jamon8888/Holo-RGAA/pull/353)) rejetait toute image réelle, et
+  aucune campagne d'étiquetage ne l'aurait trouvé.
+
+Limite connue : la capture est celle de la page entière, pas un recadrage par porteur ; aucun
+chemin de production ne rend encore l'image d'un porteur isolé. Tant qu'il n'existe pas, la
+fixture ne peut pas prouver ce recadrage.
 
 ## 5. Seuil d'admission d'un modèle
 
