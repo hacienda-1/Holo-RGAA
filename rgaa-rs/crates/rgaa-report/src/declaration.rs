@@ -291,6 +291,10 @@ pub struct DeclarationFrInput<'a> {
     pub environnements: &'a [TestEnvironment],
     /// Browser that ran the audit; added to the declaration automatically.
     pub navigateur_audit: Option<&'a str>,
+    /// P-00 evidence of the audit: the environment of every `screenreader-*`
+    /// run (e.g. "NVDA 2026.3.1 + Firefox 141.0") is declared automatically
+    /// (#437, #430).
+    pub preuves: &'a [Preuve],
     pub schema_pluriannuel_url: Option<&'a str>,
     pub plan_action_url: Option<&'a str>,
 }
@@ -471,7 +475,11 @@ pub fn render_declaration_fr_with_brand(
         let _ = writeln!(out, "</ul>");
     }
 
-    let environnements = environnements_utilises(input.navigateur_audit, input.environnements);
+    let environnements = environnements_utilises_avec_preuves(
+        input.navigateur_audit,
+        input.environnements,
+        input.preuves,
+    );
     let environnements_texte = environnements_en_texte(&environnements);
     let _ = writeln!(out, "<h2>4. Établissement de cette déclaration</h2>");
     let _ = writeln!(
@@ -559,6 +567,7 @@ mod tests {
             pages: PAGES.get_or_init(Vec::new),
             environnements: &[],
             navigateur_audit: None,
+            preuves: &[],
             schema_pluriannuel_url: Some("https://example.test/schema"),
             plan_action_url: Some("https://example.test/plan"),
         }
@@ -824,6 +833,7 @@ mod tests {
             pages: PAGES.get_or_init(Vec::new),
             environnements,
             navigateur_audit,
+            preuves: &[],
             schema_pluriannuel_url: Some("https://example.test/schema"),
             plan_action_url: Some("https://example.test/plan"),
         }
@@ -986,6 +996,23 @@ mod tests {
             !html.contains("aucune technologie d'assistance utilisée"),
             "{html}"
         );
+    }
+
+    /// #437 : le rendu fusionne lui-même les preuves, sans que l'appelant
+    /// n'ait à appeler `environnements_depuis_preuves`.
+    #[test]
+    fn le_rendu_declare_l_environnement_des_preuves_screenreader() {
+        let preuves = [preuve_screenreader(Some("NVDA 2026.3.1 + Firefox 141.0"))];
+        let metrics = metrics_80();
+        let contact = contact_test();
+        let mut entree = input_avec_environnements(&metrics, &[], &contact, None, &[]);
+        entree.preuves = &preuves;
+        let html = render_declaration_fr(&entree).expect("rendu");
+        assert!(
+            html.contains("Technologie d'assistance : NVDA 2026.3.1"),
+            "{html}"
+        );
+        assert!(html.contains("Navigateur : Firefox 141.0"), "{html}");
     }
 
     #[test]
