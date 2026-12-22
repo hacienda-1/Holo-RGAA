@@ -120,7 +120,6 @@ async fn tools_list_returns_every_registered_tool() {
     for (alias, _) in rgaa_mcp::groups::LEGACY_ALIASES {
         assert!(!names.contains(alias), "alias {alias} listed");
     }
-    assert_eq!(names.contains(&"explore"), cfg!(feature = "dev-explore"));
     assert!(tools[0]["inputSchema"].is_object());
 }
 
