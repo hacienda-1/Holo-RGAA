@@ -632,6 +632,18 @@ fn a_repeated_block_is_evaluated_on_the_first_page_only() {
 }
 
 #[test]
+fn duplicate_landmarks_are_not_excluded_until_a_unique_representative_exists() {
+    let mut pages = sample_pages(5, &["plan"]);
+    pages[0].landmarks.push(banner());
+    let signatures = detect_transverse_landmarks(&pages);
+    let plan = exclusion_plan(&pages, &signatures);
+
+    assert!(!plan.contains_key("https://example.test/page-0"));
+    assert!(!plan["https://example.test/page-1"].contains(&key(&banner())));
+    assert!(plan["https://example.test/page-2"].contains(&key(&banner())));
+}
+
+#[test]
 fn the_representative_of_a_block_is_the_first_page_that_has_it() {
     // page-0 has no footer: page-1 evaluates it, page-2.. skip it.
     let mut pages = sample_pages(5, &["plan"]);

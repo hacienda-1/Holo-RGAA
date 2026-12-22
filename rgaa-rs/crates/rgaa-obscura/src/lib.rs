@@ -250,8 +250,14 @@ macro_rules! transverse_js {
     const transverseRoots = keys => {
       const wanted = new Set(keys);
       if (wanted.size === 0) return [];
-      return Array.from(document.querySelectorAll('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]'))
-        .filter(el => wanted.has(transverseKey(el)));
+      const matches = Array.from(document.querySelectorAll('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]'))
+        .map(el => [el, transverseKey(el)])
+        .filter(([, key]) => wanted.has(key));
+      const counts = new Map();
+      for (const [, key] of matches) counts.set(key, (counts.get(key) || 0) + 1);
+      return matches
+        .filter(([, key]) => counts.get(key) === 1)
+        .map(([el]) => el);
     };
 "#
     };
@@ -3585,7 +3591,7 @@ impl ObscuraBridge {
       }
       return parts.join(' > ');
     };
-    const elements = Array.from(document.querySelectorAll('html, html *'));
+    const elements = Array.from(document.querySelectorAll('html, html *')).filter(outsideExcluded);
     const ids = new Map(elements.map((el, i) => [el, String(i)]));
     const nodes = elements.map((el, i) => {
       const s = getComputedStyle(el), r = el.getBoundingClientRect();
@@ -5272,6 +5278,7 @@ mod tests {
         assert!(expression.contains(r#"transverseRoots(["banner:fnv1a64:00ff"])"#));
         assert!(expression.contains("axe.run({ exclude: roots })"));
         assert!(expression.contains("const transverseHash"));
+        assert!(expression.contains("counts.get(key) === 1"));
     }
 
     /// #429 : la sonde de contexte écarte les blocs transverses listés, pour
@@ -5297,6 +5304,9 @@ mod tests {
             let statement = &script[at..script[at..].find(";\n").map_or(script.len(), |n| at + n)];
             assert!(statement.contains("outsideExcluded"), "{list} not filtered");
         }
+        assert!(
+            script.contains("document.querySelectorAll('html, html *')).filter(outsideExcluded)")
+        );
         // The signatures the orchestrator compares are still emitted unfiltered.
         assert!(script.contains("const transverse_landmarks = Array.from"));
     }

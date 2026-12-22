@@ -29,7 +29,7 @@
 use indexmap::IndexMap;
 use rgaa_core::{AuditType, CriterionResult, CriterionStatus, PageResult, Violation};
 use serde::Deserialize;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub use rgaa_core::{TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE};
 
@@ -251,7 +251,8 @@ pub fn exclusion_plan(
     let mut evaluated: HashSet<TransverseSignature> = HashSet::new();
     let mut plan = HashMap::new();
     for page in pages {
-        let on_page: BTreeSet<TransverseSignature> = page
+        let mut on_page = BTreeMap::<TransverseSignature, usize>::new();
+        for signature in page
             .landmarks
             .iter()
             .filter(|landmark| is_transverse_kind(&landmark.kind))
@@ -259,13 +260,19 @@ pub fn exclusion_plan(
                 TransverseSignature::new(landmark.kind.as_str(), normalized_subtree_hash(landmark))
             })
             .filter(|signature| repeated.contains(signature))
-            .collect();
+        {
+            *on_page.entry(signature).or_default() += 1;
+        }
         let skipped: Vec<String> = on_page
             .iter()
-            .filter(|signature| evaluated.contains(*signature))
-            .map(|signature| format!("{}:{}", signature.kind, signature.hash))
+            .filter(|(signature, count)| **count == 1 && evaluated.contains(signature))
+            .map(|(signature, _)| format!("{}:{}", signature.kind, signature.hash))
             .collect();
-        evaluated.extend(on_page);
+        evaluated.extend(
+            on_page
+                .into_iter()
+                .filter_map(|(signature, count)| (count == 1).then_some(signature)),
+        );
         if !skipped.is_empty() {
             plan.insert(page.url.clone(), skipped);
         }

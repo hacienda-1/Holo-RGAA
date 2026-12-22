@@ -3315,9 +3315,24 @@ async fn transverse_exclusion_plan(urls: &[String]) -> HashMap<String, Vec<Strin
         }
     };
     crate::egress::retain_public_captures(&mut contexts).await;
+    if !transverse_contexts_complete(urls, &contexts) {
+        tracing::warn!("transverse pre-scan returned incomplete page contexts; every page is evaluated in full");
+        return HashMap::new();
+    }
     let page_landmarks = transverse::page_landmarks_from_contexts(urls, &contexts);
     let signatures = transverse::detect_transverse_landmarks(&page_landmarks);
     transverse::exclusion_plan(&page_landmarks, &signatures)
+}
+
+fn transverse_contexts_complete(
+    urls: &[String],
+    contexts: &HashMap<String, serde_json::Value>,
+) -> bool {
+    urls.iter().all(|url| {
+        contexts.get(url).is_some_and(|context| {
+            serde_json::from_value::<transverse::PageTransverseContext>(context.clone()).is_ok()
+        })
+    })
 }
 
 /// Holo may estimate only its own unresolved criterion routes.
@@ -4629,6 +4644,29 @@ mod routing_tests {
         assert!(audit_scope_is_complete(
             &[source, transverse],
             AuditType::Complet
+        ));
+    }
+
+    #[test]
+    fn incomplete_transverse_contexts_disable_exclusions() {
+        let urls = vec![
+            "https://example.test/a".to_owned(),
+            "https://example.test/b".to_owned(),
+        ];
+        let valid = serde_json::json!({"transverse_landmarks": []});
+        assert!(!transverse_contexts_complete(
+            &urls,
+            &HashMap::from([(urls[0].clone(), valid.clone())])
+        ));
+        assert!(!transverse_contexts_complete(
+            &urls,
+            &HashMap::from([
+                (urls[0].clone(), valid),
+                (
+                    urls[1].clone(),
+                    serde_json::json!({"transverse_landmarks": "broken"})
+                ),
+            ])
         ));
     }
 }
