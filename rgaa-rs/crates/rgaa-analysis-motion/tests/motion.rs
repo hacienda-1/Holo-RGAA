@@ -331,3 +331,25 @@ fn le_schema_des_mesures_ne_contient_aucun_statut() {
     assert!(!texte.contains("\"status\""), "R-P1");
     assert!(!texte.contains("\"verdict\""), "R-P1");
 }
+
+/// Critère d'acceptation §8.1 : 60 s à 30 i/s en 1024×768 en moins de 20 s,
+/// décodage ffmpeg exclu. Les 1 800 images occupent ~5,6 Go : le test est
+/// ignoré par défaut, à lancer avec
+/// `cargo test -p rgaa-analysis-motion --release -- --ignored`.
+#[test]
+#[ignore = "débit : --release, ~5,6 Go de mémoire"]
+fn une_video_de_60_s_a_30_ips_est_analysee_en_moins_de_20_s() {
+    let frames: Vec<Frame> = (0..1800)
+        .map(|i| {
+            // 5 Hz plein écran : une image sur 3 change de polarité.
+            let couleur = if (i / 3) % 2 == 0 { blanc() } else { noir() };
+            Frame::de_couleur(1024, 768, couleur, f64::from(i) / 30.0)
+        })
+        .collect();
+    let debut = std::time::Instant::now();
+    let (general, _rouge) = detect_flashs(&frames);
+    let ecoule = debut.elapsed();
+    assert!(general.max_par_s > 3, "{general:?}");
+    assert!(ecoule.as_secs_f64() < 20.0, "trop lent : {ecoule:?}");
+    eprintln!("60 s à 30 i/s, 1024×768 : {ecoule:?}");
+}
