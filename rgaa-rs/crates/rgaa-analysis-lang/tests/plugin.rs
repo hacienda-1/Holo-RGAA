@@ -321,3 +321,51 @@ async fn proofs_never_carry_a_status_or_a_verdict() {
     assert!(!text.contains("\"status\""), "{text}");
     assert!(!text.contains("\"verdict\""), "{text}");
 }
+
+/// P-06 §5.1 : une page de 2 000 mots en moins de 100 ms. Le seuil n'est
+/// vérifié qu'en `--release` (un build debug est 10 à 100 fois plus lent) ; en
+/// debug, le test vérifie seulement que la page est traitée. Le premier appel
+/// charge les modèles lingua : on mesure le second, comme pour une page
+/// d'un audit en cours.
+#[tokio::test]
+async fn a_2000_word_page_is_analysed_within_the_budget() {
+    // 120 paragraphes de 18 mots (2 160 mots), dont 12 citations anglaises.
+    let mut nodes = vec![n("html", "html", None, "", Some("fr"), None)];
+    let mut words = 0;
+    for i in 0..120 {
+        let text = if i % 10 == 0 {
+            "Stay hungry, stay foolish, said the speaker to the graduates gathered in the old stadium that bright morning"
+        } else {
+            "L'accessibilité numérique est un droit pour toutes les personnes, notamment celles qui rencontrent des difficultés visuelles ou motrices"
+        };
+        words += text.split_whitespace().count();
+        let (id, selector) = (format!("p{i}"), format!("#p{i}"));
+        nodes.push(n(&id, "p", Some("html"), text, None, Some(&selector)));
+    }
+    assert!(words >= 2000, "{words} mots");
+    let dom = DomSnapshot::new(snapshot(nodes));
+    let resources = NoopResourceFetcher;
+    let capture = page(&dom, Some("fr"), &resources);
+    let plugin = LangPlugin::new();
+
+    let cold = std::time::Instant::now();
+    let proofs = plugin
+        .analyze(&capture, &PluginOptions::default())
+        .await
+        .expect("proofs");
+    eprintln!("page de 2 000 mots, premier appel : {:?}", cold.elapsed());
+    assert!(!proofs.is_empty());
+
+    let warm = std::time::Instant::now();
+    plugin
+        .analyze(&capture, &PluginOptions::default())
+        .await
+        .expect("proofs");
+    let elapsed = warm.elapsed();
+    eprintln!("page de 2 000 mots, appel suivant : {elapsed:?}");
+    #[cfg(not(debug_assertions))]
+    assert!(
+        elapsed < std::time::Duration::from_millis(100),
+        "{elapsed:?} dépasse 100 ms"
+    );
+}
