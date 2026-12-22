@@ -90,7 +90,10 @@ pub fn render_export_pack_json(pack: &ExportPack) -> Result<String, ReportError>
 }
 
 fn csv_field(value: &str) -> String {
-    let value = if matches!(value.as_bytes().first(), Some(b'=' | b'+' | b'-' | b'@')) {
+    let value = if matches!(
+        value.trim_start_matches(|character: char| character.is_whitespace()).as_bytes().first(),
+        Some(b'=' | b'+' | b'-' | b'@')
+    ) {
         format!("'{value}")
     } else {
         value.to_owned()
@@ -288,6 +291,7 @@ mod tests {
         let csv = render_auto_research_csv(&research()).unwrap();
         assert!(csv.contains("'=danger"));
         assert!(csv.contains("\"https://example.test/page,1\""));
+        assert_eq!(csv_field("\t=malicious()"), "'\t=malicious()");
     }
 
     #[test]
