@@ -9,6 +9,7 @@
 
 ### Added
 
+- Internal unique tool registry (`registry::TOOLS`): canonical name, group, availability, licence, handler and schema are declared once and drive discovery (`tools/list`, `available_tools`, `available_tool_names`) and admission. No wire change ([#1036](https://github.com/hacienda-1/Holo-RGAA/issues/1036)).
 - `compte_proposer_levier` deposits a pending regulatory lever proposal for human review (PRD F-VEI-5, [#693](https://github.com/jamon8888/Holo-RGAA/issues/693)). It never writes the published registry. `ToolServer::tool_names()` now returns one more name.
 
 ## 0.2.0 - 2026-12-06

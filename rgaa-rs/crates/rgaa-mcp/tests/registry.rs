@@ -112,7 +112,7 @@ fn every_registered_route_has_a_registry_contract() {
         let schema = serde_json::Value::Object((*route.input_schema).clone());
         assert_eq!(schema["type"], "object", "schema for {}", entry.name);
         assert!(
-            !route.description.is_empty(),
+            !route.description.as_deref().unwrap_or_default().is_empty(),
             "description for {}",
             entry.name
         );
@@ -144,12 +144,12 @@ fn aliases_are_not_counted_as_distinct_tools() {
 
     for (alias, canonical) in ALIASES {
         assert!(
-            !tools.iter().any(|tool| tool.name == alias),
+            !tools.iter().any(|tool| tool.name.as_ref() == *alias),
             "{alias} listed"
         );
         assert!(!names.contains(&alias), "{alias} in available_tool_names");
         assert!(
-            tools.iter().any(|tool| tool.name == canonical),
+            tools.iter().any(|tool| tool.name.as_ref() == *canonical),
             "{canonical} missing"
         );
     }

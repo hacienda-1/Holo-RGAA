@@ -3,6 +3,7 @@
 pub mod autorisation;
 pub mod groups;
 pub mod license;
+pub mod registry;
 pub mod secrets;
 pub mod server;
 pub mod tools;

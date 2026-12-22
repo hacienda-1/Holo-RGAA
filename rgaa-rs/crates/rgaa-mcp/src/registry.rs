@@ -58,7 +58,9 @@ impl ToolEntry {
 
     /// The tool's registered schema and handler, from the unique `#[tool_router]`.
     pub fn route(&self) -> Option<rmcp::model::Tool> {
-        crate::server::ToolServer::tool_router().get(self.handler).cloned()
+        crate::server::ToolServer::tool_router()
+            .get(self.handler)
+            .cloned()
     }
 }
 
