@@ -91,13 +91,12 @@ pub fn render_export_pack_json(pack: &ExportPack) -> Result<String, ReportError>
 }
 
 fn csv_field(value: &str) -> String {
-    let value = if matches!(
-        value
-            .trim_start_matches(|character: char| character.is_whitespace())
-            .as_bytes()
-            .first(),
-        Some(b'=' | b'+' | b'-' | b'@')
-    ) {
+    let formula_like = value.trim_start_matches(|character: char| {
+        character.is_whitespace() || character.is_control() || character == '\u{feff}'
+    });
+    let value = if value.starts_with(['\t', '\r', '\n'])
+        || formula_like.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠'])
+    {
         format!("'{value}")
     } else {
         value.to_owned()
@@ -297,6 +296,8 @@ mod tests {
         assert!(csv.contains("'=danger"));
         assert!(csv.contains("\"https://example.test/page,1\""));
         assert_eq!(csv_field("\t=malicious()"), "'\t=malicious()");
+        assert_eq!(csv_field("\u{feff}=malicious()"), "'\u{feff}=malicious()");
+        assert_eq!(csv_field("＝malicious()"), "'＝malicious()");
     }
 
     #[test]
