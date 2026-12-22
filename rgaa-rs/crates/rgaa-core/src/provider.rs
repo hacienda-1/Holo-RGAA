@@ -398,6 +398,21 @@ fn resolve_mode(var: &impl Fn(&str) -> Option<String>) -> Result<(LlmMode, bool)
     Ok((mode, configured))
 }
 
+/// Where the model inference of the active route runs (#440, 2026-12-01
+/// comment). It is independent of where the rules, plugins and MCP tools run
+/// (always on the instance or workstation) and of the mode name: a Souverain
+/// `byok` route to Mistral is `Distante`, so its textual evidence leaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inference {
+    /// No model call at all (`off`, or nothing configured).
+    Aucune,
+    /// Model served on this machine (loopback): nothing leaves it.
+    Locale,
+    /// Model reached over the network (hosted API, gateway, LAN): textual
+    /// evidence is sent to [`ModeStatus::host`].
+    Distante,
+}
+
 /// Read-only view of the active offer, for `rgaa status` and audit headers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModeStatus {
@@ -407,11 +422,41 @@ pub struct ModeStatus {
     pub provider: Option<&'static str>,
     /// Effective LLM host; `None` when nothing is configured.
     pub host: Option<String>,
+    /// Where inference runs: tells local inference from an external send.
+    pub inference: Inference,
     /// Human-readable reason the mode was selected.
     pub reason: String,
 }
 
 impl ModeStatus {
+    /// `true` when textual evidence is sent outside this machine.
+    #[must_use]
+    pub fn envoi_externe(&self) -> bool {
+        self.inference == Inference::Distante
+    }
+
+    /// One line on the inference route, e.g. `distante (api.mistral.ai)`.
+    #[must_use]
+    pub fn inference_en_texte(&self) -> String {
+        match (self.inference, self.host.as_deref()) {
+            (Inference::Aucune, _) => "aucune (aucun appel modèle)".to_string(),
+            (Inference::Locale, _) => "locale (modèle sur ce poste)".to_string(),
+            (Inference::Distante, Some(host)) => format!("distante ({host})"),
+            (Inference::Distante, None) => "distante".to_string(),
+        }
+    }
+
+    /// One line on what leaves the machine. Rules, plugins and MCP tools run
+    /// locally in every mode; only an inference route can send something.
+    #[must_use]
+    pub fn envoi_externe_en_texte(&self) -> String {
+        match (self.envoi_externe(), self.host.as_deref()) {
+            (false, _) => "aucun".to_string(),
+            (true, Some(host)) => format!("preuves textuelles vers {host}"),
+            (true, None) => "preuves textuelles vers le modèle distant".to_string(),
+        }
+    }
+
     /// Resolves the mode from the process environment.
     ///
     /// # Errors
@@ -441,8 +486,16 @@ impl ModeStatus {
                 "passerelle managed de l'instance, crédits prépayés (D1, D4)".to_string()
             }
         };
+        let inference = if !configured || !mode.allows_model_calls() {
+            Inference::Aucune
+        } else if is_loopback_endpoint(&settings.base_url) {
+            Inference::Locale
+        } else {
+            Inference::Distante
+        };
         Ok(Self {
             mode,
+            inference,
             provider: configured.then_some(settings.provider.name),
             host: if configured {
                 endpoint_host(&settings.base_url)
@@ -1846,5 +1899,49 @@ mod tests {
         assert_eq!(status.mode, LlmMode::Byok);
         assert_eq!(status.provider, Some("mistral"));
         assert_eq!(status.host.as_deref(), Some("api.mistral.ai"));
+    }
+
+    /// #440 (comment du 2026-12-01) : « Souverain » ne veut pas dire « rien ne
+    /// sort » ; l'inférence locale, distante et l'absence d'appel se distinguent.
+    #[test]
+    fn mode_status_tells_local_inference_from_an_external_send() {
+        let status = ModeStatus::from_env_with(env(&[])).unwrap();
+        assert_eq!(status.inference, Inference::Aucune);
+        assert!(!status.envoi_externe());
+        assert_eq!(status.envoi_externe_en_texte(), "aucun");
+
+        let off = ModeStatus::from_env_with(env(&[
+            ("RGAA_LLM_PROVIDER", "mistral"),
+            ("MISTRAL_API_KEY", "k"),
+            ("RGAA_LLM_MODE", "off"),
+        ]))
+        .unwrap();
+        assert_eq!(off.inference, Inference::Aucune);
+        assert!(!off.envoi_externe());
+
+        let local = ModeStatus::from_env_with(env(&[
+            ("RGAA_LLM_PROVIDER", "custom"),
+            ("RGAA_LLM_BASE_URL", "http://127.0.0.1:8000/v1"),
+            ("RGAA_LLM_MODEL", "m"),
+        ]))
+        .unwrap();
+        assert_eq!(local.mode, LlmMode::Byok);
+        assert_eq!(local.inference, Inference::Locale);
+        assert!(!local.envoi_externe());
+        assert_eq!(local.envoi_externe_en_texte(), "aucun");
+
+        let mistral = ModeStatus::from_env_with(env(&[
+            ("RGAA_LLM_PROVIDER", "mistral"),
+            ("MISTRAL_API_KEY", "k"),
+        ]))
+        .unwrap();
+        assert_eq!(mistral.mode.display_name(), "Souverain");
+        assert_eq!(mistral.inference, Inference::Distante);
+        assert!(mistral.envoi_externe());
+        assert_eq!(mistral.inference_en_texte(), "distante (api.mistral.ai)");
+        assert_eq!(
+            mistral.envoi_externe_en_texte(),
+            "preuves textuelles vers api.mistral.ai"
+        );
     }
 }
