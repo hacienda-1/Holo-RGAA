@@ -337,12 +337,12 @@ Counts come from the 13 topics in `criteres.json` joined to `automatable_critere
 | Scripts | 7.1–7.5 | 1 | 3 | 1 |
 | Éléments obligatoires | 8.1–8.10 | 3 | 5 | 2 |
 | Structuration de l’information | 9.1–9.4 | 1 | 2 | 1 |
-| Présentation de l’information | 10.1–10.14 | 7 | 4 | 3 |
+| Présentation de l’information | 10.1–10.14 | 5 | 7 | 2 |
 | Formulaires | 11.1–11.13 | 2 | 9 | 2 |
 | Navigation | 12.1–12.11 | 8 | 2 | 1 |
 | Consultation | 13.1–13.12 | 9 | 3 | 0 |
 
-**Total: 45 Deterministe, 45 IaAssiste, 16 Manuel** (sums to 106)
+**Total: 43 Deterministe, 48 IaAssiste, 15 Manuel** (sums to 106)
 
 ---
 
