@@ -372,10 +372,8 @@ mod tests {
             .write(EvidenceArtifact::new("tree", expected.clone()))
             .unwrap();
         assert_eq!(store.read_verified(&reference).unwrap(), expected);
-        let artifact_id = PathBuf::from(&reference.path)
-            .file_name()
-            .unwrap()
-            .to_string_lossy();
+        let artifact_id = PathBuf::from(&reference.path);
+        let artifact_id = artifact_id.file_name().unwrap().to_string_lossy();
         let compact_reference = format!("{}:{artifact_id}", reference.sha256);
         assert_eq!(
             store.read_hashed_reference(&compact_reference).unwrap(),
