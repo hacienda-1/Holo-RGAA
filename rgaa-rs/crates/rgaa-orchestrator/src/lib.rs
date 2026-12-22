@@ -18,7 +18,8 @@ pub use pipeline::{
     BatchObserver, Orchestrator,
 };
 pub use transverse::{
-    apply_transverse_pages, detect_transverse_landmarks, normalized_subtree_hash,
-    transverse_page_from, LandmarkNode, LandmarkSubtree, PageLandmarks, PageTransverseContext,
-    TransverseSignature, TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE, TRANSVERSE_THRESHOLD,
+    apply_transverse_pages, detect_transverse_landmarks, exclusion_plan, normalized_subtree_hash,
+    page_landmarks_from_contexts, transverse_page_from, LandmarkNode, LandmarkSubtree,
+    PageLandmarks, PageTransverseContext, TransverseSignature, TRANSVERSE_PAGE_URL,
+    TRANSVERSE_REFERENCE_SOURCE, TRANSVERSE_THRESHOLD,
 };

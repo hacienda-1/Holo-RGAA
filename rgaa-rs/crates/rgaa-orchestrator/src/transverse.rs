@@ -8,8 +8,17 @@
 //!    `navigation` et `contentinfo` par la structure normalisée de leur sous-arbre ;
 //! 2. [`detect_transverse_landmarks`] retient les signatures présentes sur
 //!    **plus de 80 %** des pages (le seuil est strict, et il faut au moins deux pages) ;
-//! 3. une violation n'est déplacée que si chaque nœud possède un sélecteur
-//!    unique, résolu dans un seul landmark répété du même échantillon.
+//! 3. [`exclusion_plan`] confie chaque bloc répété à la première page de
+//!    l'échantillon qui le porte : sur les autres pages, axe et le contexte
+//!    de page (donc les prompts Holo) l'ignorent. La détection tourne **avant**
+//!    l'audit, à partir d'un seul passage local d'Obscura ;
+//! 4. une violation n'est déplacée vers la page `transverses` que si chaque
+//!    nœud possède un sélecteur unique, résolu dans un seul landmark répété du
+//!    même échantillon.
+//!
+//! Limite : les sondes de comportement (clavier, redirections, popups,
+//! écouteurs, orientation, mouvement), les règles gap-fix et la mesure de
+//! contraste portent sur la page entière et ne sont pas scopées par bloc.
 //!
 //! La normalisation ignore les attributs volatils (`id`, classes générées,
 //! états d'interface) : elle ne retient que les balises, rôles, libellés et
@@ -191,6 +200,77 @@ pub fn detect_transverse_landmarks(pages: &[PageLandmarks]) -> Vec<TransverseSig
         .filter(|(_, count)| above_threshold(*count, pages.len()))
         .map(|(signature, _)| signature)
         .collect()
+}
+
+/// Points de repère de chaque page de l'échantillon, dans l'ordre de `urls`,
+/// lus dans les contextes extraits par Obscura. Une page sans contexte (ou au
+/// contexte illisible) compte au dénominateur sans point de repère.
+#[must_use]
+pub fn page_landmarks_from_contexts(
+    urls: &[String],
+    contexts: &HashMap<String, serde_json::Value>,
+) -> Vec<PageLandmarks> {
+    urls.iter()
+        .map(|page_url| {
+            let context = contexts.get(page_url).and_then(|value| {
+                match serde_json::from_value::<PageTransverseContext>(value.clone()) {
+                    Ok(context) => Some(context),
+                    Err(error) => {
+                        tracing::warn!(page_url, error = %error, "invalid transverse landmark context");
+                        None
+                    }
+                }
+            });
+            PageLandmarks {
+                url: page_url.clone(),
+                landmarks: context
+                    .as_ref()
+                    .map_or_else(Vec::new, |context| context.transverse_landmarks.clone()),
+                target_landmarks: context.map_or_else(HashMap::new, |context| {
+                    context
+                        .transverse_targets
+                        .into_iter()
+                        .map(|target| (target.id, target.landmarks))
+                        .collect()
+                }),
+            }
+        })
+        .collect()
+}
+
+/// Ce que chaque page ne doit pas réévaluer : un bloc transverse n'est évalué
+/// que sur la première page de l'échantillon qui le porte (ticket #429, une
+/// seule évaluation). Les clés `kind:hash` sont celles que calcule la sonde JS.
+/// Une page absente de la table évalue tout.
+#[must_use]
+pub fn exclusion_plan(
+    pages: &[PageLandmarks],
+    signatures: &[TransverseSignature],
+) -> HashMap<String, Vec<String>> {
+    let repeated: HashSet<&TransverseSignature> = signatures.iter().collect();
+    let mut evaluated: HashSet<TransverseSignature> = HashSet::new();
+    let mut plan = HashMap::new();
+    for page in pages {
+        let on_page: BTreeSet<TransverseSignature> = page
+            .landmarks
+            .iter()
+            .filter(|landmark| is_transverse_kind(&landmark.kind))
+            .map(|landmark| {
+                TransverseSignature::new(landmark.kind.as_str(), normalized_subtree_hash(landmark))
+            })
+            .filter(|signature| repeated.contains(signature))
+            .collect();
+        let skipped: Vec<String> = on_page
+            .iter()
+            .filter(|signature| evaluated.contains(*signature))
+            .map(|signature| format!("{}:{}", signature.kind, signature.hash))
+            .collect();
+        evaluated.extend(on_page);
+        if !skipped.is_empty() {
+            plan.insert(page.url.clone(), skipped);
+        }
+    }
+    plan
 }
 
 /// Page virtuelle portant, pour un critère donné, l'unique finding transverse.

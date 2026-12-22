@@ -90,7 +90,11 @@ impl CdpSessionGuard {
     }
 
     /// Run axe-core evaluation
-    pub async fn run_axe_core(&mut self, axe_source: &str) -> Result<String, String> {
+    pub async fn run_axe_core(
+        &mut self,
+        axe_source: &str,
+        run_expression: &str,
+    ) -> Result<String, String> {
         let session_id = self.session_id().to_string();
         let axe_source = axe_source.to_string();
         let expected_loader = self.session.pending_loader.lock().await.take();
@@ -99,6 +103,7 @@ impl CdpSessionGuard {
             &mut ws,
             &session_id,
             &axe_source,
+            run_expression,
             expected_loader.as_deref(),
         )
         .await
@@ -308,6 +313,7 @@ async fn run_axe_core_static(
     ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>,
     session_id: &str,
     axe_source: &str,
+    run_expression: &str,
     expected_loader: Option<&str>,
 ) -> Result<String, String> {
     // Wait for the page to load (lifecycle event or readyState), bounded, and
@@ -336,7 +342,7 @@ async fn run_axe_core_static(
         session_id,
         "Runtime.evaluate",
         serde_json::json!({
-            "expression": "axe.run()",
+            "expression": run_expression,
             "awaitPromise": true,
             "returnByValue": true,
         }),
