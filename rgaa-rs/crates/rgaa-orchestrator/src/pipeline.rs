@@ -3589,6 +3589,7 @@ mod routing_tests {
                     reviewed_at: "2026-11-30T10:00:00Z".into(),
                     reason: "reviewed".into(),
                     evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:review")],
+                    qualification: None,
                 });
             }
         }
@@ -4242,6 +4243,7 @@ mod routing_tests {
             reviewed_at: "2026-11-30T09:00:00Z".into(),
             reason: "field is labelled".into(),
             evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:test")],
+            qualification: None,
         });
         mark_deterministically_not_applicable(&mut reviewed);
         assert_eq!(reviewed.status, CriterionStatus::Pass);
@@ -4331,6 +4333,7 @@ mod routing_tests {
             reviewed_at: "2026-11-30T09:00:00Z".into(),
             reason: "test performed".into(),
             evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:review")],
+            qualification: None,
         });
         reviewed.automated_verdict = Some(rgaa_core::AutomatedVerdict::Fail);
         let mut pages = vec![PageResult {
@@ -4413,6 +4416,7 @@ mod routing_tests {
             reviewed_at: "2026-11-30T09:00:00Z".into(),
             reason: "alternative missing".into(),
             evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:manual")],
+            qualification: None,
         });
         let page = PageResult {
             url: "https://example.test".into(),
@@ -4461,6 +4465,7 @@ mod routing_tests {
                 reviewed_at: "2026-11-30T11:00:00Z".into(),
                 reason: "manual review resolves the remaining checks".into(),
                 evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:reviewed")],
+                qualification: None,
             });
         let pages = [PageResult {
             url: "https://example.test".into(),
@@ -4508,6 +4513,7 @@ mod routing_tests {
                 reviewed_at: "2026-11-30T11:00:00Z".into(),
                 reason: "confirmed not applicable".into(),
                 evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:reviewed")],
+                qualification: None,
             });
         let pages = [PageResult {
             url: "https://example.test".into(),
@@ -4558,6 +4564,7 @@ mod routing_tests {
                 reviewed_at: "2026-12-03T10:00:00Z".into(),
                 reason: "shared header reviewed".into(),
                 evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:header")],
+                qualification: None,
             });
         let reference = criteria
             .iter_mut()

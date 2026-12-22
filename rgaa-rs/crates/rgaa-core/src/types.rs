@@ -69,6 +69,26 @@ pub struct ReviewEvent {
     /// Evidence the reviewer used for this decision.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<crate::EvidenceRef>,
+    /// What the reviewer adds to the status (#430, #431). `None` on events
+    /// recorded before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualification: Option<ReviewQualification>,
+}
+
+/// Impact and test environment a reviewer states in a review decision. These
+/// are human inputs (R5): a machine may only propose an impact (R3).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReviewQualification {
+    /// User impact of the non-conformity this decision confirms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impact: Option<crate::UserImpact>,
+    /// The non-conformity is a quick win.
+    #[serde(default)]
+    pub quick_win: bool,
+    /// Assistive technology the reviewer used and cites, e.g. `NVDA 2026.3`.
+    /// It is the only way a reviewer declares one in the report (#430).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technologie_assistance: Option<String>,
 }
 
 /// Generic approval state for any deliverable (research plans, patches, briefs, etc.).
@@ -742,6 +762,7 @@ mod tests {
             reviewed_at: "2026-10-07T10:00:00Z".into(),
             reason: "alternative absente".into(),
             evidence: vec![crate::EvidenceRef::new("dom", "sha256:test")],
+            qualification: None,
         }];
         let decoded: CriterionResult = serde_json::from_str(&serde_json::to_string(&result)?)?;
         assert_eq!(decoded, result);

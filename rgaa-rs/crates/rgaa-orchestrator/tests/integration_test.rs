@@ -49,6 +49,7 @@ fn mock_criterion_result(criterion_id: &str, status: CriterionStatus) -> Criteri
                 reviewed_at: "2026-11-30T10:00:00Z".into(),
                 reason: "fixture reviewed by hand".into(),
                 evidence,
+                qualification: None,
             }]
         } else {
             Vec::new()

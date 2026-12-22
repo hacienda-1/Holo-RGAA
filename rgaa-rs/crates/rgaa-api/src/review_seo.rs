@@ -185,6 +185,7 @@ pub(crate) async fn decide(
             } else {
                 CriterionStatus::NeedsReview
             },
+            qualification: None,
         };
         let d = ReviewDecision::sur_page(
             p.controle.clone(),

@@ -3,11 +3,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{TimeZone, Utc};
-use rgaa_cli::commands::review::{apply_review, run, ReviewArgs, ReviewError, ReviewStatus};
+use rgaa_cli::commands::review::{
+    apply_review, run, ImpactArg, ReviewArgs, ReviewError, ReviewStatus,
+};
 use rgaa_cli::commands::CommonArgs;
 use rgaa_core::{
     AuditResult, AuditType, AutomatedVerdict, Classification, CriterionResult, CriterionStatus,
-    EvidenceRef, PageResult, ReviewEvent, VerdictBasis,
+    EvidenceRef, PageResult, ReviewEvent, UserImpact, VerdictBasis,
 };
 
 static TEST_DIRECTORY_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -117,6 +119,9 @@ fn args(input: &Path, criterion: &str, status: ReviewStatus) -> ReviewArgs {
         reason: "verified against the source page".to_owned(),
         evidence: None,
         url: None,
+        impact: None,
+        quick_win: false,
+        assistive_technology: None,
     }
 }
 
@@ -156,6 +161,7 @@ fn applying_review_preserves_prediction_confidence_and_evidence() {
             reviewed_at: "2026-10-07T12:34:56Z".to_owned(),
             reason: "missing description".to_owned(),
             evidence: evidence.clone(),
+            qualification: None,
         }]
     );
 }
@@ -477,4 +483,62 @@ fn command_rejects_malformed_json_and_invalid_author_or_reason() {
     let mut empty_reason = args(&input, "1.1", ReviewStatus::Pass);
     empty_reason.reason = "\t".to_owned();
     assert_eq!(run(empty_reason).unwrap_err().exit_code(), 2);
+}
+
+/// #431 / #430: the reviewer states impact, quick win and assistive technology
+/// in the review decision itself, and they are stored on the event (R5).
+#[test]
+fn command_stores_impact_quick_win_and_assistive_technology_on_the_decision() {
+    let directory = TestDirectory::new();
+    let input = directory.path("qualified.json");
+    fs::write(
+        &input,
+        serde_json::to_vec(&audit(&["https://a.test"], &["12.9"])).unwrap(),
+    )
+    .unwrap();
+
+    let mut qualified = args(&input, "12.9", ReviewStatus::Fail);
+    qualified.impact = Some(ImpactArg::Bloquant);
+    qualified.quick_win = true;
+    qualified.assistive_technology = Some(" NVDA 2026.3 ".to_owned());
+    run(qualified).unwrap();
+
+    let reviewed: AuditResult = serde_json::from_slice(&fs::read(&input).unwrap()).unwrap();
+    let qualification = reviewed.pages[0].criteria[0].review_events[0]
+        .qualification
+        .clone()
+        .expect("the decision carries the reviewer's qualification");
+    assert_eq!(qualification.impact, Some(UserImpact::Bloquant));
+    assert!(qualification.quick_win);
+    assert_eq!(
+        qualification.technologie_assistance.as_deref(),
+        Some("NVDA 2026.3")
+    );
+}
+
+#[test]
+fn a_plain_review_carries_no_qualification_and_impact_needs_a_failed_status() {
+    let directory = TestDirectory::new();
+    let input = directory.path("plain.json");
+    fs::write(
+        &input,
+        serde_json::to_vec(&audit(&["https://a.test"], &["1.1"])).unwrap(),
+    )
+    .unwrap();
+
+    let mut pass_with_impact = args(&input, "1.1", ReviewStatus::Pass);
+    pass_with_impact.impact = Some(ImpactArg::Majeur);
+    assert!(
+        run(pass_with_impact).is_err(),
+        "an impact qualifies a failure only"
+    );
+    let untouched: AuditResult = serde_json::from_slice(&fs::read(&input).unwrap()).unwrap();
+    assert!(untouched.pages[0].criteria[0].review_events.is_empty());
+
+    run(args(&input, "1.1", ReviewStatus::Pass)).unwrap();
+    let reviewed: AuditResult = serde_json::from_slice(&fs::read(&input).unwrap()).unwrap();
+    assert_eq!(
+        reviewed.pages[0].criteria[0].review_events[0].qualification,
+        None
+    );
 }
