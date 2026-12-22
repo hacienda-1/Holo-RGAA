@@ -1986,6 +1986,21 @@ mod identity_authorization_tests {
         ] {
             assert_eq!(verifier_appel(tool, &granted, &connector), Ok(()), "{tool}");
         }
+        let uppercase_uuid = serde_json::json!({
+            "compte_id": "550E8400-E29B-41D4-A716-446655440000"
+        });
+        let canonical_uuid = contexte(
+            vec![accord(
+                "alice",
+                "550e8400-e29b-41d4-a716-446655440000",
+                Role::Connecteurs,
+            )],
+            "alice",
+        );
+        assert_eq!(
+            verifier_appel("compte.connecteur_lister", &uppercase_uuid, &canonical_uuid),
+            Ok(())
+        );
         let collector = contexte(vec![accord("alice", "compte-a", Role::Collecte)], "alice");
         for tool in ["connecteur_importer", "compte.connecteur_importer"] {
             assert_eq!(verifier_appel(tool, &granted, &collector), Ok(()), "{tool}");

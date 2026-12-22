@@ -70,7 +70,14 @@ pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(
     if compte_id.is_empty() {
         return None;
     }
-    Some((compte_id.to_owned(), action))
+    let compte_id = if tool.starts_with("connecteur_") || tool.starts_with("compte.connecteur_") {
+        uuid::Uuid::parse_str(compte_id)
+            .map(|id| id.to_string())
+            .unwrap_or_else(|_| compte_id.to_owned())
+    } else {
+        compte_id.to_owned()
+    };
+    Some((compte_id, action))
 }
 
 /// Les outils de gestion des comptes eux-mêmes (création, import) : sans
