@@ -91,7 +91,10 @@ pub fn render_export_pack_json(pack: &ExportPack) -> Result<String, ReportError>
 
 fn csv_field(value: &str) -> String {
     let value = if matches!(
-        value.trim_start_matches(|character: char| character.is_whitespace()).as_bytes().first(),
+        value
+            .trim_start_matches(|character: char| character.is_whitespace())
+            .as_bytes()
+            .first(),
         Some(b'=' | b'+' | b'-' | b'@')
     ) {
         format!("'{value}")
