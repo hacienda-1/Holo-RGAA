@@ -14,9 +14,9 @@ Every one of the 106 criteria is classified in `rgaa-core/data/rgaa-4.1.2/automa
 
 | Catalog classification | Count | Method |
 |------------------------|-------|--------|
-| **Fully automatable** (`Deterministe`) | 45 | Catalog classification; installed probes still vary by criterion, and partial probes cannot produce a conformant `Pass` |
-| **Partially automatable** (`IaAssiste`) | 45 | MyIA LLM evaluates judgment-required criteria using page context (alt-text relevance, focus visibility, reading order, link purpose, media alternatives); low confidence escalates to `NeedsReview`, never a fake PASS |
-| **Not automatable** (`Manuel`) | 16 | Human decision guided by the IGT/test protocol; the result declares the audit incomplete until they are decided |
+| **Fully automatable** (`Deterministe`) | 43 | Catalog classification; installed probes still vary by criterion, and partial probes cannot produce a conformant `Pass` |
+| **Partially automatable** (`IaAssiste`) | 48 | MyIA LLM evaluates judgment-required criteria using page context (alt-text relevance, focus visibility, reading order, link purpose, media alternatives); low confidence escalates to `NeedsReview`, never a fake PASS |
+| **Not automatable** (`Manuel`) | 15 | Human decision guided by the IGT/test protocol; the result declares the audit incomplete until they are decided |
 
 These are catalog labels, not engine routing counts. Some `Deterministe` criteria are still decided by partial DOM probes and some `IaAssiste` criteria use axe evidence first; partial mechanisms can only produce `Fail`/`NeedsReview`, never a conformant `Pass`.
 

@@ -75,7 +75,9 @@ const CLASSIFICATION: &[(&str, Classification, &str)] = &[
     ("9.3", Classification::Deterministe, "1.3.1"),
     ("9.4", Classification::Deterministe, "1.3.1"),
     ("10.1", Classification::Deterministe, "1.3.2"),
-    ("10.2", Classification::Deterministe, "1.3.2"),
+    // 10.2, 10.11 and 10.14 are IaAssiste by decision (#181, 2026-12-22): no real
+    // deterministic measure backs them, so none may default to Pass.
+    ("10.2", Classification::IaAssiste, "1.3.2"),
     ("10.3", Classification::IaAssiste, "1.3.2, 2.4.3"),
     ("10.4", Classification::Deterministe, "1.4.4"),
     ("10.5", Classification::Deterministe, "1.4.4"),
@@ -84,10 +86,10 @@ const CLASSIFICATION: &[(&str, Classification, &str)] = &[
     ("10.8", Classification::Deterministe, "1.4.4"),
     ("10.9", Classification::Deterministe, "1.3.2"),
     ("10.10", Classification::IaAssiste, "1.3.3, 1.4.1"),
-    ("10.11", Classification::Deterministe, "1.3.2"),
+    ("10.11", Classification::IaAssiste, "1.3.2"),
     ("10.12", Classification::Deterministe, "2.4.6"),
     ("10.13", Classification::Deterministe, "2.4.6"),
-    ("10.14", Classification::Deterministe, "1.3.1"),
+    ("10.14", Classification::IaAssiste, "1.3.1"),
     ("11.1", Classification::Deterministe, "1.3.1, 4.1.2"),
     ("11.2", Classification::IaAssiste, "2.4.6, 2.5.3, 3.3.2"),
     ("11.3", Classification::IaAssiste, "3.2.4"),
@@ -258,6 +260,37 @@ mod tests {
                 c.id
             );
         }
+    }
+
+    /// #181 / #1065: 10.2, 10.11 and 10.14 have no real deterministic measure behind
+    /// them, so they are assisted like the other partial criteria, never `Deterministe`.
+    /// The counters below move with them: 43 / 48 / 15 by catalog label.
+    #[test]
+    fn criteria_without_a_real_deterministic_measure_are_ia_assiste() {
+        for id in ["10.2", "10.11", "10.14"] {
+            assert_eq!(
+                RgaaCriteria::classification_for(id),
+                Some(Classification::IaAssiste),
+                "{id}"
+            );
+            assert!(!RgaaCriteria::deterministe().iter().any(|c| c.id == id));
+            assert!(RgaaCriteria::ia_assiste().iter().any(|c| c.id == id));
+        }
+        // The hand-kept table agrees with what the catalog derives.
+        for (id, classification, _) in CLASSIFICATION {
+            if ["10.2", "10.11", "10.14"].contains(id) {
+                assert_eq!(*classification, Classification::IaAssiste, "{id}");
+            }
+        }
+        let count = |c: Classification| {
+            RgaaCriteria::all()
+                .iter()
+                .filter(|criterion| criterion.classification == c)
+                .count()
+        };
+        assert_eq!(count(Classification::Deterministe), 43);
+        assert_eq!(count(Classification::IaAssiste), 48);
+        assert_eq!(count(Classification::Manuel), 15);
     }
 
     /// The index must answer exactly what the linear scan it replaced answered,
