@@ -209,10 +209,15 @@ async fn rendered_image_is_non_empty_and_reaches_the_model() {
     let port = serve(dir).expect("fixture server");
     let url = format!("http://127.0.0.1:{port}/alt-carriers.html");
 
-    let b64 = ObscuraBridge::new()
-        .screenshot(&url)
-        .await
-        .expect("capture de la page");
+    // `screenshot` passe par un serveur CDP : on lance le sien, sur un port éphémère, comme
+    // les autres tests navigateur (jamais le 9222 fixe, qui n'existe pas en CI).
+    let mut bridge = ObscuraBridge::new()
+        .with_ephemeral_port()
+        .expect("allocate a CDP port");
+    bridge.start_server().await.expect("start Obscura");
+    let shot = bridge.screenshot(&url).await;
+    bridge.stop_server().await;
+    let b64 = shot.expect("capture de la page");
     let png = base64::engine::general_purpose::STANDARD
         .decode(&b64)
         .expect("la capture est du base64 valide");
