@@ -292,18 +292,19 @@ mod tests {
 
     #[test]
     fn csv_writer_propage_les_erreurs_de_ligne() {
-        struct FailAfterHeader {
+        struct FailAfterWrites {
+            allowed: usize,
             writes: usize,
         }
 
-        impl std::fmt::Write for FailAfterHeader {
+        impl std::fmt::Write for FailAfterWrites {
             fn write_str(&mut self, _: &str) -> std::fmt::Result {
                 unreachable!("write_fmt is overridden")
             }
 
             fn write_fmt(&mut self, _: std::fmt::Arguments<'_>) -> std::fmt::Result {
-                if self.writes == 0 {
-                    self.writes = 1;
+                if self.writes < self.allowed {
+                    self.writes += 1;
                     Ok(())
                 } else {
                     Err(std::fmt::Error)
@@ -311,9 +312,16 @@ mod tests {
             }
         }
 
-        let mut out = FailAfterHeader { writes: 0 };
-        assert!(write_auto_research_csv(&research(), &mut out).is_err());
-        assert_eq!(out.writes, 1);
+        // Header, cluster, constat and opportunite writes must each propagate
+        // their error and stop before attempting another row.
+        for allowed in 0..=3 {
+            let mut out = FailAfterWrites { allowed, writes: 0 };
+            assert!(
+                write_auto_research_csv(&research(), &mut out).is_err(),
+                "expected error after {allowed} successful writes"
+            );
+            assert_eq!(out.writes, allowed);
+        }
     }
 
     #[test]
@@ -331,6 +339,30 @@ mod tests {
         };
 
         let json = render_export_pack_json(&pack).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["recherche_auto"]["plan_id"], "plan-1");
+        assert_eq!(value["recherche_auto"]["statut"], "completed");
+        assert_eq!(
+            value["recherche_auto"]["clusters"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            value["recherche_auto"]["constats"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            value["recherche_auto"]["opportunites"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
         let restored: ExportPack = serde_json::from_str(&json).unwrap();
         assert_eq!(restored, pack);
     }
