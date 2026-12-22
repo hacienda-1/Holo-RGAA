@@ -155,6 +155,113 @@ use rgaa_rules::AxeMapper;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+const NAVIGATION_DNS_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn navigation_domain_is_public(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    let host = host.trim_end_matches('.');
+    !host.is_empty()
+        && host != "localhost"
+        && !host.ends_with(".localhost")
+        && !host.ends_with(".local")
+        && !host.ends_with(".internal")
+        && host != "metadata"
+        && !host.starts_with("metadata.")
+}
+
+fn navigation_ip_is_public(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => {
+            !ip.is_private()
+                && !ip.is_loopback()
+                && !ip.is_link_local()
+                && !ip.is_unspecified()
+                && !ip.is_multicast()
+                && !ip.is_broadcast()
+                && ip.octets()[0] != 0
+        }
+        std::net::IpAddr::V6(ip) => {
+            !ip.is_unspecified()
+                && !ip.is_loopback()
+                && !ip.is_multicast()
+                && !ip.is_unique_local()
+                && !ip.is_unicast_link_local()
+                && !ip
+                    .to_ipv4_mapped()
+                    .is_some_and(|mapped| !navigation_ip_is_public(std::net::IpAddr::V4(mapped)))
+        }
+    }
+}
+
+/// Re-resolves a browser navigation target and rejects any private destination.
+///
+/// A hostname can answer with a public address to a pre-navigation check and with a private
+/// address to Chrome (DNS rebinding), so the target is resolved again against the shared egress
+/// policy right before use. Fails closed on malformed URLs, forbidden domains or IPs, mixed
+/// public/private answers, DNS errors and timeouts.
+///
+/// # Errors
+/// Returns [`ObscuraError::PolicyDenied`] when the destination is not known to be public.
+pub(crate) async fn validate_navigation_egress(raw: &str) -> Result<(), ObscuraError> {
+    let parsed = url::Url::parse(raw).map_err(|_| {
+        ObscuraError::PolicyDenied("egress policy denied: destination is not public".into())
+    })?;
+    validate_navigation_egress_with(&parsed, tokio::net::lookup_host).await
+}
+
+/// Same policy with an injectable resolver, so rebinding between two checks is testable.
+async fn validate_navigation_egress_with<'a, Fut, I>(
+    url: &'a url::Url,
+    lookup: impl FnOnce((&'a str, u16)) -> Fut,
+) -> Result<(), ObscuraError>
+where
+    Fut: std::future::Future<Output = std::io::Result<I>>,
+    I: Iterator<Item = std::net::SocketAddr>,
+{
+    if std::env::var("OBSCURA_ALLOW_PRIVATE_NETWORK")
+        .ok()
+        .as_deref()
+        == Some("1")
+    {
+        return Ok(());
+    }
+    let denied =
+        || ObscuraError::PolicyDenied("egress policy denied: destination is not public".into());
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(denied());
+    }
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) if navigation_ip_is_public(std::net::IpAddr::V4(ip)) => Ok(()),
+        Some(url::Host::Ipv6(ip)) if navigation_ip_is_public(std::net::IpAddr::V6(ip)) => Ok(()),
+        Some(url::Host::Domain(host)) => {
+            if !navigation_domain_is_public(host) {
+                return Err(denied());
+            }
+            let Some(port) = url.port_or_known_default() else {
+                return Err(denied());
+            };
+            let addresses = tokio::time::timeout(NAVIGATION_DNS_TIMEOUT, lookup((host, port)))
+                .await
+                .map_err(|_| denied())?
+                .map_err(|_| denied())?
+                .collect::<Vec<_>>();
+            if addresses.is_empty()
+                || addresses
+                    .iter()
+                    .any(|address| !navigation_ip_is_public(address.ip()))
+            {
+                return Err(denied());
+            }
+            Ok(())
+        }
+        Some(url::Host::Ipv4(_) | url::Host::Ipv6(_)) => Err(denied()),
+        None => Err(denied()),
+    }
+}
+
 /// Obscura 0.2.4 keeps `!important` inside `style.getPropertyValue()` and answers `""` to
 /// `getPropertyPriority()`, so axe's `avoid-inline-spacing` (10.12) could never fire.
 /// A conforming engine never puts `!important` in the value, so there the shim is inert.
@@ -1174,6 +1281,9 @@ impl ObscuraBridge {
         screenshot_writer: Option<&ScreenshotWriter>,
     ) -> Result<AnalyzePageResult, ObscuraError> {
         request.validate_supported()?;
+        // Resolve and revalidate the initial target before the browser connects: an earlier
+        // check by the caller is not bound to Chrome's own DNS lookup.
+        validate_navigation_egress(&request.url).await?;
         let started = Instant::now();
         let axe_source = self.fetch_axe_source();
         let mut attempt = 0;
@@ -1212,6 +1322,10 @@ impl ObscuraBridge {
                 }
             }
         };
+        // Re-resolve the browser-reported URL before returning findings or running the
+        // network capture navigation, so a DNS answer that flipped to a private address is
+        // rejected even when the hostname is unchanged.
+        validate_navigation_egress(&final_url).await?;
         let violations = match serde_json::from_str::<serde_json::Value>(&raw) {
             Ok(violations) => violations,
             Err(error) => {
@@ -4624,9 +4738,98 @@ mod tests {
         .is_err());
     }
 
+    #[tokio::test]
+    async fn navigation_egress_rejects_private_addresses_before_browser_navigation() {
+        for url in [
+            "http://127.0.0.1:8080/",
+            "http://[::1]/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.5/",
+            "http://metadata.google.internal/",
+            "http://user:pass@1.1.1.1/",
+            "file:///etc/passwd",
+            "not a url",
+        ] {
+            assert!(
+                matches!(
+                    validate_navigation_egress(url).await,
+                    Err(ObscuraError::PolicyDenied(_))
+                ),
+                "{url}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn navigation_egress_rejects_dns_rebinding_between_validation_and_navigation() {
+        let parsed = url::Url::parse("https://rebind.example/").expect("valid URL");
+        // First resolution (pre-navigation) answers with a public address...
+        let before = validate_navigation_egress_with(&parsed, |(host, port)| {
+            assert_eq!((host, port), ("rebind.example", 443));
+            std::future::ready(Ok(std::iter::once(std::net::SocketAddr::from((
+                [93, 184, 216, 34],
+                port,
+            )))))
+        })
+        .await;
+        assert!(before.is_ok());
+
+        // ...then the attacker rebinds the name to a private address for Chrome.
+        let after = validate_navigation_egress_with(&parsed, |(host, port)| {
+            assert_eq!((host, port), ("rebind.example", 443));
+            std::future::ready(Ok(std::iter::once(std::net::SocketAddr::from((
+                [169, 254, 169, 254],
+                port,
+            )))))
+        })
+        .await;
+        assert!(matches!(after, Err(ObscuraError::PolicyDenied(_))));
+    }
+
+    #[tokio::test]
+    async fn navigation_egress_fails_closed_on_mixed_or_failed_dns_answers() {
+        let parsed = url::Url::parse("https://mixed.example/").expect("valid URL");
+        let mixed = validate_navigation_egress_with(&parsed, |(_, port)| {
+            std::future::ready(Ok([
+                std::net::SocketAddr::from(([93, 184, 216, 34], port)),
+                std::net::SocketAddr::from(([10, 0, 0, 1], port)),
+            ]
+            .into_iter()))
+        })
+        .await;
+        assert!(matches!(mixed, Err(ObscuraError::PolicyDenied(_))));
+
+        let empty = validate_navigation_egress_with(&parsed, |(_, _)| {
+            std::future::ready(Ok(std::iter::empty::<std::net::SocketAddr>()))
+        })
+        .await;
+        assert!(matches!(empty, Err(ObscuraError::PolicyDenied(_))));
+
+        let failed = validate_navigation_egress_with(&parsed, |(_, _)| {
+            std::future::ready(Err::<std::iter::Empty<std::net::SocketAddr>, _>(
+                std::io::Error::other("resolver unavailable"),
+            ))
+        })
+        .await;
+        assert!(matches!(failed, Err(ObscuraError::PolicyDenied(_))));
+    }
+
     /// A substrate path that cannot exist, so a start attempt stops at the
     /// version check instead of spawning a real server.
     const MISSING_BINARY: &str = "/nonexistent/rgaa-test/obscura";
+
+    #[tokio::test]
+    async fn analyze_rejects_private_url_before_starting_browser() {
+        let bridge = ObscuraBridge::with_binary_path(MISSING_BINARY.into());
+        let request = AnalyzeRequest {
+            url: "http://169.254.169.254/latest/meta-data/".into(),
+            config: AnalyzeConfig::default(),
+        };
+        assert!(matches!(
+            bridge.analyze(&request).await,
+            Err(ObscuraError::PolicyDenied(_))
+        ));
+    }
 
     async fn run_keyboard_with_focuses(focuses: Vec<serde_json::Value>) -> IgtResult {
         run_keyboard_with_initial_focus(serde_json::Value::Null, focuses).await

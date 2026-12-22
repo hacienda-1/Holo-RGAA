@@ -8,6 +8,7 @@ use std::sync::mpsc as std_mpsc;
 use std::thread;
 
 use crate::config::AnalyzeRequest;
+use crate::validate_navigation_egress;
 use crate::evidence::{EvidenceArtifact, EvidenceStore};
 use crate::guided::{GuidedAction, GuidedExecutor, GuidedObservation, GuidedRunResult, GuidedTest};
 use crate::results::{AnalyzePageResult, ObscuraError};
@@ -322,6 +323,7 @@ impl BrowserWorker {
             request.validate_supported()?;
             let started = std::time::Instant::now();
 
+            validate_navigation_egress(&request.url).await?;
             let mut page =
                 self.browser.new_page().await.map_err(|e| {
                     ObscuraError::ProcessStartup(format!("failed to create page: {e}"))
@@ -330,6 +332,13 @@ impl BrowserWorker {
             page.goto(&request.url)
                 .await
                 .map_err(|e| ObscuraError::Navigation(format!("navigation failed: {e}")))?;
+            let navigated_url = page.url();
+            if navigated_url.is_empty() {
+                return Err(ObscuraError::Navigation(
+                    "browser did not report the navigated URL".into(),
+                ));
+            }
+            validate_navigation_egress(&navigated_url).await?;
 
             page.settle(request.config.timeout_ms).await;
 
@@ -358,6 +367,7 @@ impl BrowserWorker {
                     "browser did not report the final URL".into(),
                 ));
             }
+            validate_navigation_egress(&final_url).await?;
 
             let violations_json =
                 page.evaluate(
