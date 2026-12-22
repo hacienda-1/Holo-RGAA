@@ -47,10 +47,16 @@ pub enum ReplayAction {
 impl ReplayActionInput {
     fn into_trace(self) -> Result<ReplayAction, String> {
         match self {
-            Self::Navigate { url } if url.starts_with("http://") || url.starts_with("https://") => {
-                Ok(ReplayAction::Navigate { url })
+            Self::Navigate { url } => {
+                let is_http = url::Url::parse(&url)
+                    .map(|parsed| matches!(parsed.scheme(), "http" | "https"))
+                    .unwrap_or(false);
+                if is_http {
+                    Ok(ReplayAction::Navigate { url })
+                } else {
+                    Err("navigate action requires an http(s) URL".into())
+                }
             }
-            Self::Navigate { .. } => Err("navigate action requires an http(s) URL".into()),
             Self::ClickRef { reference } if !reference.trim().is_empty() => {
                 Ok(ReplayAction::ClickRef { reference })
             }
@@ -80,6 +86,13 @@ pub struct ExplorationTarget {
     pub name: Option<String>,
 }
 
+/// Validated replay input, safe to prepare before starting the browser.
+#[derive(Debug, Clone)]
+pub struct ReplayPlan {
+    target: ExplorationTarget,
+    actions: Vec<ReplayAction>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ReplayableExploration {
     pub schema_version: &'static str,
@@ -100,12 +113,11 @@ pub struct ReplayableExploration {
 }
 
 impl ReplayableExploration {
-    pub fn from_result(
-        result: &ExplorationResult,
+    /// Validate replay input without starting a browser session.
+    pub fn prepare(
         target: ExplorationTarget,
         actions: Vec<ReplayActionInput>,
-        viewport: Option<(u32, u32)>,
-    ) -> Result<Self, String> {
+    ) -> Result<ReplayPlan, String> {
         if target.finding_id.trim().is_empty() || target.url.trim().is_empty() {
             return Err("finding_id and target URL are required".into());
         }
@@ -142,6 +154,15 @@ impl ReplayableExploration {
                 return Err(format!("state-changing action at index {index} must be followed by snapshot or assertion"));
             }
         }
+        Ok(ReplayPlan { target, actions })
+    }
+
+    /// Attach exploration observations to a previously validated replay plan.
+    pub fn from_plan(
+        result: &ExplorationResult,
+        plan: ReplayPlan,
+        viewport: Option<(u32, u32)>,
+    ) -> Self {
         let truncated = result
             .observations()
             .snapshot
@@ -157,17 +178,17 @@ impl ReplayableExploration {
                 .errors
                 .as_ref()
                 .is_some_and(|v| v.truncated);
-        Ok(Self {
+        Self {
             schema_version: "0.1",
             kind: "replayable_exploration",
-            finding_id: target.finding_id.clone(),
-            target,
+            finding_id: plan.target.finding_id.clone(),
+            target: plan.target,
             final_url: result.target_url().to_owned(),
             engine: result.engine.clone(),
             session: result.session.name.clone(),
             namespace: result.session.namespace.clone(),
             viewport,
-            actions,
+            actions: plan.actions,
             complete: !truncated,
             truncated,
             not_audit_evidence: true,
@@ -176,7 +197,18 @@ impl ReplayableExploration {
                 "agent-browser exploration".into(),
                 "reproduce through ObscuraBridge before audit use".into(),
             ],
-        })
+        }
+    }
+
+    /// Validate replay input and attach exploration observations.
+    pub fn from_result(
+        result: &ExplorationResult,
+        target: ExplorationTarget,
+        actions: Vec<ReplayActionInput>,
+        viewport: Option<(u32, u32)>,
+    ) -> Result<Self, String> {
+        let plan = Self::prepare(target, actions)?;
+        Ok(Self::from_plan(result, plan, viewport))
     }
 }
 
@@ -566,5 +598,39 @@ mod tests {
         )
         .expect_err("unobserved click");
         assert!(error.contains("followed by snapshot or assertion"));
+    }
+
+    #[test]
+    fn replay_plan_parses_http_urls_and_rejects_malformed_urls() {
+        let target = ExplorationTarget {
+            finding_id: "finding-1".into(),
+            url: "HTTPS://example.com/".into(),
+            selector: Some("#hero".into()),
+            role: None,
+            name: None,
+        };
+        let plan = ReplayableExploration::prepare(
+            target,
+            vec![ReplayActionInput::Navigate {
+                url: "HTTPS://example.com/".into(),
+            }],
+        )
+        .expect("uppercase HTTP scheme is valid");
+        assert!(matches!(plan.actions[0], ReplayAction::Navigate { .. }));
+
+        let error = ReplayableExploration::prepare(
+            ExplorationTarget {
+                finding_id: "finding-1".into(),
+                url: "https://example.com/".into(),
+                selector: Some("#hero".into()),
+                role: None,
+                name: None,
+            },
+            vec![ReplayActionInput::Navigate {
+                url: "http://".into(),
+            }],
+        )
+        .expect_err("missing host is not a navigable URL");
+        assert!(error.contains("http(s) URL"));
     }
 }

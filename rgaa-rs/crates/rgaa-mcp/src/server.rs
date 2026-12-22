@@ -2307,6 +2307,24 @@ tool_router_impl! {
             request: rmcp::handler::server::wrapper::Parameters<ExploreRequest>,
         ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
             let replay_context = request.0.clone();
+            let replay_plan = replay_context
+                .finding_id
+                .as_ref()
+                .map(|finding_id| {
+                    let target = rgaa_explore::ExplorationTarget {
+                        finding_id: finding_id.clone(),
+                        url: replay_context.url.clone(),
+                        selector: replay_context.target_selector.clone(),
+                        role: replay_context.target_role.clone(),
+                        name: replay_context.target_name.clone(),
+                    };
+                    rgaa_explore::ReplayableExploration::prepare(
+                        target,
+                        replay_context.actions.clone().unwrap_or_default(),
+                    )
+                })
+                .transpose()
+                .map_err(|error| McpFailure::invalid(error).into_error_data())?;
             let options = request
                 .0
                 .into_options()
@@ -2314,21 +2332,12 @@ tool_router_impl! {
             let result = rgaa_explore::explore(options)
                 .await
                 .map_err(|error| McpFailure::execution(error.to_string()).into_error_data())?;
-            let value = if let Some(finding_id) = replay_context.finding_id {
-                let target = rgaa_explore::ExplorationTarget {
-                    finding_id,
-                    url: replay_context.url,
-                    selector: replay_context.target_selector,
-                    role: replay_context.target_role,
-                    name: replay_context.target_name,
-                };
-                let trace = rgaa_explore::ReplayableExploration::from_result(
+            let value = if let Some(plan) = replay_plan {
+                let trace = rgaa_explore::ReplayableExploration::from_plan(
                     &result,
-                    target,
-                    replay_context.actions.unwrap_or_default(),
+                    plan,
                     replay_context.viewport.and_then(|v| (v.len() == 2).then_some((v[0], v[1]))),
-                )
-                .map_err(|error| McpFailure::invalid(error).into_error_data())?;
+                );
                 serde_json::to_value(trace)
             } else {
                 serde_json::to_value(result)
