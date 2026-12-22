@@ -11,7 +11,7 @@ use rgaa_core::{AuditType, CrawlConfig};
 use rgaa_license::LicenseGate;
 use rgaa_orchestrator::Orchestrator;
 
-use crate::groups::{gating_group, GroupGate, LicenseGroups};
+use crate::groups::{canonical_for_alias, gating_group, GroupGate, LicenseGroups};
 use crate::license::{denial_error_data_for_tool, tool_license, LicenseOutcome, ToolLicense};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1379,7 +1379,7 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 59] {
+    pub const fn tool_names() -> [&'static str; 39] {
         [
             "seo.list_controls",
             "seo.evaluate",
@@ -1417,26 +1417,6 @@ impl ToolServer {
             "compte.connecteur_importer",
             "compte.connecteur_inspecter",
             "compte.connecteur_revoquer",
-            "analyze",
-            "remediate",
-            "igt",
-            "audit_url",
-            "get_audit_result",
-            "list_audits",
-            "list_criteria",
-            "lint_static",
-            "source_map",
-            "verify_fix",
-            "get_test_methodology",
-            "list_analysis_plugins",
-            "run_analysis_plugin",
-            "compte_list",
-            "compte_get",
-            "compte_create",
-            "compte_add_asset",
-            "compte_import",
-            "compte_brief",
-            "compte_proposer_levier",
             "compte_proposer_recherche",
             "compte_demander_validation",
             "compte.verifier_rapport",
@@ -1444,7 +1424,7 @@ impl ToolServer {
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 60] {
+    pub const fn tool_names() -> [&'static str; 40] {
         [
             "explore",
             "seo.list_controls",
@@ -1483,26 +1463,6 @@ impl ToolServer {
             "compte.connecteur_importer",
             "compte.connecteur_inspecter",
             "compte.connecteur_revoquer",
-            "analyze",
-            "remediate",
-            "igt",
-            "audit_url",
-            "get_audit_result",
-            "list_audits",
-            "list_criteria",
-            "lint_static",
-            "source_map",
-            "verify_fix",
-            "get_test_methodology",
-            "list_analysis_plugins",
-            "run_analysis_plugin",
-            "compte_list",
-            "compte_get",
-            "compte_create",
-            "compte_add_asset",
-            "compte_import",
-            "compte_brief",
-            "compte_proposer_levier",
             "compte_proposer_recherche",
             "compte_demander_validation",
             "compte.verifier_rapport",
@@ -1597,6 +1557,8 @@ impl ToolServer {
         Self::tool_router()
             .list_all()
             .into_iter()
+            // Legacy aliases stay callable but are no longer discoverable (#1035).
+            .filter(|tool| canonical_for_alias(tool.name.as_ref()).is_none())
             .filter(|tool| {
                 gating_group(tool.name.as_ref()).is_none_or(|group| self.group_gate.enabled(group))
             })

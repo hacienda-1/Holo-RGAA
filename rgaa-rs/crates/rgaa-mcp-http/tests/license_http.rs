@@ -149,6 +149,46 @@ async fn grouped_and_legacy_analyze_names_share_dispatch_and_license_checks() {
     assert_eq!(header(&admitted, "x-ratelimit-remaining"), Some("9"));
 }
 
+/// #1035 : an alias keeps working (same result, same licence decision) and says it is
+/// deprecated; the canonical name carries no such marker.
+#[tokio::test]
+async fn legacy_alias_calls_work_and_announce_their_deprecation() {
+    let addr = spawn(free_gate(), None).await;
+
+    let alias = post(addr, &lint(1)).await;
+    assert_eq!(alias.status().as_u16(), 200);
+    assert_eq!(header(&alias, "deprecation"), Some("true"));
+    assert_eq!(
+        header(&alias, "x-rgaa-tool-replacement"),
+        Some("a11y.lint_static")
+    );
+    let body: Value = alias.json().await.expect("json");
+    assert_eq!(
+        body["result"]["_meta"]["deprecation"]["use"],
+        "a11y.lint_static"
+    );
+    assert!(body["result"]["structuredContent"].is_object());
+
+    // A refusal through an alias is marked too.
+    let refused = post(addr, &analyze(2)).await;
+    assert_eq!(refused.status().as_u16(), 402);
+    assert_eq!(header(&refused, "deprecation"), Some("true"));
+
+    let canonical = post(
+        addr,
+        &call(
+            3,
+            "a11y.lint_static",
+            json!({"sources":[{"path":"a.html","content":"<img src=x>"}]}),
+        ),
+    )
+    .await;
+    assert_eq!(canonical.status().as_u16(), 200);
+    assert_eq!(header(&canonical, "deprecation"), None);
+    let body: Value = canonical.json().await.expect("json");
+    assert!(body["result"]["_meta"].is_null());
+}
+
 #[tokio::test]
 async fn source_map_refusal_names_tool_and_feature_over_http() {
     let addr = spawn(free_gate(), None).await;

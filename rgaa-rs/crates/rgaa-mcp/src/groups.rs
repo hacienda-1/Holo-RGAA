@@ -101,6 +101,47 @@ pub fn gating_group(name: &str) -> Option<&str> {
     group_of_tool(name)
 }
 
+/// Legacy un-namespaced names, each with the canonical namespaced tool that replaces it.
+///
+/// Aliases are an HTTP/stdio compatibility contract only: they are not listed by
+/// `tools/list` (#1035) but keep dispatching to the canonical handler, so licence and
+/// behaviour are identical. Names with no namespaced twin (`compte_proposer_recherche`,
+/// `compte_demander_validation`) are canonical and absent here.
+pub const LEGACY_ALIASES: &[(&str, &str)] = &[
+    ("analyze", "a11y.analyze"),
+    ("remediate", "a11y.remediate"),
+    ("igt", "a11y.igt"),
+    ("audit_url", "a11y.audit_url"),
+    ("get_audit_result", "a11y.get_audit_result"),
+    ("list_audits", "a11y.list_audits"),
+    ("list_criteria", "a11y.list_criteria"),
+    ("lint_static", "a11y.lint_static"),
+    ("source_map", "depot.source_map"),
+    ("verify_fix", "a11y.verify_fix"),
+    ("get_test_methodology", "a11y.get_test_methodology"),
+    ("list_analysis_plugins", "a11y.list_analysis_plugins"),
+    ("run_analysis_plugin", "a11y.run_analysis_plugin"),
+    ("compte_list", "compte.list_comptes_clients"),
+    ("compte_get", "compte.get_compte_client"),
+    ("compte_create", "compte.creer_compte_client"),
+    ("compte_add_asset", "compte.ajouter_actif"),
+    ("compte_import", "compte.importer_comptes_clients"),
+    ("compte_brief", "compte.brief_de_compte"),
+    ("compte_proposer_levier", "compte.proposer_levier"),
+];
+
+/// Compatibility window announced to clients still calling an alias.
+pub const ALIAS_COMPATIBILITY_NOTICE: &str =
+    "Alias retiré de tools/list ; appel toujours accepté pendant la période de compatibilité \
+     (au moins deux versions mineures de rgaa-mcp, retrait annoncé au CHANGELOG).";
+
+/// The canonical tool name when `name` is a legacy alias.
+pub fn canonical_for_alias(name: &str) -> Option<&'static str> {
+    LEGACY_ALIASES
+        .iter()
+        .find_map(|(alias, canonical)| (*alias == name).then_some(*canonical))
+}
+
 /// Returns the dispatch name for a canonical or legacy MCP tool name.
 ///
 /// Qualified names are reduced to their final component only when their
@@ -136,6 +177,17 @@ mod tests {
         assert_eq!(dispatch_name("eaa.get_profile"), "get_profile");
         assert_eq!(dispatch_name("analyze"), "analyze");
         assert_eq!(dispatch_name("unknown.analyze"), "unknown.analyze");
+    }
+
+    #[test]
+    fn every_alias_dispatches_like_its_canonical_name() {
+        for (alias, canonical) in LEGACY_ALIASES {
+            assert_eq!(group_of_tool(alias), group_of_tool(canonical), "{alias}");
+            assert!(canonical.contains('.'), "{canonical} is not namespaced");
+            assert_eq!(canonical_for_alias(canonical), None);
+        }
+        assert_eq!(canonical_for_alias("analyze"), Some("a11y.analyze"));
+        assert_eq!(canonical_for_alias("compte_proposer_recherche"), None);
     }
 
     #[test]
