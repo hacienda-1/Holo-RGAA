@@ -11,6 +11,7 @@ use rgaa_core::{
     ConformityStatus, CriterionResult, CriterionStatus, PageResult, RgaaCatalog, RgaaCriteria,
 };
 
+pub mod auto_research;
 pub mod brand;
 pub mod declaration;
 pub mod depot;
@@ -29,6 +30,10 @@ pub mod report;
 pub mod sources;
 pub mod ue;
 
+pub use auto_research::{
+    render_auto_research_csv, render_auto_research_html, render_auto_research_json,
+    render_export_pack_json, write_auto_research_csv,
+};
 pub use brand::{BrandLogo, CabinetBrand};
 pub use declaration::{
     environnements_depuis_preuves, environnements_en_texte, environnements_utilises,
@@ -48,8 +53,9 @@ pub use format::ReportFormat;
 pub use gouvernance::{autoriser_generation, OverrideGouvernance, PackVersion, PEREMPTION_JOURS};
 pub use grille::render_grille_csv;
 pub use guard::{
-    schema_export_pack, validate_export, Conservation, Contact, ContenuNonSoumis, Derogation,
-    ExportPack, PageEchantillon, PresomptionConformite, ECHANTILLON_MIN,
+    schema_export_pack, validate_export, BlockerResume, ClusterResume, Conservation, ConstatResume,
+    Contact, ContenuNonSoumis, Derogation, ExportPack, OpportuniteResume, PageEchantillon,
+    PresomptionConformite, RechercheAuto, ECHANTILLON_MIN,
 };
 pub use packs::{mention_fr, pack, PackPays, Pays};
 pub use report::{render, render_with_brand};
