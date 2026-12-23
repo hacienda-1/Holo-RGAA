@@ -39,11 +39,13 @@ async fn audit(pool: &PgPool, org: Uuid, id: &str, created_at: DateTime<Utc>) {
 }
 
 async fn count(pool: &PgPool, table: &str, org: Uuid) -> i64 {
-    sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE org_id = $1"))
-        .bind(org)
-        .fetch_one(pool)
-        .await
-        .expect("count")
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM {table} WHERE org_id = $1"
+    )))
+    .bind(org)
+    .fetch_one(pool)
+    .await
+    .expect("count")
 }
 
 #[tokio::test]
@@ -89,10 +91,11 @@ async fn a_query_without_org_filter_only_sees_its_own_organization() {
             ("comptes_clients", 1),
             ("audit_batches", 1),
         ] {
-            let orgs: Vec<Uuid> = sqlx::query_scalar(&format!("SELECT org_id FROM {table}"))
-                .fetch_all(&mut *tx)
-                .await
-                .expect("select");
+            let orgs: Vec<Uuid> =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT org_id FROM {table}")))
+                    .fetch_all(&mut *tx)
+                    .await
+                    .expect("select");
             assert!(
                 orgs.iter().all(|o| *o == org),
                 "{table} leaked another organization"

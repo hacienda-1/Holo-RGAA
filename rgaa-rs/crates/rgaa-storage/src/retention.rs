@@ -156,15 +156,17 @@ impl PostgresStorage {
         // would cascade, but rows written before them must go too and the
         // counts below are the journal's.
         let mut preuves = 0;
-        for table in ["findings", "checkpoints", "audit_bundle_versions"] {
-            preuves += sqlx::query(&format!(
-                "DELETE FROM {table} WHERE org_id = $1 AND audit_id = ANY($2)"
-            ))
-            .bind(org_id)
-            .bind(&expired)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
+        for statement in [
+            "DELETE FROM findings WHERE org_id = $1 AND audit_id = ANY($2)",
+            "DELETE FROM checkpoints WHERE org_id = $1 AND audit_id = ANY($2)",
+            "DELETE FROM audit_bundle_versions WHERE org_id = $1 AND audit_id = ANY($2)",
+        ] {
+            preuves += sqlx::query(statement)
+                .bind(org_id)
+                .bind(&expired)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
         }
         let mut journaux =
             sqlx::query("DELETE FROM audit_logs WHERE org_id = $1 AND audit_id = ANY($2)")
