@@ -494,7 +494,7 @@ fn parse_origins(raw: Option<&str>) -> Vec<HeaderValue> {
     origins
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct JsonRpcRequest {
     #[serde(default)]
     id: Option<Value>,
@@ -848,9 +848,9 @@ fn append_headers(response: &mut Response, pairs: Vec<(&'static str, String)>) {
     }
 }
 
-fn parse_args<T: serde::de::DeserializeOwned>(name: &str, args: Value) -> Result<T, ErrorData> {
-    serde_json::from_value(args)
-        .map_err(|e| ErrorData::invalid_params(format!("invalid arguments for {name}: {e}"), None))
+fn parse_args<T: serde::de::DeserializeOwned>(_name: &str, args: Value) -> Result<T, ErrorData> {
+    let arguments = args.as_object().cloned().unwrap_or_default();
+    rmcp::handler::server::tool::parse_json_object(arguments)
 }
 
 async fn call_tool(
@@ -2142,5 +2142,19 @@ mod rpc_error_tests {
             response["error"]["data"]["code"],
             "UNSUPPORTED_CONFIGURATION"
         );
+    }
+
+    #[test]
+    fn http_argument_parse_errors_match_rmcp() {
+        #[derive(Debug, serde::Deserialize)]
+        struct Required {
+            value: String,
+        }
+        let arguments = serde_json::json!({"value": null});
+        let http = super::parse_args::<Required>("test", arguments.clone()).unwrap_err();
+        let stdio =
+            rmcp::handler::server::tool::parse_json_object(arguments.as_object().unwrap().clone())
+                .unwrap_err();
+        assert_eq!(http, stdio);
     }
 }
