@@ -104,6 +104,24 @@ fn classify_criterion(
     (classification, automatable_count, total_test_count)
 }
 
+/// Rows where the keyword heuristic above is overruled by a recorded decision, as
+/// `(criterion id, classification, automatable test count)`.
+///
+/// `automatable_criteres.json` is shipped with these corrections; without this table a
+/// regeneration would silently undo them. 2.1, 12.3 (#201), 4.9 and 5.5 (#203) were
+/// labelled `NotAutomatable` although axe or a probe decides every test; 10.2, 10.11 and
+/// 10.14 (#181, 2026-12-22) are `PartiallyAutomatable` (`IaAssiste`) because no real
+/// deterministic measure backs them, whatever their counts say.
+const DECIDED_ROWS: &[(&str, &str, usize)] = &[
+    ("2.1", "FullyAutomatable", 1),
+    ("4.9", "FullyAutomatable", 1),
+    ("5.5", "FullyAutomatable", 1),
+    ("10.2", "PartiallyAutomatable", 1),
+    ("10.11", "PartiallyAutomatable", 0),
+    ("10.14", "PartiallyAutomatable", 8),
+    ("12.3", "FullyAutomatable", 3),
+];
+
 pub fn analyze_automatability(criteres_path: &std::path::Path) -> Result<AutomatabilityReport> {
     let path = criteres_path.to_path_buf();
     let data =
@@ -127,7 +145,14 @@ pub fn analyze_automatability(criteres_path: &std::path::Path) -> Result<Automat
             };
 
             let test_keys: Vec<String> = c.tests.keys().cloned().collect();
-            let (classification, auto_count, total) = classify_criterion(&c.title, &c.tests);
+            let (mut classification, mut auto_count, total) =
+                classify_criterion(&c.title, &c.tests);
+            if let Some((_, decided, count)) =
+                DECIDED_ROWS.iter().find(|(id, _, _)| *id == criterion_id)
+            {
+                classification = (*decided).to_string();
+                auto_count = *count;
+            }
 
             match classification.as_str() {
                 "FullyAutomatable" => fully += 1,
@@ -216,6 +241,31 @@ mod tests {
             .find(|c| c.criterion_id == "8.1")
             .expect("8.1 not found");
         assert_eq!(c8_1.classification, "FullyAutomatable");
+    }
+
+    /// Regenerating must reproduce the shipped file, decided rows included (#181).
+    #[test]
+    fn regeneration_reproduces_the_shipped_catalog_labels() {
+        let report = analyze_automatability(&test_criteres_path()).unwrap();
+        let shipped_path = test_criteres_path().with_file_name("automatable_criteres.json");
+        let shipped: AutomatabilityReport =
+            serde_json::from_str(&fs::read_to_string(shipped_path).unwrap()).unwrap();
+        assert_eq!(report.fully_automatable, shipped.fully_automatable);
+        assert_eq!(report.partially_automatable, shipped.partially_automatable);
+        assert_eq!(report.not_automatable, shipped.not_automatable);
+        for (generated, kept) in report.criteria.iter().zip(&shipped.criteria) {
+            assert_eq!(generated.criterion_id, kept.criterion_id);
+            assert_eq!(
+                generated.classification, kept.classification,
+                "{}",
+                kept.criterion_id
+            );
+            assert_eq!(
+                generated.automatable_test_count, kept.automatable_test_count,
+                "{}",
+                kept.criterion_id
+            );
+        }
     }
 
     #[test]

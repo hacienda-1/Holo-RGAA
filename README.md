@@ -14,9 +14,9 @@ Every one of the 106 criteria is classified in `rgaa-core/data/rgaa-4.1.2/automa
 
 | Catalog classification | Count | Method |
 |------------------------|-------|--------|
-| **Fully automatable** (`Deterministe`) | 45 | Catalog classification; installed probes still vary by criterion, and partial probes cannot produce a conformant `Pass` |
-| **Partially automatable** (`IaAssiste`) | 45 | MyIA LLM evaluates judgment-required criteria using page context (alt-text relevance, focus visibility, reading order, link purpose, media alternatives); low confidence escalates to `NeedsReview`, never a fake PASS |
-| **Not automatable** (`Manuel`) | 16 | Human decision guided by the IGT/test protocol; the result declares the audit incomplete until they are decided |
+| **Fully automatable** (`Deterministe`) | 43 | Catalog classification; installed probes still vary by criterion, and partial probes cannot produce a conformant `Pass` |
+| **Partially automatable** (`IaAssiste`) | 48 | MyIA LLM evaluates judgment-required criteria using page context (alt-text relevance, focus visibility, reading order, link purpose, media alternatives); low confidence escalates to `NeedsReview`, never a fake PASS |
+| **Not automatable** (`Manuel`) | 15 | Human decision guided by the IGT/test protocol; the result declares the audit incomplete until they are decided |
 
 These are catalog labels, not engine routing counts. Some `Deterministe` criteria are still decided by partial DOM probes and some `IaAssiste` criteria use axe evidence first; partial mechanisms can only produce `Fail`/`NeedsReview`, never a conformant `Pass`.
 
@@ -337,12 +337,12 @@ Counts come from the 13 topics in `criteres.json` joined to `automatable_critere
 | Scripts | 7.1–7.5 | 1 | 3 | 1 |
 | Éléments obligatoires | 8.1–8.10 | 3 | 5 | 2 |
 | Structuration de l’information | 9.1–9.4 | 1 | 2 | 1 |
-| Présentation de l’information | 10.1–10.14 | 7 | 4 | 3 |
+| Présentation de l’information | 10.1–10.14 | 5 | 7 | 2 |
 | Formulaires | 11.1–11.13 | 2 | 9 | 2 |
 | Navigation | 12.1–12.11 | 8 | 2 | 1 |
 | Consultation | 13.1–13.12 | 9 | 3 | 0 |
 
-**Total: 45 Deterministe, 45 IaAssiste, 16 Manuel** (sums to 106)
+**Total: 43 Deterministe, 48 IaAssiste, 15 Manuel** (sums to 106)
 
 ---
 

@@ -343,14 +343,16 @@ mod tests {
                 }
             }
         }
-        // 45 / 45 / 16. Was 39 / 45 / 22 before #201 corrected 2.1 and 12.3, and before
+        // 43 / 48 / 15. Was 39 / 45 / 22 before #201 corrected 2.1 and 12.3, and before
         // #203 corrected the remaining four rows whose label contradicted its own counts
-        // (4.9, 5.5, 10.2, 10.14 — all NotAutomatable with every test automatable). Those
-        // counts decide a criterion's verdict once results are reduced per test, so they
-        // had to agree with the label first.
-        assert_eq!(fully, 45, "expected 45 FullyAutomatable criteria");
-        assert_eq!(partially, 45, "expected 45 PartiallyAutomatable criteria");
-        assert_eq!(not_automatable, 16, "expected 16 NotAutomatable criteria");
+        // (4.9, 5.5, 10.2, 10.14 — all NotAutomatable with every test automatable): 45 / 45 / 16.
+        // Those counts decide a criterion's verdict once results are reduced per test, so
+        // they had to agree with the label first. #181's decision then moved 10.2, 10.11
+        // and 10.14 to PartiallyAutomatable (`IaAssiste`) — no real deterministic
+        // measure backs them — which leaves 43 / 48 / 15.
+        assert_eq!(fully, 43, "expected 43 FullyAutomatable criteria");
+        assert_eq!(partially, 48, "expected 48 PartiallyAutomatable criteria");
+        assert_eq!(not_automatable, 15, "expected 15 NotAutomatable criteria");
         assert_eq!(fully + partially + not_automatable, 106);
     }
 
@@ -414,16 +416,20 @@ mod tests {
         }
     }
 
-    /// Rows whose `classification` contradicts its own test counts, tolerated for now.
+    /// Rows whose `classification` contradicts its own test counts, on purpose.
     ///
-    /// **Empty, and it must stay that way.** Five existed: #201 fixed the one its AC4
-    /// named (12.3) and pinned the other four; #203 fixed those (4.9, 5.5, 10.2, 10.14)
-    /// because reducing a criterion verdict from its test outcomes makes the counts
-    /// decide the answer, so a label that disagrees with them is a latent wrong verdict.
+    /// Three rows, all decided in #181 (2026-12-22): 10.2, 10.11 and 10.14 are
+    /// `PartiallyAutomatable` (`IaAssiste`) although their counts say otherwise (10.2 and
+    /// 10.14 count every test automatable, 10.11 none). The counts measure what a probe
+    /// *could* decide; the decision records that no real deterministic measure backs
+    /// these three yet (Obscura ignores `styleSheet.disabled`, 10.11 never resizes, a
+    /// `:hover` rule inside `@media` is not seen), so they are handled like the other
+    /// assisted criteria: never `Pass` by default.
     ///
-    /// The list survives as a tripwire: an entry added here is a row someone chose to
-    /// leave wrong, and the assertion below refuses to let it be left silently.
-    const KNOWN_LABEL_COUNT_DISAGREEMENTS: &[&str] = &[];
+    /// Any other entry is a row someone chose to leave wrong, and the assertion below
+    /// refuses to let it be left silently. Remove an id here once its counts are measured
+    /// and agree with its label.
+    const KNOWN_LABEL_COUNT_DISAGREEMENTS: &[&str] = &["10.2", "10.11", "10.14"];
 
     #[test]
     fn automatability_labels_agree_with_their_own_test_counts() {

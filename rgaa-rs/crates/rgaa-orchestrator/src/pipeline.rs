@@ -3212,6 +3212,10 @@ async fn audit_one(
     Ok(result)
 }
 
+/// Assisted criteria that an axe rule can fail outright (#181): an axe `Fail` on one of
+/// them is kept as is and spares the model call for that criterion.
+const AXE_DECIDED_AI_CRITERIA: [&str; 4] = ["2.1", "4.7", "8.10", "9.1"];
+
 /// Holo may estimate only its own unresolved criterion routes.
 fn select_holo_candidates(
     audit_type: AuditType,
@@ -3219,9 +3223,20 @@ fn select_holo_candidates(
     coverage: LlmCoverage,
 ) -> Vec<Criterion> {
     if coverage == LlmCoverage::Exhaustive {
+        // The second opinion has one exception (#181): on the assisted criteria axe
+        // also decides, an axe `Fail` is final and the model only fills the undecided.
+        let axe_failed = |id: &str| {
+            AXE_DECIDED_AI_CRITERIA.contains(&id)
+                && prior_results.iter().any(|result| {
+                    result.criterion_id == id
+                        && result.status == CriterionStatus::Fail
+                        && result.source == "axe-core"
+                })
+        };
         return RgaaCriteria::all()
             .iter()
             .filter(|criterion| audit_type.contains(criterion.id))
+            .filter(|criterion| !axe_failed(criterion.id))
             .cloned()
             .collect();
     }
@@ -3397,6 +3412,101 @@ mod routing_tests {
             25
         );
     }
+
+    /// #181 / #1065: on the four assisted criteria axe also decides (2.1, 4.7, 8.10,
+    /// 9.1) an axe `Fail` is kept and the model is not asked about that criterion,
+    /// in `exhaustive` coverage too; with no axe `Fail` the model still fills the gap.
+    #[test]
+    fn an_axe_fail_on_an_ai_criterion_mapped_to_axe_skips_the_llm() {
+        const AXE_AI_CRITERIA: [&str; 4] = ["2.1", "4.7", "8.10", "9.1"];
+        let failed: Vec<CriterionResult> = AXE_AI_CRITERIA
+            .iter()
+            .map(|id| deterministic_result(id, CriterionStatus::Fail, "axe-core"))
+            .collect();
+        for coverage in [LlmCoverage::Owned, LlmCoverage::Exhaustive] {
+            let queued = select_holo_candidates(AuditType::Complet, &failed, coverage);
+            for id in AXE_AI_CRITERIA {
+                assert!(
+                    !queued.iter().any(|c| c.id == id),
+                    "{id} has an axe Fail yet is queued for the model ({coverage:?})"
+                );
+            }
+        }
+        // No axe Fail: the model is still asked, so only the decided rows are skipped.
+        let undecided = select_holo_candidates(AuditType::Complet, &[], LlmCoverage::Exhaustive);
+        for id in AXE_AI_CRITERIA {
+            assert!(undecided.iter().any(|c| c.id == id), "{id}");
+        }
+        // A non-Fail axe row does not skip the call either.
+        let passed = [deterministic_result(
+            "9.1",
+            CriterionStatus::Pass,
+            "axe-core",
+        )];
+        let queued = select_holo_candidates(AuditType::Complet, &passed, LlmCoverage::Exhaustive);
+        assert!(queued.iter().any(|c| c.id == "9.1"));
+    }
+
+    /// #181 / #1065: a silent run — axe finds nothing, every probe is clean — never
+    /// manufactures a `Pass` that no source could have contradicted. Only a mechanism
+    /// that decides every test of its criterion may pass it; every other row stays
+    /// `NotTested` or `NeedsReview`, among them 10.2, 10.11 and 10.14 now assisted.
+    #[test]
+    fn a_silent_run_never_passes_a_criterion_no_rule_can_decide() {
+        let mut candidates: Vec<(String, CriterionResult)> = AxeMapper::map("[]")
+            .expect("empty axe run maps")
+            .into_iter()
+            .collect();
+        let clean_probes: HashMap<String, serde_json::Value> = RgaaCriteria::all()
+            .iter()
+            .map(|c| {
+                (
+                    c.id.to_string(),
+                    serde_json::json!({"pass": true, "details": "", "nodes": 0}),
+                )
+            })
+            .collect();
+        candidates.extend(GapFixRules::parse_results(&clean_probes));
+        let audit = assemble_page_audit(
+            "https://example.test".to_owned(),
+            None,
+            candidates,
+            &HashMap::new(),
+            0,
+            AuditType::Complet,
+        );
+
+        for row in &audit.pages[0].criteria {
+            let (_, catalog) = RgaaCatalog::by_id(&row.criterion_id).expect("catalogued");
+            let decided_by_axe = !catalog.axe_rules.is_empty()
+                && catalog.axe_coverage == rgaa_core::catalog::AxeCoverage::Complete;
+            if row.status == CriterionStatus::Pass {
+                assert!(
+                    decided_by_axe || GapFixRules::covers_whole_criterion(&row.criterion_id),
+                    "{} is Pass although no complete mechanism decides it ({})",
+                    row.criterion_id,
+                    row.source
+                );
+            }
+        }
+        for id in ["10.2", "10.11", "10.14"] {
+            let row = audit.pages[0]
+                .criteria
+                .iter()
+                .find(|row| row.criterion_id == id)
+                .expect("row exists");
+            assert!(
+                matches!(
+                    row.status,
+                    CriterionStatus::NotTested | CriterionStatus::NeedsReview
+                ),
+                "{id} came out {:?}",
+                row.status
+            );
+            assert_eq!(row.classification, Classification::IaAssiste);
+        }
+    }
+
     use rgaa_core::types::Violation;
 
     fn deterministic_result(
