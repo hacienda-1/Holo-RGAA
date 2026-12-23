@@ -194,7 +194,7 @@ async fn remediate_tool_returns_review_for_ambiguous_image_issue() {
             line: 10,
             column: Some(4),
         }],
-        summary: None,
+        summary: Some("image informative or decorative role is ambiguous".into()),
         remediation: None,
         criteria: None,
         framework: None,

@@ -326,24 +326,19 @@ mod contract_tests {
             } else {
                 "image-alt".into()
             };
-            if framework == Framework::Next {
-                let proposal = adapter.propose(&fixture_issue, source).expect("proposal");
-                assert!(proposal.diff.contains(expected));
-                assert_ne!(proposal.diff, source);
-            } else {
-                assert!(matches!(
-                    adapter.propose(&fixture_issue, source),
-                    Err(RemediationError::NeedsReview { .. })
-                ));
-            }
+            let proposal = adapter.propose(&fixture_issue, source).expect("proposal");
+            assert!(proposal.diff.contains(expected));
+            assert_ne!(proposal.diff, source);
         }
         assert_eq!(
             ReactAdapter.detect("<template><img src=\"x\"></template>"),
             None
         );
         assert_eq!(VueAdapter.detect("arbitrary source"), None);
+        let mut dynamic_image = issue("ambiguous");
+        dynamic_image.rule = "image-alt".into();
         assert!(matches!(
-            ReactAdapter.propose(&issue("ambiguous"), "<img src={value} />"),
+            ReactAdapter.propose(&dynamic_image, "<img src={value} />"),
             Err(RemediationError::NeedsReview { .. })
         ));
     }
@@ -427,6 +422,7 @@ mod contract_tests {
         for (framework, source) in cases {
             let mut image = issue("dynamic-image");
             image.framework = Some(framework);
+            image.rule = "image-alt".into();
             assert!(matches!(
                 adapter_for(framework).propose(&image, source),
                 Err(RemediationError::NeedsReview { .. })

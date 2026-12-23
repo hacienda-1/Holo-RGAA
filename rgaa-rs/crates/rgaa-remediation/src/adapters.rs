@@ -78,23 +78,43 @@ fn propose_for(
     }
 
     let diff = if issue.rule.contains("image") {
-        let reason = opening_tag(trimmed, "img")
-            .map(compact)
-            .filter(|tag| {
-                tag.contains("[src")
-                    || tag.contains(":src")
-                    || tag.contains("v-bind:src")
-                    || tag.contains("src={")
-                    || tag.contains("{{")
-                    || tag.contains("bind:src")
-                    || tag.contains("bind-src")
-            })
-            .map(|_| "image source uses a dynamic binding")
-            .unwrap_or("image meaning is semantic and requires human review");
-        return Err(RemediationError::NeedsReview {
+        // Decorative vs informative intent is a human decision: a generic `alt=""`
+        // must never be guessed when the finding says the role is ambiguous.
+        let summary = issue.summary.to_ascii_lowercase();
+        if summary.contains("ambiguous") || summary.contains("informative or decorative") {
+            return Err(RemediationError::NeedsReview {
+                issue_id: issue.id.clone(),
+                reason: "image meaning is semantic and requires human review".into(),
+            });
+        }
+        let tag = opening_tag(trimmed, "img").ok_or_else(|| RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
-            reason: reason.into(),
-        });
+            reason: "image source is incomplete".into(),
+        })?;
+        let compact_tag = compact(tag);
+        if compact_tag.contains("[src")
+            || compact_tag.contains(":src")
+            || compact_tag.contains("v-bind:src")
+            || compact_tag.contains("src={")
+            || compact_tag.contains("{{")
+            || compact_tag.contains("bind:src")
+            || compact_tag.contains("bind-src")
+        {
+            return Err(RemediationError::NeedsReview {
+                issue_id: issue.id.clone(),
+                reason: "image source uses a dynamic binding".into(),
+            });
+        }
+        if tag.contains(" alt=")
+            || tag.contains(" aria-label=")
+            || tag.contains(" aria-labelledby=")
+        {
+            return Err(RemediationError::NeedsReview {
+                issue_id: issue.id.clone(),
+                reason: "image already has an accessible name".into(),
+            });
+        }
+        insert_attribute(source, "img", " alt=\"\"", &issue.id)?
     } else if issue.rule.contains("label")
         || issue.rule.contains("input")
         || issue.rule.contains("control")
@@ -227,8 +247,10 @@ fn propose_for(
     )
     .with_source_anchor(SourceAnchor {
         file,
-        start_line: location.line,
-        end_line: location.line.saturating_add(line_count - 1),
+        // `expected`, `replacement` and `source_hash` cover the whole source,
+        // so the declared span must cover the whole file too.
+        start_line: 1,
+        end_line: line_count,
         expected: source.to_owned(),
         replacement: diff,
         source_hash: source_hash(source),
@@ -619,5 +641,79 @@ mod jsx_expression_tests {
             format!("{err:?}").contains("ambiguous"),
             "should decline rather than guess: {err:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod image_and_anchor_tests {
+    use super::*;
+
+    fn issue(id: &str, rule: &str) -> RemediationIssue {
+        RemediationIssue {
+            id: id.into(),
+            rule: rule.into(),
+            element_html: String::new(),
+            page_url: "https://example.test".into(),
+            source_locations: vec![SourceLocation {
+                file: "src/App.tsx".into(),
+                line: 7,
+                column: None,
+            }],
+            summary: "missing alternative text".into(),
+            remediation: "add alt".into(),
+            criteria: vec!["RGAA-1.1".into()],
+            framework: Some(Framework::React),
+        }
+    }
+
+    #[test]
+    fn static_image_alt_fixture_produces_an_alt_proposal() {
+        let mut image = issue("static-image", "image-alt");
+        image.element_html = "import React from \"react\";\n<img src=\"hero.png\" />".into();
+        let proposal = ReactAdapter
+            .propose(&image, &image.element_html)
+            .expect("static image-alt fixture should produce a proposal");
+        assert_eq!(
+            proposal.diff,
+            "import React from \"react\";\n<img src=\"hero.png\" alt=\"\" />"
+        );
+    }
+
+    #[test]
+    fn ambiguous_image_meaning_still_needs_review() {
+        let mut image = issue("ambiguous-image", "image-alt");
+        image.summary = "image informative or decorative role is ambiguous".into();
+        image.element_html = "import React from \"react\"; <img src=\"hero.png\">".into();
+        assert!(matches!(
+            ReactAdapter.propose(&image, &image.element_html),
+            Err(RemediationError::NeedsReview { reason, .. }) if reason.contains("semantic")
+        ));
+    }
+
+    #[test]
+    fn dynamic_image_binding_still_needs_review() {
+        let mut image = issue("dynamic-image", "image-alt");
+        image.element_html = "import React from \"react\"; <img src={hero} />".into();
+        assert!(matches!(
+            ReactAdapter.propose(&image, &image.element_html),
+            Err(RemediationError::NeedsReview { reason, .. }) if reason.contains("dynamic")
+        ));
+    }
+
+    #[test]
+    fn source_anchor_span_covers_the_whole_source_it_replaces() {
+        let mut button = issue("button", "button-name");
+        button.element_html =
+            "import React from \"react\";\n\nexport function App() {\n  return <button></button>;\n}"
+                .into();
+        let proposal = ReactAdapter
+            .propose(&button, &button.element_html)
+            .expect("button proposal");
+        let anchor = proposal.source_anchor.as_ref().expect("source anchor");
+        assert_eq!(anchor.start_line, 1);
+        assert_eq!(anchor.end_line, button.element_html.lines().count() as u32);
+        assert_eq!(anchor.expected, button.element_html);
+        assert_eq!(anchor.replacement, proposal.diff);
+        assert!(proposal.validate_source(&button.element_html).is_ok());
     }
 }

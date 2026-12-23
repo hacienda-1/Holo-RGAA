@@ -42,18 +42,16 @@ fn framework_fixtures_produce_deterministic_proposals() {
         } else {
             "image-alt"
         };
-        let result = adapter.propose(&issue("fixture", framework, rule), source);
-        if framework == Framework::Next {
-            let proposal = result.expect("high-confidence fixture proposal");
-            assert_ne!(proposal.diff, source);
-            assert!(proposal.diff.contains("aria-label"));
-            assert_eq!(proposal.proposal_hash, proposal.compute_hash());
+        let proposal = adapter
+            .propose(&issue("fixture", framework, rule), source)
+            .expect("high-confidence fixture proposal");
+        assert_ne!(proposal.diff, source);
+        assert!(proposal.diff.contains(if framework == Framework::Next {
+            "aria-label"
         } else {
-            assert!(matches!(
-                result,
-                Err(rgaa_remediation::RemediationError::NeedsReview { .. })
-            ));
-        }
+            "alt"
+        }));
+        assert_eq!(proposal.proposal_hash, proposal.compute_hash());
     }
 }
 
