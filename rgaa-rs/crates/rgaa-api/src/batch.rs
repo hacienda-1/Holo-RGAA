@@ -743,11 +743,23 @@ pub struct BatchResultsResponse {
     /// Denominator used by `taux_global_moyen` (the successfully audited URLs).
     pub taux_global_moyen_denominator: usize,
     pub failed: usize,
+    /// A batch with any failed or pending URL is never reported complete.
+    pub completion_status: BatchCompletionStatus,
+    pub coverage_percent: f64,
+    pub pending: usize,
+    pub untested_urls: Vec<String>,
     /// Mean `taux_global` over the URLs that produced a result. `None` when
     /// every URL failed — an average of nothing is not zero conformity.
     pub taux_global_moyen: Option<f64>,
     pub error: Option<String>,
     pub urls: Vec<UrlProgress>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BatchCompletionStatus {
+    Complete,
+    Incomplete,
 }
 
 /// Public because it appears in a public handler's return type; clients
@@ -1302,6 +1314,9 @@ pub async fn get_batch_results(
     };
 
     let audited = count_state(&record, UrlState::Completed);
+    let failed = count_state(&record, UrlState::Failed);
+    let pending = count_state(&record, UrlState::Pending);
+    let total = record.urls.len();
     Ok(Json(BatchResultsResponse {
         execution_mode: "fan_out",
         batch_id: record.batch_id.clone(),
@@ -1310,7 +1325,24 @@ pub async fn get_batch_results(
         expires_at: record.expires_at,
         audited,
         taux_global_moyen_denominator: audited,
-        failed: count_state(&record, UrlState::Failed),
+        failed,
+        completion_status: if failed == 0 && pending == 0 && audited == total {
+            BatchCompletionStatus::Complete
+        } else {
+            BatchCompletionStatus::Incomplete
+        },
+        coverage_percent: if total == 0 {
+            0.0
+        } else {
+            audited as f64 * 100.0 / total as f64
+        },
+        pending,
+        untested_urls: record
+            .urls
+            .iter()
+            .filter(|u| u.state == UrlState::Pending)
+            .map(|u| u.url.clone())
+            .collect(),
         taux_global_moyen,
         error: record.error,
         urls: record.urls,

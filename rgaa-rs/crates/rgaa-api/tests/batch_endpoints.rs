@@ -496,6 +496,10 @@ async fn final_results_aggregate_only_the_urls_that_produced_an_audit() {
     assert_eq!(aggregated["audited"], 2);
     assert_eq!(aggregated["taux_global_moyen_denominator"], 2);
     assert_eq!(aggregated["failed"], 1);
+    assert_eq!(aggregated["completion_status"], "incomplete");
+    assert_eq!(aggregated["coverage_percent"], 200.0 / 3.0);
+    assert_eq!(aggregated["pending"], 0);
+    assert_eq!(aggregated["untested_urls"], serde_json::json!([]));
     // The failed URL must not be averaged in as a zero.
     assert_eq!(aggregated["taux_global_moyen"], 70.0);
     let failed = aggregated["urls"]
@@ -506,6 +510,29 @@ async fn final_results_aggregate_only_the_urls_that_produced_an_audit() {
         .expect("failed url present");
     assert_eq!(failed["state"], "failed");
     assert_eq!(failed["error"], "navigation timed out");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn final_results_report_complete_only_when_every_url_succeeded() {
+    let addr = spawn(
+        scripted(vec![
+            ("https://a.test", Ok(audit("https://a.test", 80.0))),
+            ("https://b.test", Ok(audit("https://b.test", 60.0))),
+        ]),
+        TestClock::new().as_clock(),
+    )
+    .await;
+    let body: Value = create(addr, &["https://a.test", "https://b.test"])
+        .await
+        .json()
+        .await
+        .expect("create json");
+    let id = body["batch_id"].as_str().expect("batch_id").to_string();
+    poll_until(addr, &id, None, |b| b["state"] == "completed").await;
+    let aggregated: Value = results(addr, &id).await.json().await.expect("results json");
+    assert_eq!(aggregated["completion_status"], "complete");
+    assert_eq!(aggregated["coverage_percent"], 100.0);
+    assert_eq!(aggregated["pending"], 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
