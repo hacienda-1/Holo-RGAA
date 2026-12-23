@@ -35,6 +35,7 @@ pub fn generate_html_report_with_brand(
         write_html_stats(&mut html, &bundle.summary);
     }
     write_html_domain_observations(&mut html, bundle);
+    write_html_provenance(&mut html, bundle);
     write_html_findings(&mut html, bundle);
     crate::environnements::write_html_environnements(&mut html, bundle);
     crate::non_conformity::write_html_non_conformities(&mut html, bundle);
@@ -241,6 +242,34 @@ fn write_html_domain_observations(html: &mut String, bundle: &AuditBundle) {
             observation.complete,
             escape_html(&detail),
             evidence,
+        );
+    }
+    html.push_str("</ul></section>\n");
+}
+
+/// Provenance contract of each observation, with its evidence id (same data as the JSON export).
+fn write_html_provenance(html: &mut String, bundle: &AuditBundle) {
+    if bundle.provenance.is_empty() {
+        return;
+    }
+    html.push_str("<section><h2>Provenance des observations</h2><ul>\n");
+    for entry in &bundle.provenance {
+        let _ = writeln!(
+            html,
+            "<li><strong>{} — {} {}</strong><br>Source : {}<br>Observée : {}<br>Statut : {:?}<br>Identifiant de preuve : {}<br>Prise en compte dans les scores : {}{}</li>",
+            escape_html(&entry.domain),
+            escape_html(&entry.referential),
+            escape_html(&entry.referential_version),
+            escape_html(&entry.source),
+            escape_html(&entry.observed_at),
+            entry.status,
+            escape_html(entry.evidence_ref.as_deref().unwrap_or("aucune")),
+            if entry.counts_toward_scores() { "oui" } else { "non" },
+            entry
+                .incompleteness_reason
+                .as_deref()
+                .map(|reason| format!("<br>Motif d'incomplétude : {}", escape_html(reason)))
+                .unwrap_or_default(),
         );
     }
     html.push_str("</ul></section>\n");

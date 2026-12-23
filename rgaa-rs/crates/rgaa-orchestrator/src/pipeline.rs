@@ -591,6 +591,7 @@ pub fn assemble_site_audit(
     );
 
     AuditResult {
+        audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
         navigateur_audit: None,
         url,
@@ -1828,6 +1829,7 @@ fn seo_only_audit(
     audit_type: AuditType,
 ) -> AuditResult {
     AuditResult {
+        audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
         url: url.to_owned(),
         navigateur_audit: None,
@@ -2095,14 +2097,7 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                                     "sitemap link HEAD"
                                 }
                                 .into(),
-                                state: if matches!(http_status, 404 | 410) {
-                                    "issue"
-                                } else if http_status == 0 || (500..600).contains(&http_status) {
-                                    "needs_review"
-                                } else {
-                                    "observed"
-                                }
-                                .into(),
+                                state: etat_observation_lien(http_status).into(),
                                 detail: detail.clone(),
                                 observed_at: observed_at.clone(),
                                 complete,
@@ -2260,6 +2255,17 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
         }
     }
     observations
+}
+
+/// Only an explicit 404/410 is an `issue`; an error or 5xx stays to be reviewed, never a pass.
+fn etat_observation_lien(http_status: u16) -> &'static str {
+    if matches!(http_status, 404 | 410) {
+        "issue"
+    } else if http_status == 0 || (500..600).contains(&http_status) {
+        "needs_review"
+    } else {
+        "observed"
+    }
 }
 
 fn sitemap_policy_refusal_observation(
@@ -3343,6 +3349,43 @@ mod routing_tests {
         assert!(est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::Seo]));
         assert!(!est_seo_uniquement(&[]));
         assert!(!est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::A11y]));
+    }
+
+    #[test]
+    fn link_status_maps_to_issue_only_when_explicitly_broken() {
+        for (status, state) in [
+            (200, "observed"),
+            (301, "observed"),
+            (404, "issue"),
+            (410, "issue"),
+            (403, "observed"),
+            (500, "needs_review"),
+            (0, "needs_review"),
+        ] {
+            assert_eq!(etat_observation_lien(status), state, "{status}");
+        }
+    }
+
+    #[test]
+    fn seo_only_audit_keeps_rgaa_counters_untouched() {
+        let observation = DomainObservation {
+            domain: AuditDomain::Seo,
+            subject_url: "https://a.test/gone".into(),
+            source: "sitemap link HEAD".into(),
+            state: "issue".into(),
+            detail: serde_json::json!({ "http_status": 404 }),
+            observed_at: "2026-12-23T00:00:00Z".into(),
+            complete: true,
+            evidence_sha256: Some("x".into()),
+        };
+        let audit = seo_only_audit("https://a.test/", vec![observation], AuditType::Complet);
+        assert_eq!(audit.domain_observations.len(), 1);
+        assert!(audit.pages.is_empty() && audit.site_criteria.is_empty());
+        assert_eq!(
+            (audit.total_criteria, audit.passed, audit.failed, audit.na),
+            (0, 0, 0, 0)
+        );
+        assert_eq!(audit.taux_global, 0.0);
     }
 
     #[test]
