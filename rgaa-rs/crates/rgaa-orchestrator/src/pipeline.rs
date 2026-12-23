@@ -1141,7 +1141,7 @@ impl Orchestrator {
         observer: BatchObserver,
     ) -> Result<HashMap<String, AuditResult>, String> {
         let (results, failures, _) = self
-            .run_batch_observed_scoped(urls, config, observer, true, None)
+            .run_batch_observed_scoped(urls, config, observer, true, None, None)
             .await?;
         if !failures.is_empty() {
             return Err(format_persistence_failures(&failures));
@@ -1173,7 +1173,49 @@ impl Orchestrator {
             return Err("tenant-scoped batch requires storage".to_string());
         }
         let (_, failures, _) = self
-            .run_batch_observed_scoped(urls, config, observer, true, Some((org_id, compte_id)))
+            .run_batch_observed_scoped(
+                urls,
+                config,
+                observer,
+                true,
+                Some((org_id, compte_id)),
+                None,
+            )
+            .await?;
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(format_persistence_failures(&failures))
+        }
+    }
+
+    /// [`Self::run_batch_observed_for_org_and_compte`] for a persisted batch.
+    ///
+    /// Each audit is stored under an id derived from the batch and its URL
+    /// ([`rgaa_storage::batch_item_audit_id`]), so replaying an item after a
+    /// crash between the audit commit and the batch checkpoint reuses the
+    /// stored audit instead of auditing and storing it a second time.
+    pub async fn run_batch_observed_for_batch(
+        &self,
+        batch_id: &str,
+        org_id: uuid::Uuid,
+        compte_id: Option<uuid::Uuid>,
+        urls: &[String],
+        config: &CrawlConfig,
+        observer: BatchObserver,
+    ) -> Result<(), String> {
+        if self.storage.is_none() {
+            return Err("tenant-scoped batch requires storage".to_string());
+        }
+        let (_, failures, _) = self
+            .run_batch_observed_scoped(
+                urls,
+                config,
+                observer,
+                true,
+                Some((org_id, compte_id)),
+                Some(batch_id),
+            )
             .await?;
         if failures.is_empty() {
             Ok(())
@@ -1189,6 +1231,7 @@ impl Orchestrator {
         observer: BatchObserver,
         collect_full_seo: bool,
         org_id: Option<(uuid::Uuid, Option<uuid::Uuid>)>,
+        batch_id: Option<&str>,
     ) -> Result<
         (
             HashMap<String, AuditResult>,
@@ -1230,36 +1273,66 @@ impl Orchestrator {
                 let config = config.clone();
                 let observer = Arc::clone(&observer);
                 let navigateur_audit = navigateur_audit.clone();
+                // Some only for a persisted batch: the item's idempotency key.
+                let item_audit_id = batch_id.zip(org_id).map(|(batch_id, (org, compte))| {
+                    rgaa_storage::batch_item_audit_id(org, compte, batch_id, &url)
+                });
                 async move {
                     let _permit = semaphore
                         .acquire()
                         .await
                         .expect("semaphore is never closed");
 
-                    let audit_outcome = audit_one(
-                        agent,
-                        tool_ctx,
-                        url.clone(),
-                        config,
-                        Arc::new(|_| {}),
-                        collect_full_seo,
-                    )
-                    .await
-                    .map(|mut audit| {
-                        audit.navigateur_audit = navigateur_audit;
-                        audit
-                    });
+                    // Replay after a crash: the audit committed but its
+                    // checkpoint did not. Reuse it rather than audit again.
+                    let stored = match (&storage, org_id, &item_audit_id) {
+                        (Some(storage), Some((org, _)), Some(id)) => {
+                            storage.get_audit_for_org(org, id).await.ok().flatten()
+                        }
+                        _ => None,
+                    };
+                    let replayed = stored.is_some();
+                    let mut audit_outcome = match stored {
+                        Some(audit) => Ok(audit),
+                        None => audit_one(
+                            agent,
+                            tool_ctx,
+                            url.clone(),
+                            config,
+                            Arc::new(|_| {}),
+                            collect_full_seo,
+                        )
+                        .await
+                        .map(|mut audit| {
+                            audit.navigateur_audit = navigateur_audit;
+                            if let Some(id) = &item_audit_id {
+                                audit.audit_id = id.clone();
+                            }
+                            audit
+                        }),
+                    };
 
+                    let mut kept = None;
                     let save = match (&audit_outcome, &storage) {
-                        (Ok(audit), Some(storage)) => Some(match org_id {
-                            Some((org_id, compte_id)) => storage
+                        _ if replayed => None,
+                        (Ok(audit), Some(storage)) => Some(match (org_id, &item_audit_id) {
+                            // First writer wins: a former runner that raced
+                            // this one has already stored its observation.
+                            (Some((org_id, compte_id)), Some(_)) => storage
+                                .save_audit_once_for_org_and_compte(org_id, compte_id, audit)
+                                .await
+                                .map(|stored| kept = Some(stored)),
+                            (Some((org_id, compte_id)), None) => storage
                                 .save_audit_for_org_and_compte(org_id, compte_id, audit)
                                 .await
                                 .map(|_| ()),
-                            None => storage.save_audit(audit).await.map(|_| ()),
+                            (None, _) => storage.save_audit(audit).await.map(|_| ()),
                         }),
                         _ => None,
                     };
+                    if let Some(stored) = kept {
+                        audit_outcome = Ok(stored);
+                    }
                     let persist_failed = matches!(save, Some(Err(_)));
                     let partial = if persist_failed && org_id.is_none() {
                         audit_outcome.as_ref().ok().cloned()
@@ -1496,7 +1569,7 @@ async fn audit_discovered_urls(
         }
     });
     let (mut batch_results, persistence_failures, navigateur_audit) = orchestrator
-        .run_batch_observed_scoped(&urls, config, observer, false, None)
+        .run_batch_observed_scoped(&urls, config, observer, false, None, None)
         .await?;
     let mut failures = failures
         .lock()

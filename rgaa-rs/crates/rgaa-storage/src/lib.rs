@@ -73,6 +73,37 @@ pub fn legacy_org_id() -> Uuid {
     Uuid::parse_str(LEGACY_ORG_ID).expect("LEGACY_ORG_ID is a valid UUID")
 }
 
+/// Deterministic audit id for one item of one batch, scoped to its tenant
+/// and account. A runner replaying the item after a crash between the audit
+/// commit and the batch checkpoint derives the same id, so the audit table's
+/// primary key — not a lookup race — keeps a single observation. Another
+/// batch, account or URL derives another id and stays independent.
+#[must_use]
+pub fn batch_item_audit_id(
+    org_id: Uuid,
+    compte_id: Option<Uuid>,
+    batch_id: &str,
+    url: &str,
+) -> String {
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    // NUL separators: no field can contain one, so fields cannot bleed into each other.
+    for part in [
+        "rgaa-batch-item",
+        &org_id.to_string(),
+        &compte_id.map(|id| id.to_string()).unwrap_or_default(),
+        batch_id,
+        url,
+    ] {
+        hasher.update(part.as_bytes());
+        hasher.update([0]);
+    }
+    let digest = hasher.finalize();
+    let mut bytes = [0_u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    Uuid::from_bytes(bytes).to_string()
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
     #[error("database error: {0}")]
@@ -172,6 +203,29 @@ pub trait Storage: Send + Sync {
     ) -> Result<String, StorageError> {
         let _ = compte_id;
         self.save_audit_for_org(org_id, audit).await
+    }
+    /// Saves an audit whose id is an idempotency key ([`batch_item_audit_id`])
+    /// and returns the observation that is stored: the first writer wins. A
+    /// replay or a concurrent former runner that audited the same item again
+    /// gets the already-stored audit back instead of a duplicate row or a
+    /// content conflict.
+    async fn save_audit_once_for_org_and_compte(
+        &self,
+        org_id: Uuid,
+        compte_id: Option<Uuid>,
+        audit: &AuditResult,
+    ) -> Result<AuditResult, StorageError> {
+        match self
+            .save_audit_for_org_and_compte(org_id, compte_id, audit)
+            .await
+        {
+            Ok(_) => Ok(audit.clone()),
+            Err(StorageError::Conflict(id)) => self
+                .get_audit_for_org(org_id, &id)
+                .await?
+                .ok_or(StorageError::NotFound(id)),
+            Err(e) => Err(e),
+        }
     }
     /// Gets an audit only when it belongs to `org_id`.
     ///
@@ -330,6 +384,33 @@ pub struct AuditSummary {
     pub taux_global: f64,
     pub etat_conformite: String,
     pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[cfg(test)]
+mod batch_item_audit_id_tests {
+    use super::*;
+
+    #[test]
+    fn id_is_stable_and_scoped_by_org_account_batch_and_url() {
+        let org = Uuid::new_v4();
+        let account = Some(Uuid::new_v4());
+        let id = batch_item_audit_id(org, account, "b1", "https://a.test");
+        assert_eq!(
+            id,
+            batch_item_audit_id(org, account, "b1", "https://a.test")
+        );
+        assert!(Uuid::parse_str(&id).is_ok());
+        for other in [
+            batch_item_audit_id(Uuid::new_v4(), account, "b1", "https://a.test"),
+            batch_item_audit_id(org, None, "b1", "https://a.test"),
+            batch_item_audit_id(org, account, "b2", "https://a.test"),
+            batch_item_audit_id(org, account, "b1", "https://b.test"),
+            // Field boundaries are part of the key: "b1"+"x" is not "b"+"1x".
+            batch_item_audit_id(org, account, "b", "1https://a.test"),
+        ] {
+            assert_ne!(id, other);
+        }
+    }
 }
 
 #[cfg(test)]

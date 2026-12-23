@@ -974,3 +974,97 @@ async fn retrying_scheduled_batch_id_does_not_start_duplicate_work() {
         "idempotent retry does not launch a second batch"
     );
 }
+
+/// First call is the former runner: it holds until released, then reports a
+/// failure and itself fails. Every later call is the current runner and
+/// completes the item at once.
+struct TakeoverRunner {
+    calls: AtomicUsize,
+    release_former: tokio::sync::Notify,
+    former_done: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl BatchRunner for TakeoverRunner {
+    async fn run(
+        &self,
+        _org_id: uuid::Uuid,
+        _compte_id: Option<uuid::Uuid>,
+        urls: Vec<String>,
+        _config: CrawlConfig,
+        on_url: rgaa_orchestrator::BatchObserver,
+    ) -> Result<(), String> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            self.release_former.notified().await;
+            on_url(&urls[0], Err("former runner result"));
+            self.former_done.notify_one();
+            return Err("former runner crashed".to_string());
+        }
+        on_url(&urls[0], Ok(&audit(&urls[0], 90.0)));
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reclaimed_batch_rejects_the_former_runner_checkpoint_and_settlement() {
+    let clock = TestClock::new();
+    let store = Arc::new(InMemoryBatchStore::new());
+    let mut record = BatchRecord::new(
+        "takeover".into(),
+        vec!["https://a.test".into()],
+        CrawlConfig::default(),
+        Utc::now(),
+    );
+    record.runner_lease_until = Some(Utc::now() - ChronoDuration::seconds(1));
+    store.insert(&record).await.unwrap();
+    let runner = Arc::new(TakeoverRunner {
+        calls: AtomicUsize::new(0),
+        release_former: tokio::sync::Notify::new(),
+        former_done: tokio::sync::Notify::new(),
+    });
+    let service = BatchService::new(
+        store.clone(),
+        runner.clone(),
+        clock.as_clock(),
+        Arc::new(LicenseGate::unrestricted()),
+    )
+    .with_concurrent_batches(2);
+
+    // The former runner claims the batch, then stalls past its lease.
+    assert_eq!(service.reconcile_stale().await.unwrap(), 1);
+    assert_eq!(
+        store
+            .load("takeover")
+            .await
+            .unwrap()
+            .unwrap()
+            .runner_generation,
+        1
+    );
+    clock.advance(ChronoDuration::seconds(300));
+    // A second instance reclaims it; its runner completes the batch.
+    assert_eq!(service.reconcile_stale().await.unwrap(), 1);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while store.load("takeover").await.unwrap().unwrap().state != BatchState::Completed {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "current runner did not settle"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // The former runner wakes up: its checkpoint and its forced failure
+    // settlement must both be rejected.
+    runner.release_former.notify_one();
+    runner.former_done.notified().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let record = store.load("takeover").await.unwrap().unwrap();
+    assert_eq!(record.runner_generation, 2);
+    assert_eq!(record.state, BatchState::Completed);
+    assert_eq!(record.error, None);
+    assert_eq!(record.urls[0].state, rgaa_api::batch::UrlState::Completed);
+    assert_eq!(
+        record.urls[0].audit_id.as_deref(),
+        Some("audit-for-https://a.test")
+    );
+}
