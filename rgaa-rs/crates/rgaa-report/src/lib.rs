@@ -53,8 +53,8 @@ pub use format::ReportFormat;
 pub use gouvernance::{autoriser_generation, OverrideGouvernance, PackVersion, PEREMPTION_JOURS};
 pub use grille::render_grille_csv;
 pub use guard::{
-    schema_export_pack, validate_export, ClusterResume, Conservation, ConstatResume, Contact,
-    ContenuNonSoumis, Derogation, ExportPack, OpportuniteResume, PageEchantillon,
+    schema_export_pack, validate_export, BlockerResume, ClusterResume, Conservation, ConstatResume,
+    Contact, ContenuNonSoumis, Derogation, ExportPack, OpportuniteResume, PageEchantillon,
     PresomptionConformite, RechercheAuto, ECHANTILLON_MIN,
 };
 pub use packs::{mention_fr, pack, PackPays, Pays};

@@ -91,6 +91,9 @@ pub fn render_export_pack_json(pack: &ExportPack) -> Result<String, ReportError>
 }
 
 fn csv_field(value: &str) -> String {
+    // Spreadsheet software evaluates formula prefixes even after leading
+    // whitespace, control characters or a BOM, so `trim_start()` alone is not
+    // enough: skip all of them before testing the first significant character.
     let formula_like = value.trim_start_matches(|character: char| {
         character.is_whitespace() || character.is_control() || character == '\u{feff}'
     });
@@ -298,6 +301,38 @@ mod tests {
         assert_eq!(csv_field("\t=malicious()"), "'\t=malicious()");
         assert_eq!(csv_field("\u{feff}=malicious()"), "'\u{feff}=malicious()");
         assert_eq!(csv_field("＝malicious()"), "'＝malicious()");
+    }
+
+    #[test]
+    fn csv_writer_neutralise_formule_apres_espaces_et_caracteres_invisibles() {
+        for input in [
+            "   =danger",
+            " \t+cmd",
+            "  -1+1",
+            "  \t@SUM(A1)",
+            "\u{feff} \x01＝cmd",
+        ] {
+            let guarded = csv_field(input);
+            assert!(
+                guarded.starts_with('\''),
+                "leading formula prefix must be escaped: {input:?} -> {guarded:?}"
+            );
+            assert!(
+                guarded[1..].starts_with(input),
+                "the apostrophe must come before leading whitespace: {input:?} -> {guarded:?}"
+            );
+        }
+        assert_eq!(csv_field("\r =cmd"), "\"'\r =cmd\"");
+        assert_eq!(csv_field("  innocuous"), "  innocuous");
+
+        let mut data = research();
+        data.clusters[0].requete_principale = "   =HYPERLINK(\"http://evil.test\")".into();
+        data.constats[0].actif = " \t+cmd".into();
+        data.constats[0].empreinte_preuve = "  @SUM(A1)".into();
+        let csv = render_auto_research_csv(&data).unwrap();
+        assert!(csv.contains("'   =HYPERLINK"));
+        assert!(csv.contains("' \t+cmd"));
+        assert!(csv.contains("'  @SUM(A1)"));
     }
 
     #[test]
