@@ -201,6 +201,82 @@ pub const MAX_TRANSVERSE_SELECTOR_LEN: usize = 256;
 /// Maximum serialized target map passed to one Obscura evaluation script.
 pub const MAX_TRANSVERSE_TARGETS_JSON_BYTES: usize = 1024 * 1024;
 
+/// JS partagé par la sonde de contexte et l'exécution d'axe : description
+/// normalisée des points de repère transverses et résolution par signature.
+macro_rules! transverse_js {
+    () => {
+        r#"
+    const transverseKind = el => {
+      const role = (el.getAttribute('role') || '').toLowerCase();
+      if (role === 'banner' || role === 'navigation' || role === 'contentinfo') return role;
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'header') return 'banner';
+      if (tag === 'nav') return 'navigation';
+      if (tag === 'footer') return 'contentinfo';
+      return null;
+    };
+    const transverseNodesCache = new WeakMap();
+    const transverseNodes = el => {
+      const cached = transverseNodesCache.get(el);
+      if (cached) return cached;
+      const nodes = Array.from(el.querySelectorAll('*')).map(n => ({
+        tag: n.tagName.toLowerCase(),
+        role: n.getAttribute('role') || '',
+        label: n.getAttribute('aria-label') || '',
+        text: Array.from(n.childNodes)
+          .filter(c => c.nodeType === 3)
+          .map(c => c.textContent)
+          .join(' ')
+      }));
+      transverseNodesCache.set(el, nodes);
+      return nodes;
+    };
+    const normalizeTransverse = value => (value || '').split(/\s+/).filter(Boolean).join(' ').toLowerCase();
+    const transverseHash = nodes => {
+      const canonical = nodes.map(n => [n.tag, n.role, n.label, n.text].map(normalizeTransverse).join('\t')).join('\n');
+      let hash = 0xcbf29ce484222325n;
+      for (const byte of new TextEncoder().encode(canonical)) {
+        hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+      }
+      return `fnv1a64:${hash.toString(16).padStart(16, '0')}`;
+    };
+    // Signature `kind:hash` d'un point de repère transverse, et les racines dont
+    // la signature figure dans la liste : un seul calcul de hash pour la sonde
+    // de contexte et pour axe (#429, évaluation unique).
+    const transverseKey = el => {
+      const kind = transverseKind(el);
+      return kind ? `${kind}:${transverseHash(transverseNodes(el))}` : null;
+    };
+    const transverseRoots = keys => {
+      const wanted = new Set(keys);
+      if (wanted.size === 0) return [];
+      const matches = Array.from(document.querySelectorAll('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]'))
+        .map(el => [el, transverseKey(el)])
+        .filter(([, key]) => wanted.has(key));
+      const counts = new Map();
+      for (const [, key] of matches) counts.set(key, (counts.get(key) || 0) + 1);
+      return matches
+        .filter(([, key]) => counts.get(key) === 1)
+        .map(([el]) => el);
+    };
+"#
+    };
+}
+
+/// Expression `axe.run` qui n'évalue pas les blocs transverses déjà évalués
+/// ailleurs dans l'échantillon (#429). `excluded` liste des signatures
+/// `kind:hash` ; vide, l'expression est exactement l'ancien `axe.run()`.
+pub(crate) fn axe_run_expression(excluded: &[String]) -> String {
+    if excluded.is_empty() {
+        return "axe.run()".to_owned();
+    }
+    let keys = serde_json::to_string(excluded).unwrap_or_else(|_| "[]".to_owned());
+    format!(
+        "(() => {{ {helpers}\nconst roots = transverseRoots({keys});\nreturn roots.length ? axe.run({{ exclude: roots }}) : axe.run(); }})()",
+        helpers = transverse_js!()
+    )
+}
+
 // Bound the page-supplied JSON string before deserializing it into a viewport snapshot.
 const MAX_VIEWPORT_SNAPSHOT_BYTES: usize = 1024 * 1024;
 
@@ -2115,7 +2191,9 @@ impl ObscuraBridge {
         &self,
         url: &str,
         axe_source: &str,
+        excluded: &[String],
     ) -> Result<String, String> {
+        let run_expression = axe_run_expression(excluded);
         // Use CDP session pool if available, otherwise fall back to direct connection
         if let Some(pool) = &self.cdp_pool {
             let mut guard = pool.acquire().await?;
@@ -2123,7 +2201,7 @@ impl ObscuraBridge {
             // Use pooled session methods
             guard.navigate(url).await?;
             guard.wait_for_load(Duration::from_secs(30)).await?;
-            let outcome = guard.run_axe_core(axe_source).await?;
+            let outcome = guard.run_axe_core(axe_source, &run_expression).await?;
 
             // Note: We don't clean up the target here - the session is returned to pool
             // The target will be reused for subsequent operations
@@ -2170,7 +2248,9 @@ impl ObscuraBridge {
             };
 
             // 4. Run the actual evaluation, then always clean up the target.
-            let outcome = self.run_axe_core(&mut ws, &session_id, axe_source).await;
+            let outcome = self
+                .run_axe_core(&mut ws, &session_id, axe_source, &run_expression)
+                .await;
 
             let cleanup = Self::cleanup_target(&mut ws, &session_id, &target_id).await;
             match (outcome, cleanup) {
@@ -2620,6 +2700,7 @@ impl ObscuraBridge {
         ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>,
         session_id: &str,
         axe_source: &str,
+        run_expression: &str,
     ) -> Result<String, String> {
         // Wait for the page to load (lifecycle event or readyState), bounded.
         Self::wait_for_load(ws, session_id, Duration::from_secs(15)).await?;
@@ -2645,7 +2726,7 @@ impl ObscuraBridge {
             session_id,
             "Runtime.evaluate",
             serde_json::json!({
-                "expression": "axe.run()",
+                "expression": run_expression,
                 "awaitPromise": true,
                 "returnByValue": true,
             }),
@@ -2778,6 +2859,18 @@ impl ObscuraBridge {
         urls: Vec<String>,
         concurrency: usize,
     ) -> Result<HashMap<String, String>, String> {
+        self.run_axe_batch_excluding(urls, concurrency, &HashMap::new())
+            .await
+    }
+
+    /// [`Self::run_axe_batch`] that leaves out, per URL, the transverse blocks
+    /// (`kind:hash` signatures) already evaluated on another page (#429).
+    pub async fn run_axe_batch_excluding(
+        self: std::sync::Arc<Self>,
+        urls: Vec<String>,
+        concurrency: usize,
+        exclusions: &HashMap<String, Vec<String>>,
+    ) -> Result<HashMap<String, String>, String> {
         if urls.is_empty() {
             return Ok(HashMap::new());
         }
@@ -2795,8 +2888,9 @@ impl ObscuraBridge {
         let mut audits = futures_util::stream::iter(urls.into_iter().map(|url| {
             let axe = axe_source.clone();
             let this = self.clone();
+            let excluded = exclusions.get(&url).cloned().unwrap_or_default();
             async move {
-                let result = this.run_axe_with_script(&url, &axe).await;
+                let result = this.run_axe_with_script(&url, &axe, &excluded).await;
                 (url, result)
             }
         }))
@@ -2908,6 +3002,7 @@ impl ObscuraBridge {
             urls,
             concurrency,
             HashMap::new(),
+            HashMap::new(),
             true,
         )
         .await
@@ -2920,8 +3015,37 @@ impl ObscuraBridge {
         concurrency: usize,
         targets: HashMap<String, Vec<(String, String)>>,
     ) -> Result<HashMap<String, serde_json::Value>, String> {
-        Self::extract_page_context_batch_options(binary_path, urls, concurrency, targets, false)
-            .await
+        Self::extract_page_context_batch_options(
+            binary_path,
+            urls,
+            concurrency,
+            targets,
+            HashMap::new(),
+            false,
+        )
+        .await
+    }
+
+    /// Extract page context without the transverse blocks already evaluated on
+    /// another page of the sample (#429). `exclusions` maps a URL to the
+    /// `kind:hash` signatures to leave out; `include_seo` mirrors
+    /// [`Self::extract_page_context_batch_with_seo`].
+    pub async fn extract_page_context_batch_scoped(
+        binary_path: String,
+        urls: Vec<String>,
+        concurrency: usize,
+        exclusions: HashMap<String, Vec<String>>,
+        include_seo: bool,
+    ) -> Result<HashMap<String, serde_json::Value>, String> {
+        Self::extract_page_context_batch_options(
+            binary_path,
+            urls,
+            concurrency,
+            HashMap::new(),
+            exclusions,
+            include_seo,
+        )
+        .await
     }
 
     async fn extract_page_context_batch_options(
@@ -2929,6 +3053,7 @@ impl ObscuraBridge {
         urls: Vec<String>,
         concurrency: usize,
         targets: HashMap<String, Vec<(String, String)>>,
+        exclusions: HashMap<String, Vec<String>>,
         include_seo: bool,
     ) -> Result<HashMap<String, serde_json::Value>, String> {
         let mut script = if targets.is_empty() {
@@ -2936,6 +3061,11 @@ impl ObscuraBridge {
         } else {
             Self::build_page_context_script_with_targets(&targets)?
         };
+        if !exclusions.is_empty() {
+            let json = serde_json::to_string(&exclusions)
+                .map_err(|error| format!("failed to serialize transverse exclusions: {error}"))?;
+            script = format!("globalThis.__rgaa_transverse_exclusions={json};\n{script}");
+        }
         script = script.replace(
             "__RGAA_SEO_CAPTURE__",
             if include_seo { "true" } else { "false" },
@@ -3270,10 +3400,21 @@ impl ObscuraBridge {
     }
 
     fn build_page_context_script() -> &'static str {
-        r#"
+        concat!(
+            r#"
   (() => {
     const title = document.title;
     const lang = document.documentElement.lang;
+"#,
+            transverse_js!(),
+            r#"
+    // #429 — blocs transverses déjà évalués sur une autre page de
+    // l'échantillon : leur contenu ne compte plus dans le contexte de cette page.
+    const exclusionEntry = Object.entries(globalThis.__rgaa_transverse_exclusions || {}).find(([url]) => {
+      try { return new URL(url).href === location.href; } catch (_) { return false; }
+    });
+    const excludedRoots = transverseRoots(exclusionEntry?.[1] || []);
+    const outsideExcluded = el => !excludedRoots.some(root => root.contains(el));
     const normalizeAeo = value => (value || '').normalize('NFC').replace(/\s+/gu, ' ').trim();
     const truncateAeo = (value, limit) => {
       const bounded = value.slice(0, limit);
@@ -3316,50 +3457,17 @@ impl ObscuraBridge {
           })
       };
     })() : undefined;
-    const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6'))
+    const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6')).filter(outsideExcluded)
       .map(h => ({ level: parseInt(h.tagName[1]), text: h.textContent.trim() }));
     // `table` and `role=table` are part of the landmark capture: the na
     // detector must see an observed table before it may close 5.1–5.8 as NA.
     const landmarks = Array.from(document.querySelectorAll('header, nav, main, aside, footer, table, [role="table"], [role="banner"], [role="navigation"], [role="main"], [role="complementary"], [role="contentinfo"]'))
+      .filter(outsideExcluded)
       .map(el => ({ tag: el.tagName.toLowerCase(), role: el.getAttribute('role'), label: el.getAttribute('aria-label') }));
     // #429 — normalized subtree descriptions for the three transverse
     // landmarks. Only tag, role, aria-label and direct text survive: volatile
     // ids, generated classes and interaction state are excluded, so the same
     // header/menu/footer yields the same signature on every page.
-    const transverseKind = el => {
-      const role = (el.getAttribute('role') || '').toLowerCase();
-      if (role === 'banner' || role === 'navigation' || role === 'contentinfo') return role;
-      const tag = el.tagName.toLowerCase();
-      if (tag === 'header') return 'banner';
-      if (tag === 'nav') return 'navigation';
-      if (tag === 'footer') return 'contentinfo';
-      return null;
-    };
-    const transverseNodesCache = new WeakMap();
-    const transverseNodes = el => {
-      const cached = transverseNodesCache.get(el);
-      if (cached) return cached;
-      const nodes = Array.from(el.querySelectorAll('*')).map(n => ({
-        tag: n.tagName.toLowerCase(),
-        role: n.getAttribute('role') || '',
-        label: n.getAttribute('aria-label') || '',
-        text: Array.from(n.childNodes)
-          .filter(c => c.nodeType === 3)
-          .map(c => c.textContent)
-          .join(' ')
-      }));
-      transverseNodesCache.set(el, nodes);
-      return nodes;
-    };
-    const normalizeTransverse = value => (value || '').split(/\s+/).filter(Boolean).join(' ').toLowerCase();
-    const transverseHash = nodes => {
-      const canonical = nodes.map(n => [n.tag, n.role, n.label, n.text].map(normalizeTransverse).join('\t')).join('\n');
-      let hash = 0xcbf29ce484222325n;
-      for (const byte of new TextEncoder().encode(canonical)) {
-        hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
-      }
-      return `fnv1a64:${hash.toString(16).padStart(16, '0')}`;
-    };
     const transverse_landmarks = Array.from(document.querySelectorAll('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]'))
       .map(el => {
         const kind = transverseKind(el);
@@ -3415,6 +3523,7 @@ impl ObscuraBridge {
     };
     const images = Array.from(document.querySelectorAll(
         'img, area, input[type="image"], object[type^="image/"], embed[type^="image/"], svg, canvas'))
+      .filter(outsideExcluded)
       .map(el => {
         const carrier = el.tagName.toLowerCase() === 'input' ? 'input[type=image]' : el.tagName.toLowerCase();
         const { alt, has_alt } = altOf(el);
@@ -3424,13 +3533,13 @@ impl ObscuraBridge {
         // en aval et releve d'un autre lot.
         return { src: el.getAttribute('src') || el.getAttribute('data') || el.src || '', carrier, alt, has_alt, is_decorative: !has_alt };
       });
-    const iframes = Array.from(document.querySelectorAll('iframe'))
+    const iframes = Array.from(document.querySelectorAll('iframe')).filter(outsideExcluded)
       .map(iframe => ({ src: iframe.src || null, title: iframe.title || null, has_title: iframe.hasAttribute('title') }));
-    const media = Array.from(document.querySelectorAll('video, audio'))
+    const media = Array.from(document.querySelectorAll('video, audio')).filter(outsideExcluded)
       .map(m => ({ media_type: m.tagName.toLowerCase(), has_captions: false, has_transcript: false, has_controls: m.hasAttribute('controls') }));
-    const links = Array.from(document.querySelectorAll('a'))
+    const links = Array.from(document.querySelectorAll('a')).filter(outsideExcluded)
       .map(a => ({ href: a.href, text: a.textContent.trim(), has_text: a.textContent.trim().length > 0, is_empty: a.textContent.trim().length === 0 }));
-    const navigation = Array.from(document.querySelectorAll('nav'))
+    const navigation = Array.from(document.querySelectorAll('nav')).filter(outsideExcluded)
       .map(n => n.textContent.trim());
     const regionOf = el => {
       const r = el.getBoundingClientRect();
@@ -3458,7 +3567,7 @@ impl ObscuraBridge {
         const action = form ? new URL(form.action || location.href, location.href).pathname : '';
         return `${action}:${regionOf(el)}:${(el.getAttribute('aria-label') || el.getAttribute('name') || el.getAttribute('placeholder') || 'search').trim().toLowerCase()}`;
       });
-    const forms = Array.from(document.querySelectorAll('form'))
+    const forms = Array.from(document.querySelectorAll('form')).filter(outsideExcluded)
       .map(form => ({
         id: form.id || null,
         has_labels: Array.from(form.querySelectorAll('label')).length > 0,
@@ -3482,7 +3591,7 @@ impl ObscuraBridge {
       }
       return parts.join(' > ');
     };
-    const elements = Array.from(document.querySelectorAll('html, html *'));
+    const elements = Array.from(document.querySelectorAll('html, html *')).filter(outsideExcluded);
     const ids = new Map(elements.map((el, i) => [el, String(i)]));
     const nodes = elements.map((el, i) => {
       const s = getComputedStyle(el), r = el.getBoundingClientRect();
@@ -3546,7 +3655,7 @@ impl ObscuraBridge {
     // Theme 5: structure of every table, never its cell content. Native
     // `<table>` has no role and is not a landmark, so without this list the
     // NA detection declared 5.1-5.8 not applicable on every page.
-    const tables = Array.from(document.querySelectorAll('table, [role="table"], [role="grid"]')).map(t => {
+    const tables = Array.from(document.querySelectorAll('table, [role="table"], [role="grid"]')).filter(outsideExcluded).map(t => {
       const rows = Array.from(t.querySelectorAll('tr, [role="row"]'));
       const cols = Math.max(0, ...rows.map(r => r.querySelectorAll('th, td, [role="cell"], [role="gridcell"], [role="columnheader"], [role="rowheader"]').length));
       const headers = Array.from(t.querySelectorAll('th, [role="columnheader"], [role="rowheader"]'));
@@ -3573,6 +3682,7 @@ impl ObscuraBridge {
       documents:[{nodes:colorElements}], transverse_targets, page });
   })()
   "#
+        )
     }
 
     fn build_page_context_script_with_targets(
@@ -5159,6 +5269,48 @@ mod tests {
         }
     }
 
+    /// #429 : sans exclusion, axe tourne exactement comme avant ; avec des
+    /// signatures, il résout les racines par le même hash que la sonde.
+    #[test]
+    fn axe_run_expression_excludes_only_the_listed_transverse_signatures() {
+        assert_eq!(axe_run_expression(&[]), "axe.run()");
+        let expression = axe_run_expression(&["banner:fnv1a64:00ff".to_owned()]);
+        assert!(expression.contains(r#"transverseRoots(["banner:fnv1a64:00ff"])"#));
+        assert!(expression.contains("axe.run({ exclude: roots })"));
+        assert!(expression.contains("const transverseHash"));
+        assert!(expression.contains("counts.get(key) === 1"));
+    }
+
+    /// #429 : la sonde de contexte écarte les blocs transverses listés, pour
+    /// chaque liste qui nourrit le `PageContext` des critères.
+    #[test]
+    fn page_context_script_filters_excluded_transverse_blocks() {
+        let script = ObscuraBridge::build_page_context_script();
+        assert!(script.contains("__rgaa_transverse_exclusions"));
+        for list in [
+            "const headings",
+            "const images",
+            "const iframes",
+            "const media",
+            "const links",
+            "const navigation =",
+            "const forms",
+            "const tables",
+            "const landmarks",
+        ] {
+            let at = script
+                .find(list)
+                .unwrap_or_else(|| panic!("missing {list}"));
+            let statement = &script[at..script[at..].find(";\n").map_or(script.len(), |n| at + n)];
+            assert!(statement.contains("outsideExcluded"), "{list} not filtered");
+        }
+        assert!(
+            script.contains("document.querySelectorAll('html, html *')).filter(outsideExcluded)")
+        );
+        // The signatures the orchestrator compares are still emitted unfiltered.
+        assert!(script.contains("const transverse_landmarks = Array.from"));
+    }
+
     #[test]
     fn page_context_script_emits_transverse_landmark_subtrees() {
         let script = ObscuraBridge::build_page_context_script();
@@ -5496,7 +5648,7 @@ mod tests {
         // rather than being silently treated as a clean (empty) result.
         let broken = "throw new Error('boom')";
         let result = bridge
-            .run_axe_with_script("https://example.com", broken)
+            .run_axe_with_script("https://example.com", broken, &[])
             .await;
 
         bridge.stop_server().await;

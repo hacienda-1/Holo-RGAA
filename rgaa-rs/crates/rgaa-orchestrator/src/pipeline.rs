@@ -1142,7 +1142,7 @@ impl Orchestrator {
         observer: BatchObserver,
     ) -> Result<HashMap<String, AuditResult>, String> {
         let (results, failures, _) = self
-            .run_batch_observed_scoped(urls, config, observer, true, None)
+            .run_batch_observed_scoped(urls, config, observer, true, None, Arc::default())
             .await?;
         if !failures.is_empty() {
             return Err(format_persistence_failures(&failures));
@@ -1174,7 +1174,14 @@ impl Orchestrator {
             return Err("tenant-scoped batch requires storage".to_string());
         }
         let (_, failures, _) = self
-            .run_batch_observed_scoped(urls, config, observer, true, Some((org_id, compte_id)))
+            .run_batch_observed_scoped(
+                urls,
+                config,
+                observer,
+                true,
+                Some((org_id, compte_id)),
+                Arc::default(),
+            )
             .await?;
         if failures.is_empty() {
             Ok(())
@@ -1190,6 +1197,7 @@ impl Orchestrator {
         observer: BatchObserver,
         collect_full_seo: bool,
         org_id: Option<(uuid::Uuid, Option<uuid::Uuid>)>,
+        transverse_exclusions: Arc<HashMap<String, Vec<String>>>,
     ) -> Result<
         (
             HashMap<String, AuditResult>,
@@ -1231,6 +1239,7 @@ impl Orchestrator {
                 let config = config.clone();
                 let observer = Arc::clone(&observer);
                 let navigateur_audit = navigateur_audit.clone();
+                let excluded = transverse_exclusions.get(&url).cloned().unwrap_or_default();
                 async move {
                     let _permit = semaphore
                         .acquire()
@@ -1245,6 +1254,7 @@ impl Orchestrator {
                         config,
                         Arc::new(|_| {}),
                         collect_full_seo,
+                        excluded,
                     )
                     .await
                     .map(|mut audit| {
@@ -1371,8 +1381,16 @@ impl Orchestrator {
             handles.push(tokio::spawn(async move {
                 let _permit = permit;
                 let url_for_result = url.clone();
-                let mut audit =
-                    audit_one(Arc::new(agent), tool_ctx, url, config, on_phase, true).await?;
+                let mut audit = audit_one(
+                    Arc::new(agent),
+                    tool_ctx,
+                    url,
+                    config,
+                    on_phase,
+                    true,
+                    Vec::new(),
+                )
+                .await?;
                 audit.navigateur_audit = navigateur_audit;
                 Ok::<(String, AuditResult), String>((url_for_result, audit))
             }));
@@ -1511,8 +1529,20 @@ async fn audit_discovered_urls(
             }
         }
     });
+    // #429: the repeated blocks are found *before* the audit, from one local
+    // scrape of the sample, so that each is evaluated on a single page and
+    // skipped (axe, page context, hence Holo prompts) on the others. A failed
+    // scrape evaluates every page in full, as before.
+    let transverse_exclusions = Arc::new(transverse_exclusion_plan(&urls).await);
     let (mut batch_results, persistence_failures, navigateur_audit) = orchestrator
-        .run_batch_observed_scoped(&urls, config, observer, false, None)
+        .run_batch_observed_scoped(
+            &urls,
+            config,
+            observer,
+            false,
+            None,
+            Arc::clone(&transverse_exclusions),
+        )
         .await?;
     let mut failures = failures
         .lock()
@@ -1577,31 +1607,7 @@ async fn audit_discovered_urls(
     // #429: a block repeated on more than 80 % of the sample is evaluated once
     // on the `transverses` page. Its findings live there alone, so the review
     // queue holds a single decision for the whole sample (R5).
-    let mut page_landmarks = Vec::new();
-    for page_url in &urls {
-        let context = site_contexts.get(page_url).and_then(|value| {
-            match serde_json::from_value::<transverse::PageTransverseContext>(value.clone()) {
-                Ok(context) => Some(context),
-                Err(error) => {
-                    tracing::warn!(page_url, error = %error, "invalid transverse landmark context");
-                    None
-                }
-            }
-        });
-        page_landmarks.push(transverse::PageLandmarks {
-            url: page_url.clone(),
-            landmarks: context
-                .as_ref()
-                .map_or_else(Vec::new, |context| context.transverse_landmarks.clone()),
-            target_landmarks: context.map_or_else(HashMap::new, |context| {
-                context
-                    .transverse_targets
-                    .into_iter()
-                    .map(|target| (target.id, target.landmarks))
-                    .collect()
-            }),
-        });
-    }
+    let page_landmarks = transverse::page_landmarks_from_contexts(&urls, &site_contexts);
     let transverse_signatures = transverse::detect_transverse_landmarks(&page_landmarks);
     if !transverse_signatures.is_empty() {
         info!(
@@ -2922,6 +2928,9 @@ async fn audit_one(
     config: CrawlConfig,
     on_phase: Arc<dyn Fn(AuditPhase) + Send + Sync>,
     collect_full_seo: bool,
+    // `kind:hash` signatures of the transverse blocks another page already
+    // evaluates (#429): axe and the page context leave them out.
+    transverse_exclusions: Vec<String>,
 ) -> Result<AuditResult, String> {
     let audit_type = config.audit_type;
     if est_seo_uniquement(&config.domains) {
@@ -2957,7 +2966,15 @@ async fn audit_one(
     // 1. Run axe-core
     on_phase(AuditPhase::Axe);
     info!("Running axe-core");
-    let mut axe_by_url = bridge.clone().run_axe_batch(urls.clone(), 1).await?;
+    let exclusions = if transverse_exclusions.is_empty() {
+        HashMap::new()
+    } else {
+        HashMap::from([(url.clone(), transverse_exclusions)])
+    };
+    let mut axe_by_url = bridge
+        .clone()
+        .run_axe_batch_excluding(urls.clone(), 1, &exclusions)
+        .await?;
     let axe_violations = axe_by_url
         .remove(url.as_str())
         .ok_or_else(|| format!("axe-core produced no result for {url}"))?;
@@ -3183,17 +3200,14 @@ async fn audit_one(
     // 3. Extract page context for LLM evaluation prompts
     on_phase(AuditPhase::PageContext);
     info!("Extracting page context");
-    let mut context_by_url = if config.domains.contains(&AuditDomain::Seo) {
-        ObscuraBridge::extract_page_context_batch_with_seo(
-            bridge.binary_path().to_string(),
-            urls.clone(),
-            1,
-        )
-        .await?
-    } else {
-        ObscuraBridge::extract_page_context_batch(bridge.binary_path().to_string(), urls.clone(), 1)
-            .await?
-    };
+    let mut context_by_url = ObscuraBridge::extract_page_context_batch_scoped(
+        bridge.binary_path().to_string(),
+        urls.clone(),
+        1,
+        exclusions,
+        config.domains.contains(&AuditDomain::Seo),
+    )
+    .await?;
     crate::egress::retain_public_captures(&mut context_by_url).await;
     let raw_context = context_by_url
         .remove(url.as_str())
@@ -3282,6 +3296,43 @@ async fn audit_one(
         }
     }
     Ok(result)
+}
+
+/// Skip plan for the transverse blocks of a sample: each page maps to the
+/// `kind:hash` signatures another page of the sample already evaluates.
+async fn transverse_exclusion_plan(urls: &[String]) -> HashMap<String, Vec<String>> {
+    let scraped = ObscuraBridge::extract_page_context_batch(
+        ObscuraBridge::from_env().binary_path().to_string(),
+        urls.to_vec(),
+        1,
+    )
+    .await;
+    let mut contexts = match scraped {
+        Ok(contexts) => contexts,
+        Err(error) => {
+            tracing::warn!(error = %error, "transverse pre-scan failed; every page is evaluated in full");
+            return HashMap::new();
+        }
+    };
+    crate::egress::retain_public_captures(&mut contexts).await;
+    if !transverse_contexts_complete(urls, &contexts) {
+        tracing::warn!("transverse pre-scan returned incomplete page contexts; every page is evaluated in full");
+        return HashMap::new();
+    }
+    let page_landmarks = transverse::page_landmarks_from_contexts(urls, &contexts);
+    let signatures = transverse::detect_transverse_landmarks(&page_landmarks);
+    transverse::exclusion_plan(&page_landmarks, &signatures)
+}
+
+fn transverse_contexts_complete(
+    urls: &[String],
+    contexts: &HashMap<String, serde_json::Value>,
+) -> bool {
+    urls.iter().all(|url| {
+        contexts.get(url).is_some_and(|context| {
+            serde_json::from_value::<transverse::PageTransverseContext>(context.clone()).is_ok()
+        })
+    })
 }
 
 /// Holo may estimate only its own unresolved criterion routes.
@@ -4593,6 +4644,29 @@ mod routing_tests {
         assert!(audit_scope_is_complete(
             &[source, transverse],
             AuditType::Complet
+        ));
+    }
+
+    #[test]
+    fn incomplete_transverse_contexts_disable_exclusions() {
+        let urls = vec![
+            "https://example.test/a".to_owned(),
+            "https://example.test/b".to_owned(),
+        ];
+        let valid = serde_json::json!({"transverse_landmarks": []});
+        assert!(!transverse_contexts_complete(
+            &urls,
+            &HashMap::from([(urls[0].clone(), valid.clone())])
+        ));
+        assert!(!transverse_contexts_complete(
+            &urls,
+            &HashMap::from([
+                (urls[0].clone(), valid),
+                (
+                    urls[1].clone(),
+                    serde_json::json!({"transverse_landmarks": "broken"})
+                ),
+            ])
         ));
     }
 }

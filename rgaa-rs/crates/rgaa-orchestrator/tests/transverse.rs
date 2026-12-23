@@ -9,9 +9,9 @@ use rgaa_core::{AuditType, CriterionStatus};
 use rgaa_core::{Classification, CriterionResult, PageResult, Violation, ViolationTarget};
 use rgaa_orchestrator::assemble_site_audit;
 use rgaa_orchestrator::transverse::{
-    apply_transverse_pages, detect_transverse_landmarks, normalized_subtree_hash,
-    transverse_page_from, LandmarkNode, LandmarkSubtree, PageLandmarks, TransverseSignature,
-    TRANSVERSE_PAGE_URL, TRANSVERSE_THRESHOLD,
+    apply_transverse_pages, detect_transverse_landmarks, exclusion_plan, normalized_subtree_hash,
+    page_landmarks_from_contexts, transverse_page_from, LandmarkNode, LandmarkSubtree,
+    PageLandmarks, TransverseSignature, TRANSVERSE_PAGE_URL, TRANSVERSE_THRESHOLD,
 };
 
 fn node(tag: &str, role: &str, label: &str, text: &str) -> LandmarkNode {
@@ -604,5 +604,106 @@ fn the_transverse_page_is_a_regular_page_in_the_audit_result() {
         audit.pages.len(),
         2,
         "assembly alone does not invent a page"
+    );
+}
+
+fn key(landmark: &LandmarkSubtree) -> String {
+    format!("{}:{}", landmark.kind, normalized_subtree_hash(landmark))
+}
+
+#[test]
+fn a_repeated_block_is_evaluated_on_the_first_page_only() {
+    let pages = sample_pages(5, &["plan"]);
+    let signatures = detect_transverse_landmarks(&pages);
+    let plan = exclusion_plan(&pages, &signatures);
+
+    assert!(
+        !plan.contains_key("https://example.test/page-0"),
+        "the first page carries the evaluation of every repeated block"
+    );
+    let expected = vec![key(&banner()), key(&navigation("plan")), key(&footer())];
+    for index in 1..5 {
+        let mut skipped = plan[&format!("https://example.test/page-{index}")].clone();
+        skipped.sort();
+        let mut want = expected.clone();
+        want.sort();
+        assert_eq!(skipped, want, "page-{index} must skip all three blocks");
+    }
+}
+
+#[test]
+fn duplicate_landmarks_are_not_excluded_until_a_unique_representative_exists() {
+    let mut pages = sample_pages(5, &["plan"]);
+    pages[0].landmarks.push(banner());
+    let signatures = detect_transverse_landmarks(&pages);
+    let plan = exclusion_plan(&pages, &signatures);
+
+    assert!(!plan.contains_key("https://example.test/page-0"));
+    assert!(!plan["https://example.test/page-1"].contains(&key(&banner())));
+    assert!(plan["https://example.test/page-2"].contains(&key(&banner())));
+}
+
+#[test]
+fn the_representative_of_a_block_is_the_first_page_that_has_it() {
+    // page-0 has no footer: page-1 evaluates it, page-2.. skip it.
+    let mut pages = sample_pages(5, &["plan"]);
+    pages[0]
+        .landmarks
+        .retain(|landmark| landmark.kind != "contentinfo");
+    let signatures = detect_transverse_landmarks(&pages);
+    // 4 pages out of 5 is not strictly more than 80 %: the footer is not transverse.
+    assert!(!signatures.iter().any(|s| s.kind == "contentinfo"));
+
+    let mut pages = sample_pages(6, &["plan"]);
+    pages[0]
+        .landmarks
+        .retain(|landmark| landmark.kind != "contentinfo");
+    let signatures = detect_transverse_landmarks(&pages);
+    assert!(signatures.iter().any(|s| s.kind == "contentinfo"));
+    let plan = exclusion_plan(&pages, &signatures);
+    assert!(!plan["https://example.test/page-1"].contains(&key(&footer())));
+    assert!(plan["https://example.test/page-2"].contains(&key(&footer())));
+}
+
+#[test]
+fn nothing_is_excluded_without_a_repeated_block() {
+    let pages = sample_pages(3, &["a", "b", "c"]);
+    let signatures = detect_transverse_landmarks(&pages);
+    let kept: Vec<_> = signatures.iter().map(|s| s.kind.as_str()).collect();
+    assert!(!kept.contains(&"navigation"));
+    let plan = exclusion_plan(&pages, &[]);
+    assert!(plan.is_empty());
+}
+
+#[test]
+fn page_landmarks_are_read_from_obscura_contexts_in_sample_order() {
+    let urls = vec![
+        "https://example.test/b".to_owned(),
+        "https://example.test/a".to_owned(),
+        "https://example.test/missing".to_owned(),
+    ];
+    let contexts = std::collections::HashMap::from([
+        (
+            urls[0].clone(),
+            serde_json::json!({"transverse_landmarks": [{"kind": "banner", "nodes": [{"tag": "header"}]}]}),
+        ),
+        (
+            urls[1].clone(),
+            serde_json::json!({"transverse_landmarks": "broken"}),
+        ),
+    ]);
+    let pages = page_landmarks_from_contexts(&urls, &contexts);
+    assert_eq!(
+        pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(),
+        urls
+    );
+    assert_eq!(pages[0].landmarks.len(), 1);
+    assert!(
+        pages[1].landmarks.is_empty(),
+        "unreadable context counts without landmarks"
+    );
+    assert!(
+        pages[2].landmarks.is_empty(),
+        "missing context counts without landmarks"
     );
 }
