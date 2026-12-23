@@ -1498,6 +1498,17 @@ impl ToolServer {
         crate::registry::entry(name).is_some_and(|entry| self.capability_profile.includes(entry))
     }
 
+    /// The refusal both transports return for a tool outside this server's profile (#1049).
+    pub fn profile_refusal(&self, name: &str) -> Result<(), ErrorData> {
+        if self.allows_tool(name) {
+            return Ok(());
+        }
+        Err(ErrorData::invalid_params(
+            format!("tool is not available in the configured capability profile: {name}"),
+            None,
+        ))
+    }
+
     /// Replaces the account-scoped, read-only provider used to enrich SEO snapshots.
     pub fn with_seo_import_provider(
         mut self,
@@ -2292,6 +2303,18 @@ impl ServerHandler for ToolServer {
             ttl_ms: supports_cache_hints.then_some(0),
             cache_scope: supports_cache_hints.then_some(rmcp::model::CacheScope::Public),
         })
+    }
+
+    // Same profile refusal as the HTTP transport; the generated `call_tool`
+    // would route straight to the router and ignore the profile (#1049).
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
+        self.profile_refusal(request.name.as_ref())?;
+        let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        Self::tool_router().call(tcc).await
     }
 
     fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
