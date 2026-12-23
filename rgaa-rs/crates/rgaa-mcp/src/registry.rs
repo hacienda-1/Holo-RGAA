@@ -69,7 +69,6 @@ impl CapabilityProfile {
                     | "a11y.get_audit_result"
                     | "a11y.list_audits"
                     | "a11y.list_criteria"
-                    | "a11y.get_test_methodology"
             ),
             Self::A11y => matches!(entry.group, "a11y" | "depot" | "eaa"),
             Self::Seo => matches!(entry.group, "seo"),

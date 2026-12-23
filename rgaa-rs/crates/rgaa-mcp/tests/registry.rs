@@ -90,10 +90,15 @@ fn capability_profiles_filter_discovery_and_dispatch() {
             "audit.batch_result",
             "a11y.get_audit_result",
             "a11y.list_audits",
-            "a11y.list_criteria",
-            "a11y.get_test_methodology"
+            "a11y.list_criteria"
         ]
     );
+    assert_eq!(names.len(), 8, "target of the MCP surface map");
+    assert!(server(Arc::new(AllGroups))
+        .with_capability_profile(CapabilityProfile::A11y)
+        .available_tool_names()
+        .contains(&"a11y.get_test_methodology"));
+    assert!(minimal.get_tool("a11y.get_test_methodology").is_none());
     assert!(!names
         .iter()
         .any(|name| name.starts_with("compte.") || name == &"explore"));
