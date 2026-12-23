@@ -229,7 +229,8 @@ pub(crate) async fn load(
     input: &BatchRefInput,
 ) -> Result<BatchRecord, McpFailure> {
     let scope = parse_compte(input.compte_id.as_deref())?;
-    let unknown = || McpFailure::empty(format!("unknown batch {}", input.batch_id));
+    // Expired and purged rows look the same to the caller: both are gone.
+    let unknown = || McpFailure::empty(format!("unknown or expired batch {}", input.batch_id));
     let json = storage
         .get_batch(&input.batch_id)
         .await
@@ -242,10 +243,7 @@ pub(crate) async fn load(
     }
     let now = Utc::now();
     if record.is_expired(now) {
-        return Err(McpFailure::empty(format!(
-            "batch {} has expired",
-            input.batch_id
-        )));
+        return Err(unknown());
     }
     if record.state == BatchState::Running && record.runner_lease_until.is_none_or(|l| l <= now) {
         record.fail_pending_as(
