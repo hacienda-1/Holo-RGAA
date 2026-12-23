@@ -1048,6 +1048,7 @@ pub struct CreateBatchRequest {
 
 #[derive(Serialize)]
 pub struct CreateBatchResponse {
+    pub execution_mode: &'static str,
     pub batch_id: String,
     pub state: BatchState,
     pub url_count: usize,
@@ -1056,6 +1057,7 @@ pub struct CreateBatchResponse {
 
 #[derive(Serialize)]
 pub struct BatchStatusResponse {
+    pub execution_mode: &'static str,
     pub batch_id: String,
     pub compte_id: Option<Uuid>,
     pub state: BatchState,
@@ -1073,11 +1075,14 @@ pub struct BatchStatusResponse {
 
 #[derive(Serialize)]
 pub struct BatchResultsResponse {
+    pub execution_mode: &'static str,
     pub batch_id: String,
     pub compte_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     pub audited: usize,
+    /// Denominator used by `taux_global_moyen` (the successfully audited URLs).
+    pub taux_global_moyen_denominator: usize,
     pub failed: usize,
     /// Mean `taux_global` over the URLs that produced a result. `None` when
     /// every URL failed — an average of nothing is not zero conformity.
@@ -1244,6 +1249,7 @@ pub async fn create_batch(
                 return (
                     StatusCode::ACCEPTED,
                     Json(CreateBatchResponse {
+                        execution_mode: "fan_out",
                         batch_id: existing.batch_id,
                         state: existing.state,
                         url_count: existing.urls.len(),
@@ -1343,6 +1349,7 @@ pub async fn create_batch(
                     return (
                         StatusCode::ACCEPTED,
                         Json(CreateBatchResponse {
+                            execution_mode: "fan_out",
                             batch_id: existing.batch_id,
                             state: existing.state,
                             url_count: existing.urls.len(),
@@ -1367,6 +1374,7 @@ pub async fn create_batch(
     }
 
     let response = CreateBatchResponse {
+        execution_mode: "fan_out",
         batch_id: record.batch_id.clone(),
         state: record.state,
         url_count: record.urls.len(),
@@ -1622,6 +1630,7 @@ pub async fn get_batch_status(
     let pending = count_state(&record, UrlState::Pending);
 
     Ok(Json(BatchStatusResponse {
+        execution_mode: "fan_out",
         batch_id: record.batch_id.clone(),
         compte_id: record.compte_id,
         state: record.state,
@@ -1666,12 +1675,15 @@ pub async fn get_batch_results(
         Some(scores.iter().sum::<f64>() / scores.len() as f64)
     };
 
+    let audited = count_state(&record, UrlState::Completed);
     Ok(Json(BatchResultsResponse {
+        execution_mode: "fan_out",
         batch_id: record.batch_id.clone(),
         compte_id: record.compte_id,
         created_at: record.created_at,
         expires_at: record.expires_at,
-        audited: count_state(&record, UrlState::Completed),
+        audited,
+        taux_global_moyen_denominator: audited,
         failed: count_state(&record, UrlState::Failed),
         taux_global_moyen,
         error: record.error,

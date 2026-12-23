@@ -232,6 +232,25 @@ fn rgesn_report(
             ),
             payload: Some(payload),
         });
+        let url = input
+            .asset_url
+            .as_deref()
+            .unwrap_or(&run.asset_id)
+            .to_owned();
+        let mut provenance = rgaa_core::ObservationProvenance::for_record(
+            &run,
+            run.observations.last().expect("observation pushed above"),
+            "RGESN",
+            rgaa_core::rgesn::RgesnCatalog::version(),
+            &url,
+        );
+        if capture.requests.is_empty() {
+            provenance = provenance.with_gap(
+                rgaa_core::ObservationStatus::NoEvidence,
+                "capture réseau vide : aucune requête observée",
+            );
+        }
+        run.provenance.push(provenance);
         value["audit_run"] = serde_json::to_value(run)
             .map_err(|error| McpFailure::execution(format!("sérialisation du run : {error}")))?;
     }
@@ -277,6 +296,7 @@ mod tests {
             evidence_bundles: vec![],
             review_decisions: vec![],
             remediation_references: vec![],
+            provenance: vec![],
             report_fingerprint: None,
         }
     }
@@ -298,6 +318,18 @@ mod tests {
             .expect("fixture replay");
         assert_eq!(first, second);
         assert_eq!(first["audit_run"]["account_id"], "account-fixture");
+        // Capture vide : absence de preuve (et non non-applicabilité), avec son motif.
+        let provenance = &first["audit_run"]["provenance"][0];
+        assert_eq!(provenance["domain"], "rgesn");
+        assert_eq!(provenance["referential"], "RGESN");
+        assert_eq!(provenance["referential_version"], "2024");
+        assert_eq!(provenance["account_id"], "account-fixture");
+        assert_eq!(provenance["status"], "no_evidence");
+        assert!(provenance["incompleteness_reason"]
+            .as_str()
+            .unwrap()
+            .contains("capture réseau vide"));
+        assert!(provenance.get("evidence_ref").is_none());
         assert_eq!(first["audit_run"]["captures"].as_array().unwrap().len(), 1);
         assert_eq!(
             first["audit_run"]["observations"].as_array().unwrap().len(),
