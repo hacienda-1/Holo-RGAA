@@ -12,8 +12,9 @@ pub mod types;
 
 pub use runner::{run, ExploreError};
 pub use types::{
-    Candidate, EngineInfo, ExplorationResult, ExploreOptions, ObservationKind, Observations,
-    RawText, ScreenshotObservation, SessionInfo, SnapshotObservation, TargetInfo,
+    Candidate, EngineInfo, ExplorationResult, ExplorationTarget, ExploreOptions, ObservationKind,
+    Observations, RawText, ReplayAction, ReplayActionInput, ReplayPlan, ReplayableExploration,
+    ScreenshotObservation, SessionInfo, SnapshotObservation, TargetInfo,
 };
 
 /// Convenience wrapper around [`run`].

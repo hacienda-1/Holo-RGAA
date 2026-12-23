@@ -4,9 +4,213 @@
 //! evidence" fields are constants injected by [`super::explore`], not values a
 //! caller can supply.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::str::FromStr;
+
+const MAX_REPLAY_ACTIONS: usize = 64;
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReplayActionInput {
+    Navigate { url: String },
+    ClickRef { reference: String },
+    FillRef { reference: String, value: String },
+    PressKey { key: String },
+    Snapshot,
+    AssertState { expected: serde_json::Value },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReplayAction {
+    Navigate {
+        url: String,
+    },
+    ClickRef {
+        reference: String,
+    },
+    FillRef {
+        reference: String,
+        requires_value: bool,
+    },
+    PressKey {
+        key: String,
+    },
+    Snapshot,
+    AssertState {
+        expected: serde_json::Value,
+    },
+}
+
+impl ReplayActionInput {
+    fn into_trace(self) -> Result<ReplayAction, String> {
+        match self {
+            Self::Navigate { url } => {
+                let is_http = url::Url::parse(&url)
+                    .map(|parsed| matches!(parsed.scheme(), "http" | "https"))
+                    .unwrap_or(false);
+                if is_http {
+                    Ok(ReplayAction::Navigate { url })
+                } else {
+                    Err("navigate action requires an http(s) URL".into())
+                }
+            }
+            Self::ClickRef { reference } if !reference.trim().is_empty() => {
+                Ok(ReplayAction::ClickRef { reference })
+            }
+            Self::FillRef { reference, value } if !reference.trim().is_empty() => {
+                Ok(ReplayAction::FillRef {
+                    reference,
+                    requires_value: !value.is_empty(),
+                })
+            }
+            Self::PressKey { key } if !key.trim().is_empty() => Ok(ReplayAction::PressKey { key }),
+            Self::Snapshot => Ok(ReplayAction::Snapshot),
+            Self::AssertState { expected } => Ok(ReplayAction::AssertState { expected }),
+            Self::ClickRef { .. } | Self::FillRef { .. } => {
+                Err("target reference must not be empty".into())
+            }
+            Self::PressKey { .. } => Err("key must not be empty".into()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ExplorationTarget {
+    pub finding_id: String,
+    pub url: String,
+    pub selector: Option<String>,
+    pub role: Option<String>,
+    pub name: Option<String>,
+}
+
+/// Validated replay input, safe to prepare before starting the browser.
+#[derive(Debug, Clone)]
+pub struct ReplayPlan {
+    target: ExplorationTarget,
+    actions: Vec<ReplayAction>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReplayableExploration {
+    pub schema_version: &'static str,
+    pub kind: &'static str,
+    pub finding_id: String,
+    pub target: ExplorationTarget,
+    pub final_url: String,
+    pub engine: EngineInfo,
+    pub session: String,
+    pub namespace: String,
+    pub viewport: Option<(u32, u32)>,
+    pub actions: Vec<ReplayAction>,
+    pub complete: bool,
+    pub truncated: bool,
+    pub not_audit_evidence: bool,
+    pub audit_verdict: Option<()>,
+    pub provenance: Vec<String>,
+}
+
+impl ReplayableExploration {
+    /// Validate replay input without starting a browser session.
+    pub fn prepare(
+        target: ExplorationTarget,
+        actions: Vec<ReplayActionInput>,
+    ) -> Result<ReplayPlan, String> {
+        if target.finding_id.trim().is_empty() || target.url.trim().is_empty() {
+            return Err("finding_id and target URL are required".into());
+        }
+        if target
+            .selector
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+            && (target.role.as_deref().unwrap_or_default().trim().is_empty()
+                || target.name.as_deref().unwrap_or_default().trim().is_empty())
+        {
+            return Err("target requires a selector or a role/name pair".into());
+        }
+        if actions.len() > MAX_REPLAY_ACTIONS {
+            return Err(format!(
+                "at most {MAX_REPLAY_ACTIONS} replay actions are allowed"
+            ));
+        }
+        let actions = actions
+            .into_iter()
+            .map(ReplayActionInput::into_trace)
+            .collect::<Result<Vec<_>, _>>()?;
+        for (index, action) in actions.iter().enumerate() {
+            if matches!(
+                action,
+                ReplayAction::ClickRef { .. }
+                    | ReplayAction::FillRef { .. }
+                    | ReplayAction::PressKey { .. }
+            ) && !matches!(
+                actions.get(index + 1),
+                Some(ReplayAction::Snapshot | ReplayAction::AssertState { .. })
+            ) {
+                return Err(format!("state-changing action at index {index} must be followed by snapshot or assertion"));
+            }
+        }
+        Ok(ReplayPlan { target, actions })
+    }
+
+    /// Attach exploration observations to a previously validated replay plan.
+    pub fn from_plan(
+        result: &ExplorationResult,
+        plan: ReplayPlan,
+        viewport: Option<(u32, u32)>,
+    ) -> Self {
+        let truncated = result
+            .observations()
+            .snapshot
+            .as_ref()
+            .is_some_and(|v| v.truncated)
+            || result
+                .observations()
+                .console
+                .as_ref()
+                .is_some_and(|v| v.truncated)
+            || result
+                .observations()
+                .errors
+                .as_ref()
+                .is_some_and(|v| v.truncated);
+        Self {
+            schema_version: "0.1",
+            kind: "replayable_exploration",
+            finding_id: plan.target.finding_id.clone(),
+            target: plan.target,
+            final_url: result.target_url().to_owned(),
+            engine: result.engine.clone(),
+            session: result.session.name.clone(),
+            namespace: result.session.namespace.clone(),
+            viewport,
+            actions: plan.actions,
+            complete: !truncated,
+            truncated,
+            not_audit_evidence: true,
+            audit_verdict: None,
+            provenance: vec![
+                "agent-browser exploration".into(),
+                "reproduce through ObscuraBridge before audit use".into(),
+            ],
+        }
+    }
+
+    /// Validate replay input and attach exploration observations.
+    pub fn from_result(
+        result: &ExplorationResult,
+        target: ExplorationTarget,
+        actions: Vec<ReplayActionInput>,
+        viewport: Option<(u32, u32)>,
+    ) -> Result<Self, String> {
+        let plan = Self::prepare(target, actions)?;
+        Ok(Self::from_plan(result, plan, viewport))
+    }
+}
 
 /// Optional observations an exploratory run may capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,6 +452,10 @@ impl ExplorationResult {
         &self.observations
     }
 
+    pub fn target_url(&self) -> &str {
+        &self.target.url
+    }
+
     /// Serialize to indented JSON using the hint contract.
     ///
     /// # Errors
@@ -343,5 +551,86 @@ mod tests {
         let parsed =
             serde_json::from_str::<ExploreOptions>(r#"{"url":"https://x","verdict":"pass"}"#);
         assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn replay_trace_redacts_values_and_requires_observation_after_mutation() {
+        let trace = ReplayableExploration::from_result(
+            &sample(),
+            ExplorationTarget {
+                finding_id: "finding-1".into(),
+                url: "https://example.com/".into(),
+                selector: Some("#hero".into()),
+                role: Some("img".into()),
+                name: None,
+            },
+            vec![
+                ReplayActionInput::FillRef {
+                    reference: "@e1".into(),
+                    value: "secret-value".into(),
+                },
+                ReplayActionInput::Snapshot,
+            ],
+            Some((1280, 720)),
+        )
+        .expect("trace");
+        let json = serde_json::to_value(trace).expect("serialize trace");
+        assert_eq!(json["not_audit_evidence"], true);
+        assert_eq!(json["actions"][0]["requires_value"], true);
+        assert!(!json.to_string().contains("secret-value"));
+    }
+
+    #[test]
+    fn replay_trace_rejects_unobserved_state_changes() {
+        let error = ReplayableExploration::from_result(
+            &sample(),
+            ExplorationTarget {
+                finding_id: "finding-1".into(),
+                url: "https://example.com/".into(),
+                selector: Some("#hero".into()),
+                role: None,
+                name: None,
+            },
+            vec![ReplayActionInput::ClickRef {
+                reference: "@e1".into(),
+            }],
+            None,
+        )
+        .expect_err("unobserved click");
+        assert!(error.contains("followed by snapshot or assertion"));
+    }
+
+    #[test]
+    fn replay_plan_parses_http_urls_and_rejects_malformed_urls() {
+        let target = ExplorationTarget {
+            finding_id: "finding-1".into(),
+            url: "HTTPS://example.com/".into(),
+            selector: Some("#hero".into()),
+            role: None,
+            name: None,
+        };
+        let plan = ReplayableExploration::prepare(
+            target,
+            vec![ReplayActionInput::Navigate {
+                url: "HTTPS://example.com/".into(),
+            }],
+        )
+        .expect("uppercase HTTP scheme is valid");
+        assert!(matches!(plan.actions[0], ReplayAction::Navigate { .. }));
+
+        let error = ReplayableExploration::prepare(
+            ExplorationTarget {
+                finding_id: "finding-1".into(),
+                url: "https://example.com/".into(),
+                selector: Some("#hero".into()),
+                role: None,
+                name: None,
+            },
+            vec![ReplayActionInput::Navigate {
+                url: "http://".into(),
+            }],
+        )
+        .expect_err("missing host is not a navigable URL");
+        assert!(error.contains("http(s) URL"));
     }
 }

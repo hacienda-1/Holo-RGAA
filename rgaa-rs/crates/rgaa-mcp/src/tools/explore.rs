@@ -4,14 +4,14 @@
 //! behind the `dev-explore` feature and off by default so it cannot become
 //! part of the audited MCP surface by accident.
 
-use rgaa_explore::{ExploreOptions, ObservationKind};
+use rgaa_explore::{ExploreOptions, ObservationKind, ReplayActionInput};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
 use std::str::FromStr;
 
 /// Input for the exploratory study tool.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ExploreRequest {
     /// Public http(s) URL to study.
@@ -36,6 +36,16 @@ pub struct ExploreRequest {
     pub namespace: Option<String>,
     /// Isolated agent-browser session name.
     pub session: Option<String>,
+    /// Finding identity for a replayable, finding-scoped trace.
+    pub finding_id: Option<String>,
+    /// Stable target selector from the audit finding.
+    pub target_selector: Option<String>,
+    /// ARIA role of the audit finding's target, when known.
+    pub target_role: Option<String>,
+    /// Accessible name of the audit finding's target, when known.
+    pub target_name: Option<String>,
+    /// Typed actions; mutable actions must be followed by snapshot/assert_state.
+    pub actions: Option<Vec<ReplayActionInput>>,
 }
 
 impl ExploreRequest {
@@ -54,6 +64,14 @@ impl ExploreRequest {
         self,
         configured_binary: Option<String>,
     ) -> Result<ExploreOptions, String> {
+        if self.finding_id.is_none()
+            && (self.actions.is_some()
+                || self.target_selector.is_some()
+                || self.target_role.is_some()
+                || self.target_name.is_some())
+        {
+            return Err("actions and target_* fields require finding_id".to_owned());
+        }
         let executable_path = configured_binary
             .filter(|path| !path.is_empty())
             .filter(|path| {
@@ -168,5 +186,27 @@ mod tests {
         assert!(bad_include
             .into_options_with_binary(Some("/tmp/obscura".to_owned()))
             .is_err());
+    }
+
+    #[test]
+    fn replay_fields_require_a_finding_identity() {
+        let request = ExploreRequest {
+            url: "https://example.com".to_owned(),
+            executable_path: Some("/tmp/obscura".to_owned()),
+            actions: Some(vec![ReplayActionInput::Snapshot]),
+            ..ExploreRequest::default()
+        };
+        let error = request
+            .into_options_with_binary(Some("/tmp/obscura".to_owned()))
+            .expect_err("replay metadata without identity is ambiguous");
+        assert!(error.contains("require finding_id"));
+    }
+
+    #[test]
+    fn target_fields_are_described_for_mcp_clients() {
+        let schema = schemars::schema_for!(ExploreRequest);
+        let json = serde_json::to_value(schema).expect("schema");
+        assert!(json.to_string().contains("ARIA role"));
+        assert!(json.to_string().contains("Accessible name"));
     }
 }
