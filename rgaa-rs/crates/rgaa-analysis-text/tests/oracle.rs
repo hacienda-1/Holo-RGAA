@@ -661,3 +661,92 @@ fn sonde_de_formulaire_observe_sans_soumettre_et_fournit_les_messages() {
         }
     }
 }
+
+/// P-08 §7.2 : aucune soumission de formulaire n'a d'effet de bord. Un serveur
+/// local, adressé par la page auditée, compte les requêtes reçues ; pour des
+/// formulaires sensibles, il doit en recevoir 0, et surtout aucun `POST`.
+#[test]
+fn aucun_post_n_est_recu_pour_les_formulaires_sensibles() {
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("serveur local");
+    listener.set_nonblocking(true).expect("non bloquant");
+    let adresse = listener.local_addr().expect("adresse");
+    let arret = Arc::new(AtomicBool::new(false));
+    let requetes = Arc::new(AtomicUsize::new(0));
+    let posts = Arc::new(AtomicUsize::new(0));
+    let serveur = {
+        let (arret, requetes, posts) = (arret.clone(), requetes.clone(), posts.clone());
+        std::thread::spawn(move || {
+            while !arret.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut flux, _)) => {
+                        let mut debut = [0_u8; 8];
+                        let _ = flux.set_nonblocking(false);
+                        let _ = flux.set_read_timeout(Some(Duration::from_millis(200)));
+                        let lus = flux.read(&mut debut).unwrap_or(0);
+                        requetes.fetch_add(1, Ordering::SeqCst);
+                        if debut[..lus].starts_with(b"POST") {
+                            posts.fetch_add(1, Ordering::SeqCst);
+                        }
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                }
+            }
+        })
+    };
+
+    let url = format!("http://{adresse}/");
+    let snapshot = TextSnapshot {
+        page: PageText {
+            url: url.clone(),
+            boutons: vec![Bouton {
+                id: "payer".to_owned(),
+                nom: "Payer".to_owned(),
+                formulaire: Some("commande".to_owned()),
+                ..Bouton::default()
+            }],
+            formulaires: vec![
+                Formulaire {
+                    id: "commande".to_owned(),
+                    intitule: "Payer la commande".to_owned(),
+                    ..Formulaire::default()
+                },
+                Formulaire {
+                    id: "compte".to_owned(),
+                    intitule: "Supprimer mon compte".to_owned(),
+                    ..Formulaire::default()
+                },
+            ],
+            ..PageText::default()
+        },
+        ..TextSnapshot::default()
+    };
+    let dom = DomSnapshot::new(serde_json::to_string(&snapshot).expect("snapshot sérialisable"));
+    let resources = NoopResourceFetcher;
+    let mut capture = page(&dom, &resources);
+    capture.url = &url;
+    let plugin = TextPlugin::with_client(Arc::new(RecordingClient::default()));
+    let preuves = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime de test")
+        .block_on(plugin.analyze(&capture, &PluginOptions::default()))
+        .expect("analyse");
+
+    // Laisse au serveur le temps de voir une éventuelle requête tardive.
+    std::thread::sleep(Duration::from_millis(100));
+    arret.store(true, Ordering::SeqCst);
+    serveur.join().expect("serveur arrêté");
+
+    let sensibles = preuves
+        .iter()
+        .filter(|preuve| matches!(mesures(preuve), Mesures::Formulaire(m) if m.sensible))
+        .count();
+    assert_eq!(sensibles, 2, "les deux formulaires sont repérés sensibles");
+    assert_eq!(posts.load(Ordering::SeqCst), 0, "aucun POST reçu");
+    assert_eq!(requetes.load(Ordering::SeqCst), 0, "aucune requête reçue");
+}
