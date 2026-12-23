@@ -1,11 +1,13 @@
 pub mod postgres;
 pub mod repository;
+pub mod retention;
 
 pub use postgres::PostgresStorage;
 pub use repository::{
     compute_bundle_hash, hash_api_key, ApiKeyRow, AuditRow, CriterionResultRow, FindingRow,
     OrganizationRow, Repository,
 };
+pub use retention::{audits_proteges, DeclarationValide, PurgeReport, Seuils};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};

@@ -1,0 +1,192 @@
+//! Row Level Security (migration 022) and retention purge (migration 023).
+//!
+//! Requires `DATABASE_URL` pointing at a **disposable** PostgreSQL database
+//! whose user may create roles (CI uses the `postgres` superuser). Run with
+//! `DATABASE_URL=... cargo nextest run -p rgaa-storage --test rls_retention --run-ignored ignored-only`.
+
+use chrono::{DateTime, Duration, Utc};
+use rgaa_storage::{DeclarationValide, PostgresStorage};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+async fn storage() -> PostgresStorage {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    PostgresStorage::new(&url)
+        .await
+        .expect("connect and provision schema")
+}
+
+async fn organization(pool: &PgPool, years: Option<i32>) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO organizations (id, name, retention_audit_years) VALUES ($1, $2, COALESCE($3, 5))")
+        .bind(id)
+        .bind(format!("rls-retention-{id}"))
+        .bind(years)
+        .execute(pool)
+        .await
+        .expect("organization");
+    id
+}
+
+/// Seeds one audit with a version (preuve) and a log, created at `created_at`.
+async fn audit(pool: &PgPool, org: Uuid, id: &str, created_at: DateTime<Utc>) {
+    sqlx::query("INSERT INTO audits (id, url, data, taux_global, etat_conformite, org_id, created_at) VALUES ($1, 'https://example.test', '{}', 0, 'inconnu', $2, $3)")
+        .bind(id).bind(org).bind(created_at).execute(pool).await.expect("audit");
+    sqlx::query("INSERT INTO audit_bundle_versions (id, audit_id, version, bundle_hash, schema_version, org_id) VALUES ($1, $2, 1, 'h', '1', $3)")
+        .bind(Uuid::new_v4()).bind(id).bind(org).execute(pool).await.expect("preuve");
+    sqlx::query("INSERT INTO audit_logs (id, audit_id, action, timestamp, org_id) VALUES ($1, $2, 'x', $3, $4)")
+        .bind(Uuid::new_v4().to_string()).bind(id).bind(created_at).bind(org).execute(pool).await.expect("log");
+}
+
+async fn count(pool: &PgPool, table: &str, org: Uuid) -> i64 {
+    sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE org_id = $1"))
+        .bind(org)
+        .fetch_one(pool)
+        .await
+        .expect("count")
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+async fn a_query_without_org_filter_only_sees_its_own_organization() {
+    let storage = storage().await;
+    let pool = storage.pool();
+    // Superusers and BYPASSRLS roles skip RLS: assert as a plain role.
+    for statement in [
+        "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rgaa_rls_app') THEN CREATE ROLE rgaa_rls_app NOLOGIN NOBYPASSRLS; END IF; END $$",
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON audits, findings, checkpoints, audit_bundle_versions, audit_batches, comptes_clients, actifs TO rgaa_rls_app",
+    ] {
+        sqlx::query(statement).execute(pool).await.expect("app role");
+    }
+    let (org_a, org_b) = (
+        organization(pool, None).await,
+        organization(pool, None).await,
+    );
+    let now = Utc::now();
+    for (org, n) in [(org_a, 2), (org_b, 1)] {
+        for i in 0..n {
+            audit(pool, org, &format!("rls-{org}-{i}"), now).await;
+        }
+        sqlx::query("INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'compte')")
+            .bind(org)
+            .execute(pool)
+            .await
+            .expect("compte");
+        sqlx::query("INSERT INTO audit_batches (batch_id, record, created_at, expires_at, org_id) VALUES ($1, '{}', $2, $2, $3)")
+            .bind(Uuid::new_v4().to_string()).bind(now).bind(org).execute(pool).await.expect("batch");
+    }
+
+    for (org, expected_audits) in [(org_a, 2), (org_b, 1)] {
+        let mut tx = storage.tenant_tx(org).await.expect("tenant tx");
+        sqlx::query("SET LOCAL ROLE rgaa_rls_app")
+            .execute(&mut *tx)
+            .await
+            .expect("set role");
+        // No `WHERE org_id`: the policy alone narrows the result.
+        for (table, expected) in [
+            ("audits", expected_audits),
+            ("audit_bundle_versions", expected_audits),
+            ("comptes_clients", 1),
+            ("audit_batches", 1),
+        ] {
+            let orgs: Vec<Uuid> = sqlx::query_scalar(&format!("SELECT org_id FROM {table}"))
+                .fetch_all(&mut *tx)
+                .await
+                .expect("select");
+            assert!(
+                orgs.iter().all(|o| *o == org),
+                "{table} leaked another organization"
+            );
+            assert!(
+                orgs.len() >= expected as usize,
+                "{table} hid the organization's own rows"
+            );
+        }
+        let foreign = if org == org_a { org_b } else { org_a };
+        let write = sqlx::query("INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'intrus')")
+            .bind(foreign)
+            .execute(&mut *tx)
+            .await;
+        assert!(
+            write.is_err(),
+            "a tenant must not write another organization's rows"
+        );
+    }
+
+    // A transaction that never declared its organization sees nothing.
+    let mut tx = pool.begin().await.expect("tx");
+    sqlx::query("SET LOCAL ROLE rgaa_rls_app")
+        .execute(&mut *tx)
+        .await
+        .expect("set role");
+    let seen: i64 = sqlx::query_scalar("SELECT count(*) FROM audits")
+        .fetch_one(&mut *tx)
+        .await
+        .expect("count");
+    assert_eq!(seen, 0, "unscoped transaction must fail closed");
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+async fn purge_applies_each_duration_spares_declared_audits_and_journals_the_run() {
+    let storage = storage().await;
+    let pool = storage.pool();
+    let now = Utc::now();
+    let default_org = organization(pool, None).await;
+    let short_org = organization(pool, Some(1)).await;
+    let (old, recent) = (now - Duration::days(6 * 365), now - Duration::days(400));
+
+    // Default org: 6-year-old audits go, one with a valid declaration stays.
+    let (gone, kept) = (
+        format!("old-{default_org}"),
+        format!("declared-{default_org}"),
+    );
+    audit(pool, default_org, &gone, old).await;
+    audit(pool, default_org, &kept, old).await;
+    audit(pool, default_org, &format!("young-{default_org}"), recent).await;
+    // 400-day-old audit: kept by default (5 years), purged at 1 year.
+    audit(pool, short_org, &format!("short-{short_org}"), recent).await;
+    sqlx::query("INSERT INTO audit_batches (batch_id, record, created_at, expires_at, org_id) VALUES ($1, '{}', $2, $2, $3)")
+        .bind(Uuid::new_v4().to_string()).bind(recent).bind(default_org).execute(pool).await.expect("old batch");
+
+    let declarations = [DeclarationValide {
+        org_id: default_org,
+        audit_id: kept.clone(),
+        valide_jusqu_a: now + Duration::days(30),
+    }];
+    let reports = storage
+        .purge_retention(now, &declarations)
+        .await
+        .expect("purge");
+
+    let report = reports
+        .iter()
+        .find(|r| r.org_id == default_org)
+        .expect("report");
+    assert_eq!(
+        (report.audits, report.preuves, report.audits_proteges),
+        (1, 1, 1)
+    );
+    assert_eq!(report.batches, 1);
+    assert_eq!(
+        count(pool, "audits", default_org).await,
+        2,
+        "declared + young audit stay"
+    );
+    assert_eq!(count(pool, "audit_bundle_versions", default_org).await, 2);
+    assert_eq!(count(pool, "audit_batches", default_org).await, 0);
+    assert_eq!(
+        count(pool, "audits", short_org).await,
+        0,
+        "per-organization duration"
+    );
+
+    let journal: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM retention_purges WHERE org_id = $1 AND audits = 1",
+    )
+    .bind(default_org)
+    .fetch_one(pool)
+    .await
+    .expect("journal");
+    assert_eq!(journal, 1, "every purge is journaled");
+}
