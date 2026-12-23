@@ -40,12 +40,29 @@ pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(
         | "compte.verifier_rapport"
         | "ajouter_actif"
         | "compte_add_asset"
-        | "compte_proposer_recherche" => "compte_id",
+        | "compte_proposer_recherche"
+        | "connecteur_connecter"
+        | "compte.connecteur_connecter"
+        | "connecteur_lister"
+        | "compte.connecteur_lister"
+        | "connecteur_importer"
+        | "compte.connecteur_importer"
+        | "connecteur_inspecter"
+        | "compte.connecteur_inspecter"
+        | "connecteur_revoquer"
+        | "compte.connecteur_revoquer" => "compte_id",
         _ => return None,
     };
     let action = match tool {
-        "auditer_compte_client" | "compte_proposer_recherche" => Action::Collecter,
+        "auditer_compte_client"
+        | "compte_proposer_recherche"
+        | "connecteur_importer"
+        | "compte.connecteur_importer" => Action::Collecter,
         "ajouter_actif" | "compte_add_asset" => Action::GererCompte,
+        "connecteur_connecter"
+        | "compte.connecteur_connecter"
+        | "connecteur_revoquer"
+        | "compte.connecteur_revoquer" => Action::GererConnecteurs,
         "compte_demander_validation" => Action::PoserRevue,
         _ => Action::Lire,
     };
@@ -53,7 +70,14 @@ pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(
     if compte_id.is_empty() {
         return None;
     }
-    Some((compte_id.to_owned(), action))
+    let compte_id = if tool.starts_with("connecteur_") || tool.starts_with("compte.connecteur_") {
+        uuid::Uuid::parse_str(compte_id)
+            .map(|id| id.to_string())
+            .unwrap_or_else(|_| compte_id.to_owned())
+    } else {
+        compte_id.to_owned()
+    };
+    Some((compte_id, action))
 }
 
 /// Les outils de gestion des comptes eux-mêmes (création, import) : sans
@@ -99,6 +123,13 @@ mod tests {
                 "{name}"
             );
         }
+        for name in ["connecteur_connecter", "compte.connecteur_connecter"] {
+            assert_eq!(
+                cible_compte_outil(name, &json!({"compte_id": "compte-1"})),
+                Some(("compte-1".to_string(), Action::GererConnecteurs)),
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -115,6 +146,16 @@ mod tests {
             ("verifier_rapport", Action::Lire),
             ("compte.verifier_rapport", Action::Lire),
             ("ajouter_actif", Action::GererCompte),
+            ("connecteur_connecter", Action::GererConnecteurs),
+            ("compte.connecteur_connecter", Action::GererConnecteurs),
+            ("connecteur_lister", Action::Lire),
+            ("compte.connecteur_lister", Action::Lire),
+            ("connecteur_importer", Action::Collecter),
+            ("compte.connecteur_importer", Action::Collecter),
+            ("connecteur_inspecter", Action::Lire),
+            ("compte.connecteur_inspecter", Action::Lire),
+            ("connecteur_revoquer", Action::GererConnecteurs),
+            ("compte.connecteur_revoquer", Action::GererConnecteurs),
         ];
         for (name, action) in cases {
             assert_eq!(
