@@ -181,7 +181,7 @@ async fn remediate_tool_parameters_is_valid_schema() {
 }
 
 #[tokio::test]
-async fn remediate_tool_returns_proposal_for_valid_issue() {
+async fn remediate_tool_returns_review_for_ambiguous_image_issue() {
     let policy = rgaa_remediation::RemediationPolicy::default();
     let tool = RemediateTool::new(policy);
     let args = RemediateArgs {
@@ -194,7 +194,7 @@ async fn remediate_tool_returns_proposal_for_valid_issue() {
             line: 10,
             column: Some(4),
         }],
-        summary: None,
+        summary: Some("image informative or decorative role is ambiguous".into()),
         remediation: None,
         criteria: None,
         framework: None,
@@ -204,7 +204,10 @@ async fn remediate_tool_returns_proposal_for_valid_issue() {
     let outcome = result.expect("remediation succeeded");
     assert!(matches!(
         outcome,
-        rgaa_remediation::RemediationOutcome::Ok(_)
+        rgaa_remediation::RemediationOutcome::Error(rgaa_remediation::RemediationErrorInfo {
+            code: rgaa_remediation::RemediationErrorCode::NeedsReview,
+            ..
+        })
     ));
 }
 
@@ -236,8 +239,8 @@ async fn remediate_tool_proposal_requires_approval_by_default() {
     let tool = RemediateTool::new(policy);
     let args = RemediateArgs {
         finding_id: "f-3".into(),
-        rule: "image-alt".into(),
-        element_html: "import React from \"react\"; <img src=\"hero.png\">".into(),
+        rule: "button-name".into(),
+        element_html: "import React from \"react\"; <button></button>".into(),
         page_url: "https://example.test".into(),
         source_locations: vec![SourceLocation {
             file: "src/App.tsx".into(),

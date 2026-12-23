@@ -382,7 +382,7 @@ fn serialized_inputs_never_contain_cookie_values() {
 #[test]
 fn remediation_keeps_one_outcome_per_issue() {
     let service = RemediationServiceImpl::default();
-    let valid = valid_issue("valid", "image-alt");
+    let valid = valid_issue("valid", "button-name");
     let invalid = RemediationIssue {
         id: "invalid".into(),
         rule: String::new(),
@@ -402,7 +402,7 @@ fn remediation_keeps_one_outcome_per_issue() {
 fn approval_state_and_token_are_surfaced_in_response_dto() {
     let service = RemediationServiceImpl::default();
     let outcomes = service
-        .remediate(vec![valid_issue("approval", "image-alt")])
+        .remediate(vec![valid_issue("approval", "button-name")])
         .expect("batch");
     let dto: rgaa_mcp::RemediationOutcomeDto =
         rgaa_mcp::RemediationOutcomeDto::from(outcomes.into_iter().next().unwrap());
@@ -412,6 +412,7 @@ fn approval_state_and_token_are_surfaced_in_response_dto() {
         } => {
             assert_eq!(issue_id, "approval");
             assert_eq!(proposal.approval_state, ApprovalStateDto::Required);
+            assert!(proposal.source_anchor.is_some());
             // An agent must not be handed what it would need to approve its own patch.
             let wire = serde_json::to_string(&proposal).expect("serialize proposal");
             assert!(
@@ -630,16 +631,16 @@ fn valid_issue(id: &str, rule: &str) -> RemediationIssue {
     RemediationIssue {
         id: id.into(),
         rule: rule.into(),
-        element_html: "import React from \"react\"; <img src=\"hero.png\">".into(),
+        element_html: "import React from \"react\"; <button></button>".into(),
         page_url: "https://example.test".into(),
         source_locations: vec![SourceLocation {
             file: "src/App.tsx".into(),
             line: 1,
             column: None,
         }],
-        summary: "missing alternative text".into(),
-        remediation: "add alt".into(),
-        criteria: vec!["RGAA-1.1".into()],
+        summary: "missing accessible name".into(),
+        remediation: "add an accessible name".into(),
+        criteria: vec!["RGAA-7.1".into()],
         framework: Some(rgaa_remediation::Framework::React),
     }
 }

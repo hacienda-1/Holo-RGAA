@@ -1,9 +1,12 @@
-use crate::{PatchProposal, RemediationError, RemediationIssue, SourceLocation};
+use crate::{
+    source_hash, PatchProposal, RemediationError, RemediationIssue, SourceAnchor, SourceLocation,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Framework {
+    Html,
     React,
     Next,
     Vue,
@@ -25,9 +28,11 @@ pub struct ReactAdapter;
 pub struct NextAdapter;
 pub struct VueAdapter;
 pub struct AngularAdapter;
+pub struct HtmlAdapter;
 
 pub fn adapter_for(framework: Framework) -> &'static dyn FrameworkAdapter {
     match framework {
+        Framework::Html => &HtmlAdapter,
         Framework::React => &ReactAdapter,
         Framework::Next => &NextAdapter,
         Framework::Vue => &VueAdapter,
@@ -46,7 +51,7 @@ fn propose_for(
             issue_id: issue.id.clone(),
         });
     }
-    if detected != Some(framework) {
+    if framework != Framework::Html && detected != Some(framework) {
         return Err(RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
             reason: "source does not safely identify the requested framework".into(),
@@ -59,8 +64,29 @@ fn propose_for(
             reason: "source is empty".into(),
         });
     }
+    if source.len() > 64 * 1024 {
+        return Err(RemediationError::NeedsReview {
+            issue_id: issue.id.clone(),
+            reason: "source excerpt exceeds the 64 KiB safety bound".into(),
+        });
+    }
+    if issue.source_locations.len() != 1 {
+        return Err(RemediationError::NeedsReview {
+            issue_id: issue.id.clone(),
+            reason: "source location is not unique".into(),
+        });
+    }
 
-    let diff = if issue.rule.contains("image") && trimmed.contains("<img") {
+    let diff = if issue.rule.contains("image") {
+        // Decorative vs informative intent is a human decision: a generic `alt=""`
+        // must never be guessed when the finding says the role is ambiguous.
+        let summary = issue.summary.to_ascii_lowercase();
+        if summary.contains("ambiguous") || summary.contains("informative or decorative") {
+            return Err(RemediationError::NeedsReview {
+                issue_id: issue.id.clone(),
+                reason: "image meaning is semantic and requires human review".into(),
+            });
+        }
         let tag = opening_tag(trimmed, "img").ok_or_else(|| RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
             reason: "image source is incomplete".into(),
@@ -101,6 +127,12 @@ fn propose_for(
                 issue_id: issue.id.clone(),
                 reason: "control element is ambiguous".into(),
             })?;
+        if has_multiple_opening_tags(trimmed, tag_name) {
+            return Err(RemediationError::NeedsReview {
+                issue_id: issue.id.clone(),
+                reason: "control correspondence is ambiguous".into(),
+            });
+        }
         let tag = opening_tag(trimmed, tag_name).ok_or_else(|| RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
             reason: "control source is incomplete".into(),
@@ -140,6 +172,12 @@ fn propose_for(
             &issue.id,
         )?
     } else if issue.rule.contains("button") && trimmed.contains("<button") {
+        if has_multiple_opening_tags(trimmed, "button") {
+            return Err(RemediationError::NeedsReview {
+                issue_id: issue.id.clone(),
+                reason: "button correspondence is ambiguous".into(),
+            });
+        }
         let tag = opening_tag(trimmed, "button").ok_or_else(|| RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
             reason: "button source is incomplete".into(),
@@ -186,19 +224,19 @@ fn propose_for(
             reason: "remediation would not change the source".into(),
         });
     }
-    let file = issue
-        .source_locations
-        .first()
-        .ok_or_else(|| RemediationError::MissingSourceLocation {
+    let [location] = issue.source_locations.as_slice() else {
+        return Err(RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
-        })?
-        .file
-        .clone();
+            reason: "source location is not unique".into(),
+        });
+    };
+    let file = location.file.clone();
+    let line_count = source.lines().count().max(1) as u32;
     Ok(PatchProposal::new(
         format!("{}-proposal", issue.id),
         vec![issue.id.clone()],
-        diff,
-        vec![file],
+        diff.clone(),
+        vec![file.clone()],
         format!(
             "apply the high-confidence {} remediation for {:?}",
             issue.rule, framework
@@ -206,11 +244,26 @@ fn propose_for(
         vec!["verify rendered accessibility semantics".into()],
         vec!["run the focused accessibility test".into()],
         "removes the reported accessibility violation",
-    ))
+    )
+    .with_source_anchor(SourceAnchor {
+        file,
+        // `expected`, `replacement` and `source_hash` cover the whole source,
+        // so the declared span must cover the whole file too.
+        start_line: 1,
+        end_line: line_count,
+        expected: source.to_owned(),
+        replacement: diff,
+        source_hash: source_hash(source),
+        confidence: "high".into(),
+    }))
 }
 
 fn opening_tag<'a>(source: &'a str, name: &str) -> Option<&'a str> {
     source.split(&format!("<{name}")).nth(1)?.split('>').next()
+}
+
+fn has_multiple_opening_tags(source: &str, name: &str) -> bool {
+    source.match_indices(&format!("<{name}")).nth(1).is_some()
 }
 
 fn insert_attribute(
@@ -367,6 +420,12 @@ pub fn detect_framework(source: &str) -> Option<Framework> {
     {
         return Some(Framework::Angular);
     }
+    if ["<html", "<body", "<button", "<input", "<img", "<form"]
+        .iter()
+        .any(|tag| source.contains(tag))
+    {
+        return Some(Framework::Html);
+    }
     None
 }
 
@@ -397,6 +456,28 @@ adapter_impl!(ReactAdapter, Framework::React);
 adapter_impl!(NextAdapter, Framework::Next);
 adapter_impl!(VueAdapter, Framework::Vue);
 adapter_impl!(AngularAdapter, Framework::Angular);
+
+impl FrameworkAdapter for HtmlAdapter {
+    fn framework(&self) -> Framework {
+        Framework::Html
+    }
+
+    fn detect(&self, source: &str) -> Option<Framework> {
+        (detect_framework(source) == Some(Framework::Html)).then_some(Framework::Html)
+    }
+
+    fn locate(&self, _source: &str, issue: &RemediationIssue) -> Vec<SourceLocation> {
+        issue.source_locations.clone()
+    }
+
+    fn propose(
+        &self,
+        issue: &RemediationIssue,
+        source: &str,
+    ) -> Result<PatchProposal, RemediationError> {
+        propose_for(Framework::Html, issue, source)
+    }
+}
 
 #[cfg(test)]
 mod insert_attribute_tests {
@@ -560,5 +641,79 @@ mod jsx_expression_tests {
             format!("{err:?}").contains("ambiguous"),
             "should decline rather than guess: {err:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod image_and_anchor_tests {
+    use super::*;
+
+    fn issue(id: &str, rule: &str) -> RemediationIssue {
+        RemediationIssue {
+            id: id.into(),
+            rule: rule.into(),
+            element_html: String::new(),
+            page_url: "https://example.test".into(),
+            source_locations: vec![SourceLocation {
+                file: "src/App.tsx".into(),
+                line: 7,
+                column: None,
+            }],
+            summary: "missing alternative text".into(),
+            remediation: "add alt".into(),
+            criteria: vec!["RGAA-1.1".into()],
+            framework: Some(Framework::React),
+        }
+    }
+
+    #[test]
+    fn static_image_alt_fixture_produces_an_alt_proposal() {
+        let mut image = issue("static-image", "image-alt");
+        image.element_html = "import React from \"react\";\n<img src=\"hero.png\" />".into();
+        let proposal = ReactAdapter
+            .propose(&image, &image.element_html)
+            .expect("static image-alt fixture should produce a proposal");
+        assert_eq!(
+            proposal.diff,
+            "import React from \"react\";\n<img src=\"hero.png\" alt=\"\" />"
+        );
+    }
+
+    #[test]
+    fn ambiguous_image_meaning_still_needs_review() {
+        let mut image = issue("ambiguous-image", "image-alt");
+        image.summary = "image informative or decorative role is ambiguous".into();
+        image.element_html = "import React from \"react\"; <img src=\"hero.png\">".into();
+        assert!(matches!(
+            ReactAdapter.propose(&image, &image.element_html),
+            Err(RemediationError::NeedsReview { reason, .. }) if reason.contains("semantic")
+        ));
+    }
+
+    #[test]
+    fn dynamic_image_binding_still_needs_review() {
+        let mut image = issue("dynamic-image", "image-alt");
+        image.element_html = "import React from \"react\"; <img src={hero} />".into();
+        assert!(matches!(
+            ReactAdapter.propose(&image, &image.element_html),
+            Err(RemediationError::NeedsReview { reason, .. }) if reason.contains("dynamic")
+        ));
+    }
+
+    #[test]
+    fn source_anchor_span_covers_the_whole_source_it_replaces() {
+        let mut button = issue("button", "button-name");
+        button.element_html =
+            "import React from \"react\";\n\nexport function App() {\n  return <button></button>;\n}"
+                .into();
+        let proposal = ReactAdapter
+            .propose(&button, &button.element_html)
+            .expect("button proposal");
+        let anchor = proposal.source_anchor.as_ref().expect("source anchor");
+        assert_eq!(anchor.start_line, 1);
+        assert_eq!(anchor.end_line, button.element_html.lines().count() as u32);
+        assert_eq!(anchor.expected, button.element_html);
+        assert_eq!(anchor.replacement, proposal.diff);
+        assert!(proposal.validate_source(&button.element_html).is_ok());
     }
 }

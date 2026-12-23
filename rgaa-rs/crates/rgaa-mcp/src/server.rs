@@ -3,7 +3,7 @@ use futures_util::StreamExt;
 use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{env, path::PathBuf, sync::Arc};
 
 pub type ScreenshotWriter = Arc<dyn Fn(&[u8]) -> Result<(), String> + Send + Sync>;
 
@@ -883,9 +883,18 @@ impl AnalyzeService for ObscuraAnalyzeService {
     }
 }
 
-#[derive(Default)]
 pub struct RemediationServiceImpl {
     policy: rgaa_remediation::RemediationPolicy,
+    source_root: Option<PathBuf>,
+}
+
+impl Default for RemediationServiceImpl {
+    fn default() -> Self {
+        Self {
+            policy: Default::default(),
+            source_root: env::var_os("RGAA_SOURCE_ROOT").map(PathBuf::from),
+        }
+    }
 }
 
 impl RemediationService for RemediationServiceImpl {
@@ -894,7 +903,33 @@ impl RemediationService for RemediationServiceImpl {
         issues: Vec<rgaa_remediation::RemediationIssue>,
     ) -> Result<Vec<rgaa_remediation::RemediationOutcome>, McpFailure> {
         let mut outcomes = Vec::with_capacity(issues.len());
-        for issue in issues {
+        for mut issue in issues {
+            if let Some(root) = &self.source_root {
+                match rgaa_remediation::read_server_source(root, &issue) {
+                    Ok(source) => issue.element_html = source,
+                    Err(error) => {
+                        // A bad source location must not discard the other issues'
+                        // proposals: report this issue alone and keep going.
+                        let (code, message) = match error {
+                            rgaa_remediation::RemediationError::NeedsReview { reason, .. } => {
+                                (rgaa_remediation::RemediationErrorCode::NeedsReview, reason)
+                            }
+                            error => (
+                                rgaa_remediation::RemediationErrorCode::NeedsReview,
+                                error.to_string(),
+                            ),
+                        };
+                        outcomes.push(rgaa_remediation::RemediationOutcome::Error(
+                            rgaa_remediation::RemediationErrorInfo {
+                                issue_id: issue.id.clone(),
+                                code,
+                                message,
+                            },
+                        ));
+                        continue;
+                    }
+                }
+            }
             let framework = match issue.framework {
                 Some(framework) => framework,
                 None => rgaa_remediation::detect_framework(&issue.element_html)
@@ -2555,6 +2590,68 @@ mod tests {
     fn missing_final_url_is_denied() {
         let failure = require_final_url(None).unwrap_err();
         assert_eq!(failure.code(), "POLICY_DENIED");
+    }
+
+    #[test]
+    fn remediation_source_error_does_not_abort_other_issues() {
+        let root = std::env::temp_dir().join(format!(
+            "rgaa-mcp-source-errors-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).expect("create temporary source root");
+        std::fs::write(root.join("good.html"), "<button></button>").expect("write source");
+        let service = RemediationServiceImpl {
+            policy: rgaa_remediation::RemediationPolicy::default(),
+            source_root: Some(root.clone()),
+        };
+        let issue = |id: &str, file: &str, line: u32| rgaa_remediation::RemediationIssue {
+            id: id.into(),
+            rule: "button-name".into(),
+            element_html: String::new(),
+            page_url: "https://example.test".into(),
+            source_locations: vec![rgaa_remediation::SourceLocation {
+                file: file.into(),
+                line,
+                column: None,
+            }],
+            summary: "button has no accessible name".into(),
+            remediation: "add an accessible name".into(),
+            criteria: vec!["RGAA-7.1".into()],
+            framework: Some(rgaa_remediation::Framework::Html),
+        };
+        let outcomes = service
+            .remediate(vec![
+                issue("missing", "missing.html", 1),
+                issue("out-of-range", "good.html", 3),
+                issue("valid", "good.html", 1),
+            ])
+            .expect("batch continues despite per-issue source errors");
+        std::fs::remove_dir_all(&root).expect("remove temporary source root");
+
+        assert_eq!(outcomes.len(), 3);
+        assert!(matches!(
+            &outcomes[0],
+            rgaa_remediation::RemediationOutcome::Error(error)
+                if error.issue_id == "missing"
+                    && error.code == rgaa_remediation::RemediationErrorCode::NeedsReview
+                    && error.message.contains("source file is unavailable")
+        ));
+        assert!(matches!(
+            &outcomes[1],
+            rgaa_remediation::RemediationOutcome::Error(error)
+                if error.issue_id == "out-of-range"
+                    && error.code == rgaa_remediation::RemediationErrorCode::NeedsReview
+                    && error.message.contains("outside the file")
+        ));
+        assert!(matches!(
+            &outcomes[2],
+            rgaa_remediation::RemediationOutcome::Ok(guidance)
+                if guidance.issue_id == "valid"
+        ));
     }
 
     struct CaptureProbe;

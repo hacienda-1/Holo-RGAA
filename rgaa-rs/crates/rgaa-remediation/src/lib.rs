@@ -86,17 +86,17 @@ mod contract_tests {
     fn issue(id: &str) -> RemediationIssue {
         RemediationIssue {
             id: id.into(),
-            rule: "image-alt".into(),
-            element_html: "import React from \"react\"; <img src=\"hero.png\">".into(),
+            rule: "button-name".into(),
+            element_html: "import React from \"react\"; <button></button>".into(),
             page_url: "https://example.test".into(),
             source_locations: vec![SourceLocation {
                 file: "src/App.tsx".into(),
                 line: 10,
                 column: Some(4),
             }],
-            summary: "Image has no alternative text".into(),
-            remediation: "Add an alt attribute".into(),
-            criteria: vec!["RGAA-1.1".into()],
+            summary: "Button has no accessible name".into(),
+            remediation: "Add an accessible name".into(),
+            criteria: vec!["RGAA-7.1".into()],
             framework: Some(Framework::React),
         }
     }
@@ -149,14 +149,55 @@ mod contract_tests {
         let mut proposal = sample_proposal();
         let key = ApprovalKey::new(b"reviewer-key-0123456789abcdef".to_vec());
         assert!(lifecycle
-            .apply_approved(&proposal, &key, "reviewer")
+            .apply_approved(&proposal, "source", &key, "reviewer")
             .is_err());
         let token = proposal.approval_token(&key);
         proposal.approve("reviewer", &token, &key).expect("approve");
         lifecycle
-            .apply_approved(&proposal, &key, "reviewer")
+            .apply_approved(&proposal, "source", &key, "reviewer")
             .expect("apply");
         assert_eq!(lifecycle.state, FindingState::Applied);
+    }
+
+    #[test]
+    fn applying_a_correction_rejects_changed_source() {
+        let mut lifecycle = FindingLifecycle::new("f-1");
+        for (state, reason) in [
+            (FindingState::Triaged, "reviewed"),
+            (FindingState::FixProposed, "proposal"),
+            (FindingState::AwaitingApproval, "awaiting"),
+        ] {
+            lifecycle
+                .transition(state, "auditor", reason)
+                .expect("transition");
+        }
+        let mut proposal = PatchProposal::new(
+            "p",
+            vec!["f-1".into()],
+            "replacement",
+            vec!["file".into()],
+            "why",
+            vec![],
+            vec![],
+            "effect",
+        )
+        .with_source_anchor(SourceAnchor {
+            file: "file".into(),
+            start_line: 1,
+            end_line: 1,
+            expected: "old".into(),
+            replacement: "replacement".into(),
+            source_hash: source_hash("old"),
+            confidence: "high".into(),
+        });
+        let key = ApprovalKey::new(b"reviewer-key-0123456789abcdef".to_vec());
+        let token = proposal.approval_token(&key);
+        proposal.approve("reviewer", &token, &key).expect("approve");
+        assert!(matches!(
+            lifecycle.apply_approved(&proposal, "changed", &key, "reviewer"),
+            Err(RemediationError::SourceChanged { .. })
+        ));
+        assert_eq!(lifecycle.state, FindingState::AwaitingApproval);
     }
 
     #[test]
@@ -204,6 +245,38 @@ mod contract_tests {
         );
         assert_eq!(proposal.proposal_hash, proposal.compute_hash());
         assert_eq!(proposal.proposal_hash, proposal.clone().compute_hash());
+    }
+
+    #[test]
+    fn source_anchored_proposals_reject_changed_source() {
+        let proposal = PatchProposal::new(
+            "p-source",
+            vec!["f-1".into()],
+            "diff",
+            vec!["src/App.tsx".into()],
+            "rationale",
+            vec![],
+            vec![],
+            "fix",
+        )
+        .with_source_anchor(SourceAnchor {
+            file: "src/App.tsx".into(),
+            start_line: 1,
+            end_line: 1,
+            expected: "<img src=\"hero.png\">".into(),
+            replacement: "<img src=\"hero.png\" alt=\"\">".into(),
+            source_hash: source_hash("<img src=\"hero.png\">"),
+            confidence: "high".into(),
+        });
+        assert!(proposal.validate_source("<img src=\"hero.png\">").is_ok());
+        assert!(proposal.validate_source("<img src=\"other.png\">").is_err());
+        let mut changed_anchor = proposal.clone();
+        changed_anchor
+            .source_anchor
+            .as_mut()
+            .expect("anchor")
+            .replacement = "changed".into();
+        assert_ne!(proposal.proposal_hash, changed_anchor.compute_hash());
     }
 
     #[test]
@@ -262,8 +335,10 @@ mod contract_tests {
             None
         );
         assert_eq!(VueAdapter.detect("arbitrary source"), None);
+        let mut dynamic_image = issue("ambiguous");
+        dynamic_image.rule = "image-alt".into();
         assert!(matches!(
-            ReactAdapter.propose(&issue("ambiguous"), "<img src={value} />"),
+            ReactAdapter.propose(&dynamic_image, "<img src={value} />"),
             Err(RemediationError::NeedsReview { .. })
         ));
     }
@@ -347,9 +422,10 @@ mod contract_tests {
         for (framework, source) in cases {
             let mut image = issue("dynamic-image");
             image.framework = Some(framework);
+            image.rule = "image-alt".into();
             assert!(matches!(
                 adapter_for(framework).propose(&image, source),
-                Err(RemediationError::NeedsReview { reason, .. }) if reason.contains("dynamic")
+                Err(RemediationError::NeedsReview { .. })
             ));
         }
 
@@ -397,6 +473,31 @@ mod contract_tests {
     }
 
     #[test]
+    fn ambiguous_image_meaning_never_gets_a_generic_alt_fix() {
+        let mut image = issue("semantic-image");
+        image.rule = "image-alt".into();
+        image.element_html = "import React from \"react\"; <img src=\"hero.png\">".into();
+        image.summary = "image informative or decorative role is ambiguous".into();
+        assert!(matches!(
+            ReactAdapter.propose(&image, &image.element_html),
+            Err(RemediationError::NeedsReview { reason, .. }) if reason.contains("semantic")
+        ));
+    }
+
+    #[test]
+    fn multiple_buttons_need_review_instead_of_editing_the_first_one() {
+        let mut button = issue("ambiguous-button");
+        button.rule = "button-name".into();
+        button.element_html =
+            "import React from \"react\"; <button></button><button></button>".into();
+        assert!(matches!(
+            ReactAdapter.propose(&button, &button.element_html),
+            Err(RemediationError::NeedsReview { reason, .. })
+                if reason.contains("correspondence is ambiguous")
+        ));
+    }
+
+    #[test]
     fn policy_can_make_approval_optional_without_marking_required() {
         let policy = RemediationPolicy {
             require_approval: false,
@@ -421,6 +522,10 @@ mod contract_tests {
         assert_eq!(NextAdapter.detect(next_react), Some(Framework::Next));
         assert_eq!(ReactAdapter.detect(next_react), None);
         assert_eq!(detect_framework("random source"), None);
+        assert_eq!(
+            HtmlAdapter.detect("<button></button>"),
+            Some(Framework::Html)
+        );
     }
 
     #[test]
@@ -510,6 +615,15 @@ mod contract_tests {
             vec![],
             "effect",
         )
+        .with_source_anchor(SourceAnchor {
+            file: "file".into(),
+            start_line: 1,
+            end_line: 1,
+            expected: "source".into(),
+            replacement: "diff".into(),
+            source_hash: source_hash("source"),
+            confidence: "high".into(),
+        })
     }
 
     #[test]
@@ -570,5 +684,30 @@ mod contract_tests {
                 Err(RemediationError::NeedsReview { .. })
             ));
         }
+    }
+
+    #[test]
+    fn server_source_read_stops_at_the_safety_bound() {
+        let root = std::env::temp_dir().join(format!(
+            "rgaa-remediation-bound-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).expect("create temporary source root");
+        std::fs::write(root.join("source.html"), vec![b'a'; 64 * 1024 + 1])
+            .expect("write oversized source");
+        let mut finding = issue("oversized-source");
+        finding.source_locations[0].file = "source.html".into();
+
+        let result = read_server_source(&root, &finding);
+        std::fs::remove_dir_all(&root).expect("remove temporary source root");
+        assert!(matches!(
+            result,
+            Err(RemediationError::NeedsReview { reason, .. })
+                if reason.contains("64 KiB")
+        ));
     }
 }

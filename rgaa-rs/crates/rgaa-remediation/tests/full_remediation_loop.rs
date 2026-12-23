@@ -13,9 +13,9 @@ use rgaa_remediation::{
 
 fn finding(id: &str, status: CriterionStatus) -> Finding {
     let mut f = Finding::new(id);
-    f.rule = "image-alt".into();
+    f.rule = "button-name".into();
     f.url = "https://example.test".into();
-    f.target = "img".into();
+    f.target = "button".into();
     f.status = status;
     f.evidence = vec![EvidenceRef::new("screenshot", format!("sha256:{}", id))];
     f
@@ -94,17 +94,17 @@ fn full_remediation_loop_analyze_to_resolve() {
     let policy = RemediationPolicy::default();
     let issue = rgaa_remediation::RemediationIssue {
         id: "f1".into(),
-        rule: "image-alt".into(),
-        element_html: "import React from \"react\"; <img src=\"hero.png\">".into(),
+        rule: "button-name".into(),
+        element_html: "import React from \"react\"; <button></button>".into(),
         page_url: "https://example.test".into(),
         source_locations: vec![rgaa_remediation::SourceLocation {
             file: "src/App.tsx".into(),
             line: 10,
             column: Some(4),
         }],
-        summary: "Image missing alt".into(),
-        remediation: "Add alt attribute".into(),
-        criteria: vec!["RGAA-1.1".into()],
+        summary: "Button missing accessible name".into(),
+        remediation: "Add accessible name".into(),
+        criteria: vec!["RGAA-7.1".into()],
         framework: Some(Framework::React),
     };
     let adapter = adapter_for(Framework::React);
@@ -302,18 +302,17 @@ fn proposes_valid_jsx_for_a_self_closing_element() {
     let policy = RemediationPolicy::default();
     let issue = rgaa_remediation::RemediationIssue {
         id: "f-selfclose".into(),
-        rule: "image-alt".into(),
-        element_html: "import React from \"react\";\n<img className=\"logo\" src=\"/logo.png\" />"
-            .into(),
+        rule: "label".into(),
+        element_html: "import React from \"react\";\n<input id=\"email\" />".into(),
         page_url: "https://example.test".into(),
         source_locations: vec![rgaa_remediation::SourceLocation {
             file: "src/App.jsx".into(),
             line: 6,
             column: Some(5),
         }],
-        summary: "Image missing alt".into(),
-        remediation: "Add alt attribute".into(),
-        criteria: vec!["1.1".into()],
+        summary: "Control missing accessible name".into(),
+        remediation: "Add accessible name".into(),
+        criteria: vec!["7.1".into()],
         framework: Some(Framework::React),
     };
     let adapter = adapter_for(Framework::React);
@@ -326,8 +325,8 @@ fn proposes_valid_jsx_for_a_self_closing_element() {
     let diff = &guidance.proposal.diff;
 
     assert!(
-        diff.contains(r#"alt="""#),
-        "the alt attribute should be present: {diff}"
+        diff.contains("aria-label=\"email\""),
+        "the accessible name should be present: {diff}"
     );
     // The tag must still self-close, and the slash must stay adjacent to the
     // bracket rather than being stranded in the middle of the attribute list.

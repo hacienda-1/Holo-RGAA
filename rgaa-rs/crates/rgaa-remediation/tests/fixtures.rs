@@ -6,16 +6,16 @@ fn issue(id: &str, framework: Framework, rule: &str) -> RemediationIssue {
     RemediationIssue {
         id: id.into(),
         rule: rule.into(),
-        element_html: "<img src=\"hero.png\">".into(),
+        element_html: "<button></button>".into(),
         page_url: "https://fixture.test".into(),
         source_locations: vec![SourceLocation {
             file: "fixture/component".into(),
             line: 1,
             column: None,
         }],
-        summary: "missing alternative text".into(),
-        remediation: "add alt text".into(),
-        criteria: vec!["RGAA-1.1".into()],
+        summary: "missing accessible name".into(),
+        remediation: "add accessible name".into(),
+        criteria: vec!["RGAA-7.1".into()],
         framework: Some(framework),
     }
 }

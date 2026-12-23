@@ -5,6 +5,7 @@ use rgaa_remediation::{
 use rig_core::tool::PortableTool;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::{env, path::PathBuf};
 
 /// Errors that can occur when using the remediate tool.
 #[derive(Debug, thiserror::Error)]
@@ -46,11 +47,15 @@ pub struct RemediateArgs {
 /// Tool that generates remediation proposals for accessibility findings.
 pub struct RemediateTool {
     policy: RemediationPolicy,
+    source_root: Option<PathBuf>,
 }
 
 impl RemediateTool {
     pub fn new(policy: RemediationPolicy) -> Self {
-        Self { policy }
+        Self {
+            policy,
+            source_root: env::var_os("RGAA_SOURCE_ROOT").map(PathBuf::from),
+        }
     }
 }
 
@@ -69,12 +74,32 @@ impl PortableTool for RemediateTool {
     }
 
     async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+        let source = if let Some(root) = &self.source_root {
+            let probe = RemediationIssue {
+                id: args.finding_id.clone(),
+                rule: args.rule.clone(),
+                element_html: args.element_html.clone(),
+                page_url: args.page_url.clone(),
+                source_locations: args.source_locations.clone(),
+                summary: args.summary.clone().unwrap_or_default(),
+                remediation: args.remediation.clone().unwrap_or_default(),
+                criteria: args.criteria.clone().unwrap_or_default(),
+                framework: None,
+            };
+            let root = root.clone();
+            tokio::task::spawn_blocking(move || rgaa_remediation::read_server_source(&root, &probe))
+                .await
+                .map_err(|error| RemediateError::RemediationFailed(error.to_string()))?
+                .map_err(|error| RemediateError::RemediationFailed(error.to_string()))?
+        } else {
+            args.element_html.clone()
+        };
         let framework = if let Some(fw) = args.framework {
             parse_framework(&fw).ok_or_else(|| {
                 RemediateError::RemediationFailed(format!("unsupported framework: {fw}"))
             })?
         } else {
-            detect_framework(&args.element_html).ok_or_else(|| {
+            detect_framework(&source).ok_or_else(|| {
                 RemediateError::RemediationFailed(
                     "could not detect a supported UI framework from the element HTML".into(),
                 )
@@ -85,7 +110,7 @@ impl PortableTool for RemediateTool {
         let issue = RemediationIssue {
             id: args.finding_id,
             rule: args.rule,
-            element_html: args.element_html,
+            element_html: source,
             page_url: args.page_url,
             source_locations: args.source_locations,
             summary: args.summary.unwrap_or_default(),
@@ -110,6 +135,7 @@ fn parse_framework(s: &str) -> Option<Framework> {
         "vue" => Some(Framework::Vue),
         "angular" => Some(Framework::Angular),
         "next" => Some(Framework::Next),
+        "html" => Some(Framework::Html),
         _ => None,
     }
 }
