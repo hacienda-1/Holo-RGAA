@@ -229,12 +229,19 @@ mod tests {
         assert!(!analyze_snapshot(&snapshot).await.unwrap().is_empty());
         let elapsed = start.elapsed();
         eprintln!("3000-node layout measurement: {elapsed:?}");
-        // P-07 §6.2 : 500 ms pour 3 000 nœuds, vérifié en `--release` seulement.
+        // P-07 §6.2 : budget par défaut de 500 ms pour 3 000 nœuds, vérifié en
+        // `--release` seulement ; la fenêtre inclut sérialisation + parsing + analyse.
         #[cfg(not(debug_assertions))]
-        assert!(
-            elapsed < std::time::Duration::from_millis(500),
-            "{elapsed:?} dépasse 500 ms"
-        );
+        {
+            let budget_ms = std::env::var("RGAA_LAYOUT_BUDGET_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(500);
+            assert!(
+                elapsed < std::time::Duration::from_millis(budget_ms),
+                "{elapsed:?} dépasse {budget_ms} ms"
+            );
+        }
         snapshot.nodes.push(snapshot.nodes[0].clone());
         let error = analyze_snapshot(&snapshot)
             .await
