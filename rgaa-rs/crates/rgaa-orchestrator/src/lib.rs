@@ -7,8 +7,6 @@ pub mod egress;
 pub mod merge;
 pub mod pipeline;
 pub(crate) mod seo_content;
-// shortcut: débranché de pipeline.rs par #1079 ; la PR de restauration (116zoo/restore-1079) le rebranche et retire cet allow.
-#[allow(dead_code)]
 pub(crate) mod seo_controles;
 pub(crate) mod site_comparison;
 pub(crate) mod sitemap_links;
