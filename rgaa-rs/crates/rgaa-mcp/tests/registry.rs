@@ -97,6 +97,7 @@ fn every_registered_route_has_a_registry_contract() {
          registry entry has no #[tool] handler"
     );
 
+    let router = ToolServer::tool_router();
     for entry in TOOLS {
         assert!(!entry.name.is_empty() && !entry.group.is_empty() && !entry.handler.is_empty());
         assert!(
@@ -108,7 +109,7 @@ fn every_registered_route_has_a_registry_contract() {
         assert_eq!(tool_license(entry.name), Some(entry.license));
         let expected_gate = (entry.availability == Availability::Gated).then_some(entry.group);
         assert_eq!(gating_group(entry.name), expected_gate);
-        let route = entry.route().expect("registered handler route");
+        let route = entry.route_in(&router).expect("registered handler route");
         let schema = serde_json::Value::Object((*route.input_schema).clone());
         assert_eq!(schema["type"], "object", "schema for {}", entry.name);
         assert!(
@@ -147,7 +148,7 @@ fn aliases_are_not_counted_as_distinct_tools() {
             !tools.iter().any(|tool| tool.name.as_ref() == *alias),
             "{alias} listed"
         );
-        assert!(!names.contains(&alias), "{alias} in available_tool_names");
+        assert!(!names.contains(alias), "{alias} in available_tool_names");
         assert!(
             tools.iter().any(|tool| tool.name.as_ref() == *canonical),
             "{canonical} missing"
@@ -166,6 +167,7 @@ async fn tools_list_and_available_tools_stay_consistent() {
         }
     }
 
+    let router = ToolServer::tool_router();
     for gate in [
         Arc::new(AllGroups) as Arc<dyn GroupGate>,
         Arc::new(OnlyA11y),
@@ -188,7 +190,7 @@ async fn tools_list_and_available_tools_stay_consistent() {
             expected.iter().map(|e| e.name).collect::<Vec<_>>()
         );
         for (tool, entry) in available.iter().zip(&expected) {
-            let route = entry.route().expect("registered route");
+            let route = entry.route_in(&router).expect("registered route");
             assert_eq!(
                 tool.input_schema, route.input_schema,
                 "schema for {}",

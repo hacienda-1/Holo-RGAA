@@ -57,10 +57,19 @@ impl ToolEntry {
     }
 
     /// The tool's registered schema and handler, from the unique `#[tool_router]`.
+    ///
+    /// Builds the router for a single lookup; prefer [`ToolEntry::route_in`] when
+    /// resolving several entries so the router is constructed once per listing.
     pub fn route(&self) -> Option<rmcp::model::Tool> {
-        crate::server::ToolServer::tool_router()
-            .get(self.handler)
-            .cloned()
+        self.route_in(&crate::server::ToolServer::tool_router())
+    }
+
+    /// The tool's registered schema and handler, from an already-built router.
+    pub fn route_in(
+        &self,
+        router: &rmcp::handler::server::router::tool::ToolRouter<crate::server::ToolServer>,
+    ) -> Option<rmcp::model::Tool> {
+        router.get(self.handler).cloned()
     }
 }
 

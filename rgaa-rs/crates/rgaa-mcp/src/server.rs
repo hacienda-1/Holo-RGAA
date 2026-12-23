@@ -1471,10 +1471,11 @@ impl ToolServer {
     /// The canonical MCP tools (with their registered schemas), minus those whose
     /// group is not enabled. Legacy aliases are excluded by construction (#1035).
     pub fn available_tools(&self) -> Vec<rmcp::model::Tool> {
+        let router = Self::tool_router();
         crate::registry::TOOLS
             .iter()
             .filter(|entry| entry.is_available(self.group_gate.as_ref()))
-            .filter_map(crate::registry::ToolEntry::route)
+            .filter_map(|entry| entry.route_in(&router))
             .collect()
     }
 
