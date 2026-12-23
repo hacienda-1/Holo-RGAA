@@ -182,7 +182,11 @@ async fn stale_account_batch_resumes_only_pending_items_and_keeps_checkpoint() {
     assert_eq!(service.reconcile_stale().await.unwrap(), 1);
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let resumed = loop {
-        let record = store.load("resumable").await.unwrap().unwrap();
+        let record = store
+            .load(uuid::Uuid::nil(), "resumable")
+            .await
+            .unwrap()
+            .unwrap();
         if record.state == BatchState::Completed {
             break record;
         }
@@ -270,12 +274,17 @@ impl BatchStore for FailFirstUpdatesStore {
         self.inner.insert(record).await
     }
 
-    async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError> {
-        self.inner.load(batch_id).await
+    async fn load(
+        &self,
+        org_id: uuid::Uuid,
+        batch_id: &str,
+    ) -> Result<Option<BatchRecord>, BatchStoreError> {
+        self.inner.load(org_id, batch_id).await
     }
 
     async fn update(
         &self,
+        org_id: uuid::Uuid,
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError> {
@@ -283,7 +292,7 @@ impl BatchStore for FailFirstUpdatesStore {
             self.remaining.fetch_sub(1, Ordering::SeqCst);
             return Err(BatchStoreError("database write failed".to_string()));
         }
-        self.inner.update(batch_id, mutate).await
+        self.inner.update(org_id, batch_id, mutate).await
     }
 
     async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError> {
@@ -669,7 +678,11 @@ async fn reconciliation_resumes_batches_left_running_by_a_restart() {
     assert_eq!(service.reconcile_stale().await.expect("reconcile"), 1);
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let stale = loop {
-        let stale = store.load("stale").await.expect("load").expect("present");
+        let stale = store
+            .load(uuid::Uuid::nil(), "stale")
+            .await
+            .expect("load")
+            .expect("present");
         if stale.state == BatchState::Completed {
             break stale;
         }
@@ -680,7 +693,7 @@ async fn reconciliation_resumes_batches_left_running_by_a_restart() {
     assert!(stale.error.is_none());
     assert_eq!(stale.urls[0].state, rgaa_api::batch::UrlState::Completed);
     let settled = store
-        .load("already-done")
+        .load(uuid::Uuid::nil(), "already-done")
         .await
         .expect("load")
         .expect("present");
@@ -759,16 +772,21 @@ impl BatchStore for OneAccountStore {
         self.inner.insert(record).await
     }
 
-    async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError> {
-        self.inner.load(batch_id).await
+    async fn load(
+        &self,
+        org_id: uuid::Uuid,
+        batch_id: &str,
+    ) -> Result<Option<BatchRecord>, BatchStoreError> {
+        self.inner.load(org_id, batch_id).await
     }
 
     async fn update(
         &self,
+        org_id: uuid::Uuid,
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError> {
-        self.inner.update(batch_id, mutate).await
+        self.inner.update(org_id, batch_id, mutate).await
     }
 
     async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError> {
