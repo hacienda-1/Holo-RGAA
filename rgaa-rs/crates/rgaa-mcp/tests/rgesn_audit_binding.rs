@@ -1,10 +1,11 @@
-//! `a11y.rgesn_audit` only attaches evidence to a run that trusted storage binds to the caller.
+//! `a11y.rgesn_audit` only attaches evidence to a run that trusted storage binds to the caller,
+//! and to an asset registered for that caller's account.
 
 use rgaa_core::{AuditType, CrawlConfig};
 use rgaa_mcp::{
     server::{AuditOrchestrationService, RemediationServiceImpl},
-    LazyObscuraBridge, ObscuraAnalyzeService, ObscuraGuidedService, RgesnAuditInput, SeoImport,
-    SeoImportProvider, SeoRunBinding, ToolServer,
+    AssetKind, AssetRecord, LazyObscuraBridge, ObscuraAnalyzeService, ObscuraGuidedService,
+    RgesnAuditInput, SeoImport, SeoImportProvider, SeoRunBinding, ToolServer,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
@@ -23,7 +24,8 @@ impl AuditOrchestrationService for FixedAudit {
     }
 }
 
-/// Storage that knows exactly one run, owned by `account-1`.
+/// Storage that knows `run-1` (account-1) and `run-2` (account-2), both pointing at `asset-1`,
+/// which is registered for account-1 only.
 struct OneRun;
 impl SeoImportProvider for OneRun {
     fn resolve_binding<'a>(
@@ -33,12 +35,40 @@ impl SeoImportProvider for OneRun {
         Box<dyn std::future::Future<Output = Result<Option<SeoRunBinding>, String>> + Send + 'a>,
     > {
         Box::pin(async move {
-            Ok((run_id == "run-1").then(|| SeoRunBinding {
-                run_id: "run-1".into(),
-                organization_id: "org-1".into(),
-                account_id: "account-1".into(),
-                asset_id: "asset-1".into(),
-            }))
+            Ok(match run_id {
+                "run-1" | "run-2" => Some(SeoRunBinding {
+                    run_id: run_id.into(),
+                    organization_id: "org-1".into(),
+                    account_id: if run_id == "run-1" {
+                        "account-1"
+                    } else {
+                        "account-2"
+                    }
+                    .into(),
+                    asset_id: "asset-1".into(),
+                }),
+                _ => None,
+            })
+        })
+    }
+
+    fn resolve_asset<'a>(
+        &'a self,
+        organization_id: &'a str,
+        account_id: &'a str,
+        asset_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Option<AssetRecord>, String>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            Ok(
+                (organization_id == "org-1" && account_id == "account-1" && asset_id == "asset-1")
+                    .then(|| AssetRecord {
+                        kind: AssetKind::Domaine,
+                        valeur: "example.org".into(),
+                        hote: None,
+                    }),
+            )
         })
     }
 
@@ -106,6 +136,18 @@ async fn evidence_attaches_only_to_the_callers_own_run() {
         .a11y_rgesn_audit(Parameters(input("run-9", "account-1")))
         .await
         .is_err());
+}
+
+#[tokio::test]
+async fn another_accounts_run_cannot_borrow_an_asset_it_does_not_own() {
+    let server = make_server(Arc::new(OneRun));
+    // run-2 is account-2's own run, but `asset-1` is registered for account-1.
+    let error = server
+        .a11y_rgesn_audit(Parameters(input("run-2", "account-2")))
+        .await
+        .err()
+        .expect("asset of another account");
+    assert!(format!("{error:?}").contains("non autorisée"));
 }
 
 #[tokio::test]

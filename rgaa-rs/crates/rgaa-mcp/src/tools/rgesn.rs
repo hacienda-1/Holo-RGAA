@@ -12,9 +12,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::server::McpFailure;
-use crate::tools::seo::{SeoImportProvider, SeoRunBinding};
+use crate::tools::seo::{AssetKind, AssetRecord, SeoImportProvider, SeoRunBinding};
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RgesnAuditInput {
     /// Capture réseau au format JSON pour rejouer un fixture localement.
@@ -44,12 +44,21 @@ pub struct RgesnAuditInput {
     pub cle_signature_hex: Option<String>,
 }
 
-/// Resolves, from trusted storage, the run the caller wants to attach evidence to. The request's
-/// own identifiers are never believed: they are only compared with what storage answers.
+/// What trusted storage says about the run a caller wants to attach evidence to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TrustedRun {
+    binding: SeoRunBinding,
+    /// The registered asset of the run, looked up within the run's own organization and account.
+    asset: Option<AssetRecord>,
+}
+
+/// Resolves, from trusted storage, the run (and its asset) the caller wants to attach evidence
+/// to. The request's own identifiers are never believed: they are only compared with what
+/// storage answers, and the asset is looked up under the *stored* organization and account.
 pub(crate) async fn trusted_binding(
     input: &RgesnAuditInput,
     provider: &dyn SeoImportProvider,
-) -> Result<Option<SeoRunBinding>, McpFailure> {
+) -> Result<Option<TrustedRun>, McpFailure> {
     let Some(run_id) = input
         .audit_run
         .as_ref()
@@ -57,17 +66,69 @@ pub(crate) async fn trusted_binding(
     else {
         return Ok(None);
     };
-    provider
-        .resolve_binding(run_id)
+    let storage = |e: String| McpFailure::execution(format!("liaison audit run : {e}"));
+    let Some(binding) = provider.resolve_binding(run_id).await.map_err(storage)? else {
+        return Ok(None);
+    };
+    let asset = provider
+        .resolve_asset(
+            &binding.organization_id,
+            &binding.account_id,
+            &binding.asset_id,
+        )
         .await
-        .map_err(|e| McpFailure::execution(format!("liaison audit run : {e}")))
+        .map_err(storage)?;
+    Ok(Some(TrustedRun { binding, asset }))
 }
 
-/// The run a caller supplies is only attached when it is exactly the one `binding` (resolved from
-/// trusted storage) names for this caller, and, when the asset is a URL, the one being measured.
+/// Whether the registered `asset` covers the measured URL.
+/// - `url`: same origin (scheme, host, port) and a path at or under the registered path, on a
+///   segment boundary (`/blog` covers `/blog/a`, not `/blogger`);
+/// - `domaine`: the host (`hote`, else `valeur`) or one of its subdomains (suffix after a dot);
+/// - `depot`: never, a repository is not measured through a URL.
+fn asset_covers(asset: &AssetRecord, measured: &reqwest::Url) -> bool {
+    let Some(measured_host) = measured.host_str().map(str::to_ascii_lowercase) else {
+        return false;
+    };
+    match asset.kind {
+        AssetKind::Url => {
+            let Ok(registered) = reqwest::Url::parse(&asset.valeur) else {
+                return false;
+            };
+            let base = registered.path().trim_end_matches('/');
+            registered.scheme() == measured.scheme()
+                && registered
+                    .host_str()
+                    .is_some_and(|host| host.eq_ignore_ascii_case(&measured_host))
+                && registered.port_or_known_default() == measured.port_or_known_default()
+                && (measured.path() == base
+                    || measured
+                        .path()
+                        .strip_prefix(base)
+                        .is_some_and(|rest| rest.starts_with('/')))
+        }
+        AssetKind::Domaine => {
+            let host = asset
+                .hote
+                .as_deref()
+                .unwrap_or(&asset.valeur)
+                .trim_end_matches('.')
+                .to_ascii_lowercase();
+            !host.is_empty()
+                && (measured_host == host
+                    || measured_host
+                        .strip_suffix(&host)
+                        .is_some_and(|prefix| prefix.ends_with('.')))
+        }
+        AssetKind::Depot => false,
+    }
+}
+
+/// The run a caller supplies is only attached when it is exactly the one `trusted` (resolved from
+/// storage) names for this caller, and when the URL being measured belongs to the run's asset.
 fn validated_run(
     input: &RgesnAuditInput,
-    binding: Option<&SeoRunBinding>,
+    trusted: Option<&TrustedRun>,
 ) -> Result<Option<rgaa_core::AuditRun>, McpFailure> {
     let Some(run) = input.audit_run.clone() else {
         return Ok(None);
@@ -88,8 +149,9 @@ fn validated_run(
             "audit_run doit avoir une version reconnue et des identifiants non vides",
         ));
     }
-    let binding =
-        binding.ok_or_else(|| McpFailure::invalid("liaison de l'audit run non résolue"))?;
+    let trusted =
+        trusted.ok_or_else(|| McpFailure::invalid("liaison de l'audit run non résolue"))?;
+    let binding = &trusted.binding;
     if run.run_id != binding.run_id
         || run.organization_id != binding.organization_id
         || run.account_id != binding.account_id
@@ -97,25 +159,44 @@ fn validated_run(
     {
         return Err(McpFailure::invalid("liaison de l'audit run non autorisée"));
     }
-    // shortcut: an asset id that is not a URL cannot be compared with the measured URL here;
-    // upgrade when the run store exposes the asset's registered origin.
-    if let (Some(asset), Some(measured)) = (
-        reqwest::Url::parse(&run.asset_id)
-            .ok()
-            .filter(|asset| matches!(asset.scheme(), "http" | "https")),
-        input
-            .asset_url
-            .as_deref()
-            .and_then(|url| reqwest::Url::parse(url).ok()),
-    ) {
-        if !asset
-            .host_str()
-            .zip(measured.host_str())
-            .is_some_and(|(a, m)| a.eq_ignore_ascii_case(m))
-        {
-            return Err(McpFailure::invalid(
-                "asset_url n'appartient pas à l'actif du run",
-            ));
+    let measured = input
+        .asset_url
+        .as_deref()
+        .map(reqwest::Url::parse)
+        .transpose()
+        .map_err(|error| McpFailure::invalid(format!("asset_url invalide : {error}")))?;
+    match (&trusted.asset, measured) {
+        (Some(asset), Some(measured)) => {
+            if !asset_covers(asset, &measured) {
+                return Err(McpFailure::invalid(if asset.kind == AssetKind::Depot {
+                    "un actif de type dépôt ne se mesure pas par URL"
+                } else {
+                    "asset_url n'appartient pas à l'actif du run"
+                }));
+            }
+        }
+        (Some(_), None) => {}
+        // Historical runs name their asset by its URL: nothing is registered, so only the host
+        // of the measured URL is compared with it. Any other identifier must be a registered
+        // asset of this account; an unknown or foreign one is refused without saying which.
+        (None, measured) => {
+            let Some(asset_url) = reqwest::Url::parse(&run.asset_id)
+                .ok()
+                .filter(|url| matches!(url.scheme(), "http" | "https"))
+            else {
+                return Err(McpFailure::invalid("liaison de l'audit run non autorisée"));
+            };
+            if let Some(measured) = measured {
+                if !asset_url
+                    .host_str()
+                    .zip(measured.host_str())
+                    .is_some_and(|(a, m)| a.eq_ignore_ascii_case(m))
+                {
+                    return Err(McpFailure::invalid(
+                        "asset_url n'appartient pas à l'actif du run",
+                    ));
+                }
+            }
         }
     }
     Ok(Some(run))
@@ -141,10 +222,10 @@ async fn guard_public_capture(
 pub(crate) async fn rgesn_audit_run(
     input: RgesnAuditInput,
     bridge: &crate::server::LazyObscuraBridge,
-    binding: Option<SeoRunBinding>,
+    trusted: Option<TrustedRun>,
 ) -> Result<serde_json::Value, McpFailure> {
     // Before any browser starts: a run that is not the caller's costs nothing.
-    let run = validated_run(&input, binding.as_ref())?;
+    let run = validated_run(&input, trusted.as_ref())?;
     let (capture, page) = if let Some(json) = input.capture_json.as_deref() {
         let capture = serde_json::from_str(json)
             .map_err(|error| McpFailure::invalid(format!("capture JSON invalide : {error}")))?;
@@ -437,6 +518,33 @@ mod tests {
         }
     }
 
+    fn asset(kind: AssetKind, valeur: &str, hote: Option<&str>) -> AssetRecord {
+        AssetRecord {
+            kind,
+            valeur: valeur.into(),
+            hote: hote.map(Into::into),
+        }
+    }
+
+    fn trusted(asset: Option<AssetRecord>) -> TrustedRun {
+        TrustedRun {
+            binding: binding_fixture(),
+            asset,
+        }
+    }
+
+    /// The fixture run's asset as storage registers it for its own account.
+    fn registered() -> TrustedRun {
+        trusted(Some(asset(AssetKind::Domaine, "example.org", None)))
+    }
+
+    fn measure(asset: AssetRecord, url: &str) -> Result<Option<rgaa_core::AuditRun>, McpFailure> {
+        let mut input = input_with_run(&run_fixture());
+        input.capture_json = None;
+        input.asset_url = Some(url.into());
+        validated_run(&input, Some(&trusted(Some(asset))))
+    }
+
     fn unreachable_bridge() -> crate::server::LazyObscuraBridge {
         crate::server::LazyObscuraBridge::new(rgaa_obscura::ObscuraBridge::with_binary_path(
             "/missing".into(),
@@ -471,7 +579,7 @@ mod tests {
             let error = rgesn_audit_run(
                 input_with_run(&run),
                 &unreachable_bridge(),
-                Some(binding_fixture()),
+                Some(registered()),
             )
             .await
             .expect_err("binding mismatch");
@@ -480,21 +588,101 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_measured_url_must_belong_to_the_runs_asset() {
+    async fn a_historical_url_asset_id_is_compared_by_host() {
+        // No registered row: the run names its asset by URL, as runs did before `actifs`.
         let mut run = run_fixture();
         run.asset_id = "https://example.org/".into();
         let mut binding = binding_fixture();
         binding.asset_id = run.asset_id.clone();
+        let historical = TrustedRun {
+            binding,
+            asset: None,
+        };
         let mut input = input_with_run(&run);
         input.capture_json = None;
         input.asset_url = Some("https://1.1.1.1/".into());
-        let error = rgesn_audit_run(input, &unreachable_bridge(), Some(binding))
-            .await
-            .expect_err("foreign asset");
+        let error = rgesn_audit_run(
+            input.clone(),
+            &unreachable_bridge(),
+            Some(historical.clone()),
+        )
+        .await
+        .expect_err("foreign host");
         assert!(format!("{error:?}").contains("actif du run"));
+        input.asset_url = Some("https://EXAMPLE.org/page".into());
+        assert!(validated_run(&input, Some(&historical)).unwrap().is_some());
     }
 
-    struct Resolver(Option<SeoRunBinding>);
+    #[test]
+    fn an_unregistered_opaque_asset_id_is_refused() {
+        let input = input_with_run(&run_fixture());
+        let error = validated_run(&input, Some(&trusted(None))).expect_err("unknown asset");
+        assert!(format!("{error:?}").contains("non autorisée"));
+    }
+
+    #[test]
+    fn a_url_asset_covers_its_origin_and_path_only() {
+        let registered = || asset(AssetKind::Url, "https://example.org/blog/", None);
+        for url in [
+            "https://example.org/blog",
+            "https://example.org/blog/",
+            "https://example.org/blog/a/b?x=1",
+            "https://EXAMPLE.org:443/blog/a",
+        ] {
+            assert!(measure(registered(), url).is_ok(), "{url}");
+        }
+        for url in [
+            "http://example.org/blog/a",
+            "https://example.org:8443/blog/a",
+            "https://www.example.org/blog/a",
+            "https://example.org/",
+            "https://example.org/blogger",
+        ] {
+            assert!(measure(registered(), url).is_err(), "{url}");
+        }
+        // A registered root covers the whole origin.
+        let root = asset(AssetKind::Url, "https://example.org", None);
+        assert!(measure(root, "https://example.org/any/page").is_ok());
+    }
+
+    #[test]
+    fn a_domain_asset_covers_the_host_and_its_subdomains_only() {
+        let by_host = || asset(AssetKind::Domaine, "ignored.test", Some("Example.org"));
+        for url in [
+            "https://example.org/",
+            "http://www.example.org/x",
+            "https://a.b.example.org/",
+        ] {
+            assert!(measure(by_host(), url).is_ok(), "{url}");
+        }
+        for url in [
+            "https://evilexample.org/",
+            "https://example.org.evil.test/",
+            "https://org/",
+        ] {
+            assert!(measure(by_host(), url).is_err(), "{url}");
+        }
+        // Without `hote`, `valeur` is the domain.
+        let by_value = asset(AssetKind::Domaine, "example.org", None);
+        assert!(measure(by_value, "https://www.example.org/").is_ok());
+    }
+
+    #[test]
+    fn a_repository_asset_is_refused_for_a_url_capture() {
+        let depot = asset(AssetKind::Depot, "https://git.example.org/team/repo", None);
+        let error = measure(depot.clone(), "https://git.example.org/team/repo").expect_err("depot");
+        assert!(format!("{error:?}").contains("dépôt"));
+        // Replaying a fixture measures no URL: the registered asset is enough.
+        let input = input_with_run(&run_fixture());
+        assert!(validated_run(&input, Some(&trusted(Some(depot)))).is_ok());
+    }
+
+    /// Storage with one run and its registered assets, each owned by an account.
+    struct Resolver {
+        binding: Option<SeoRunBinding>,
+        /// `(organization, account, asset id, row)`
+        assets: Vec<(&'static str, &'static str, &'static str, AssetRecord)>,
+    }
 
     impl SeoImportProvider for Resolver {
         fn resolve_binding<'a>(
@@ -505,7 +693,31 @@ mod tests {
                 dyn std::future::Future<Output = Result<Option<SeoRunBinding>, String>> + Send + 'a,
             >,
         > {
-            Box::pin(async move { Ok(self.0.clone().filter(|binding| binding.run_id == run_id)) })
+            Box::pin(async move {
+                Ok(self
+                    .binding
+                    .clone()
+                    .filter(|binding| binding.run_id == run_id))
+            })
+        }
+
+        fn resolve_asset<'a>(
+            &'a self,
+            organization_id: &'a str,
+            account_id: &'a str,
+            asset_id: &'a str,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<Option<AssetRecord>, String>> + Send + 'a>,
+        > {
+            Box::pin(async move {
+                Ok(self
+                    .assets
+                    .iter()
+                    .find(|(org, account, id, _)| {
+                        *org == organization_id && *account == account_id && *id == asset_id
+                    })
+                    .map(|(_, _, _, row)| row.clone()))
+            })
         }
 
         fn import<'a>(
@@ -522,20 +734,59 @@ mod tests {
         }
     }
 
+    fn row() -> AssetRecord {
+        asset(AssetKind::Domaine, "example.org", None)
+    }
+
     #[tokio::test]
-    async fn the_binding_comes_from_storage_by_run_id() {
+    async fn the_binding_and_asset_come_from_storage_scoped_to_the_account() {
         let input = input_with_run(&run_fixture());
-        let known = Resolver(Some(binding_fixture()));
+        let known = Resolver {
+            binding: Some(binding_fixture()),
+            assets: vec![("org-fixture", "account-fixture", "asset-fixture", row())],
+        };
         assert_eq!(
             trusted_binding(&input, &known).await.unwrap(),
-            Some(binding_fixture())
+            Some(registered())
         );
-        let unknown = Resolver(None);
+        let unknown = Resolver {
+            binding: None,
+            assets: vec![],
+        };
         assert_eq!(trusted_binding(&input, &unknown).await.unwrap(), None);
         assert_eq!(
             trusted_binding(&capture_vide(), &known).await.unwrap(),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn an_asset_of_another_account_is_refused_like_an_unknown_one() {
+        let input = input_with_run(&run_fixture());
+        let message = |provider: Resolver| {
+            let input = input.clone();
+            async move {
+                let trusted = trusted_binding(&input, &provider).await.unwrap();
+                format!("{:?}", validated_run(&input, trusted.as_ref()).unwrap_err())
+            }
+        };
+        // The same asset id registered under another account (or another organization).
+        let foreign_account = Resolver {
+            binding: Some(binding_fixture()),
+            assets: vec![("org-fixture", "account-other", "asset-fixture", row())],
+        };
+        let foreign_org = Resolver {
+            binding: Some(binding_fixture()),
+            assets: vec![("org-other", "account-fixture", "asset-fixture", row())],
+        };
+        let unknown = Resolver {
+            binding: Some(binding_fixture()),
+            assets: vec![],
+        };
+        let expected = message(unknown).await;
+        assert!(expected.contains("non autorisée"));
+        assert_eq!(message(foreign_account).await, expected);
+        assert_eq!(message(foreign_org).await, expected);
     }
 
     #[test]
@@ -586,12 +837,12 @@ mod tests {
         let bridge = crate::server::LazyObscuraBridge::new(
             rgaa_obscura::ObscuraBridge::with_binary_path("/missing".into()),
         );
-        let first = rgesn_audit_run(input, &bridge, Some(binding_fixture()))
+        let first = rgesn_audit_run(input, &bridge, Some(registered()))
             .await
             .expect("fixture audit");
         let mut input = capture_vide();
         input.audit_run = Some(serde_json::to_value(run_fixture()).unwrap());
-        let second = rgesn_audit_run(input, &bridge, Some(binding_fixture()))
+        let second = rgesn_audit_run(input, &bridge, Some(registered()))
             .await
             .expect("fixture replay");
         assert_eq!(first, second);

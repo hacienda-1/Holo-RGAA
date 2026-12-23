@@ -1670,10 +1670,10 @@ macro_rules! tool_router_impl {
                 pub async fn a11y_rgesn_audit(&self, request: rmcp::handler::server::wrapper::Parameters<RgesnAuditInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("a11y.rgesn_audit")?;
                     let input = request.0;
-                    let binding = crate::tools::rgesn::trusted_binding(&input, self.seo_import_provider.as_ref())
+                    let trusted = crate::tools::rgesn::trusted_binding(&input, self.seo_import_provider.as_ref())
                         .await
                         .map_err(McpFailure::into_error_data)?;
-                    crate::tools::rgesn_audit_run(input, &self.rgesn_bridge, binding).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                    crate::tools::rgesn_audit_run(input, &self.rgesn_bridge, trusted).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.cartographier_compte_client", description = "Cartographier les actifs d'un compte client en lecture seule.")]
                 pub async fn cartographier_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<CompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
