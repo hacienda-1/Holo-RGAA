@@ -233,12 +233,23 @@ async fn collecter_llms_txt_avec(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
     async fn serveur(reponses: Vec<String>) -> String {
+        serveur_compte(reponses.into_iter().map(String::into_bytes).collect())
+            .await
+            .0
+    }
+
+    /// Sert une réponse par connexion et compte les connexions reçues.
+    async fn serveur_compte(reponses: Vec<Vec<u8>>) -> (String, Arc<AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origine = format!("http://{}", listener.local_addr().unwrap());
+        let connexions = Arc::new(AtomicUsize::new(0));
+        let compteur = connexions.clone();
         tokio::spawn(async move {
             for reponse in reponses {
                 let Ok(Ok((mut socket, _))) =
@@ -247,13 +258,14 @@ mod tests {
                 else {
                     break;
                 };
+                compteur.fetch_add(1, Ordering::SeqCst);
                 let mut requete = [0; 2048];
                 let _ = socket.read(&mut requete).await;
-                let _ = socket.write_all(reponse.as_bytes()).await;
+                let _ = socket.write_all(&reponse).await;
                 let _ = socket.shutdown().await;
             }
         });
-        origine
+        (origine, connexions)
     }
 
     fn client_local() -> reqwest::Client {
@@ -360,5 +372,136 @@ mod tests {
             .unwrap();
         assert_eq!(failed.preuve.etat, EtatLlmsTxt::Echec);
         assert!(failed.preuve.raison.is_some());
+    }
+
+    fn vers(destination: &str) -> String {
+        format!("HTTP/1.1 302 Found\r\nLocation: {destination}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    }
+
+    fn gzip(corps: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut encodeur =
+            flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encodeur.write_all(corps).unwrap();
+        encodeur.finish().unwrap()
+    }
+
+    fn reponse_gzip(corps: &[u8]) -> Vec<u8> {
+        let compresse = gzip(corps);
+        let mut octets = format!(
+            "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            compresse.len()
+        )
+        .into_bytes();
+        octets.extend(compresse);
+        octets
+    }
+
+    #[tokio::test]
+    async fn aucun_lien_du_fichier_n_est_suivi() {
+        let corps = "# Site\n[a](/secret)\n[b](http://127.0.0.1:9/x)\nhttps://exemple.fr/doc\n";
+        let (origin, connexions) = serveur_compte(vec![
+            response("200 OK", "", corps).into_bytes(),
+            response("200 OK", "", "ne doit pas être lu").into_bytes(),
+        ])
+        .await;
+        let result = collecter_llms_txt_avec(&origin, &client_local(), |_| true)
+            .await
+            .unwrap();
+        assert_eq!(result.preuve.etat, EtatLlmsTxt::Lu);
+        assert_eq!(result.contenu, corps);
+        assert_eq!(connexions.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn une_redirection_vers_une_url_refusee_n_est_pas_suivie() {
+        let (origin, connexions) = serveur_compte(vec![
+            vers("/interdit").into_bytes(),
+            response("200 OK", "", "secret").into_bytes(),
+        ])
+        .await;
+        let result =
+            collecter_llms_txt_avec(&origin, &client_local(), |url| !url.contains("/interdit"))
+                .await
+                .unwrap();
+        assert_eq!(result.preuve.etat, EtatLlmsTxt::Echec);
+        assert!(!result.preuve.complete);
+        assert_eq!(result.preuve.statut_http, Some(302));
+        assert_eq!(result.preuve.sha256, None);
+        assert!(result.contenu.is_empty());
+        assert_eq!(connexions.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn la_onzieme_redirection_n_est_pas_suivie() {
+        let reponses = (1..=11)
+            .map(|n| vers(&format!("/{n}")).into_bytes())
+            .collect();
+        let (origin, _) = serveur_compte(reponses).await;
+        let result = collecter_llms_txt_avec(&origin, &client_local(), |_| true)
+            .await
+            .unwrap();
+        assert_eq!(result.preuve.etat, EtatLlmsTxt::Echec);
+        assert_eq!(result.preuve.statut_http, Some(302));
+        assert!(!result.preuve.complete);
+    }
+
+    #[tokio::test]
+    async fn les_statuts_d_erreur_sont_un_echec_sans_corps_ni_empreinte() {
+        for statut in [403_u16, 410, 500, 503] {
+            let ligne = format!("{statut} Erreur");
+            let origin = serveur(vec![response(&ligne, "", "<html>")]).await;
+            let result = collecter_llms_txt_avec(&origin, &client_local(), |_| true)
+                .await
+                .unwrap();
+            assert_eq!(result.preuve.etat, EtatLlmsTxt::Echec, "{statut}");
+            assert_eq!(result.preuve.statut_http, Some(statut));
+            assert!(!result.preuve.complete);
+            assert_eq!(result.preuve.sha256, None);
+            assert!(result.contenu.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn la_limite_s_applique_au_corps_decode_pas_au_corps_compresse() {
+        let grand = vec![b'x'; LIMITE_OCTETS_DECODED + 10];
+        let compresse = reponse_gzip(&grand);
+        assert!(compresse.len() < LIMITE_OCTETS_DECODED / 10);
+        let (origin, _) = serveur_compte(vec![compresse]).await;
+        let result = collecter_llms_txt_avec(&origin, &client_local(), |_| true)
+            .await
+            .unwrap();
+        assert_eq!(result.preuve.etat, EtatLlmsTxt::Incomplet);
+        assert!(!result.preuve.complete);
+        assert_eq!(result.preuve.octets_conserves, LIMITE_OCTETS_DECODED);
+        assert_eq!(
+            result.preuve.taille_decodee_minimale_octets,
+            Some((LIMITE_OCTETS_DECODED + 1) as u64)
+        );
+        assert_eq!(result.preuve.taille_decodee_octets, None);
+        assert_eq!(
+            result.preuve.sha256,
+            Some(format!(
+                "{:x}",
+                Sha256::digest(&grand[..LIMITE_OCTETS_DECODED])
+            ))
+        );
+
+        let (origin, _) = serveur_compte(vec![reponse_gzip(b"# Site\n")]).await;
+        let petit = collecter_llms_txt_avec(&origin, &client_local(), |_| true)
+            .await
+            .unwrap();
+        assert_eq!(petit.preuve.etat, EtatLlmsTxt::Lu);
+        assert_eq!(petit.preuve.taille_decodee_octets, Some(7));
+        assert_eq!(petit.contenu, "# Site\n");
+    }
+
+    #[tokio::test]
+    async fn une_origine_privee_est_refusee_avant_toute_connexion() {
+        let (origin, connexions) =
+            serveur_compte(vec![response("200 OK", "", "x").into_bytes()]).await;
+        let refus = collecter_llms_txt(&origin).await;
+        assert!(matches!(refus, Err(CollecteError::UrlRefusee)));
+        assert_eq!(connexions.load(Ordering::SeqCst), 0);
     }
 }
