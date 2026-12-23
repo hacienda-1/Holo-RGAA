@@ -960,6 +960,13 @@ async fn call_tool(
                 ErrorData::internal_error(format!("serialize list_criteria response: {e}"), None)
             })?
         }
+        "search" | "catalog.search" => {
+            let req: rgaa_mcp::CatalogSearchInput = parse_args(name, arguments)?;
+            let McpJson(result) = server.catalog_search_tool(Parameters(req))?;
+            serde_json::to_value(result).map_err(|e| {
+                ErrorData::internal_error(format!("serialize catalog.search response: {e}"), None)
+            })?
+        }
         "lint_static" | "a11y.lint_static" => {
             let req: rgaa_mcp::LintStaticRequest = parse_args(name, arguments)?;
             let McpJson(resp) = server.lint_static(Parameters(req))?;
