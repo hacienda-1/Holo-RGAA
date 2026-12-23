@@ -55,12 +55,11 @@ impl Encoder {
 
 /// Simulates a full RGBA image in linear sRGB, preserving alpha.
 ///
-/// Channel linearisation is tabulated once per call: a 1280×4000 capture needs
-/// 5 million pixels, and a `powf` per channel per pixel would dominate the
-/// runtime. The matrix multiplication itself stays in `simulator`, so
-/// there is still a single definition of each CVD model.
+/// A 1280×4000 capture is 5 million pixels, so the per-channel work is table
+/// driven: `linearize_channel` reads a shared 256-entry table and `Encoder`
+/// replaces `encode_channel`'s `powf`. The matrix itself stays in `simulator`,
+/// so there is still a single definition of each CVD model.
 pub fn simulate_image(image: &RgbaImage, kind: CvdKind, severity: f64) -> RgbaImage {
-    let linear_lut: Vec<f64> = (0..=255).map(linearize_channel).collect();
     let encoder = Encoder::new();
     let simulate = simulator(kind, severity);
     let mut out = image.clone();
@@ -73,9 +72,9 @@ pub fn simulate_image(image: &RgbaImage, kind: CvdKind, severity: f64) -> RgbaIm
             Some((last, encoded)) if last == rgb => encoded,
             _ => {
                 let simulated = simulate([
-                    linear_lut[rgb[0] as usize],
-                    linear_lut[rgb[1] as usize],
-                    linear_lut[rgb[2] as usize],
+                    linearize_channel(rgb[0]),
+                    linearize_channel(rgb[1]),
+                    linearize_channel(rgb[2]),
                 ]);
                 let encoded = [
                     encoder.encode(simulated[0]),

@@ -465,6 +465,17 @@ jobs:
         env:
           RUSTC_WRAPPER: sccache
         run: cargo test --workspace --doc
+      # Les budgets de temps de P-01 et P-02 sont `#[ignore]` en debug : le pas
+      # « Run tests » ci-dessus ne les exécute donc jamais. `--no-tests=fail`
+      # empêche un vert à vide si l'un d'eux disparaît.
+      - name: Budgets de temps des plugins d'analyse (release)
+        if: contains(fromJSON(needs.changes.outputs.packages), '--workspace') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-contrast') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-colorvision')
+        env:
+          RUSTC_WRAPPER: sccache
+          CARGO_BUILD_JOBS: "2"
+        run: |
+          cargo nextest run --release --no-tests=fail \
+            -p rgaa-analysis-contrast -p rgaa-analysis-colorvision --test perf
       - name: Tests PostgreSQL PRD Compte
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/rgaa
