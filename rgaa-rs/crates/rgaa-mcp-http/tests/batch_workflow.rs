@@ -4,9 +4,7 @@
 //! méthodes), et les lectures exigent le jeton comme l'historique d'audits.
 
 use rgaa_mcp::server::{AuditOrchestrationService, LocalAuditStorage};
-use rgaa_mcp::{
-    AnalyzeService, GuidedService, McpFailure, RemediationServiceImpl, ToolServer,
-};
+use rgaa_mcp::{AnalyzeService, GuidedService, McpFailure, RemediationServiceImpl, ToolServer};
 use rgaa_mcp_http::{app_with_auth, AppState};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -61,8 +59,9 @@ impl AuditOrchestrationService for Simulated {
         url: &str,
         _config: &rgaa_core::CrawlConfig,
         audit_type: rgaa_core::AuditType,
-    ) -> Pin<Box<dyn std::future::Future<Output = Result<rgaa_core::AuditResult, String>> + Send + '_>>
-    {
+    ) -> Pin<
+        Box<dyn std::future::Future<Output = Result<rgaa_core::AuditResult, String>> + Send + '_>,
+    > {
         let url = url.to_owned();
         Box::pin(async move {
             if url.ends_with("/broken") {
@@ -84,16 +83,19 @@ impl AuditOrchestrationService for Simulated {
     }
 }
 
-async fn spawn(directory: &std::path::Path) -> (SocketAddr, tokio::task::JoinHandle<()>) {
-    let server = ToolServer::new(
+fn tool_server(directory: &std::path::Path) -> ToolServer {
+    ToolServer::new(
         Arc::new(NoAnalyze),
         Arc::new(RemediationServiceImpl::default()),
         Arc::new(NoGuided),
         Arc::new(Simulated),
         Arc::new(LocalAuditStorage::new(directory.join("audits.db"))),
     )
-    .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()));
-    let app = app_with_auth(AppState::new(server), None, Some(TOKEN));
+    .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()))
+}
+
+async fn spawn(directory: &std::path::Path) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let app = app_with_auth(AppState::new(tool_server(directory)), None, Some(TOKEN));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -164,7 +166,7 @@ async fn a_campaign_is_run_followed_and_read_over_http() {
     let (_, result) = call(
         addr,
         Some(TOKEN),
-        "batch_result",
+        "audit.batch_result",
         json!({"batch_id": batch_id}),
     )
     .await;
@@ -172,6 +174,32 @@ async fn a_campaign_is_run_followed_and_read_over_http() {
     assert_eq!(result["campaign_id"], batch_id);
     assert_eq!(result["declaration_allowed"], false);
     assert_eq!(result["completion_status"], "incomplete");
+
+    // stdio dispatches to these very methods: a second server over the same
+    // store answers byte for byte what HTTP answered.
+    let stdio = tool_server(directory.path());
+    let reference = |compte_id| {
+        rmcp::handler::server::wrapper::Parameters(rgaa_mcp::BatchRefInput {
+            batch_id: batch_id.clone(),
+            compte_id,
+        })
+    };
+    assert_eq!(
+        stdio
+            .audit_batch_result(reference(None))
+            .await
+            .expect("stdio result")
+            .0,
+        *result
+    );
+    assert_eq!(
+        stdio
+            .audit_batch_status(reference(None))
+            .await
+            .expect("stdio status")
+            .0,
+        state
+    );
 
     handle.abort();
 }
@@ -198,7 +226,11 @@ async fn reading_a_campaign_requires_the_token_and_the_tools_are_discoverable() 
         .await
         .expect("json");
     let tools = listed["result"]["tools"].as_array().expect("tools");
-    for name in ["audit.batch_run", "audit.batch_status", "audit.batch_result"] {
+    for name in [
+        "audit.batch_run",
+        "audit.batch_status",
+        "audit.batch_result",
+    ] {
         let tool = tools
             .iter()
             .find(|t| t["name"] == name)

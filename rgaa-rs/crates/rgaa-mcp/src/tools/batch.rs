@@ -159,10 +159,7 @@ async fn run(
     let observer: rgaa_orchestrator::BatchObserver =
         Arc::new(move |url, outcome| match slots.get(url) {
             Some(&item_id) => {
-                let _ = tx.send((
-                    item_id,
-                    outcome.map(AuditResult::clone).map_err(str::to_owned),
-                ));
+                let _ = tx.send((item_id, outcome.cloned().map_err(str::to_owned)));
             }
             None => tracing::warn!(url, "batch runner reported an unknown url"),
         });

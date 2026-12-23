@@ -1649,7 +1649,15 @@ mod tests {
         let now = Utc::now();
         let mut record = record_at(now);
         record.runner_lease_until = Some(now - ChronoDuration::seconds(1));
-        record.record_summary(0, Ok(("audit-1", 95.0, "conforme")));
+        record.record_summary(
+            0,
+            Ok(&Summary {
+                audit_id: "audit-1".into(),
+                taux_global: 95.0,
+                etat_conformite: "conforme".into(),
+                digest: UrlDigest::default(),
+            }),
+        );
         assert!(record.claim_after_restart(now));
         assert_eq!(record.state, BatchState::Running);
         assert_eq!(record.urls[0].audit_id.as_deref(), Some("audit-1"));

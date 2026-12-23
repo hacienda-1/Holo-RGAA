@@ -465,17 +465,15 @@ async fn une_campagne_ne_se_lance_que_sur_un_compte_accorde() {
     let (addr, handle) = spawn_serveur(None, Some(IDENTITES)).await;
     let urls = json!(["https://93.184.216.34/a"]);
 
-    for outil in ["audit.batch_run", "batch_run"] {
-        let (status, body) = tools_call(
-            addr,
-            JETON_ALICE,
-            outil,
-            json!({"urls": urls, "compte_id": COMPTE_B}),
-        )
-        .await;
-        assert_ne!(status, reqwest::StatusCode::OK, "{outil}: {body}");
-        assert!(body.get("result").is_none(), "{outil}: {body}");
-    }
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "audit.batch_run",
+        json!({"urls": urls, "compte_id": COMPTE_B}),
+    )
+    .await;
+    assert_ne!(status, reqwest::StatusCode::OK, "{body}");
+    assert!(body.get("result").is_none(), "{body}");
     for outil in ["audit.batch_status", "audit.batch_result"] {
         let (status, body) = tools_call(
             addr,

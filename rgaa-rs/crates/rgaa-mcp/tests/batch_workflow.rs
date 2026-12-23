@@ -68,8 +68,9 @@ impl AuditOrchestrationService for Simulated {
         url: &str,
         _config: &CrawlConfig,
         audit_type: AuditType,
-    ) -> Pin<Box<dyn std::future::Future<Output = Result<rgaa_core::AuditResult, String>> + Send + '_>>
-    {
+    ) -> Pin<
+        Box<dyn std::future::Future<Output = Result<rgaa_core::AuditResult, String>> + Send + '_>,
+    > {
         let url = url.to_owned();
         Box::pin(async move {
             if let Some(gate) = &self.gate {
@@ -222,7 +223,10 @@ async fn a_fully_audited_campaign_declares_its_sampling_and_exclusions_outside_t
     assert_eq!(result["sampling"]["method"], "parcours représentatifs");
     assert_eq!(result["excluded_pages"][0]["reason"], "page retirée");
     assert_eq!(result["excluded"], 1);
-    assert!(result["untested_urls"].as_array().expect("array").is_empty());
+    assert!(result["untested_urls"]
+        .as_array()
+        .expect("array")
+        .is_empty());
 }
 
 #[tokio::test]
@@ -249,11 +253,18 @@ async fn a_running_campaign_has_no_final_result() {
     let refused = server
         .audit_batch_result(reference(&batch_id, None))
         .await
+        .map(|_| ())
         .expect_err("a partial result is never final");
-    assert!(refused.message.contains("audit.batch_status"), "{refused:?}");
+    assert!(
+        refused.message.contains("audit.batch_status"),
+        "{refused:?}"
+    );
 
     release.notify_one();
-    assert_eq!(settled(&server, &batch_id, None).await["state"], "completed");
+    assert_eq!(
+        settled(&server, &batch_id, None).await["state"],
+        "completed"
+    );
 }
 
 #[tokio::test]
@@ -340,10 +351,12 @@ async fn a_campaign_never_leaves_its_account() {
         server
             .audit_batch_status(reference(batch, compte))
             .await
+            .map(|_| ())
             .expect_err("status outside its account");
         server
             .audit_batch_result(reference(batch, compte))
             .await
+            .map(|_| ())
             .expect_err("result outside its account");
     }
     let own = server
@@ -356,6 +369,7 @@ async fn a_campaign_never_leaves_its_account() {
     let malformed = server
         .audit_batch_status(reference(&bound, Some("not-a-uuid")))
         .await
+        .map(|_| ())
         .expect_err("compte_id must be a UUID");
     assert!(malformed.message.contains("UUID"), "{malformed:?}");
 }
@@ -376,6 +390,7 @@ async fn an_invalid_or_unstorable_campaign_is_refused_before_anything_runs() {
         server
             .audit_batch_run(run_input(bad.clone()))
             .await
+            .map(|_| ())
             .expect_err(&format!("{bad} must be refused"));
     }
 
@@ -384,6 +399,7 @@ async fn an_invalid_or_unstorable_campaign_is_refused_before_anything_runs() {
     let refused = volatile
         .audit_batch_run(run_input(json!({"urls": [PAGE_A]})))
         .await
+        .map(|_| ())
         .expect_err("no batch storage");
     assert!(refused.message.contains("batch not stored"), "{refused:?}");
 }
@@ -415,6 +431,7 @@ async fn the_free_tier_cannot_start_a_campaign() {
     let refused = server
         .audit_batch_run(run_input(json!({"urls": [PAGE_A]})))
         .await
+        .map(|_| ())
         .expect_err("the batch feature is not in the free tier");
     assert!(refused.message.contains("audit.batch_run"), "{refused:?}");
 }
