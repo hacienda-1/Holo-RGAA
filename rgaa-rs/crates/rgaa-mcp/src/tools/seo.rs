@@ -201,9 +201,10 @@ pub(crate) fn seo_snapshot(
         evidence_bundles: vec![],
         review_decisions: vec![],
         remediation_references: vec![],
+        provenance: vec![],
         report_fingerprint: None,
     };
-    attach_imports(&mut run, imports)?;
+    attach_imports(&mut run, imports, rapport.version_referentiel)?;
     let record = rgaa_core::AuditRunRecord {
         domain: "seo".into(),
         source: input.source.clone(),
@@ -225,9 +226,39 @@ pub(crate) fn seo_snapshot(
         })),
     };
     run.observations.push(record);
+    let missing: Vec<_> = ["gsc", "ga4", "psi", "crux"]
+        .into_iter()
+        .filter(|section| sections.get(section) != Some(&"present"))
+        .collect();
+    run.provenance
+        .push(seo_provenance(&run, rapport.version_referentiel, &missing));
     run.report_fingerprint = Some(format!("sha256:{hash}"));
     let canonical_run = run.canonical_json();
     Ok(serde_json::json!({"run": run, "canonical_run": canonical_run}))
+}
+
+/// Provenance contract of the SEO snapshot observation (the last one pushed on `run`).
+pub(crate) fn seo_provenance(
+    run: &rgaa_core::AuditRun,
+    version_referentiel: u32,
+    missing_sections: &[&str],
+) -> rgaa_core::ObservationProvenance {
+    let record = run.observations.last().expect("snapshot observation");
+    let provenance = rgaa_core::ObservationProvenance::for_record(
+        run,
+        record,
+        "SEO",
+        version_referentiel.to_string(),
+        &run.asset_id,
+    );
+    if missing_sections.is_empty() {
+        provenance
+    } else {
+        provenance.with_gap(
+            rgaa_core::ObservationStatus::Incomplete,
+            format!("sections absentes : {}", missing_sections.join(", ")),
+        )
+    }
 }
 
 pub(crate) fn validate_run_binding(
@@ -335,6 +366,7 @@ pub struct NoSeoImports;
 pub(crate) fn attach_imports(
     run: &mut rgaa_core::AuditRun,
     imports: Vec<SeoImport>,
+    version_referentiel: u32,
 ) -> Result<(), McpFailure> {
     for import in imports {
         if import.account_id != run.account_id {
@@ -355,7 +387,7 @@ pub(crate) fn attach_imports(
             "psi" | "crux" => import.provider.as_str(),
             _ => return Err(McpFailure::invalid("fournisseur SEO inconnu")),
         };
-        run.observations.push(rgaa_core::AuditRunRecord {
+        let record = rgaa_core::AuditRunRecord {
             domain: "seo".into(),
             source: source.into(),
             completeness: "complete".into(),
@@ -369,7 +401,29 @@ pub(crate) fn attach_imports(
             ),
             canonical_hash: import.evidence_hash,
             payload: Some(import.data),
+        };
+        // Connecteur externe : consentement, portée et identifiant externe dans le contrat typé.
+        let mut provenance = rgaa_core::ObservationProvenance::for_record(
+            run,
+            &record,
+            "SEO",
+            version_referentiel.to_string(),
+            &run.asset_id,
+        )
+        .with_connector(rgaa_core::ConnectorProvenance {
+            provider: import.provider.clone(),
+            external_identifier: import.external_identifier.clone(),
+            scope: import.scope.clone(),
+            consent: rgaa_core::ConnectorConsent {
+                authorization_reference: import.authorization_reference.clone(),
+                access: rgaa_core::ConnectorAccess::ReadOnly,
+                dry_run_reference: None,
+                confirmed_by: None,
+            },
         });
+        provenance.observed_at = import.collected_at.clone();
+        run.provenance.push(provenance);
+        run.observations.push(record);
     }
     Ok(())
 }

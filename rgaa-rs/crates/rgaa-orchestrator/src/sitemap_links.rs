@@ -653,8 +653,14 @@ mod tests {
                 let read = socket.read(&mut buffer).await.unwrap_or(0);
                 let request = String::from_utf8_lossy(&buffer[..read]).to_string();
                 let first = request.lines().next().unwrap_or("").to_string();
+                if first.contains("/drop") {
+                    requests.push(first);
+                    continue; // socket closed without a response: a transport error
+                }
                 let status = if first.contains("/gone") {
                     "404 Not Found"
+                } else if first.contains("/boom") {
+                    "500 Internal Server Error"
                 } else if first.contains("/redirect") {
                     "302 Found"
                 } else {
@@ -705,6 +711,31 @@ mod tests {
             "{requests:?}"
         );
         assert_eq!(requests.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn server_and_transport_errors_are_recorded_but_not_broken_links() {
+        let (base, server) = serve().await;
+        let links: Vec<String> = ["boom", "drop", "ok"]
+            .iter()
+            .map(|p| format!("{base}/{p}"))
+            .collect();
+        let check = check_links(
+            &link_client().expect("client"),
+            &format!("{base}/plan"),
+            &links,
+            50,
+            None,
+        )
+        .await;
+        assert_eq!(check.checked, 3);
+        assert!(check.broken.is_empty(), "{:?}", check.broken);
+        assert!(check
+            .statuses
+            .contains(&(format!("{base}/boom"), 500, None)));
+        assert!(check.statuses.contains(&(format!("{base}/drop"), 0, None)));
+        assert!(check.statuses.contains(&(format!("{base}/ok"), 200, None)));
+        assert_eq!(server.await.expect("server").len(), 3);
     }
 
     #[tokio::test]

@@ -31,6 +31,7 @@ fn global_audit_run_is_versioned_replayable_and_account_bound() {
         evidence_bundles: vec![],
         review_decisions: vec![],
         remediation_references: vec![],
+        provenance: vec![],
         report_fingerprint: Some("sha256:report".into()),
     };
 
@@ -115,6 +116,29 @@ fn rgaa_result_is_handed_off_with_plan_findings_and_review_state() {
     assert_eq!(finding["evidence_identity"][0], "sha256:dom");
     assert_eq!(finding["review_required"], true);
     assert_eq!(run.captures[0].completeness, "incomplete");
+    // Contrat de provenance : référentiel versionné, compte du run, motif d'incomplétude.
+    let provenance = &run.provenance[0];
+    assert_eq!(provenance.domain, "rgaa");
+    assert_eq!(
+        (
+            provenance.referential.as_str(),
+            provenance.referential_version.as_str()
+        ),
+        ("RGAA", "4.1.2")
+    );
+    assert_eq!(provenance.url, audit.url);
+    assert_eq!(provenance.account_id, "account-1");
+    assert_eq!(provenance.status, rgaa_core::ObservationStatus::Incomplete);
+    assert!(provenance
+        .incompleteness_reason
+        .as_deref()
+        .unwrap()
+        .contains("1 critère"));
+    assert_eq!(
+        provenance.evidence_ref.as_deref(),
+        Some(run.observations[0].canonical_hash.as_str())
+    );
+    assert!(provenance.is_consistent());
     let capture = &run.captures[0];
     assert_eq!(
         capture.canonical_hash,

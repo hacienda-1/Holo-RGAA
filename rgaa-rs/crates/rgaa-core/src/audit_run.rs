@@ -73,6 +73,9 @@ pub struct AuditRun {
     pub review_decisions: Vec<AuditRunRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remediation_references: Vec<AuditRunRecord>,
+    /// Cross-domain provenance of `observations`, one entry per observation, kept per domain.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provenance: Vec<crate::ObservationProvenance>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report_fingerprint: Option<String>,
 }
@@ -179,7 +182,21 @@ impl AuditRun {
         });
         let capture_hash = crate::domain_observation_detail_sha256(&capture_payload);
         let now = chrono::Utc::now().to_rfc3339();
-        Self {
+        let unresolved = audit
+            .pages
+            .iter()
+            .flat_map(|page| &page.criteria)
+            .chain(&audit.site_criteria)
+            .filter(|criterion| {
+                matches!(
+                    criterion.status,
+                    crate::CriterionStatus::NeedsReview
+                        | crate::CriterionStatus::NotTested
+                        | crate::CriterionStatus::Error
+                )
+            })
+            .count();
+        let mut run = Self {
             schema_version: AUDIT_RUN_SCHEMA_VERSION,
             run_id: audit.audit_id.clone(),
             organization_id: organization_id.into(),
@@ -218,8 +235,24 @@ impl AuditRun {
             evidence_bundles: Vec::new(),
             review_decisions: Vec::new(),
             remediation_references: Vec::new(),
+            provenance: Vec::new(),
             report_fingerprint: Some(canonical_hash),
+        };
+        let mut provenance = crate::ObservationProvenance::for_record(
+            &run,
+            &run.observations[0],
+            "RGAA",
+            "4.1.2",
+            &audit.url,
+        );
+        if !audit.audit_complete {
+            provenance = provenance.with_gap(
+                crate::ObservationStatus::Incomplete,
+                format!("audit incomplet : {unresolved} critère(s) non conclus (à vérifier, non testés ou en erreur)"),
+            );
         }
+        run.provenance.push(provenance);
+        run
     }
 
     /// Rejects runs whose schema version differs from the supported one.
@@ -240,6 +273,11 @@ impl AuditRun {
         if self.organization_id != organization_id
             || self.account_id != account_id
             || self.asset_id != asset_id
+            || self.provenance.iter().any(|entry| {
+                entry.organization_id != organization_id
+                    || entry.account_id != account_id
+                    || entry.asset_id != asset_id
+            })
         {
             return Err(AuditRunError::ForeignBinding);
         }
