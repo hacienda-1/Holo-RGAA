@@ -133,48 +133,47 @@ fn verified_dossier_evidence<'a>(
     Ok(artifacts)
 }
 
-fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
-    dossier
-        .applicability_review
-        .iter()
-        .flat_map(|review| review.evidence.iter())
-        .chain(
-            dossier
-                .public_information
-                .iter()
-                .flat_map(|information| information.evidence.iter()),
-        )
-        .chain(dossier.annex_v_information.iter().flat_map(|information| {
-            information.source.split("; ").filter_map(|part| {
-                part.strip_prefix("page=")
-                    .or_else(|| part.strip_prefix("probe="))
-                    .filter(|reference| reference.starts_with("sha256:"))
-            })
-        }))
-        .chain(dossier.document_observations.iter().flat_map(|document| {
-            std::iter::once(&document.source_page_evidence)
-                .chain(document.document_evidence.iter())
-                .chain(document.probe_evidence.iter())
-        }))
-        .chain(dossier.requirements.iter().flat_map(|record| {
-            record
-                .applicability
-                .iter()
-                .flat_map(|review| review.evidence.iter())
-                .chain(
-                    record
-                        .measurement
-                        .iter()
-                        .flat_map(|measurement| measurement.evidence.iter()),
-                )
-                .chain(
-                    record
-                        .exception
-                        .iter()
-                        .flat_map(|exception| exception.evidence.iter()),
-                )
-        }))
-        .map(String::as_str)
+fn dossier_evidence(dossier: &EaaDossier) -> Vec<&str> {
+    let mut out = Vec::new();
+    if let Some(ref review) = dossier.applicability_review {
+        out.extend(review.evidence.iter().map(String::as_str));
+    }
+    for information in &dossier.public_information {
+        out.extend(information.evidence.iter().map(String::as_str));
+    }
+    for information in &dossier.annex_v_information {
+        for part in information.source.split("; ") {
+            if let Some(reference) = part
+                .strip_prefix("page=")
+                .or_else(|| part.strip_prefix("probe="))
+            {
+                if reference.starts_with("sha256:") {
+                    out.push(reference);
+                }
+            }
+        }
+    }
+    for document in &dossier.document_observations {
+        out.push(document.source_page_evidence.as_str());
+        if let Some(ref ev) = document.document_evidence {
+            out.push(ev.as_str());
+        }
+        if let Some(ref ev) = document.probe_evidence {
+            out.push(ev.as_str());
+        }
+    }
+    for record in &dossier.requirements {
+        if let Some(ref applicability) = record.applicability {
+            out.extend(applicability.evidence.iter().map(String::as_str));
+        }
+        if let Some(ref measurement) = record.measurement {
+            out.extend(measurement.evidence.iter().map(String::as_str));
+        }
+        if let Some(ref exception) = record.exception {
+            out.extend(exception.evidence.iter().map(String::as_str));
+        }
+    }
+    out
 }
 
 /// Build a deterministic dossier draft from an EAA profile and recorded observations.
@@ -294,7 +293,6 @@ fn technical_outcome_label(outcome: rgaa_core::EaaTechnicalOutcome) -> &'static 
 mod tests {
     use super::*;
     use rgaa_core::{EaaApplicabilityStatus, EaaTechnicalOutcome};
-    use rgaa_obscura::EvidenceArtifact;
     use rgaa_report::eaa::{
         EaaPublicInformationFormat, EaaRetentionCategory, EaaRetentionPolicy, EaaRetentionRule,
     };
@@ -491,7 +489,7 @@ mod tests {
         let probe = format!("sha256:{}:probe.bin", "b".repeat(64));
         dossier.annex_v_information[0].source = format!("source-url; page={page}; probe={probe}");
 
-        let references: Vec<_> = dossier_evidence(&dossier).collect();
+        let references: Vec<_> = dossier_evidence(&dossier).into_iter().collect();
         assert!(references.contains(&page.as_str()));
         assert!(references.contains(&probe.as_str()));
     }
