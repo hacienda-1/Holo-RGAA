@@ -5,6 +5,7 @@
 //! why it may be incomplete.
 
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::{AuditRun, AuditRunRecord};
 
@@ -28,6 +29,86 @@ pub enum Confidence {
     High,
     Medium,
     Low,
+    /// No verifiable evidence: excluded from scores.
+    Untrusted,
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum ProvenanceError {
+    #[error("connector field `{0}` is empty")]
+    MissingField(&'static str),
+    /// Write allowlist v1 (#1054): GitHub issues and pull requests only.
+    #[error("connector write not allowed for provider `{provider}` and scope `{scope}`")]
+    WriteNotAllowed { provider: String, scope: String },
+    #[error("connector write needs a dry-run reference and a human confirmation")]
+    WriteNotConfirmed,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectorAccess {
+    ReadOnly,
+    Write,
+}
+
+/// Consent given for one connector access.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConnectorConsent {
+    /// Mandate or consent reference; for GitHub, the GitHub App installation (no PAT, #1054 Q18).
+    pub authorization_reference: String,
+    pub access: ConnectorAccess,
+    /// Dry-run that preceded a write (#1054 Q16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dry_run_reference: Option<String>,
+    /// Authenticated human who confirmed the write batch, never an agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed_by: Option<String>,
+}
+
+/// External connector an observation was read from or written through.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConnectorProvenance {
+    pub provider: String,
+    pub external_identifier: String,
+    pub scope: String,
+    pub consent: ConnectorConsent,
+}
+
+impl ConnectorProvenance {
+    /// Consent, scope and external identifier are mandatory; writes are limited to GitHub
+    /// issues and pull requests, with a dry-run and a human confirmation (#1054 Q15-Q16).
+    pub fn validate(&self) -> Result<(), ProvenanceError> {
+        let filled = |value: &str| !value.trim().is_empty();
+        for (name, value) in [
+            ("provider", self.provider.as_str()),
+            ("external_identifier", self.external_identifier.as_str()),
+            ("scope", self.scope.as_str()),
+            (
+                "authorization_reference",
+                self.consent.authorization_reference.as_str(),
+            ),
+        ] {
+            if !filled(value) {
+                return Err(ProvenanceError::MissingField(name));
+            }
+        }
+        if self.consent.access == ConnectorAccess::Write {
+            if self.provider != "github"
+                || !matches!(self.scope.as_str(), "issues" | "pull_requests")
+            {
+                return Err(ProvenanceError::WriteNotAllowed {
+                    provider: self.provider.clone(),
+                    scope: self.scope.clone(),
+                });
+            }
+            let confirmed = |value: &Option<String>| value.as_deref().is_some_and(filled);
+            if !confirmed(&self.consent.dry_run_reference) || !confirmed(&self.consent.confirmed_by)
+            {
+                return Err(ProvenanceError::WriteNotConfirmed);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Provenance of one domain observation of an [`AuditRun`].
@@ -51,6 +132,15 @@ pub struct ObservationProvenance {
     pub confidence: Confidence,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incompleteness_reason: Option<String>,
+    /// Set when the observation comes from an external connector.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connector: Option<ConnectorProvenance>,
+}
+
+/// `sha256:<64 hex>` or bare 64-hex digest.
+fn is_verifiable_hash(reference: &str) -> bool {
+    let digest = reference.strip_prefix("sha256:").unwrap_or(reference);
+    digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 impl ObservationProvenance {
@@ -73,13 +163,20 @@ impl ObservationProvenance {
             account_id: run.account_id.clone(),
             asset_id: run.asset_id.clone(),
             url: url.into(),
+            // shortcut: campaign_id toujours None, à brancher sur la campagne de #1087
             campaign_id: None,
             source: record.source.clone(),
             observed_at: run.updated_at.clone(),
             evidence_ref: Some(record.canonical_hash.clone()),
             status: ObservationStatus::Observed,
-            confidence: Confidence::High,
+            // Strictest default rule (revisable): no verifiable evidence, no trust.
+            confidence: if is_verifiable_hash(&record.canonical_hash) {
+                Confidence::High
+            } else {
+                Confidence::Untrusted
+            },
             incompleteness_reason: None,
+            connector: None,
         }
     }
 
@@ -87,12 +184,32 @@ impl ObservationProvenance {
     #[must_use]
     pub fn with_gap(mut self, status: ObservationStatus, reason: impl Into<String>) -> Self {
         self.status = status;
-        self.confidence = Confidence::Low;
         self.incompleteness_reason = Some(reason.into());
         if status == ObservationStatus::NoEvidence {
             self.evidence_ref = None;
         }
+        self.confidence = match (status, self.confidence) {
+            (ObservationStatus::NoEvidence, _) | (_, Confidence::Untrusted) => {
+                Confidence::Untrusted
+            }
+            _ => Confidence::Low,
+        };
         self
+    }
+
+    #[must_use]
+    pub fn with_connector(mut self, connector: ConnectorProvenance) -> Self {
+        self.connector = Some(connector);
+        self
+    }
+
+    /// Whether the observation may feed a score: verifiable evidence and a consistent contract.
+    /// An observation without verifiable evidence is `Untrusted` and left out of scores.
+    #[must_use]
+    pub fn counts_toward_scores(&self) -> bool {
+        self.confidence != Confidence::Untrusted
+            && self.evidence_ref.as_deref().is_some_and(is_verifiable_hash)
+            && self.is_consistent()
     }
 
     /// An incomplete or evidence-less observation must say why; an observed one needs evidence.
@@ -106,6 +223,13 @@ impl ObservationProvenance {
             .evidence_ref
             .as_deref()
             .is_some_and(|evidence| !evidence.trim().is_empty());
+        if self
+            .connector
+            .as_ref()
+            .is_some_and(|c| c.validate().is_err())
+        {
+            return false;
+        }
         match self.status {
             ObservationStatus::Observed => has_evidence && !has_reason,
             ObservationStatus::Incomplete => has_reason,
@@ -147,7 +271,7 @@ mod tests {
             source: "gsc".into(),
             completeness: "complete".into(),
             provenance: "p".into(),
-            canonical_hash: "sha256:abc".into(),
+            canonical_hash: format!("sha256:{}", "a".repeat(64)),
             payload: None,
         }
     }
@@ -179,5 +303,65 @@ mod tests {
             run.validate_binding("org", "acc", "asset"),
             Err(crate::AuditRunError::ForeignBinding)
         );
+    }
+
+    fn github_write() -> ConnectorProvenance {
+        ConnectorProvenance {
+            provider: "github".into(),
+            external_identifier: "org/repo".into(),
+            scope: "issues".into(),
+            consent: ConnectorConsent {
+                authorization_reference: "app-installation-1".into(),
+                access: ConnectorAccess::Write,
+                dry_run_reference: Some("dry-1".into()),
+                confirmed_by: Some("human@example.test".into()),
+            },
+        }
+    }
+
+    #[test]
+    fn connector_writes_need_github_scope_dry_run_and_human_confirmation() {
+        assert_eq!(github_write().validate(), Ok(()));
+        let mut gitlab = github_write();
+        gitlab.provider = "gitlab".into();
+        assert!(matches!(
+            gitlab.validate(),
+            Err(ProvenanceError::WriteNotAllowed { .. })
+        ));
+        let mut contents = github_write();
+        contents.scope = "contents".into();
+        assert!(matches!(
+            contents.validate(),
+            Err(ProvenanceError::WriteNotAllowed { .. })
+        ));
+        let mut unconfirmed = github_write();
+        unconfirmed.consent.confirmed_by = None;
+        assert_eq!(
+            unconfirmed.validate(),
+            Err(ProvenanceError::WriteNotConfirmed)
+        );
+        let mut no_consent = github_write();
+        no_consent.consent.authorization_reference = " ".into();
+        assert_eq!(
+            no_consent.validate(),
+            Err(ProvenanceError::MissingField("authorization_reference"))
+        );
+        let provenance = ObservationProvenance::for_record(&run(), &record(), "SEO", "1", "u")
+            .with_connector(unconfirmed);
+        assert!(!provenance.is_consistent());
+    }
+
+    #[test]
+    fn evidence_that_cannot_be_verified_is_untrusted_and_left_out_of_scores() {
+        let ok = ObservationProvenance::for_record(&run(), &record(), "SEO", "1", "u");
+        assert!(ok.counts_toward_scores());
+        let mut weak = record();
+        weak.canonical_hash = "not-a-digest".into();
+        let weak = ObservationProvenance::for_record(&run(), &weak, "SEO", "1", "u");
+        assert_eq!(weak.confidence, Confidence::Untrusted);
+        assert!(!weak.counts_toward_scores());
+        let none = ok.with_gap(ObservationStatus::NoEvidence, "vide");
+        assert_eq!(none.confidence, Confidence::Untrusted);
+        assert!(!none.counts_toward_scores());
     }
 }

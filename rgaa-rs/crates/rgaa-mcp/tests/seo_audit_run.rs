@@ -165,9 +165,13 @@ async fn frozen_seo_snapshot_is_deterministic_separate_and_provenance_bearing() 
         .0;
     let replay: rgaa_core::AuditRun =
         serde_json::from_value(first["run"].clone()).expect("run replay");
-    // Contrat de provenance : un seul snapshot SEO, lié au compte du run, incomplet faute de GA4.
-    assert_eq!(replay.provenance.len(), 1);
-    let provenance = &replay.provenance[0];
+    // Contrat de provenance : le snapshot SEO (incomplet faute de GA4) + une entrée par import.
+    assert_eq!(replay.provenance.len(), 5);
+    let provenance = replay
+        .provenance
+        .iter()
+        .find(|p| p.source == "fixture")
+        .expect("snapshot provenance");
     assert_eq!(provenance.domain, "seo");
     assert_eq!(provenance.referential, "SEO");
     assert!(!provenance.referential_version.is_empty());
@@ -190,6 +194,24 @@ async fn frozen_seo_snapshot_is_deterministic_separate_and_provenance_bearing() 
         .unwrap()
         .starts_with("sha256:"));
     assert!(provenance.is_consistent());
+    // Connecteur externe : consentement, portée et identifiant externe typés.
+    let gsc = replay
+        .provenance
+        .iter()
+        .find(|p| p.source == "gsc")
+        .expect("gsc provenance");
+    let connector = gsc.connector.as_ref().expect("connector provenance");
+    assert_eq!(connector.provider, "search-console");
+    assert_eq!(connector.external_identifier, "https://example.test/");
+    assert_eq!(connector.scope, "site");
+    assert_eq!(connector.consent.authorization_reference, "mandate-1");
+    assert_eq!(
+        connector.consent.access,
+        rgaa_core::ConnectorAccess::ReadOnly
+    );
+    assert_eq!(gsc.observed_at, "2026-12-19T00:00:00Z");
+    assert!(gsc.counts_toward_scores());
+    assert!(replay.provenance.iter().all(|p| p.is_consistent()));
     assert!(replay
         .validate_binding("org-1", "account-1", "asset-1")
         .is_ok());
