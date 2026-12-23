@@ -424,6 +424,8 @@ mod tests {
         );
     }
 
+    // Généré par : ffmpeg -f lavfi -i sine=frequency=440:duration=1 -c:a libopus tone-opus.webm
+    // Taille + SHA-256 documentés dans tests/data/README.md (comme jfk.wav).
     const TONE_OPUS_WEBM: &[u8] = include_bytes!("../tests/data/tone-opus.webm");
 
     #[test]
