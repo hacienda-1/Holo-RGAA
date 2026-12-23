@@ -4651,4 +4651,46 @@ mod routing_tests {
             AuditType::Complet
         ));
     }
+
+    #[test]
+    fn raw_and_rendered_observation_cites_page_and_fields_deterministically() {
+        let page = rgaa_spider::PageSummary {
+            url: "https://example.test/a".into(),
+            html: "<title>T</title><main>texte</main>".into(),
+            links: vec![],
+            status_code: 200,
+            truncated: false,
+            headers: Default::default(),
+            redirected_to: None,
+        };
+        let rendered = serde_json::json!({
+            "title": "T",
+            "headings": [{"level": 1, "text": "Ajout JS"}],
+            "main_text": "texte",
+            "jsonld": [{"text": "{\"@type\":\"Organization\"}", "truncated": false}]
+        });
+        let observe = |truncated: bool| {
+            let mut page = page.clone();
+            page.truncated = truncated;
+            let mut observation = seo_content_observation(&page.url, Some(&rendered));
+            compare_raw_and_rendered(&mut observation, Some(&page));
+            observation
+        };
+        let (a, b) = (observe(false), observe(false));
+        assert_eq!(a.subject_url, "https://example.test/a");
+        assert_eq!(a.detail, b.detail);
+        assert_eq!(a.state, rgaa_core::DomainObservationState::Observed);
+        assert_eq!(
+            a.detail["html_comparison"]["fields"][1]["state"],
+            "rendu_seulement"
+        );
+        assert_eq!(a.detail["json_ld"]["types"][0], "Organization");
+
+        let tronque = observe(true);
+        assert_eq!(
+            tronque.state,
+            rgaa_core::DomainObservationState::NeedsReview
+        );
+        assert!(!tronque.complete);
+    }
 }
