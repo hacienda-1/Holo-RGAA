@@ -57,7 +57,7 @@ impl CapabilityProfile {
     }
 
     /// Whether the profile includes a canonical registry entry.
-    pub const fn includes(self, entry: &ToolEntry) -> bool {
+    pub fn includes(self, entry: &ToolEntry) -> bool {
         match self {
             Self::Minimal => matches!(
                 entry.name,
