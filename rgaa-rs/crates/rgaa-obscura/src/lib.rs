@@ -484,6 +484,14 @@ fn parse_mapped_criterion_id(id: &str) -> Result<QualifiedId, ObscuraError> {
 /// outlast the 50-try startup deadline.
 const READINESS_PROBE_TIMEOUT_MS: u64 = 500;
 
+/// Whether the CDP endpoint a server advertises sits on `port`. A foreign server that answered
+/// on a port this bridge owns could advertise any other endpoint; the capture would then talk
+/// to it and journal its answers as the page's.
+fn endpoint_is_on_port(ws_url: &str, port: u16) -> bool {
+    reqwest::Url::parse(ws_url)
+        .is_ok_and(|url| matches!(url.scheme(), "ws" | "wss") && url.port() == Some(port))
+}
+
 /// How long a freshly answered probe waits before confirming the child we spawned
 /// is still alive. A child that lost the port bind exits well inside this.
 const OWNERSHIP_SETTLE_MS: u64 = 150;
@@ -656,6 +664,7 @@ impl ObscuraBridge {
         if !host_is_public(&page_host) {
             return Ok(ActionCapture::default());
         }
+        self.ensure_server_owned()?;
         let ws_url = self.get_browser_ws_url().await?;
         let (mut ws, _) = connect_async(&ws_url).await.map_err(|e| e.to_string())?;
         let context_id = Self::cdp_send(
@@ -1066,7 +1075,9 @@ impl ObscuraBridge {
         let socket = ws.close(None).await.map_err(|error| error.to_string());
         let cleanup = dispose.and(socket);
         match (outcome, cleanup) {
-            (Ok(result), Ok(())) => Ok(result),
+            // A server that died mid-capture may have been replaced on its port: the journal
+            // cannot be attributed to the page.
+            (Ok(result), Ok(())) => self.ensure_server_owned().map(|()| result),
             (Ok(_), Err(e)) => Err(e),
             (Err(e), _) => Err(e),
         }
@@ -2171,10 +2182,35 @@ impl ObscuraBridge {
             .await
             .map_err(|e| format!("Failed to parse CDP version: {e}"))?;
 
-        version["webSocketDebuggerUrl"]
+        let ws_url = version["webSocketDebuggerUrl"]
             .as_str()
             .map(|s| s.to_string())
-            .ok_or_else(|| "No webSocketDebuggerUrl in /json/version".to_string())
+            .ok_or_else(|| "No webSocketDebuggerUrl in /json/version".to_string())?;
+        if self.owns_port && !endpoint_is_on_port(&ws_url, self.server_port) {
+            return Err(format!(
+                "CDP endpoint {ws_url} is not on port {}: the answer came from a server this \
+                 bridge does not own",
+                self.server_port
+            ));
+        }
+        Ok(ws_url)
+    }
+
+    /// Refuses to trust the CDP port once the server this bridge spawned has exited: whatever
+    /// answers there afterwards is not ours. A handle or a bridge on a shared port has no child
+    /// of its own to watch, so it is not concerned.
+    fn ensure_server_owned(&self) -> Result<(), String> {
+        if !self.owns_port {
+            return Ok(());
+        }
+        match self.child_exit_status()? {
+            Some(status) => Err(format!(
+                "obscura serve exited with {status} (port {}): refusing to use a CDP server this \
+                 bridge does not own",
+                self.server_port
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Return the embedded axe-core source (with CSSOM priority shim prepended).
@@ -5938,6 +5974,36 @@ mod tests {
 
         assert!(result.is_err(), "prefix-sharing version must fail, got ok");
         assert!(result.unwrap_err().contains("version mismatch"));
+    }
+
+    #[test]
+    fn endpoint_must_sit_on_the_owned_port() {
+        assert!(endpoint_is_on_port(
+            "ws://127.0.0.1:4242/devtools/browser",
+            4242
+        ));
+        assert!(!endpoint_is_on_port(
+            "ws://127.0.0.1:4243/devtools/browser",
+            4242
+        ));
+        assert!(!endpoint_is_on_port(
+            "http://127.0.0.1:4242/devtools/browser",
+            4242
+        ));
+        assert!(!endpoint_is_on_port("not a url", 4242));
+    }
+
+    #[tokio::test]
+    async fn capture_refuses_a_port_whose_server_has_exited() {
+        let bridge = ObscuraBridge::new().with_ephemeral_port().expect("port");
+        let mut child = Command::new("true").spawn().expect("spawn true");
+        child.wait().await.expect("wait");
+        *bridge.server_process.lock().unwrap() = Some(child);
+        let error = bridge
+            .capture_network("https://example.com/", Some(&|_| true))
+            .await
+            .expect_err("a dead server's port is not ours to trust");
+        assert!(error.contains("does not own"), "{error}");
     }
 
     #[test]
