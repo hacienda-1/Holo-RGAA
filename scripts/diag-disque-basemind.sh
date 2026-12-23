@@ -28,13 +28,15 @@ Usage : diag-disque-basemind.sh [--warn PCT] [--crit PCT] [--min-free-gib N]
 EOF
 }
 
+need() { [[ $# -ge 2 && -n ${2:-} ]] || { echo "ERREUR : $1 attend une valeur" >&2; usage >&2; exit 3; }; }
+
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --warn) WARN_PCT=${2:?}; shift 2 ;;
-    --crit) CRIT_PCT=${2:?}; shift 2 ;;
-    --min-free-gib) MIN_FREE_GIB=${2:?}; shift 2 ;;
-    --target-root) TARGET_ROOT=${2:?}; shift 2 ;;
-    --root) ROOT=${2:?}; shift 2 ;;
+    --warn) need "$@"; WARN_PCT=$2; shift 2 ;;
+    --crit) need "$@"; CRIT_PCT=$2; shift 2 ;;
+    --min-free-gib) need "$@"; MIN_FREE_GIB=$2; shift 2 ;;
+    --target-root) need "$@"; TARGET_ROOT=$2; shift 2 ;;
+    --root) need "$@"; ROOT=$2; shift 2 ;;
     --check-index) CHECK_INDEX=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "option inconnue : $1" >&2; usage >&2; exit 3 ;;
@@ -52,6 +54,7 @@ SCCACHE_HOME=${SCCACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/sccache}
 TMP_DIR=${TMPDIR:-/tmp}
 
 level=0 # 0 ok, 1 warn, 2 crit
+err_file=/dev/null
 raise() { (( $1 > level )) && level=$1; return 0; }
 say() { printf '%s\n' "$*"; }
 
@@ -60,6 +63,10 @@ say "== Écriture temporaire =="
 probe_failed=0
 for d in "$TMP_DIR" "$DATA_HOME" "$TARGET_ROOT"; do
   [[ -d $d ]] || { say "  SKIP  $d (absent)"; continue; }
+  if ! command -v git >/dev/null 2>&1; then
+    say "  REFUS $d : git indisponible, statut « dépôt git » invérifiable — sonde non écrite"
+    continue
+  fi
   if git -C "$d" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     say "  REFUS $d est dans un dépôt git : sonde non écrite (le workspace source n'est jamais ciblé)"
     continue
@@ -83,7 +90,11 @@ say; say "== Volumes (alerte ≥ ${WARN_PCT} %, critique ≥ ${CRIT_PCT} % ou < 
 declare -A seen
 for p in / "$TMP_DIR" "$DATA_HOME" "$CARGO_HOME_DIR" "$SCCACHE_HOME" "$TARGET_ROOT"; do
   [[ -e $p ]] || continue
-  read -r mnt size_k used_k avail_k pct < <(df -Pk "$p" | awk 'NR==2 {gsub("%","",$5); print $6, $2, $3, $4, $5}')
+  read -r mnt size_k used_k avail_k pct < <(timeout "$DU_TIMEOUT" df -Pk "$p" 2>/dev/null | awk 'NR==2 {gsub("%","",$5); print $6, $2, $3, $4, $5}')
+  if [[ -z $mnt || -z $size_k || -z $used_k || -z $avail_k || -z $pct ]]; then
+    say "  ÉCHEC df sur $p : informations indisponibles ou trop lentes (défaut signalé, pas une saturation)"
+    raise 1; continue
+  fi
   [[ -n ${seen[$mnt]:-} ]] && continue; seen[$mnt]=1
   free_gib=$(( avail_k / 1048576 ))
   if (( pct >= CRIT_PCT || free_gib < MIN_FREE_GIB )); then tag=CRITIQUE; raise 2
@@ -126,7 +137,10 @@ if ! command -v basemind >/dev/null 2>&1; then
   say "  basemind absent du PATH : section ignorée"
 else
   stats_root=${ROOT:-$TMP_DIR} # sans --root, un répertoire neutre : le workspace source n'est jamais ouvert
-  if stats=$(basemind cache stats --json --root "$stats_root" 2>&1); then
+  err_file=$(mktemp "${TMP_DIR}/.diag-stderr.XXXXXX" 2>/dev/null) || err_file=/dev/null
+  trap '[[ $err_file == /dev/null ]] || rm -f -- "$err_file"' EXIT
+  : >"$err_file"
+  if stats=$(basemind cache stats --json --root "$stats_root" 2>"$err_file"); then
     summary=$(python3 -I -c '
 import json, sys
 d = json.load(sys.stdin); g = d.get("last_gc") or {}
@@ -136,15 +150,20 @@ print("  total_bytes=%s orphan_blobs=%s/%s" % (d.get("total_bytes"), d.get("orph
 if d.get("budget_warning"): print("  budget_warning=%s" % d["budget_warning"])
 print("  last_gc: status=%s degraded_cycles=%s removed=%s freed=%s" % (g.get("status", "jamais exécutée"), n, g.get("removed"), g.get("bytes_freed")))
 if g.get("detail"): print("  détail : %s" % g["detail"])
-' <<<"$stats" 2>&1) || summary=""
+' <<<"$stats" 2>"$err_file") || summary=""
     if [[ -z $summary ]]; then
-      say "  ÉCHEC lecture de la sortie de 'basemind cache stats --json'"; raise 1
+      say "  ÉCHEC lecture de la sortie de 'basemind cache stats --json' (stderr ou JSON invalide ?) :"
+      [[ -s $err_file ]] && sed 's/^/    /' "$err_file"
+      sed 's/^/    /' <<<"$stats"
+      raise 1
     else
       degraded=$(head -n1 <<<"$summary"); tail -n +2 <<<"$summary"
       if (( degraded > 0 )); then say "  ALERTE : la GC est dégradée (cycles consécutifs : $degraded). État non masqué : voir docs/exploitation-disque-basemind.md"; raise 1; fi
     fi
   else
-    say "  ÉCHEC 'basemind cache stats' : $stats"; raise 1
+    say "  ÉCHEC 'basemind cache stats' : $stats"
+    [[ -s $err_file ]] && sed 's/^/    /' "$err_file"
+    raise 1
   fi
 fi
 
@@ -153,7 +172,10 @@ index_fail=0
 if [[ $CHECK_INDEX -eq 1 ]]; then
   say; say "== Smoke check d'indexation ($ROOT) =="
   command -v basemind >/dev/null 2>&1 || { say "  ÉCHEC basemind absent du PATH"; exit 4; }
-  if out=$(basemind status --json --root "$ROOT" 2>&1) && msg=$(python3 -I -c '
+  err_file=$(mktemp "${TMP_DIR}/.diag-stderr.XXXXXX" 2>/dev/null) || err_file=/dev/null
+  trap '[[ $err_file == /dev/null ]] || rm -f -- "$err_file"' EXIT
+  : >"$err_file"
+  if out=$(basemind status --json --root "$ROOT" 2>"$err_file") && msg=$(python3 -I -c '
 import json, sys
 d = json.load(sys.stdin)
 bad = []
@@ -162,12 +184,15 @@ if d.get("indexing") not in (None, False): bad.append("indexing=%s" % d.get("ind
 if d.get("notice"): bad.append("notice=%s" % json.dumps(d["notice"]))
 print("; ".join(bad) if bad else "indexing=false file_count=%s" % d["file_count"])
 sys.exit(1 if bad else 0)
-' <<<"$out" 2>&1); then
+' <<<"$out" 2>"$err_file"); then
     say "  OK    $msg"
   else
-    say "  ÉCHEC ${msg:-$out}"; index_fail=1
+    say "  ÉCHEC ${msg:-$out}"
+    [[ -s $err_file ]] && sed 's/^/    /' "$err_file"
+    index_fail=1
   fi
-  if dr=$(basemind doctor --json --root "$ROOT" 2>&1) && python3 -I -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("ok") is True else 1)' <<<"$dr" 2>/dev/null; then
+  : >"$err_file"
+  if dr=$(basemind doctor --json --root "$ROOT" 2>"$err_file") && python3 -I -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("ok") is True else 1)' <<<"$dr" 2>/dev/null; then
     say "  OK    basemind doctor"
   else
     say "  ÉCHEC basemind doctor (lancez 'basemind doctor --root $ROOT' pour le détail)"; index_fail=1
