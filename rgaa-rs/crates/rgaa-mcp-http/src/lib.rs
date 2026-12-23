@@ -835,19 +835,24 @@ fn mark_alias_result(mut result: Value, canonical: Option<&str>) -> Value {
                 "deprecated": true,
                 "use": canonical,
                 "notice": rgaa_mcp::groups::ALIAS_COMPATIBILITY_NOTICE,
+                "sunset": rgaa_mcp::groups::ALIAS_SUNSET_DATE,
             }}),
         );
     }
     result
 }
 
-/// `Deprecation` and `X-Rgaa-Tool-Replacement` headers, whatever the outcome of the call.
+/// `Deprecation`, `Sunset` (RFC 8594) and `X-Rgaa-Tool-Replacement` headers, whatever the outcome of the call.
 fn mark_alias_response(mut response: Response, canonical: Option<&str>) -> Response {
     if let Some(canonical) = canonical {
         append_headers(
             &mut response,
             vec![
                 ("deprecation", "true".to_string()),
+                (
+                    "sunset",
+                    rgaa_mcp::groups::ALIAS_SUNSET_HTTP_DATE.to_string(),
+                ),
                 ("x-rgaa-tool-replacement", canonical.to_string()),
             ],
         );

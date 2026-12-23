@@ -45,6 +45,8 @@
 
 ## Alias de compatibilité
 
+Ces alias ne figurent plus dans `tools/list` mais restent appelables jusqu'au **2027-03-23**, date de leur retrait (décision produit du 2026-12-23 : 90 jours de dépréciation). Chaque appel par un alias renvoie les en-têtes `Deprecation: true`, `Sunset: Tue, 23 Mar 2027 00:00:00 GMT` (RFC 8594) et `X-Rgaa-Tool-Replacement`, ainsi que `_meta.deprecation.sunset` dans le résultat.
+
 | Alias HTTP | Remplacé par |
 |---|---|
 | `analyze` | `a11y.analyze` |
