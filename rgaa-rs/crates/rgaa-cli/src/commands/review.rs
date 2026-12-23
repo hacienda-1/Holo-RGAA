@@ -176,6 +176,13 @@ pub fn run(args: ReviewArgs) -> Result<i32, CliError> {
                 .to_string(),
         ));
     }
+    if args.quick_win && args.impact.is_none() {
+        return Err(CliError::invalid_input(
+            "--quick-win requires --impact: the quick-win flag is recorded on the reviewed \
+             non-conformity together with its impact"
+                .to_string(),
+        ));
+    }
     let assistive_technology = args
         .assistive_technology
         .as_deref()
