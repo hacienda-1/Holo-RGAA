@@ -540,6 +540,8 @@ enum RefusAppel {
     GestionComptes,
     /// The accords directory is unreadable: fail closed.
     Configuration,
+    /// An explicit confirmation is required for an account write or revocation.
+    Confirmation,
 }
 
 impl RefusAppel {
@@ -553,6 +555,9 @@ impl RefusAppel {
             }
             Self::GestionComptes => {
                 "identity not authorized to manage client accounts; see RGAA_ACCORDS_CLIENTS"
+            }
+            Self::Confirmation => {
+                "account write requires explicit confirmation with X-Rgaa-Confirm-Write: true"
             }
         }
     }
@@ -629,6 +634,21 @@ fn verifier_appel(
     Ok(())
 }
 
+fn exige_confirmation_ecriture(tool: &str) -> bool {
+    matches!(
+        rgaa_mcp::groups::dispatch_name(tool),
+        "creer_compte_client"
+            | "ajouter_actif"
+            | "importer_comptes_clients"
+            | "connecteur_connecter"
+            | "connecteur_importer"
+            | "connecteur_revoquer"
+            | "compte_create"
+            | "compte_add_asset"
+            | "compte_import"
+    )
+}
+
 /// #1004: keep only the accounts granted to the caller in a list response.
 /// A `*` accord keeps everything; an identity without any accord keeps
 /// nothing.
@@ -664,6 +684,7 @@ async fn jsonrpc(
     State(state): State<AppState>,
     authenticated: Option<Extension<Authenticated>>,
     identite: Option<Extension<Identite>>,
+    headers: HeaderMap,
     body: String,
 ) -> Response {
     let request: JsonRpcRequest = match serde_json::from_str(&body) {
@@ -747,6 +768,14 @@ async fn jsonrpc(
                     );
                     return reponse_refus(id, refus);
                 }
+            }
+            if exige_confirmation_ecriture(name)
+                && !headers
+                    .get("x-rgaa-confirm-write")
+                    .and_then(|value| value.to_str().ok())
+                    .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+            {
+                return reponse_refus(id, RefusAppel::Confirmation);
             }
             let tool_name = params.name.to_string();
             let _ = state.events.send(ProgressEvent {
@@ -2047,6 +2076,31 @@ mod identity_authorization_tests {
         let collector = contexte(vec![accord("alice", "compte-a", Role::Collecte)], "alice");
         for tool in ["connecteur_importer", "compte.connecteur_importer"] {
             assert_eq!(verifier_appel(tool, &granted, &collector), Ok(()), "{tool}");
+        }
+    }
+
+    #[test]
+    fn account_writes_and_revocation_require_explicit_confirmation() {
+        for tool in [
+            "compte.creer_compte_client",
+            "compte.ajouter_actif",
+            "compte.importer_comptes_clients",
+            "compte.connecteur_connecter",
+            "compte.connecteur_importer",
+            "compte.connecteur_revoquer",
+            "compte_create",
+            "compte_add_asset",
+            "compte_import",
+        ] {
+            assert!(exige_confirmation_ecriture(tool), "{tool}");
+        }
+        for tool in [
+            "compte.get_compte_client",
+            "compte.connecteur_lister",
+            "compte.connecteur_inspecter",
+            "a11y.analyze",
+        ] {
+            assert!(!exige_confirmation_ecriture(tool), "{tool}");
         }
     }
 
