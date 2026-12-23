@@ -115,7 +115,11 @@ async fn tools_list_returns_every_registered_tool() {
     let mut expected: Vec<&str> = rgaa_mcp::ToolServer::tool_names().to_vec();
     expected.sort_unstable();
     assert_eq!(names, expected);
-    assert!(names.contains(&"a11y.analyze") && names.contains(&"analyze"));
+    // #1035 : only canonical names are discoverable.
+    assert!(names.contains(&"a11y.analyze") && !names.contains(&"analyze"));
+    for (alias, _) in rgaa_mcp::groups::LEGACY_ALIASES {
+        assert!(!names.contains(alias), "alias {alias} listed");
+    }
     assert!(tools[0]["inputSchema"].is_object());
 }
 

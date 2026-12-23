@@ -1413,135 +1413,10 @@ pub struct ToolServer {
 }
 
 impl ToolServer {
-    #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 59] {
-        [
-            "seo.list_controls",
-            "seo.evaluate",
-            "seo.snapshot_on_audit_run",
-            "seo.collect_performance",
-            "eaa.get_profile",
-            "eaa.get_requirement",
-            "a11y.rgesn_audit",
-            "a11y.analyze",
-            "a11y.remediate",
-            "a11y.igt",
-            "a11y.audit_url",
-            "a11y.get_audit_result",
-            "a11y.list_audits",
-            "a11y.list_criteria",
-            "a11y.lint_static",
-            "depot.source_map",
-            "a11y.verify_fix",
-            "a11y.get_test_methodology",
-            "a11y.list_analysis_plugins",
-            "a11y.run_analysis_plugin",
-            "compte.list_comptes_clients",
-            "compte.get_compte_client",
-            "compte.creer_compte_client",
-            "compte.ajouter_actif",
-            "compte.importer_comptes_clients",
-            "compte.brief_de_compte",
-            "compte.proposer_levier",
-            "compte.cartographier_compte_client",
-            "compte.auditer_compte_client",
-            "compte.opportunites_compte_client",
-            "compte.veille_ecarts",
-            "compte.connecteur_connecter",
-            "compte.connecteur_lister",
-            "compte.connecteur_importer",
-            "compte.connecteur_inspecter",
-            "compte.connecteur_revoquer",
-            "analyze",
-            "remediate",
-            "igt",
-            "audit_url",
-            "get_audit_result",
-            "list_audits",
-            "list_criteria",
-            "lint_static",
-            "source_map",
-            "verify_fix",
-            "get_test_methodology",
-            "list_analysis_plugins",
-            "run_analysis_plugin",
-            "compte_list",
-            "compte_get",
-            "compte_create",
-            "compte_add_asset",
-            "compte_import",
-            "compte_brief",
-            "compte_proposer_levier",
-            "compte_proposer_recherche",
-            "compte_demander_validation",
-            "compte.verifier_rapport",
-        ]
-    }
-
-    #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 60] {
-        [
-            "explore",
-            "seo.list_controls",
-            "seo.evaluate",
-            "seo.snapshot_on_audit_run",
-            "seo.collect_performance",
-            "eaa.get_profile",
-            "eaa.get_requirement",
-            "a11y.rgesn_audit",
-            "a11y.analyze",
-            "a11y.remediate",
-            "a11y.igt",
-            "a11y.audit_url",
-            "a11y.get_audit_result",
-            "a11y.list_audits",
-            "a11y.list_criteria",
-            "a11y.lint_static",
-            "depot.source_map",
-            "a11y.verify_fix",
-            "a11y.get_test_methodology",
-            "a11y.list_analysis_plugins",
-            "a11y.run_analysis_plugin",
-            "compte.list_comptes_clients",
-            "compte.get_compte_client",
-            "compte.creer_compte_client",
-            "compte.ajouter_actif",
-            "compte.importer_comptes_clients",
-            "compte.brief_de_compte",
-            "compte.proposer_levier",
-            "compte.cartographier_compte_client",
-            "compte.auditer_compte_client",
-            "compte.opportunites_compte_client",
-            "compte.veille_ecarts",
-            "compte.connecteur_connecter",
-            "compte.connecteur_lister",
-            "compte.connecteur_importer",
-            "compte.connecteur_inspecter",
-            "compte.connecteur_revoquer",
-            "analyze",
-            "remediate",
-            "igt",
-            "audit_url",
-            "get_audit_result",
-            "list_audits",
-            "list_criteria",
-            "lint_static",
-            "source_map",
-            "verify_fix",
-            "get_test_methodology",
-            "list_analysis_plugins",
-            "run_analysis_plugin",
-            "compte_list",
-            "compte_get",
-            "compte_create",
-            "compte_add_asset",
-            "compte_import",
-            "compte_brief",
-            "compte_proposer_levier",
-            "compte_proposer_recherche",
-            "compte_demander_validation",
-            "compte.verifier_rapport",
-        ]
+    /// Canonical names declared in the unique registry (#1036).
+    #[must_use]
+    pub const fn tool_names() -> &'static [&'static str] {
+        crate::registry::CANONICAL_NAMES
     }
 
     pub fn new(
@@ -1619,22 +1494,23 @@ impl ToolServer {
         self
     }
 
-    /// Returns only grouped tools covered by the installed plugins/licence.
+    /// Returns only canonical tools covered by the installed plugins/licence.
     pub fn available_tool_names(&self) -> Vec<&'static str> {
-        Self::tool_names()
-            .into_iter()
-            .filter(|name| gating_group(name).is_none_or(|group| self.group_gate.enabled(group)))
+        crate::registry::TOOLS
+            .iter()
+            .filter(|entry| entry.is_available(self.group_gate.as_ref()))
+            .map(|entry| entry.name)
             .collect()
     }
 
-    /// The registered MCP tools, minus those whose group is not enabled.
+    /// The canonical MCP tools (with their registered schemas), minus those whose
+    /// group is not enabled. Legacy aliases are excluded by construction (#1035).
     pub fn available_tools(&self) -> Vec<rmcp::model::Tool> {
-        Self::tool_router()
-            .list_all()
-            .into_iter()
-            .filter(|tool| {
-                gating_group(tool.name.as_ref()).is_none_or(|group| self.group_gate.enabled(group))
-            })
+        let router = Self::tool_router();
+        crate::registry::TOOLS
+            .iter()
+            .filter(|entry| entry.is_available(self.group_gate.as_ref()))
+            .filter_map(|entry| entry.route_in(&router))
             .collect()
     }
 

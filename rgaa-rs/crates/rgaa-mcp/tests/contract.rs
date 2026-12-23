@@ -88,26 +88,6 @@ fn exposes_every_registered_agent_tool() {
         "compte.connecteur_importer",
         "compte.connecteur_inspecter",
         "compte.connecteur_revoquer",
-        "analyze",
-        "remediate",
-        "igt",
-        "audit_url",
-        "get_audit_result",
-        "list_audits",
-        "list_criteria",
-        "lint_static",
-        "source_map",
-        "verify_fix",
-        "get_test_methodology",
-        "list_analysis_plugins",
-        "run_analysis_plugin",
-        "compte_list",
-        "compte_get",
-        "compte_create",
-        "compte_add_asset",
-        "compte_import",
-        "compte_brief",
-        "compte_proposer_levier",
         "compte_proposer_recherche",
         "compte_demander_validation",
         "compte.verifier_rapport",
@@ -115,6 +95,42 @@ fn exposes_every_registered_agent_tool() {
     #[cfg(feature = "dev-explore")]
     expected.insert(0, "explore");
     assert_eq!(names.to_vec(), expected);
+}
+
+/// #1035 : namespaced names are the canonical discovery surface; legacy aliases
+/// stay callable but are never listed.
+#[test]
+fn tools_list_has_no_legacy_alias() {
+    let server = ToolServer::new(
+        Arc::new(PanickingAnalyze),
+        Arc::new(RemediationServiceImpl::default()),
+        Arc::new(PanickingGuided),
+        Arc::new(OrchestrationService::new()),
+        Arc::new(NoOpStorageService),
+    )
+    .with_group_gate(Arc::new(rgaa_mcp::groups::AllGroups));
+    let listed: Vec<String> = server
+        .available_tools()
+        .into_iter()
+        .map(|tool| tool.name.to_string())
+        .collect();
+    let mut declared: Vec<String> = ToolServer::tool_names()
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+    declared.sort_unstable();
+    let mut sorted = listed.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, declared);
+    for (alias, canonical) in rgaa_mcp::groups::LEGACY_ALIASES {
+        assert!(!listed.iter().any(|name| name == alias), "{alias} listed");
+        assert!(listed.iter().any(|name| name == canonical), "{canonical}");
+        // Compatibility: the alias is still registered, so a call keeps working.
+        assert!(
+            ToolServer::tool_router().get(alias).is_some(),
+            "{alias} lost its route"
+        );
+    }
 }
 
 #[test]

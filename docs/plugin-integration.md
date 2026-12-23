@@ -211,6 +211,14 @@ do not control.
 verify against `#[tool(name = ...)]` in
 `rgaa-rs/crates/rgaa-mcp/src/server.rs`, or just call `tools/list`.
 
+> **Alias dépréciés (#1035).** `tools/list` ne publie plus que les noms namespacés
+> (`a11y.analyze`, `depot.source_map`, `compte.list_comptes_clients`, …) ; la table
+> alias → nom canonique est `groups::LEGACY_ALIASES`. Les noms historiques ci-dessous
+> restent appelables pendant la période de compatibilité (au moins deux versions mineures
+> de `rgaa-mcp`, retrait annoncé au CHANGELOG). Un appel par alias répond avec
+> `Deprecation: true`, `X-Rgaa-Tool-Replacement: <nom canonique>` et
+> `result._meta.deprecation.use`. `explore` n'est listé qu'avec la feature `dev-explore`.
+
 | Tool | Input | Returns |
 |---|---|---|
 | `analyze` | `AnalyzeRequest` | Per-criterion findings for one page: `criterion_id`, `status`, `source`, evidence, justification |

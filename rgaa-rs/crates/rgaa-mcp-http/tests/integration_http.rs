@@ -145,23 +145,26 @@ async fn tools_list_announces_all_tools() {
 
     // Phase 1 tools must be in the list
     assert!(
-        tool_names.contains(&"lint_static"),
-        "lint_static not in tools/list"
+        tool_names.contains(&"a11y.lint_static"),
+        "a11y.lint_static not in tools/list"
     );
     assert!(
-        tool_names.contains(&"verify_fix"),
-        "verify_fix not in tools/list"
+        tool_names.contains(&"a11y.verify_fix"),
+        "a11y.verify_fix not in tools/list"
     );
     assert!(
-        tool_names.contains(&"source_map"),
-        "source_map not in tools/list"
+        tool_names.contains(&"depot.source_map"),
+        "depot.source_map not in tools/list"
     );
 
     // Existing tools must still be there
-    assert!(tool_names.contains(&"analyze"), "analyze not in tools/list");
     assert!(
-        tool_names.contains(&"remediate"),
-        "remediate not in tools/list"
+        tool_names.contains(&"a11y.analyze"),
+        "a11y.analyze not in tools/list"
+    );
+    assert!(
+        tool_names.contains(&"a11y.remediate"),
+        "a11y.remediate not in tools/list"
     );
 }
 

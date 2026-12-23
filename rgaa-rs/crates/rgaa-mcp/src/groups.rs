@@ -3,6 +3,8 @@
 use std::sync::Arc;
 
 use rgaa_license::LicenseGate;
+
+pub use crate::registry::{canonical_for_alias, ALIASES as LEGACY_ALIASES};
 /// Groupes connus par le moteur. Les noms sont ceux du contrat MCP.
 pub const GROUPS: &[&str] = &[
     "a11y",
@@ -53,53 +55,21 @@ impl GroupGate for AllGroups {
     }
 }
 
-/// Vérifie qu'un nom MCP appartient au groupe indiqué.
-pub fn group_of_tool(name: &str) -> Option<&str> {
-    if name == "compte.verifier_rapport" {
-        return Some("compte");
-    }
-    if let Some((group, tool)) = name.split_once('.') {
-        if group == "compte" && tool == "verifier_rapport" {
-            return Some("compte");
-        }
-        return GROUPS.contains(&group).then_some(group);
-    }
-    Some(match name {
-        "analyze"
-        | "remediate"
-        | "igt"
-        | "audit_url"
-        | "get_audit_result"
-        | "list_audits"
-        | "list_criteria"
-        | "get_test_methodology"
-        | "lint_static"
-        | "verify_fix"
-        | "list_analysis_plugins"
-        | "run_analysis_plugin" => "a11y",
-        "source_map" => "depot",
-        "compte_list"
-        | "compte_get"
-        | "compte_create"
-        | "compte_add_asset"
-        | "compte_import"
-        | "compte_brief"
-        | "compte_proposer_levier"
-        | "compte_proposer_recherche"
-        | "compte_demander_validation" => "compte",
-        _ => return None,
-    })
+/// The declared group of a canonical tool or its legacy alias (`None` if unregistered).
+pub fn group_of_tool(name: &str) -> Option<&'static str> {
+    crate::registry::entry(name).map(|entry| entry.group)
 }
 
 /// Group whose gate decides whether `name` is listed and callable. Tools that the licence
 /// exempts from every group (the free SEO catalogue and audit) stay visible without the group.
-pub fn gating_group(name: &str) -> Option<&str> {
-    const UNGATED: &[&str] = &["seo.list_controls", "seo.evaluate"];
-    if UNGATED.contains(&name) {
-        return None;
-    }
-    group_of_tool(name)
+pub fn gating_group(name: &str) -> Option<&'static str> {
+    crate::registry::gating_group(name)
 }
+
+/// Compatibility window announced to clients still calling an alias.
+pub const ALIAS_COMPATIBILITY_NOTICE: &str =
+    "Alias retiré de tools/list ; appel toujours accepté pendant la période de compatibilité \
+     (au moins deux versions mineures de rgaa-mcp, retrait annoncé au CHANGELOG).";
 
 /// Returns the dispatch name for a canonical or legacy MCP tool name.
 ///
@@ -132,6 +102,7 @@ mod tests {
         assert_eq!(gating_group("seo.evaluate"), None);
         assert_eq!(gating_group("seo.list_controls"), None);
         assert_eq!(group_of_tool("unknown"), None);
+        assert_eq!(group_of_tool("seo.unknown"), None);
         assert_eq!(dispatch_name("a11y.analyze"), "analyze");
         assert_eq!(dispatch_name("eaa.get_profile"), "get_profile");
         assert_eq!(dispatch_name("analyze"), "analyze");
@@ -139,9 +110,20 @@ mod tests {
     }
 
     #[test]
-    fn all_declared_groups_are_known() {
-        assert!(GROUPS
+    fn every_alias_dispatches_like_its_canonical_name() {
+        for (alias, canonical) in LEGACY_ALIASES {
+            assert_eq!(group_of_tool(alias), group_of_tool(canonical), "{alias}");
+            assert!(canonical.contains('.'), "{canonical} is not namespaced");
+            assert_eq!(canonical_for_alias(canonical), None);
+        }
+        assert_eq!(canonical_for_alias("analyze"), Some("a11y.analyze"));
+        assert_eq!(canonical_for_alias("compte_proposer_recherche"), None);
+    }
+
+    #[test]
+    fn every_registered_group_is_declared() {
+        assert!(crate::registry::TOOLS
             .iter()
-            .all(|group| group_of_tool(&format!("{group}.tool")) == Some(*group)));
+            .all(|entry| GROUPS.contains(&entry.group)));
     }
 }

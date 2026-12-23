@@ -759,9 +759,12 @@ async fn jsonrpc(
                 event: "tool_completed",
                 tool: tool_name.clone(),
             });
+            // #1035 : a call through a legacy alias still runs, but says so.
+            let alias_of = rgaa_mcp::groups::canonical_for_alias(&tool_name);
+            let outcome = outcome.map(|result| mark_alias_result(result, alias_of));
             match licence {
                 Some(LicenseOutcome::Denied(denial)) => {
-                    return denial_response(id, &tool_name, &denial);
+                    return mark_alias_response(denial_response(id, &tool_name, &denial), alias_of);
                 }
                 Some(LicenseOutcome::Admitted(admission)) => {
                     let envelope = match outcome {
@@ -770,17 +773,49 @@ async fn jsonrpc(
                     };
                     let mut response = Json(envelope).into_response();
                     append_headers(&mut response, admission.headers());
-                    return response;
+                    return mark_alias_response(response, alias_of);
                 }
-                Some(LicenseOutcome::Exempt) | None => match outcome {
-                    Ok(result) => rpc_ok(id, result),
-                    Err(error) => error_data_to_rpc(id, error),
-                },
+                Some(LicenseOutcome::Exempt) | None => {
+                    let envelope = match outcome {
+                        Ok(result) => rpc_ok(id, result),
+                        Err(error) => error_data_to_rpc(id, error),
+                    };
+                    return mark_alias_response(Json(envelope).into_response(), alias_of);
+                }
             }
         }
         other => rpc_err(id, ErrorCode::METHOD_NOT_FOUND.0, other),
     };
     Json(envelope).into_response()
+}
+
+/// Adds `_meta.deprecation` to the result of a call made through a legacy alias.
+fn mark_alias_result(mut result: Value, canonical: Option<&str>) -> Value {
+    if let (Some(canonical), Some(object)) = (canonical, result.as_object_mut()) {
+        object.insert(
+            "_meta".into(),
+            json!({"deprecation": {
+                "deprecated": true,
+                "use": canonical,
+                "notice": rgaa_mcp::groups::ALIAS_COMPATIBILITY_NOTICE,
+            }}),
+        );
+    }
+    result
+}
+
+/// `Deprecation` and `X-Rgaa-Tool-Replacement` headers, whatever the outcome of the call.
+fn mark_alias_response(mut response: Response, canonical: Option<&str>) -> Response {
+    if let Some(canonical) = canonical {
+        append_headers(
+            &mut response,
+            vec![
+                ("deprecation", "true".to_string()),
+                ("x-rgaa-tool-replacement", canonical.to_string()),
+            ],
+        );
+    }
+    response
 }
 
 /// A licence refusal over HTTP: the denial's status (401/402/429) and headers
