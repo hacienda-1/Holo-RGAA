@@ -5,12 +5,14 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use rgaa_mcp::groups::{gating_group, group_of_tool, AllGroups, GroupGate, GROUPS};
-use rgaa_mcp::registry::{entry, Availability, ToolEntry, ALIASES, CANONICAL_NAMES, TOOLS};
+use rgaa_mcp::registry::{
+    entry, Availability, CapabilityProfile, ToolEntry, ALIASES, CANONICAL_NAMES, TOOLS,
+};
 use rgaa_mcp::{
     tool_license, AnalyzeService, GuidedService, McpFailure, NoOpStorageService,
     OrchestrationService, RemediationServiceImpl, ToolServer,
 };
-use rmcp::ServiceExt;
+use rmcp::{ServerHandler, ServiceExt};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -71,6 +73,47 @@ fn canonical_names_are_unique() {
     assert!(aliases.is_disjoint(&names), "an alias is also canonical");
     for (_, canonical) in ALIASES {
         assert!(names.contains(canonical), "unknown canonical for alias");
+    }
+}
+
+#[test]
+fn capability_profiles_filter_discovery_and_dispatch() {
+    let minimal = server(Arc::new(AllGroups)).with_capability_profile(CapabilityProfile::Minimal);
+    let names = minimal.available_tool_names();
+    assert_eq!(
+        names,
+        vec![
+            "a11y.analyze",
+            "a11y.audit_url",
+            "a11y.get_audit_result",
+            "a11y.list_audits",
+            "a11y.list_criteria",
+            "a11y.get_test_methodology"
+        ]
+    );
+    assert!(!names
+        .iter()
+        .any(|name| name.starts_with("compte.") || name == &"explore"));
+    assert!(minimal.get_tool("compte.creer_compte_client").is_none());
+    assert!(minimal.get_tool("explore").is_none());
+
+    let a11y = server(Arc::new(AllGroups)).with_capability_profile(CapabilityProfile::A11y);
+    assert!(a11y.available_tool_names().contains(&"a11y.analyze"));
+    assert!(!a11y.available_tool_names().contains(&"seo.evaluate"));
+    assert!(a11y.get_tool("seo.evaluate").is_none());
+
+    let developer =
+        server(Arc::new(AllGroups)).with_capability_profile(CapabilityProfile::Developer);
+    assert_eq!(developer.available_tool_names(), ToolServer::tool_names());
+    for (name, expected) in [
+        ("minimal", Some(CapabilityProfile::Minimal)),
+        ("a11y", Some(CapabilityProfile::A11y)),
+        ("seo", Some(CapabilityProfile::Seo)),
+        ("account", Some(CapabilityProfile::Account)),
+        ("developer", Some(CapabilityProfile::Developer)),
+        ("unknown", None),
+    ] {
+        assert_eq!(CapabilityProfile::parse(name), expected);
     }
 }
 

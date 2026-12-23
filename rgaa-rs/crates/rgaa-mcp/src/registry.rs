@@ -27,6 +27,55 @@ pub enum Availability {
     Always,
 }
 
+/// Capability profile used to filter discovery and dispatch independently of licensing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CapabilityProfile {
+    /// Core audit and catalogue tools.
+    Minimal,
+    /// Accessibility and EAA tools.
+    A11y,
+    /// SEO tools.
+    Seo,
+    /// Account and connector tools.
+    Account,
+    /// Every registered tool, including `explore` when compiled in.
+    #[default]
+    Developer,
+}
+
+impl CapabilityProfile {
+    /// Parse a configured profile name.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "minimal" => Some(Self::Minimal),
+            "a11y" => Some(Self::A11y),
+            "seo" => Some(Self::Seo),
+            "account" => Some(Self::Account),
+            "developer" => Some(Self::Developer),
+            _ => None,
+        }
+    }
+
+    /// Whether the profile includes a canonical registry entry.
+    pub const fn includes(self, entry: &ToolEntry) -> bool {
+        match self {
+            Self::Minimal => matches!(
+                entry.name,
+                "a11y.analyze"
+                    | "a11y.audit_url"
+                    | "a11y.get_audit_result"
+                    | "a11y.list_audits"
+                    | "a11y.list_criteria"
+                    | "a11y.get_test_methodology"
+            ),
+            Self::A11y => matches!(entry.group, "a11y" | "depot" | "eaa"),
+            Self::Seo => matches!(entry.group, "seo"),
+            Self::Account => matches!(entry.group, "compte"),
+            Self::Developer => true,
+        }
+    }
+}
+
 /// Contract of one canonical MCP tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolEntry {
