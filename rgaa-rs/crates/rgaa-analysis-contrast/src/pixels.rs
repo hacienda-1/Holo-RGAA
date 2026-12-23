@@ -120,13 +120,10 @@ fn color_at(image: &RgbaImage, x: u32, y: u32) -> Color {
 }
 
 fn sorted_by_luminance(mut colors: Vec<Color>) -> Vec<Color> {
-    colors.sort_by(|a, b| {
-        relative_luminance(*a)
-            .total_cmp(&relative_luminance(*b))
-            .then_with(|| a.r.cmp(&b.r))
-            .then_with(|| a.g.cmp(&b.g))
-            .then_with(|| a.b.cmp(&b.b))
-    });
+    // La luminance (deux `powf` par canal) est calculée une fois par couleur et
+    // non à chaque comparaison. Elle est positive : l'ordre de ses bits est
+    // celui de `total_cmp`, donc l'ordre obtenu est inchangé.
+    colors.sort_by_cached_key(|c| (relative_luminance(*c).to_bits(), c.r, c.g, c.b));
     colors
 }
 

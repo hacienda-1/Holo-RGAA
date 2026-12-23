@@ -334,32 +334,45 @@ pub fn machado(kind: CvdKind, severity: f64) -> Matrix3 {
 /// matrices; for Brettel tritan it blends the projection with the identity
 /// (documented approximation, severity 1.0 is the published model).
 pub fn simulate_linear(linear: [f64; 3], kind: CvdKind, severity: f64) -> [f64; 3] {
-    let out = match kind {
-        CvdKind::Achromatopsia => achromatopsia().apply(linear),
-        CvdKind::Tritanopia => {
-            let tritan = brettel_tritan();
-            let side = tritan
-                .separation
-                .iter()
-                .zip(linear)
-                .map(|(n, v)| n * v)
-                .sum::<f64>();
-            let plane = if side >= 0.0 { tritan.h1 } else { tritan.h2 };
-            plane.apply(linear)
-        }
-        _ => machado(kind, severity).apply(linear),
+    simulator(kind, severity)(linear)
+}
+
+/// Résout la matrice de `kind` une seule fois et renvoie la simulation d'un
+/// triplet linéaire : une image de 5 millions de pixels ne la recalcule pas
+/// à chaque pixel. `simulate_linear` y délègue : il n'y a qu'une définition de chaque modèle.
+pub fn simulator(kind: CvdKind, severity: f64) -> impl Fn([f64; 3]) -> [f64; 3] {
+    let matrix = match kind {
+        CvdKind::Achromatopsia => Some(achromatopsia()),
+        CvdKind::Tritanopia => None,
+        _ => Some(machado(kind, severity)),
     };
-    if severity >= 1.0 {
-        return out;
+    let tritan = brettel_tritan();
+    move |linear| {
+        let out = match matrix {
+            Some(matrix) => matrix.apply(linear),
+            None => {
+                let side = tritan
+                    .separation
+                    .iter()
+                    .zip(linear)
+                    .map(|(n, v)| n * v)
+                    .sum::<f64>();
+                let plane = if side >= 0.0 { tritan.h1 } else { tritan.h2 };
+                plane.apply(linear)
+            }
+        };
+        if severity >= 1.0 {
+            return out;
+        }
+        // Anomalous trichromacy: interpolate the simulated colour towards the
+        // original one. Only used for severity < 1 (Brettel has no severity table).
+        let weight = severity.clamp(0.0, 1.0);
+        let mut mixed = [0.0; 3];
+        for channel in 0..3 {
+            mixed[channel] = linear[channel] * (1.0 - weight) + out[channel] * weight;
+        }
+        mixed
     }
-    // Anomalous trichromacy: interpolate the simulated colour towards the
-    // original one. Only used for severity < 1 (Brettel has no severity table).
-    let weight = severity.clamp(0.0, 1.0);
-    let mut mixed = [0.0; 3];
-    for channel in 0..3 {
-        mixed[channel] = linear[channel] * (1.0 - weight) + out[channel] * weight;
-    }
-    mixed
 }
 
 /// Simulates one 8-bit sRGB colour: linearise, apply the matrix, clamp and

@@ -148,12 +148,19 @@ pub fn parse_color(raw: &str) -> Option<Color> {
 /// Linearises one 8-bit sRGB channel (WCAG 2.1 threshold 0.04045).
 #[must_use]
 pub fn linearize_channel(channel: u8) -> f64 {
-    let value = f64::from(channel) / 255.0;
-    if value <= 0.04045 {
-        value / 12.92
-    } else {
-        ((value + 0.055) / 1.055).powf(2.4)
-    }
+    // Table de 256 entrées : les mesures sur pixels appellent cette fonction
+    // trois fois par pixel, et `powf` y dominait le temps de calcul.
+    static TABLE: std::sync::OnceLock<[f64; 256]> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let value = i as f64 / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    })[usize::from(channel)]
 }
 
 /// Encodes a linear sRGB channel back to 8 bits, clamping out-of-gamut values.
