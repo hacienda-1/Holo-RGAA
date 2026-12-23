@@ -1,6 +1,7 @@
 pub mod alertes;
 pub mod autorisation;
 pub mod batch;
+pub mod campaign;
 pub mod compte;
 pub mod eaa_dossiers;
 pub mod montees;
