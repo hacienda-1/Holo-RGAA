@@ -1,0 +1,265 @@
+//! Workflow multi-audit exposé en MCP (#1038) : `audit.batch_run`,
+//! `audit.batch_status`, `audit.batch_result`.
+//!
+//! Le modèle de campagne n'est pas redéfini ici : l'enregistrement, la
+//! validation, les états et la vue finale (couverture, pages non testées,
+//! `declaration_allowed`, findings regroupés) viennent de `rgaa_api::batch` et
+//! `rgaa_api::campaign` (#1042), donc l'API REST et le MCP rendent le même
+//! contrat. Ce module ne possède que ce qui est propre au MCP : l'exécution
+//! détachée dans ce processus et la persistance dans le stockage local, pour
+//! qu'une campagne survive à un redémarrage.
+//!
+//! Une campagne est un appel (`batch_run`) puis des lectures par identifiant :
+//! l'agent n'orchestre jamais URL par URL.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use chrono::Utc;
+use rgaa_api::batch::{
+    all_urls_allowed, BatchRecord, BatchState, CreateBatchRequest, CreateBatchResponse, UrlState,
+    BATCH_RUNNER_LEASE,
+};
+use rgaa_api::campaign::{
+    CampaignConfig, ExcludedPage, SamplingDeclaration, CAMPAIGN_CONTRACT_VERSION,
+};
+use rgaa_core::{AuditResult, AuditType, CrawlConfig};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::server::{AuditOrchestrationService, AuditStorageService, McpFailure};
+use crate::tools::analyze::CrawlConfigInput;
+
+/// Renouvellement du bail du coureur : tant qu'il est vivant, un lecteur ne
+/// peut pas prendre la campagne pour orpheline.
+const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct BatchRunInput {
+    /// Pages à auditer (1 à 1000, sans doublon). Une seule invocation pour toute la campagne.
+    pub urls: Vec<String>,
+    /// Compte client de la campagne. Obligatoire ensuite pour relire le lot.
+    #[serde(default)]
+    pub compte_id: Option<String>,
+    /// Périmètre de chaque audit ; absent = audit complet (106 critères).
+    #[serde(default)]
+    pub audit_type: AuditType,
+    #[serde(default)]
+    pub config: Option<CrawlConfigInput>,
+    /// Comment les pages ont été choisies ; restituée telle quelle, jamais déduite.
+    #[serde(default)]
+    pub sampling: Option<SamplingDeclaration>,
+    /// Pages volontairement hors périmètre, avec leur raison. Jamais auditées.
+    #[serde(default)]
+    pub excluded_pages: Vec<ExcludedPage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct BatchRefInput {
+    /// Identifiant rendu par `audit.batch_run`.
+    pub batch_id: String,
+    /// Le compte client du lot, s'il en a un : un lot lié à un compte ne se lit pas sans lui.
+    #[serde(default)]
+    pub compte_id: Option<String>,
+}
+
+fn parse_compte(raw: Option<&str>) -> Result<Option<Uuid>, McpFailure> {
+    raw.map(|id| {
+        Uuid::parse_str(id.trim()).map_err(|_| McpFailure::invalid("compte_id must be a UUID"))
+    })
+    .transpose()
+}
+
+impl BatchRunInput {
+    /// Validation partagée avec `POST /v1/batches`, puis contrôle d'egress de
+    /// chaque URL. Rien n'est créé ni facturé si l'une des deux échoue.
+    pub(crate) async fn into_request(self) -> Result<CreateBatchRequest, McpFailure> {
+        let mut config: CrawlConfig = self.config.unwrap_or_default().into();
+        config.audit_type = self.audit_type;
+        let request = CreateBatchRequest {
+            batch_id: None,
+            compte_id: parse_compte(self.compte_id.as_deref())?,
+            audit_type: Some(self.audit_type),
+            config: Some(config),
+            urls: self.urls,
+            sampling: self.sampling,
+            excluded_pages: self.excluded_pages,
+        };
+        request.validate().map_err(McpFailure::invalid)?;
+        if !all_urls_allowed(&request.urls).await {
+            return Err(McpFailure::policy("url is not an allowed audit target"));
+        }
+        Ok(request)
+    }
+}
+
+async fn persist(storage: &dyn AuditStorageService, record: &BatchRecord) -> Result<(), String> {
+    let json = serde_json::to_string(record).map_err(|e| e.to_string())?;
+    storage
+        .save_batch(&record.batch_id, json, record.expires_at.timestamp())
+        .await
+}
+
+/// Enregistre la campagne puis lance son exécution détachée ; rend l'identifiant.
+pub(crate) async fn launch(
+    audit: Arc<dyn AuditOrchestrationService>,
+    storage: Arc<dyn AuditStorageService>,
+    request: CreateBatchRequest,
+) -> Result<CreateBatchResponse, McpFailure> {
+    let now = Utc::now();
+    let config = request.config.unwrap_or_default();
+    let mut record = BatchRecord::new(Uuid::new_v4().to_string(), request.urls, config, now);
+    record.compte_id = request.compte_id;
+    record.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
+    record.campaign = CampaignConfig {
+        contract_version: CAMPAIGN_CONTRACT_VERSION,
+        sampling: request.sampling,
+    };
+    record.exclude(request.excluded_pages);
+    // Sans enregistrement durable, l'identifiant rendu serait une promesse vide.
+    persist(storage.as_ref(), &record)
+        .await
+        .map_err(|e| McpFailure::execution(format!("batch not stored: {e}")))?;
+
+    let response = CreateBatchResponse {
+        execution_mode: "fan_out",
+        batch_id: record.batch_id.clone(),
+        state: record.state,
+        url_count: record.urls.len(),
+        expires_at: record.expires_at,
+    };
+    tokio::spawn(run(audit, storage, record));
+    Ok(response)
+}
+
+type Outcome = (usize, Result<AuditResult, String>);
+
+/// Exécute les pages en attente et consigne chaque résultat dès qu'il arrive.
+async fn run(
+    audit: Arc<dyn AuditOrchestrationService>,
+    storage: Arc<dyn AuditStorageService>,
+    mut record: BatchRecord,
+) {
+    let slots: HashMap<String, usize> = record
+        .urls
+        .iter()
+        .filter(|slot| slot.state == UrlState::Pending)
+        .map(|slot| (slot.url.clone(), slot.item_id))
+        .collect();
+    let urls: Vec<String> = record
+        .urls
+        .iter()
+        .filter(|slot| slot.state == UrlState::Pending)
+        .map(|slot| slot.url.clone())
+        .collect();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Outcome>();
+    // L'observateur est synchrone, l'écriture ne l'est pas : un seul rédacteur
+    // consomme le canal, donc rien n'est en vol quand le coureur rend la main.
+    let observer: rgaa_orchestrator::BatchObserver =
+        Arc::new(move |url, outcome| match slots.get(url) {
+            Some(&item_id) => {
+                let _ = tx.send((
+                    item_id,
+                    outcome.map(AuditResult::clone).map_err(str::to_owned),
+                ));
+            }
+            None => tracing::warn!(url, "batch runner reported an unknown url"),
+        });
+    let config = record.config.clone();
+    let runner = audit.run_batch(urls, config, observer);
+
+    let writer = async {
+        let mut infrastructure_error: Option<String> = None;
+        let mut heartbeat = tokio::time::interval(HEARTBEAT);
+        heartbeat.tick().await;
+        loop {
+            tokio::select! {
+                received = rx.recv() => {
+                    let Some((item_id, outcome)) = received else { break };
+                    // Un audit introuvable par son `audit_id` n'est pas un résultat.
+                    let outcome = match outcome {
+                        Ok(result) => match storage.save_audit(&result).await {
+                            Ok(()) => Ok(result),
+                            Err(e) => Err(format!("audit not stored: {e}")),
+                        },
+                        Err(e) => Err(e),
+                    };
+                    record.record_outcome(item_id, outcome.as_ref().map_err(String::as_str));
+                }
+                _ = heartbeat.tick() => {}
+            }
+            record.runner_lease_until = Some(Utc::now() + BATCH_RUNNER_LEASE);
+            if let Err(e) = persist(storage.as_ref(), &record).await {
+                tracing::error!(batch_id = %record.batch_id, error = %e, "failed to record batch progress");
+                infrastructure_error
+                    .get_or_insert(format!("failed to persist batch progress: {e}"));
+            }
+        }
+        infrastructure_error
+    };
+
+    let (run_result, infrastructure_error) = tokio::join!(runner, writer);
+    let failure = infrastructure_error.or(run_result.err());
+    match failure {
+        Some(reason) => record.fail_pending_as(&reason, BatchState::Failed),
+        None => {
+            // Une page sans résultat ne doit jamais rester « en attente » d'un lot terminé.
+            record.fail_pending_as("audit produced no result", BatchState::Completed);
+            record.error = None;
+        }
+    }
+    record.runner_lease_until = None;
+    for attempt in 1..=3u64 {
+        match persist(storage.as_ref(), &record).await {
+            Ok(()) => return,
+            Err(e) => {
+                tracing::warn!(batch_id = %record.batch_id, attempt, error = %e, "failed to settle batch");
+                tokio::time::sleep(std::time::Duration::from_millis(100 * attempt)).await;
+            }
+        }
+    }
+}
+
+/// Relit une campagne vivante, dans la portée du compte demandé.
+///
+/// Un lot lié à un compte ne se lit qu'avec ce compte : la garde d'accès du
+/// transport HTTP décide sur l'argument `compte_id`, donc l'omettre ne doit
+/// pas contourner la portée. Un lot « en cours » dont le coureur a disparu
+/// (redémarrage) est réglé en échec explicite, jamais laissé « en cours ».
+pub(crate) async fn load(
+    storage: &dyn AuditStorageService,
+    input: &BatchRefInput,
+) -> Result<BatchRecord, McpFailure> {
+    let scope = parse_compte(input.compte_id.as_deref())?;
+    let unknown = || McpFailure::empty(format!("unknown batch {}", input.batch_id));
+    let json = storage
+        .get_batch(&input.batch_id)
+        .await
+        .map_err(McpFailure::execution)?
+        .ok_or_else(unknown)?;
+    let mut record: BatchRecord = serde_json::from_str(&json)
+        .map_err(|e| McpFailure::execution(format!("stored batch is unreadable: {e}")))?;
+    if record.compte_id != scope {
+        return Err(unknown());
+    }
+    let now = Utc::now();
+    if record.is_expired(now) {
+        return Err(McpFailure::empty(format!(
+            "batch {} has expired",
+            input.batch_id
+        )));
+    }
+    if record.state == BatchState::Running && record.runner_lease_until.is_none_or(|l| l <= now) {
+        record.fail_pending_as(
+            "batch interrupted: the server running it stopped before it finished; \
+             resubmit the URLs that were not audited",
+            BatchState::Failed,
+        );
+        record.runner_lease_until = None;
+        if let Err(e) = persist(storage, &record).await {
+            tracing::warn!(batch_id = %record.batch_id, error = %e, "could not persist the interrupted batch");
+        }
+    }
+    Ok(record)
+}

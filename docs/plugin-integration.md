@@ -175,6 +175,19 @@ all source URLs kept), `transverse_criteria` (decided once per site) and
 `domain_observations` (account, asset, opaque `provenance`; never part of the RGAA
 score). `declaration_allowed` is true only when `completion_status` is `complete`.
 
+The MCP servers (stdio and HTTP) expose the same campaign as three tools, so an agent
+never audits URL by URL (#1038): `audit.batch_run` (one call, returns the stable
+`batch_id`; one licence unit per URL, `batch` feature), `audit.batch_status` and
+`audit.batch_result`. They reuse `rgaa_api::batch` / `rgaa_api::campaign`, so the
+responses are the REST ones. The campaign record is kept in the local audit database
+(`~/.rgaa/audits.db`) for the same 24 hours as `POST /v1/batches` and survives a
+restart; a campaign whose server died before it finished is reported `failed` with the
+audited URLs kept and the rest listed as failed, never left `running`. A batch started
+with `compte_id` is read only with that `compte_id` (and the account grant checked by
+`rgaa-mcp-http`). `batch_result` is refused until the campaign is `completed`.
+`audit.batch_compare` is not exposed: it needs history across campaigns, and campaigns
+are kept 24 hours.
+
 Every gated response carries `X-License-Tier`, `X-License-Status`
 (`unlicensed`, `valid`, `grace`, `expired`, `grace_exceeded`, `invalid`),
 `X-License-Grace-Remaining` (seconds, in `grace` only) and, where quotas

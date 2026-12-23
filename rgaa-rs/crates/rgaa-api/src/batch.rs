@@ -48,7 +48,7 @@ pub const MAX_BATCH_URLS: usize = 1000;
 /// emitted per submitted URL, so this retains even a full batch during a
 /// temporary store stall.
 pub const BATCH_RESULT_CHANNEL_CAPACITY: usize = MAX_BATCH_URLS;
-const BATCH_RUNNER_LEASE: ChronoDuration = ChronoDuration::seconds(90);
+pub const BATCH_RUNNER_LEASE: ChronoDuration = ChronoDuration::seconds(90);
 
 /// Supplies "now". Injected rather than calling [`Utc::now`] directly so
 /// expiry can be tested by moving the clock instead of sleeping 24 hours.
@@ -263,7 +263,7 @@ impl BatchRecord {
     /// sit in `Running` until it expired, with no way for a client to tell it
     /// from a slow audit. Infrastructure failures pass `BatchState::Failed`;
     /// ordinary run failures pass `BatchState::Completed`.
-    fn fail_pending_as(&mut self, error: &str, state: BatchState) {
+    pub fn fail_pending_as(&mut self, error: &str, state: BatchState) {
         for slot in self
             .urls
             .iter_mut()
@@ -769,6 +769,47 @@ pub struct CreateBatchRequest {
     pub excluded_pages: Vec<ExcludedPage>,
 }
 
+impl CreateBatchRequest {
+    /// Shape checks shared by `POST /v1/batches` and the MCP `audit.batch_run`
+    /// tool, so both refuse the same requests with the same message.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.urls.is_empty() {
+            return Err("urls must not be empty".into());
+        }
+        if self.urls.len() > MAX_BATCH_URLS {
+            return Err(format!("at most {MAX_BATCH_URLS} urls per batch"));
+        }
+        if self.excluded_pages.len() > MAX_BATCH_URLS {
+            return Err(format!("at most {MAX_BATCH_URLS} excluded pages"));
+        }
+        if self
+            .excluded_pages
+            .iter()
+            .any(|page| page.reason.trim().is_empty())
+        {
+            return Err("an excluded page needs a reason".into());
+        }
+        if self
+            .sampling
+            .as_ref()
+            .is_some_and(|s| s.method.trim().is_empty())
+        {
+            return Err("a sampling declaration needs a method".into());
+        }
+        // An excluded page may not also be audited, nor listed twice.
+        let declared: Vec<String> = self
+            .urls
+            .iter()
+            .cloned()
+            .chain(self.excluded_pages.iter().map(|p| p.url.clone()))
+            .collect();
+        if let Some(duplicate) = first_duplicate(&declared) {
+            return Err(format!("duplicate url: {duplicate}"));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Serialize)]
 pub struct CreateBatchResponse {
     pub execution_mode: &'static str,
@@ -920,7 +961,7 @@ pub async fn restore_handler_license_headers(
 /// DNS lookups run in parallel (`CONCURRENCY` at a time) under one
 /// deadline: sequential, a slow resolver made the request last minutes.
 /// Fails closed: one bad URL, a panicked check or the deadline refuses the batch.
-async fn all_urls_allowed(urls: &[String]) -> bool {
+pub async fn all_urls_allowed(urls: &[String]) -> bool {
     const CONCURRENCY: usize = 16;
     const DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
     let check = async {
@@ -954,38 +995,8 @@ pub async fn create_batch(
     // URL validation runs on the wired (authenticated) router. Serving this
     // router standalone is a test seam for the state machine, not a public
     // listener, so it needs neither auth nor DNS-based SSRF checks.
-    if payload.urls.is_empty() {
-        return bad_request("urls must not be empty").into_response();
-    }
-    if payload.urls.len() > MAX_BATCH_URLS {
-        return bad_request(&format!("at most {MAX_BATCH_URLS} urls per batch")).into_response();
-    }
-    if payload.excluded_pages.len() > MAX_BATCH_URLS {
-        return bad_request(&format!("at most {MAX_BATCH_URLS} excluded pages")).into_response();
-    }
-    if payload
-        .excluded_pages
-        .iter()
-        .any(|page| page.reason.trim().is_empty())
-    {
-        return bad_request("an excluded page needs a reason").into_response();
-    }
-    if payload
-        .sampling
-        .as_ref()
-        .is_some_and(|s| s.method.trim().is_empty())
-    {
-        return bad_request("a sampling declaration needs a method").into_response();
-    }
-    // An excluded page may not also be audited, nor listed twice.
-    let declared: Vec<String> = payload
-        .urls
-        .iter()
-        .cloned()
-        .chain(payload.excluded_pages.iter().map(|p| p.url.clone()))
-        .collect();
-    if let Some(duplicate) = first_duplicate(&declared) {
-        return bad_request(&format!("duplicate url: {duplicate}")).into_response();
+    if let Err(message) = payload.validate() {
+        return bad_request(&message).into_response();
     }
     if auth.is_some() && !all_urls_allowed(&payload.urls).await {
         return bad_request("url is not an allowed audit target").into_response();
@@ -1352,26 +1363,7 @@ pub async fn get_batch_status(
             auth.as_ref().map(|Extension(auth)| auth),
         )
         .await?;
-
-    let completed = count_state(&record, UrlState::Completed);
-    let failed = count_state(&record, UrlState::Failed);
-    let pending = count_state(&record, UrlState::Pending);
-
-    Ok(Json(BatchStatusResponse {
-        execution_mode: "fan_out",
-        batch_id: record.batch_id.clone(),
-        compte_id: record.compte_id,
-        state: record.state,
-        created_at: record.created_at,
-        expires_at: record.expires_at,
-        total: record.urls.len(),
-        completed,
-        failed,
-        pending,
-        excluded: count_state(&record, UrlState::Excluded),
-        error: record.error,
-        urls: record.urls,
-    }))
+    Ok(Json(record.status_response()))
 }
 
 pub async fn get_batch_results(
@@ -1389,84 +1381,114 @@ pub async fn get_batch_results(
         )
         .await?;
 
+    // 409, not an empty 200: these are the *final* aggregated results, and a
+    // partial average silently read as final is the failure mode worth
+    // refusing. Progress lives on the status endpoint. A `Failed` batch stays
+    // refused forever — no aggregation can be trusted.
     if record.state != BatchState::Completed {
-        // 409, not an empty 200: these are the *final* aggregated results,
-        // and a partial average silently read as final is the failure mode
-        // worth refusing. Progress lives on the status endpoint. A `Failed`
-        // batch stays refused forever — no aggregation can be trusted.
         return Err(StatusCode::CONFLICT);
     }
-
-    let scores: Vec<f64> = record.urls.iter().filter_map(|u| u.taux_global).collect();
-    let taux_global_moyen = if scores.is_empty() {
-        None
-    } else {
-        Some(scores.iter().sum::<f64>() / scores.len() as f64)
-    };
-
-    let audited = count_state(&record, UrlState::Completed);
-    let failed = count_state(&record, UrlState::Failed);
-    let pending = count_state(&record, UrlState::Pending);
-    let excluded = count_state(&record, UrlState::Excluded);
-    // Coverage and the gate are measured on the perimeter actually in scope.
-    let in_scope = record.urls.len() - excluded;
-    let audited_urls: Vec<(usize, &str)> = record
-        .urls
-        .iter()
-        .filter(|u| u.state == UrlState::Completed)
-        .map(|u| (u.item_id, u.url.as_str()))
-        .collect();
-    let campaign = aggregate(&audited_urls, &record.digests, record.compte_id);
-    let complete = failed == 0 && pending == 0 && in_scope > 0 && audited == in_scope;
-    Ok(Json(BatchResultsResponse {
-        execution_mode: "fan_out",
-        batch_id: record.batch_id.clone(),
-        compte_id: record.compte_id,
-        created_at: record.created_at,
-        expires_at: record.expires_at,
-        audited,
-        taux_global_moyen_denominator: audited,
-        failed,
-        completion_status: if complete {
-            BatchCompletionStatus::Complete
-        } else {
-            BatchCompletionStatus::Incomplete
-        },
-        declaration_allowed: complete,
-        coverage_percent: if in_scope == 0 {
-            0.0
-        } else {
-            audited as f64 * 100.0 / in_scope as f64
-        },
-        pending,
-        excluded,
-        excluded_pages: record
-            .urls
-            .iter()
-            .filter(|u| u.state == UrlState::Excluded)
-            .map(|u| ExcludedPage {
-                url: u.url.clone(),
-                reason: u.exclusion_reason.clone().unwrap_or_default(),
-            })
-            .collect(),
-        campaign_id: record.batch_id.clone(),
-        contract_version: record.campaign.contract_version,
-        sampling: record.campaign.sampling.clone(),
-        campaign,
-        untested_urls: record
-            .urls
-            .iter()
-            .filter(|u| u.state == UrlState::Pending)
-            .map(|u| u.url.clone())
-            .collect(),
-        taux_global_moyen,
-        error: record.error,
-        urls: record.urls,
-    }))
+    Ok(Json(record.results_response()))
 }
 
 fn count_state(record: &BatchRecord, state: UrlState) -> usize {
     record.urls.iter().filter(|u| u.state == state).count()
+}
+
+impl BatchRecord {
+    /// Progress view of the batch, shared by the REST status route and the
+    /// MCP `audit.batch_status` tool.
+    #[must_use]
+    pub fn status_response(&self) -> BatchStatusResponse {
+        BatchStatusResponse {
+            execution_mode: "fan_out",
+            batch_id: self.batch_id.clone(),
+            compte_id: self.compte_id,
+            state: self.state,
+            created_at: self.created_at,
+            expires_at: self.expires_at,
+            total: self.urls.len(),
+            completed: count_state(self, UrlState::Completed),
+            failed: count_state(self, UrlState::Failed),
+            pending: count_state(self, UrlState::Pending),
+            excluded: count_state(self, UrlState::Excluded),
+            error: self.error.clone(),
+            urls: self.urls.clone(),
+        }
+    }
+
+    /// Final aggregated view. The caller must have checked that the batch is
+    /// [`BatchState::Completed`]: a running or failed batch has no final
+    /// result, and both transports refuse it rather than show a partial one.
+    #[must_use]
+    pub fn results_response(&self) -> BatchResultsResponse {
+        let scores: Vec<f64> = self.urls.iter().filter_map(|u| u.taux_global).collect();
+        let taux_global_moyen = if scores.is_empty() {
+            None
+        } else {
+            Some(scores.iter().sum::<f64>() / scores.len() as f64)
+        };
+
+        let audited = count_state(self, UrlState::Completed);
+        let failed = count_state(self, UrlState::Failed);
+        let pending = count_state(self, UrlState::Pending);
+        let excluded = count_state(self, UrlState::Excluded);
+        // Coverage and the gate are measured on the perimeter actually in scope.
+        let in_scope = self.urls.len() - excluded;
+        let audited_urls: Vec<(usize, &str)> = self
+            .urls
+            .iter()
+            .filter(|u| u.state == UrlState::Completed)
+            .map(|u| (u.item_id, u.url.as_str()))
+            .collect();
+        let campaign = aggregate(&audited_urls, &self.digests, self.compte_id);
+        let complete = failed == 0 && pending == 0 && in_scope > 0 && audited == in_scope;
+        BatchResultsResponse {
+            execution_mode: "fan_out",
+            batch_id: self.batch_id.clone(),
+            compte_id: self.compte_id,
+            created_at: self.created_at,
+            expires_at: self.expires_at,
+            audited,
+            taux_global_moyen_denominator: audited,
+            failed,
+            completion_status: if complete {
+                BatchCompletionStatus::Complete
+            } else {
+                BatchCompletionStatus::Incomplete
+            },
+            declaration_allowed: complete,
+            coverage_percent: if in_scope == 0 {
+                0.0
+            } else {
+                audited as f64 * 100.0 / in_scope as f64
+            },
+            pending,
+            excluded,
+            excluded_pages: self
+                .urls
+                .iter()
+                .filter(|u| u.state == UrlState::Excluded)
+                .map(|u| ExcludedPage {
+                    url: u.url.clone(),
+                    reason: u.exclusion_reason.clone().unwrap_or_default(),
+                })
+                .collect(),
+            campaign_id: self.batch_id.clone(),
+            contract_version: self.campaign.contract_version,
+            sampling: self.campaign.sampling.clone(),
+            campaign,
+            untested_urls: self
+                .urls
+                .iter()
+                .filter(|u| u.state == UrlState::Pending)
+                .map(|u| u.url.clone())
+                .collect(),
+            taux_global_moyen,
+            error: self.error.clone(),
+            urls: self.urls.clone(),
+        }
+    }
 }
 
 /// The three batch routes, already bound to their own state.
