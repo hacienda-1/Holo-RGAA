@@ -9111,6 +9111,7 @@ dependencies = [
  "reqwest 0.12.28",
  "rgaa-analysis",
  "rgaa-core",
+ "rgaa-holo",
  "rgaa-rules",
  "rgaa-test-corpus",
  "serde",

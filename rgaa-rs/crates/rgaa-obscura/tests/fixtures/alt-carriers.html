@@ -10,29 +10,31 @@
 <!-- 1.3.2 — area dans une map -->
 <p>
   <img src="map.png" alt="ALT-MAP-IMG" usemap="#plan">
-  <map name="plan"><area shape="rect" coords="0,0,50,50" href="#a" alt="ALT-AREA"></map>
+  <map name="plan"><area shape="rect" coords="0,0,50,50" href="#a" alt="ALT-AREA"><area shape="rect" coords="50,0,100,50" href="#b"></map>
 </p>
 
 <!-- 1.3.3 — input type=image -->
-<form action="#"><input type="image" src="submit.png" alt="ALT-INPUT"></form>
+<form action="#"><input type="image" src="submit.png" alt="ALT-INPUT"><input type="image" src="submit2.png"></form>
 
 <!-- 1.3.4 — object -->
-<p><object type="image/png" data="figure.png">ALT-OBJECT</object></p>
+<p><object type="image/png" data="figure.png">ALT-OBJECT</object><object type="image/png" data="figure2.png"></object></p>
 
 <!-- 1.3.5 — embed -->
-<p><embed type="image/svg+xml" src="diagram.svg" aria-label="ALT-EMBED"></p>
+<p><embed type="image/svg+xml" src="diagram.svg" aria-label="ALT-EMBED"><embed type="image/svg+xml" src="diagram2.svg"></p>
 
 <!-- 1.3.6 — svg -->
 <p>
   <svg role="img" width="40" height="40" viewBox="0 0 40 40">
     <title>ALT-SVG</title><desc>DESC-SVG</desc><circle cx="20" cy="20" r="18" fill="#4c78a8"/>
   </svg>
+  <svg role="img" width="40" height="40" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#e45756"/></svg>
 </p>
 
 <!-- 1.3.7 / 1.3.8 — canvas, contenu de replacement -->
-<p><canvas width="40" height="40" role="img" aria-label="ALT-CANVAS">ALT-CANVAS-FALLBACK</canvas></p>
+<p><canvas width="40" height="40" role="img" aria-label="ALT-CANVAS">ALT-CANVAS-FALLBACK</canvas><canvas width="40" height="40"></canvas></p>
 
-<!-- un porteur sans alternative, pour que l'absence se distingue de l'échec d'extraction -->
+<!-- Chaque porteur ci-dessus est suivi d'un homologue SANS alternative, pour que l'absence
+     se distingue de l'échec d'extraction (`has_alt: false`, jamais un texte vide). -->
 <p><img src="noalt.png"></p>
 </body>
 </html>
