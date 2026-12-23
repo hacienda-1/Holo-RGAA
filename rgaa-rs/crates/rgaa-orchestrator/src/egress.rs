@@ -134,6 +134,35 @@ pub async fn retain_public_captures(contexts: &mut HashMap<String, serde_json::V
     }
 }
 
+/// Drops from a network capture every request that ended on a non-public URL, and returns how
+/// many were dropped. The browser's own destination guard is the first line; this one makes sure
+/// a private answer never reaches a report even if that guard is bypassed or its version drifts.
+///
+/// # Errors
+/// [`RgaaError::Egress`] when a document (the page or a frame) ended on a non-public URL: what the
+/// page evidence says then comes from there, so the whole capture must be discarded. `capture` is
+/// left untouched on error.
+pub async fn retain_public_requests(
+    capture: &mut rgaa_obscura::NetworkCapture,
+) -> rgaa_core::Result<usize> {
+    let mut cache = HostCache::new();
+    let mut keep = Vec::with_capacity(capture.requests.len());
+    for request in &capture.requests {
+        let parsed = url::Url::parse(&request.url);
+        let public = final_url_is_public_cached(&parsed, &mut cache, tokio::net::lookup_host).await;
+        if !public && request.resource_type.as_deref() == Some("Document") {
+            return Err(RgaaError::Egress(
+                "browser ended on a non-public document".into(),
+            ));
+        }
+        keep.push(public);
+    }
+    let before = capture.requests.len();
+    let mut keep = keep.into_iter();
+    capture.requests.retain(|_| keep.next().unwrap_or(false));
+    Ok(before - capture.requests.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,6 +204,42 @@ mod tests {
         assert!(!contexts.contains_key("https://public.example/"));
         assert!(contexts.contains_key("https://1.1.1.1/"));
         assert!(contexts.contains_key("https://no-final.example/"));
+    }
+
+    fn request(url: &str, resource_type: &str) -> rgaa_obscura::NetworkRequest {
+        rgaa_obscura::NetworkRequest {
+            id: url.into(),
+            url: url.into(),
+            status: None,
+            resource_type: Some(resource_type.into()),
+            transferred_bytes: None,
+            decoded_bytes: None,
+            third_party: false,
+            response_headers: HashMap::new(),
+            remote_ip: None,
+            tls_protocol: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_private_subresource_is_dropped_and_a_private_document_refuses_the_capture() {
+        let mut capture = rgaa_obscura::NetworkCapture {
+            requests: vec![
+                request("https://1.1.1.1/", "Document"),
+                request("http://169.254.169.254/latest/meta-data/", "XHR"),
+                request("https://1.0.0.1/app.js", "Script"),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(retain_public_requests(&mut capture).await.unwrap(), 1);
+        assert_eq!(capture.requests.len(), 2);
+
+        let mut capture = rgaa_obscura::NetworkCapture {
+            requests: vec![request("http://10.0.0.5/admin", "Document")],
+            ..Default::default()
+        };
+        assert!(retain_public_requests(&mut capture).await.is_err());
+        assert_eq!(capture.requests.len(), 1, "untouched on error");
     }
 
     #[tokio::test]

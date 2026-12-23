@@ -12,6 +12,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::server::McpFailure;
+use crate::tools::seo::{SeoImportProvider, SeoRunBinding};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -43,10 +44,107 @@ pub struct RgesnAuditInput {
     pub cle_signature_hex: Option<String>,
 }
 
+/// Resolves, from trusted storage, the run the caller wants to attach evidence to. The request's
+/// own identifiers are never believed: they are only compared with what storage answers.
+pub(crate) async fn trusted_binding(
+    input: &RgesnAuditInput,
+    provider: &dyn SeoImportProvider,
+) -> Result<Option<SeoRunBinding>, McpFailure> {
+    let Some(run_id) = input
+        .audit_run
+        .as_ref()
+        .and_then(|run| run["run_id"].as_str())
+    else {
+        return Ok(None);
+    };
+    provider
+        .resolve_binding(run_id)
+        .await
+        .map_err(|e| McpFailure::execution(format!("liaison audit run : {e}")))
+}
+
+/// The run a caller supplies is only attached when it is exactly the one `binding` (resolved from
+/// trusted storage) names for this caller, and, when the asset is a URL, the one being measured.
+fn validated_run(
+    input: &RgesnAuditInput,
+    binding: Option<&SeoRunBinding>,
+) -> Result<Option<rgaa_core::AuditRun>, McpFailure> {
+    let Some(run) = input.audit_run.clone() else {
+        return Ok(None);
+    };
+    let run = serde_json::from_value::<rgaa_core::AuditRun>(run)
+        .map_err(|error| McpFailure::invalid(format!("audit_run invalide : {error}")))?;
+    if run.schema_version != rgaa_core::AUDIT_RUN_SCHEMA_VERSION
+        || [
+            run.run_id.as_str(),
+            run.organization_id.as_str(),
+            run.account_id.as_str(),
+            run.asset_id.as_str(),
+        ]
+        .iter()
+        .any(|value| value.trim().is_empty())
+    {
+        return Err(McpFailure::invalid(
+            "audit_run doit avoir une version reconnue et des identifiants non vides",
+        ));
+    }
+    let binding =
+        binding.ok_or_else(|| McpFailure::invalid("liaison de l'audit run non résolue"))?;
+    if run.run_id != binding.run_id
+        || run.organization_id != binding.organization_id
+        || run.account_id != binding.account_id
+        || run.asset_id != binding.asset_id
+    {
+        return Err(McpFailure::invalid("liaison de l'audit run non autorisée"));
+    }
+    // shortcut: an asset id that is not a URL cannot be compared with the measured URL here;
+    // upgrade when the run store exposes the asset's registered origin.
+    if let (Some(asset), Some(measured)) = (
+        reqwest::Url::parse(&run.asset_id)
+            .ok()
+            .filter(|asset| matches!(asset.scheme(), "http" | "https")),
+        input
+            .asset_url
+            .as_deref()
+            .and_then(|url| reqwest::Url::parse(url).ok()),
+    ) {
+        if !asset
+            .host_str()
+            .zip(measured.host_str())
+            .is_some_and(|(a, m)| a.eq_ignore_ascii_case(m))
+        {
+            return Err(McpFailure::invalid(
+                "asset_url n'appartient pas à l'actif du run",
+            ));
+        }
+    }
+    Ok(Some(run))
+}
+
+/// A capture is evidence only if nothing in it ended on a non-public address: the browser guards
+/// its own destinations, and this is the second, browser-independent check on what it reports.
+async fn guard_public_capture(
+    capture: &mut NetworkCapture,
+    page: Option<&rgaa_audit_rgesn::page::PageEvidence>,
+) -> Result<(), McpFailure> {
+    rgaa_orchestrator::egress::retain_public_requests(capture)
+        .await
+        .map_err(|error| McpFailure::policy(error.to_string()))?;
+    if let Some(final_url) = page.and_then(|page| page.url.as_deref()) {
+        if !rgaa_orchestrator::egress::final_url_is_public(final_url).await {
+            return Err(McpFailure::policy("browser ended on a non-public page"));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn rgesn_audit_run(
     input: RgesnAuditInput,
     bridge: &crate::server::LazyObscuraBridge,
+    binding: Option<SeoRunBinding>,
 ) -> Result<serde_json::Value, McpFailure> {
+    // Before any browser starts: a run that is not the caller's costs nothing.
+    let run = validated_run(&input, binding.as_ref())?;
     let (capture, page) = if let Some(json) = input.capture_json.as_deref() {
         let capture = serde_json::from_str(json)
             .map_err(|error| McpFailure::invalid(format!("capture JSON invalide : {error}")))?;
@@ -61,8 +159,11 @@ pub(crate) async fn rgesn_audit_run(
                 "asset_url doit être une URL HTTP(S) publique",
             ));
         }
+        rgaa_orchestrator::egress::validate_audit_url(url)
+            .await
+            .map_err(|error| McpFailure::policy(error.to_string()))?;
         let host_is_public = |host: &str| rgaa_spider::public_http_url(&format!("https://{host}/"));
-        let (capture, page) = bridge
+        let (mut capture, page) = bridge
             .capture_network_with_evidence(
                 url,
                 &host_is_public,
@@ -73,13 +174,15 @@ pub(crate) async fn rgesn_audit_run(
             .map(|value| rgaa_audit_rgesn::page::PageEvidence::depuis_json(&value))
             .transpose()
             .map_err(|error| McpFailure::execution(format!("preuve de page invalide : {error}")))?;
+        guard_public_capture(&mut capture, page.as_ref()).await?;
         (capture, page)
     };
-    rgesn_report(input, &capture, page.as_ref())
+    rgesn_report(input, run, &capture, page.as_ref())
 }
 
 fn rgesn_report(
     input: RgesnAuditInput,
+    run: Option<rgaa_core::AuditRun>,
     capture: &NetworkCapture,
     page: Option<&rgaa_audit_rgesn::page::PageEvidence>,
 ) -> Result<serde_json::Value, McpFailure> {
@@ -136,12 +239,16 @@ fn rgesn_report(
     let markdown = rendre(&rapport);
     let json = serde_json::to_value(&rapport)
         .map_err(|error| McpFailure::execution(format!("sérialisation du rapport : {error}")))?;
-    let hash = rgaa_core::domain_observation_detail_sha256(&serde_json::json!({
-        "capture": json["empreinte_capture"],
-        "page": page,
-        "config": config,
-        "declaration": declaration,
-    }));
+    // What each control consumed, by the nature of its requirements: a control that only reads
+    // the declaration must not change hash because the page did, and the other way round.
+    let evidence = EvidenceInputs {
+        capture: &json["empreinte_capture"],
+        page,
+        seuils_toml: input.seuils_toml.as_deref(),
+        config: config.as_ref(),
+        declaration: declaration.as_ref(),
+        date: &date,
+    };
     let controls = rgaa_audit_rgesn::controles().ok();
     let control_states = json["criteres"]
         .as_array()
@@ -158,7 +265,7 @@ fn rgesn_report(
             serde_json::json!({
                 "id": id,
                 "source": control.map(|c| c.source.as_str()).unwrap_or("unavailable"),
-                "evidence_hash": hash,
+                "evidence_hash": evidence.control_hash(criterion),
                 "completeness": if json["empreinte_capture"].is_null() || matches!(status, "needs_review" | "not_tested") { "unavailable" } else { "measured" },
                 "automation_level": automation,
                 "review_state": if matches!(status, "needs_review" | "fail") { "to_review" } else { "recorded" },
@@ -168,64 +275,55 @@ fn rgesn_report(
         .collect::<Vec<_>>();
     let mut value =
         serde_json::json!({ "rapport": json, "markdown": markdown, "controls": control_states });
-    let run = input
-        .audit_run
-        .map(serde_json::from_value::<rgaa_core::AuditRun>)
-        .transpose()
-        .map_err(|error| McpFailure::invalid(format!("audit_run invalide : {error}")))?;
     if let Some(mut run) = run {
-        if run.schema_version != rgaa_core::AUDIT_RUN_SCHEMA_VERSION
-            || [
-                run.run_id.as_str(),
-                run.organization_id.as_str(),
-                run.account_id.as_str(),
-                run.asset_id.as_str(),
-            ]
-            .iter()
-            .any(|value| value.trim().is_empty())
-        {
-            return Err(McpFailure::invalid(
-                "audit_run doit avoir une version reconnue et des identifiants non vides",
-            ));
-        }
-        let hash = value["rapport"]["empreinte_capture"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
+        // The measured asset is part of what is hashed: the same capture bytes attached to
+        // another asset, account or run are not the same evidence.
+        let binding = serde_json::json!({
+            "run_id": run.run_id,
+            "organization_id": run.organization_id,
+            "account_id": run.account_id,
+            "asset_id": run.asset_id,
+            "asset_url": input.asset_url,
+        });
+        let capture_hash = format!(
+            "sha256:{}",
+            rgaa_core::domain_observation_detail_sha256(&serde_json::json!({
+                "binding": binding,
+                "capture": value["rapport"]["empreinte_capture"],
+                "page": page,
+            }))
+        );
         let payload = serde_json::json!({
+            "binding": binding,
             "rapport": value["rapport"],
             "controls": value["controls"],
         });
-        let source = if input.capture_json.is_some() {
-            "fixture_replay"
+        let (source, provenance) = if input.capture_json.is_some() {
+            // Supplied by the caller, never measured by this server.
+            ("fixture_replay", "fixture")
         } else if page.is_some() {
-            "network_and_page_capture"
+            ("network_and_page_capture", "obscura")
         } else {
-            "network_capture"
+            ("network_capture", "obscura")
+        };
+        let completeness = if capture.requests.is_empty() {
+            "incomplete"
+        } else {
+            "measured"
         };
         run.captures.push(rgaa_core::AuditRunRecord {
             domain: "rgesn".into(),
             source: source.into(),
-            completeness: if capture.requests.is_empty() {
-                "incomplete"
-            } else {
-                "measured"
-            }
-            .into(),
-            provenance: "obscura".into(),
-            canonical_hash: hash.clone(),
+            completeness: completeness.into(),
+            provenance: provenance.into(),
+            canonical_hash: capture_hash,
             payload: None,
         });
         run.observations.push(rgaa_core::AuditRunRecord {
             domain: "rgesn".into(),
             source: source.into(),
-            completeness: if capture.requests.is_empty() {
-                "incomplete"
-            } else {
-                "measured"
-            }
-            .into(),
-            provenance: "obscura".into(),
+            completeness: completeness.into(),
+            provenance: provenance.into(),
             canonical_hash: format!(
                 "sha256:{}",
                 rgaa_core::domain_observation_detail_sha256(&payload)
@@ -236,6 +334,55 @@ fn rgesn_report(
             .map_err(|error| McpFailure::execution(format!("sérialisation du run : {error}")))?;
     }
     Ok(value)
+}
+
+/// Everything an audit can consume; [`Self::control_hash`] keeps only what one criterion read.
+struct EvidenceInputs<'a> {
+    capture: &'a serde_json::Value,
+    page: Option<&'a rgaa_audit_rgesn::page::PageEvidence>,
+    seuils_toml: Option<&'a str>,
+    config: Option<&'a rgaa_config_collector::ConfigEvidence>,
+    declaration: Option<&'a Declaration>,
+    date: &'a str,
+}
+
+impl EvidenceInputs<'_> {
+    /// SHA-256 of the canonical payload one criterion consumed, by the nature of its requirements
+    /// (`mesure`: capture, page, thresholds; `configuration`; `declaration`: declaration and the
+    /// evaluation date its validity was compared with). Without any requirement it read the
+    /// measurement.
+    fn control_hash(&self, criterion: &serde_json::Value) -> String {
+        let natures = criterion["exigences"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|exigence| exigence["nature"].as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        let reads =
+            |nature: &str| natures.contains(nature) || natures.is_empty() && nature == "mesure";
+        let mut payload = serde_json::Map::new();
+        payload.insert("critere".into(), criterion["id"].clone());
+        if reads("mesure") {
+            payload.insert(
+                "mesure".into(),
+                serde_json::json!({
+                    "capture": self.capture,
+                    "page": self.page,
+                    "seuils_toml": self.seuils_toml,
+                }),
+            );
+        }
+        if reads("configuration") {
+            payload.insert("configuration".into(), serde_json::json!(self.config));
+        }
+        if reads("declaration") {
+            payload.insert(
+                "declaration".into(),
+                serde_json::json!({ "declaration": self.declaration, "date": self.date }),
+            );
+        }
+        rgaa_core::domain_observation_detail_sha256(&serde_json::Value::Object(payload))
+    }
 }
 
 #[cfg(test)]
@@ -258,7 +405,7 @@ mod tests {
     fn audit_fixture(input: RgesnAuditInput) -> Result<serde_json::Value, McpFailure> {
         let capture: NetworkCapture = serde_json::from_str(input.capture_json.as_deref().unwrap())
             .map_err(|error| McpFailure::invalid(format!("capture JSON invalide : {error}")))?;
-        rgesn_report(input, &capture, None)
+        rgesn_report(input, None, &capture, None)
     }
 
     fn run_fixture() -> rgaa_core::AuditRun {
@@ -281,6 +428,157 @@ mod tests {
         }
     }
 
+    fn binding_fixture() -> SeoRunBinding {
+        SeoRunBinding {
+            run_id: "run-rgesn-fixture".into(),
+            organization_id: "org-fixture".into(),
+            account_id: "account-fixture".into(),
+            asset_id: "asset-fixture".into(),
+        }
+    }
+
+    fn unreachable_bridge() -> crate::server::LazyObscuraBridge {
+        crate::server::LazyObscuraBridge::new(rgaa_obscura::ObscuraBridge::with_binary_path(
+            "/missing".into(),
+        ))
+    }
+
+    fn input_with_run(run: &rgaa_core::AuditRun) -> RgesnAuditInput {
+        let mut input = capture_vide();
+        input.audit_run = Some(serde_json::to_value(run).unwrap());
+        input
+    }
+
+    #[tokio::test]
+    async fn a_run_without_a_trusted_binding_is_refused() {
+        let input = input_with_run(&run_fixture());
+        let error = rgesn_audit_run(input, &unreachable_bridge(), None)
+            .await
+            .expect_err("no binding resolved");
+        assert!(format!("{error:?}").contains("non résolue"));
+    }
+
+    #[tokio::test]
+    async fn a_run_of_another_caller_is_refused_for_each_identifier() {
+        for tamper in [
+            |run: &mut rgaa_core::AuditRun| run.run_id = "run-b".into(),
+            |run: &mut rgaa_core::AuditRun| run.organization_id = "org-b".into(),
+            |run: &mut rgaa_core::AuditRun| run.account_id = "account-b".into(),
+            |run: &mut rgaa_core::AuditRun| run.asset_id = "asset-b".into(),
+        ] {
+            let mut run = run_fixture();
+            tamper(&mut run);
+            let error = rgesn_audit_run(
+                input_with_run(&run),
+                &unreachable_bridge(),
+                Some(binding_fixture()),
+            )
+            .await
+            .expect_err("binding mismatch");
+            assert!(format!("{error:?}").contains("non autorisée"));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_measured_url_must_belong_to_the_runs_asset() {
+        let mut run = run_fixture();
+        run.asset_id = "https://example.org/".into();
+        let mut binding = binding_fixture();
+        binding.asset_id = run.asset_id.clone();
+        let mut input = input_with_run(&run);
+        input.capture_json = None;
+        input.asset_url = Some("https://1.1.1.1/".into());
+        let error = rgesn_audit_run(input, &unreachable_bridge(), Some(binding))
+            .await
+            .expect_err("foreign asset");
+        assert!(format!("{error:?}").contains("actif du run"));
+    }
+
+    struct Resolver(Option<SeoRunBinding>);
+
+    impl SeoImportProvider for Resolver {
+        fn resolve_binding<'a>(
+            &'a self,
+            run_id: &'a str,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = Result<Option<SeoRunBinding>, String>> + Send + 'a,
+            >,
+        > {
+            Box::pin(async move { Ok(self.0.clone().filter(|binding| binding.run_id == run_id)) })
+        }
+
+        fn import<'a>(
+            &'a self,
+            _account_id: &'a str,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = Result<Vec<crate::tools::seo::SeoImport>, String>>
+                    + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_binding_comes_from_storage_by_run_id() {
+        let input = input_with_run(&run_fixture());
+        let known = Resolver(Some(binding_fixture()));
+        assert_eq!(
+            trusted_binding(&input, &known).await.unwrap(),
+            Some(binding_fixture())
+        );
+        let unknown = Resolver(None);
+        assert_eq!(trusted_binding(&input, &unknown).await.unwrap(), None);
+        assert_eq!(
+            trusted_binding(&capture_vide(), &known).await.unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn each_control_hashes_only_the_evidence_it_consumed() {
+        let hash = |value: &serde_json::Value, id: &str| {
+            value["controls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|control| control["id"] == id)
+                .unwrap()["evidence_hash"]
+                .clone()
+        };
+        let first = audit_fixture(capture_vide()).unwrap();
+        let mut later = capture_vide();
+        later.date = Some("2027-01-02".into());
+        let later = audit_fixture(later).unwrap();
+        // 1.3 is a declaration criterion: its validity was compared with the date.
+        assert_ne!(hash(&first, "rgesn:1.3"), hash(&later, "rgesn:1.3"));
+        // 6.3 is a measure: the date is not part of what it read.
+        assert_eq!(hash(&first, "rgesn:6.3"), hash(&later, "rgesn:6.3"));
+        assert_ne!(hash(&first, "rgesn:1.3"), hash(&first, "rgesn:6.3"));
+    }
+
+    #[tokio::test]
+    async fn a_capture_that_ended_on_a_private_address_is_not_evidence() {
+        let mut capture = NetworkCapture::default();
+        let page = rgaa_audit_rgesn::page::PageEvidence {
+            url: Some("http://169.254.169.254/latest/meta-data/".into()),
+            ..Default::default()
+        };
+        assert!(guard_public_capture(&mut capture, Some(&page))
+            .await
+            .is_err());
+        let public = rgaa_audit_rgesn::page::PageEvidence {
+            url: Some("https://1.1.1.1/".into()),
+            ..Default::default()
+        };
+        assert!(guard_public_capture(&mut capture, Some(&public))
+            .await
+            .is_ok());
+    }
+
     #[tokio::test]
     async fn fixture_replay_attaches_deterministic_rgesn_to_account_scoped_run() {
         let mut input = capture_vide();
@@ -288,17 +586,26 @@ mod tests {
         let bridge = crate::server::LazyObscuraBridge::new(
             rgaa_obscura::ObscuraBridge::with_binary_path("/missing".into()),
         );
-        let first = rgesn_audit_run(input, &bridge)
+        let first = rgesn_audit_run(input, &bridge, Some(binding_fixture()))
             .await
             .expect("fixture audit");
         let mut input = capture_vide();
         input.audit_run = Some(serde_json::to_value(run_fixture()).unwrap());
-        let second = rgesn_audit_run(input, &bridge)
+        let second = rgesn_audit_run(input, &bridge, Some(binding_fixture()))
             .await
             .expect("fixture replay");
         assert_eq!(first, second);
         assert_eq!(first["audit_run"]["account_id"], "account-fixture");
         assert_eq!(first["audit_run"]["captures"].as_array().unwrap().len(), 1);
+        // A caller-supplied fixture is never recorded as something the browser measured.
+        assert_eq!(
+            first["audit_run"]["observations"][0]["provenance"],
+            "fixture"
+        );
+        assert_eq!(
+            first["audit_run"]["observations"][0]["payload"]["binding"]["account_id"],
+            "account-fixture"
+        );
         assert_eq!(
             first["audit_run"]["observations"].as_array().unwrap().len(),
             1
@@ -330,7 +637,7 @@ mod tests {
         let bridge = crate::server::LazyObscuraBridge::new(
             rgaa_obscura::ObscuraBridge::with_binary_path("/missing".into()),
         );
-        assert!(rgesn_audit_run(input, &bridge).await.is_err());
+        assert!(rgesn_audit_run(input, &bridge, None).await.is_err());
     }
 
     #[tokio::test]
@@ -342,7 +649,7 @@ mod tests {
         let bridge = crate::server::LazyObscuraBridge::new(
             rgaa_obscura::ObscuraBridge::with_binary_path("/missing".into()),
         );
-        assert!(rgesn_audit_run(input, &bridge).await.is_err());
+        assert!(rgesn_audit_run(input, &bridge, None).await.is_err());
     }
 
     #[test]
