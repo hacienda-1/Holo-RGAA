@@ -3,8 +3,10 @@ pub mod autorisation;
 pub mod batch;
 pub mod compte;
 pub mod eaa_dossiers;
+pub mod metrics;
 pub mod montees;
 pub mod opportunite;
+pub mod quota;
 pub mod research;
 pub mod research_webhook;
 pub mod review;
@@ -321,6 +323,14 @@ pub fn build_app_with_api_keys(
         .route("/health/diagnostics", get(routes::health_diagnostics))
         .route("/criteria", get(routes::list_criteria));
 
+    // Prometheus scrape: disabled (404) unless RGAA_METRICS_TOKEN is set.
+    let metrics_routes = Router::new()
+        .route("/metrics", get(metrics::metrics))
+        .with_state(metrics::MetricsState {
+            service: state.batches.clone(),
+            token: metrics::configured_metrics_token(),
+        });
+
     // Path captures are `:id`, not `{id}`. This crate is on axum 0.7, where
     // braces are a *literal* path segment — the brace syntax only became
     // captures in 0.8. Every route here used braces and so matched nothing:
@@ -524,6 +534,7 @@ pub fn build_app_with_api_keys(
 
     Ok(Router::new()
         .merge(public_routes)
+        .merge(metrics_routes)
         .merge(personal_review)
         .merge(protected_routes)
         .merge(compte_routes)

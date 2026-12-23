@@ -18,7 +18,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use chrono::{DateTime, Duration as ChronoDuration, NaiveDate, Utc};
 use rgaa_storage::begin_tenant;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -30,6 +30,9 @@ use rgaa_core::{AuditResult, AuditType, CrawlConfig};
 use rgaa_license::{Feature, LicenseGate};
 use rgaa_orchestrator::Orchestrator;
 use uuid::Uuid;
+
+use crate::metrics::METRICS;
+use crate::quota::{month_start, OrgQuotaUsage, QuotaDenial, QuotaKind, QuotaLimits, QuotaSample};
 
 /// How long a batch stays readable after creation. Batch records hold every
 /// audit summary in the lot, so they are kept bounded by age rather than
@@ -289,6 +292,50 @@ pub trait BatchStore: Send + Sync {
     /// not what enforces expiry — [`BatchRecord::is_expired`] is, on every
     /// read, so a batch is unreadable at T+24h whether or not a purge ran.
     async fn purge_expired(&self, now: DateTime<Utc>) -> Result<u64, BatchStoreError>;
+
+    /// Batches of one organization still marked `Running` (quota of
+    /// simultaneous batches). The default filters [`Self::list_active`].
+    async fn running_batches(&self, org_id: Uuid) -> Result<usize, BatchStoreError> {
+        Ok(self
+            .list_active()
+            .await?
+            .iter()
+            .filter(|record| record.org_id == org_id)
+            .count())
+    }
+    /// Limits fixed by the organization's plan. The default is unlimited, so
+    /// a store without plans never refuses a batch.
+    async fn quota_limits(&self, org_id: Uuid) -> Result<QuotaLimits, BatchStoreError> {
+        let _ = org_id;
+        Ok(QuotaLimits::default())
+    }
+    /// Atomically adds `urls` to the organization's counter for `month`.
+    /// `Ok(Err(used))` means the limit would be exceeded: nothing is consumed.
+    async fn consume_urls(
+        &self,
+        org_id: Uuid,
+        month: NaiveDate,
+        urls: u64,
+        limit: Option<u64>,
+    ) -> Result<Result<(), u64>, BatchStoreError> {
+        let _ = (org_id, month, urls, limit);
+        Ok(Ok(()))
+    }
+    /// Gives back units consumed for a batch that was then refused elsewhere.
+    async fn refund_urls(
+        &self,
+        org_id: Uuid,
+        month: NaiveDate,
+        urls: u64,
+    ) -> Result<(), BatchStoreError> {
+        let _ = (org_id, month, urls);
+        Ok(())
+    }
+    /// Consumption of every organization that has a limit, for `/metrics`.
+    async fn quota_usage(&self, month: NaiveDate) -> Result<Vec<OrgQuotaUsage>, BatchStoreError> {
+        let _ = month;
+        Ok(Vec::new())
+    }
 }
 
 /// Process-local store. Used by tests and by any deployment run without a
@@ -297,12 +344,25 @@ pub trait BatchStore: Send + Sync {
 #[derive(Default)]
 pub struct InMemoryBatchStore {
     records: Mutex<HashMap<String, BatchRecord>>,
+    /// Same limits for every organization: tests do not model plans.
+    limits: QuotaLimits,
+    usage: Mutex<HashMap<(Uuid, NaiveDate), u64>>,
 }
 
 impl InMemoryBatchStore {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[must_use]
+    pub fn with_quota_limits(mut self, limits: QuotaLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    fn usage(&self) -> std::sync::MutexGuard<'_, HashMap<(Uuid, NaiveDate), u64>> {
+        self.usage.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, BatchRecord>> {
@@ -357,6 +417,51 @@ impl BatchStore for InMemoryBatchStore {
         let before = records.len();
         records.retain(|_, r| !r.is_expired(now));
         Ok((before - records.len()) as u64)
+    }
+
+    async fn quota_limits(&self, _org_id: Uuid) -> Result<QuotaLimits, BatchStoreError> {
+        Ok(self.limits)
+    }
+
+    async fn consume_urls(
+        &self,
+        org_id: Uuid,
+        month: NaiveDate,
+        urls: u64,
+        limit: Option<u64>,
+    ) -> Result<Result<(), u64>, BatchStoreError> {
+        let mut usage = self.usage();
+        let used = usage.entry((org_id, month)).or_default();
+        if limit.is_some_and(|limit| *used + urls > limit) {
+            return Ok(Err(*used));
+        }
+        *used += urls;
+        Ok(Ok(()))
+    }
+
+    async fn refund_urls(
+        &self,
+        org_id: Uuid,
+        month: NaiveDate,
+        urls: u64,
+    ) -> Result<(), BatchStoreError> {
+        let mut usage = self.usage();
+        let used = usage.entry((org_id, month)).or_default();
+        *used = used.saturating_sub(urls);
+        Ok(())
+    }
+
+    async fn quota_usage(&self, month: NaiveDate) -> Result<Vec<OrgQuotaUsage>, BatchStoreError> {
+        Ok(self
+            .usage()
+            .iter()
+            .filter(|((_, m), _)| *m == month)
+            .map(|((org_id, _), urls)| OrgQuotaUsage {
+                org_id: *org_id,
+                urls_used: *urls,
+                limits: self.limits,
+            })
+            .collect())
     }
 }
 
@@ -497,6 +602,118 @@ impl BatchStore for PostgresBatchStore {
         Ok(active)
     }
 
+    async fn running_batches(&self, org_id: Uuid) -> Result<usize, BatchStoreError> {
+        let mut tx = begin_tenant(&self.pool, org_id).await.map_err(store_err)?;
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_batches WHERE record->>'state' = 'running'",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(store_err)?;
+        Ok(usize::try_from(count).unwrap_or(usize::MAX))
+    }
+
+    async fn quota_limits(&self, org_id: Uuid) -> Result<QuotaLimits, BatchStoreError> {
+        let row: Option<(Option<i64>, Option<i32>)> = sqlx::query_as(
+            "SELECT quota_urls_mensuel, quota_batches_simultanes FROM organizations WHERE id = $1",
+        )
+        .bind(org_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(store_err)?;
+        Ok(
+            row.map_or_else(QuotaLimits::default, |(urls, batches)| QuotaLimits {
+                urls_mensuel: urls.and_then(|urls| u64::try_from(urls).ok()),
+                batches_simultanes: batches.and_then(|batches| u32::try_from(batches).ok()),
+            }),
+        )
+    }
+
+    async fn consume_urls(
+        &self,
+        org_id: Uuid,
+        month: NaiveDate,
+        urls: u64,
+        limit: Option<u64>,
+    ) -> Result<Result<(), u64>, BatchStoreError> {
+        let urls = i64::try_from(urls).unwrap_or(i64::MAX);
+        let limit = limit.map(|limit| i64::try_from(limit).unwrap_or(i64::MAX));
+        let mut tx = begin_tenant(&self.pool, org_id).await.map_err(store_err)?;
+        // The insert path of an upsert ignores the `WHERE`, so a first batch
+        // larger than the limit is refused before touching the counter.
+        let refused_outright = limit.is_some_and(|limit| urls > limit);
+        let consumed: Option<i64> = if refused_outright {
+            None
+        } else {
+            sqlx::query_scalar(
+                "INSERT INTO quota_usage (org_id, mois, urls) VALUES ($1, $2, $3)                  ON CONFLICT (org_id, mois) DO UPDATE SET urls = quota_usage.urls + EXCLUDED.urls                  WHERE $4::bigint IS NULL OR quota_usage.urls + EXCLUDED.urls <= $4                  RETURNING urls",
+            )
+            .bind(org_id)
+            .bind(month)
+            .bind(urls)
+            .bind(limit)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(store_err)?
+        };
+        if consumed.is_some() {
+            tx.commit().await.map_err(store_err)?;
+            return Ok(Ok(()));
+        }
+        let used: Option<i64> =
+            sqlx::query_scalar("SELECT urls FROM quota_usage WHERE org_id = $1 AND mois = $2")
+                .bind(org_id)
+                .bind(month)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(store_err)?;
+        Ok(Err(u64::try_from(used.unwrap_or(0)).unwrap_or(0)))
+    }
+
+    async fn refund_urls(
+        &self,
+        org_id: Uuid,
+        month: NaiveDate,
+        urls: u64,
+    ) -> Result<(), BatchStoreError> {
+        let mut tx = begin_tenant(&self.pool, org_id).await.map_err(store_err)?;
+        sqlx::query(
+            "UPDATE quota_usage SET urls = GREATEST(urls - $3, 0) WHERE org_id = $1 AND mois = $2",
+        )
+        .bind(org_id)
+        .bind(month)
+        .bind(i64::try_from(urls).unwrap_or(i64::MAX))
+        .execute(&mut *tx)
+        .await
+        .map_err(store_err)?;
+        tx.commit().await.map_err(store_err)?;
+        Ok(())
+    }
+
+    async fn quota_usage(&self, month: NaiveDate) -> Result<Vec<OrgQuotaUsage>, BatchStoreError> {
+        let mut out = Vec::new();
+        for org_id in self.org_ids().await? {
+            let limits = self.quota_limits(org_id).await?;
+            if limits == QuotaLimits::default() {
+                continue;
+            }
+            let mut tx = begin_tenant(&self.pool, org_id).await.map_err(store_err)?;
+            let used: Option<i64> =
+                sqlx::query_scalar("SELECT urls FROM quota_usage WHERE org_id = $1 AND mois = $2")
+                    .bind(org_id)
+                    .bind(month)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(store_err)?;
+            out.push(OrgQuotaUsage {
+                org_id,
+                urls_used: u64::try_from(used.unwrap_or(0)).unwrap_or(0),
+                limits,
+            });
+        }
+        Ok(out)
+    }
+
     async fn purge_expired(&self, now: DateTime<Utc>) -> Result<u64, BatchStoreError> {
         let mut purged = 0;
         for org_id in self.org_ids().await? {
@@ -621,6 +838,81 @@ impl BatchService {
 
     fn now(&self) -> DateTime<Utc> {
         (self.clock)()
+    }
+
+    /// Admits a batch of `urls` URLs against the organization's quotas, or
+    /// returns the refusal. Refuses only a *new* batch: a running one is never
+    /// cut. shortcut: the simultaneous-batch check is read-then-insert, so two
+    /// racing creations can overshoot by one; make it atomic if a plan sells
+    /// that limit as a hard guarantee.
+    async fn admit_quota(&self, org_id: Uuid, urls: u64) -> Result<(), Box<Response>> {
+        let now = self.now();
+        let internal = |error: BatchStoreError| {
+            tracing::error!(%error, "quota check failed");
+            Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        };
+        let limits = self.store.quota_limits(org_id).await.map_err(internal)?;
+        if let Some(max) = limits.batches_simultanes {
+            let running = self.store.running_batches(org_id).await.map_err(internal)?;
+            if running >= max as usize {
+                METRICS.quota_refused(QuotaKind::BatchesSimultanes);
+                return Err(Box::new(
+                    QuotaDenial {
+                        kind: QuotaKind::BatchesSimultanes,
+                        limit: u64::from(max),
+                        used: running as u64,
+                        requested: 1,
+                        now,
+                    }
+                    .into_response(),
+                ));
+            }
+        }
+        match self
+            .store
+            .consume_urls(org_id, month_start(now), urls, limits.urls_mensuel)
+            .await
+            .map_err(internal)?
+        {
+            Ok(()) => Ok(()),
+            Err(used) => {
+                METRICS.quota_refused(QuotaKind::UrlsMensuel);
+                Err(Box::new(
+                    QuotaDenial {
+                        kind: QuotaKind::UrlsMensuel,
+                        limit: limits.urls_mensuel.unwrap_or(0),
+                        used,
+                        requested: urls,
+                        now,
+                    }
+                    .into_response(),
+                ))
+            }
+        }
+    }
+
+    /// `used / limit` of every limited quota, for `/metrics`.
+    pub async fn quota_samples(&self) -> Result<Vec<QuotaSample>, BatchStoreError> {
+        let mut samples = Vec::new();
+        for usage in self.store.quota_usage(month_start(self.now())).await? {
+            if let Some(limit) = usage.limits.urls_mensuel {
+                samples.push(QuotaSample {
+                    org_id: usage.org_id,
+                    kind: QuotaKind::UrlsMensuel,
+                    used: usage.urls_used,
+                    limit,
+                });
+            }
+            if let Some(limit) = usage.limits.batches_simultanes {
+                samples.push(QuotaSample {
+                    org_id: usage.org_id,
+                    kind: QuotaKind::BatchesSimultanes,
+                    used: self.store.running_batches(usage.org_id).await? as u64,
+                    limit: u64::from(limit),
+                });
+            }
+        }
+        Ok(samples)
     }
 
     /// Health probe for persisted batch scheduling; returns no batch details.
@@ -977,6 +1269,14 @@ pub async fn create_batch(
     // validation so a malformed request costs nothing, and before the insert
     // so a refused batch never exists.
     let cost = u32::try_from(payload.urls.len()).unwrap_or(u32::MAX);
+    // Plan quotas come first: a refused batch consumes nothing, and the
+    // licence units below are only spent once the quota has admitted it.
+    if let Err(response) = service
+        .admit_quota(batch_org(&auth), payload.urls.len() as u64)
+        .await
+    {
+        return *response;
+    }
     let admission = match service
         .license
         .clone()
@@ -989,6 +1289,17 @@ pub async fn create_batch(
         // outer `restore_handler_license_headers` overwrites the licence
         // layer's pre-consumption (cost=0) headers with these accurate ones.
         Err(denial) => {
+            if let Err(error) = service
+                .store
+                .refund_urls(
+                    batch_org(&auth),
+                    month_start(service.now()),
+                    u64::from(cost),
+                )
+                .await
+            {
+                tracing::warn!(%error, "quota refund failed after a licence refusal");
+            }
             let headers = denial.headers();
             let mut response = (*denial).into_response();
             set_license_headers(&mut response, headers);
@@ -1062,6 +1373,7 @@ pub async fn create_batch(
         expires_at: record.expires_at,
     };
 
+    METRICS.batch_created();
     spawn_batch(service.clone(), record);
 
     // 202: the batch is recorded and will run, but nothing has been audited
@@ -1115,17 +1427,23 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
                     })
                     .await
                 {
+                    METRICS.lease_renewal(false);
                     tracing::warn!(batch_id = lease_batch_id, error = %error, "failed to renew batch runner lease");
+                } else {
+                    METRICS.lease_renewal(true);
                 }
             }
         });
 
         // Keep the number of active batches bounded. A queued batch stays
         // Pending and readable until a slot frees.
+        METRICS.batch_queued();
         let _slot = run_slots
             .acquire()
             .await
             .expect("batch run slots are never closed");
+        METRICS.batch_started();
+        let started = std::time::Instant::now();
 
         // The orchestrator's observer is synchronous while a store write is
         // not. Outcomes go over a bounded channel to one writer task instead
@@ -1181,6 +1499,7 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
                     }
                     return;
                 };
+                METRICS.url_outcome(outcome.is_ok());
                 let item = (
                     item_id,
                     outcome
@@ -1255,6 +1574,7 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
             },
         };
         heartbeat.abort();
+        METRICS.batch_finished(state == BatchState::Failed, started.elapsed());
         for attempt in 0..3 {
             match service
                 .store
