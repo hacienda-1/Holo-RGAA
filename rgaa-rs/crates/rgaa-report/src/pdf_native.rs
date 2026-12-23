@@ -31,7 +31,9 @@ use krilla::tagging::{ContentTag, SpanTag, Tag, TagGroup, TagTree};
 use krilla::text::{Font, TextDirection};
 use krilla::{Document, SerializeSettings};
 
-use crate::declaration::{environnements_en_texte, environnements_utilises, DeclarationFrInput};
+use crate::declaration::{
+    environnements_en_texte, environnements_utilises_avec_preuves, DeclarationFrInput,
+};
 use crate::packs::{etat_fr, RECOURS_FR};
 use crate::ReportError;
 
@@ -410,7 +412,11 @@ pub fn declaration_fr_blocks(input: &DeclarationFrInput) -> Result<Vec<Block>, R
         .map(|p| p.page_type.clone())
         .collect::<Vec<_>>()
         .join(", ");
-    let environnements = environnements_utilises(input.navigateur_audit, input.environnements);
+    let environnements = environnements_utilises_avec_preuves(
+        input.navigateur_audit,
+        input.environnements,
+        input.preuves,
+    );
     let environnements_texte = environnements_en_texte(&environnements);
     out.extend([
         Block::Heading(2, "4. Établissement de cette déclaration".into()),
@@ -531,6 +537,7 @@ mod tests {
             pages: &pages,
             environnements: &[],
             navigateur_audit: Some("Obscura"),
+            preuves: &[],
             schema_pluriannuel_url: Some("https://example.test/schema"),
             plan_action_url: Some("https://example.test/plan"),
         })
@@ -640,6 +647,7 @@ mod tests {
             pages: &pages,
             environnements: &[],
             navigateur_audit: None,
+            preuves: &[],
             schema_pluriannuel_url: None,
             plan_action_url: None,
         })
