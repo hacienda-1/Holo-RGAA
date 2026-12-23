@@ -201,6 +201,7 @@ pub(crate) fn seo_snapshot(
         evidence_bundles: vec![],
         review_decisions: vec![],
         remediation_references: vec![],
+        provenance: vec![],
         report_fingerprint: None,
     };
     attach_imports(&mut run, imports)?;
@@ -225,9 +226,39 @@ pub(crate) fn seo_snapshot(
         })),
     };
     run.observations.push(record);
+    let missing: Vec<_> = ["gsc", "ga4", "psi", "crux"]
+        .into_iter()
+        .filter(|section| sections.get(section) != Some(&"present"))
+        .collect();
+    run.provenance
+        .push(seo_provenance(&run, rapport.version_referentiel, &missing));
     run.report_fingerprint = Some(format!("sha256:{hash}"));
     let canonical_run = run.canonical_json();
     Ok(serde_json::json!({"run": run, "canonical_run": canonical_run}))
+}
+
+/// Provenance contract of the SEO snapshot observation (the last one pushed on `run`).
+pub(crate) fn seo_provenance(
+    run: &rgaa_core::AuditRun,
+    version_referentiel: u32,
+    missing_sections: &[&str],
+) -> rgaa_core::ObservationProvenance {
+    let record = run.observations.last().expect("snapshot observation");
+    let provenance = rgaa_core::ObservationProvenance::for_record(
+        run,
+        record,
+        "SEO",
+        version_referentiel.to_string(),
+        &run.asset_id,
+    );
+    if missing_sections.is_empty() {
+        provenance
+    } else {
+        provenance.with_gap(
+            rgaa_core::ObservationStatus::Incomplete,
+            format!("sections absentes : {}", missing_sections.join(", ")),
+        )
+    }
 }
 
 pub(crate) fn validate_run_binding(
