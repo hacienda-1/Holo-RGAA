@@ -247,6 +247,8 @@ async fn ocr_texte_suspect_sur_une_image_texte() {
     // La preuve indique le moteur réellement utilisé (P-00 §5).
     assert_eq!(ocr_preuve.version_modele.as_deref(), Some("ocrs"));
     assert!(ocr_preuve.tests.iter().any(|t| t.id() == "1.8.1"));
+    // Bannière « SOLDES » sous `alt=""` : 1.8 et 1.2 (spec P-03 §6).
+    assert!(ocr_preuve.tests.iter().any(|t| t.id() == "1.2.1"));
     assert!(matches!(
         ocr_preuve.indice,
         Some(rgaa_analysis::Indice::Suspect { .. })
@@ -374,4 +376,81 @@ fn schema_des_mesures_sans_statut_ni_verdict() {
     assert!(!texte.contains("\"status\""));
     assert!(!texte.contains("\"verdict\""));
     assert!(texte.contains("alt-nom-fichier") || texte.contains("regles"));
+}
+
+async fn indice_clip(
+    classe: &str,
+    similarite: f64,
+    ancre: f64,
+    alt: &str,
+) -> rgaa_analysis::Indice {
+    let clip = FakeClip {
+        mesures: ClipMesures {
+            classe: classe.to_owned(),
+            score: 0.71,
+            similarite_alt: similarite,
+            ancre_hasard: ancre,
+        },
+    };
+    let plugin = ImagesPlugin::with_backends(None, Some(Arc::new(clip)));
+    let dom = rgaa_analysis::DomSnapshot::new(snapshot_json(ImageNode {
+        alt: Some(alt.to_owned()),
+        ..image_node()
+    }));
+    let resources = PngFetcher { bytes: png() };
+    let page = PageCapture {
+        url: "https://exemple.test",
+        dom_snapshot: &dom,
+        ax_tree: None,
+        screenshot: None,
+        dpr: 1.0,
+        resources: &resources,
+        lang_declared: None,
+    };
+    let preuves = plugin
+        .analyze(&page, &PluginOptions::default())
+        .await
+        .expect("preuves");
+    preuves
+        .into_iter()
+        .find(|p| p.mesures.get("clip").is_some())
+        .and_then(|p| p.indice)
+        .expect("indice CLIP")
+}
+
+#[tokio::test]
+async fn clip_photo_avec_alt_coherent_est_rassurant() {
+    let indice = indice_clip("une photo", 0.31, 0.22, "chat roux sur un canapé").await;
+    assert!(matches!(indice, rgaa_analysis::Indice::Rassurant { .. }));
+}
+
+#[tokio::test]
+async fn clip_photo_sans_alt_est_suspect_1_2() {
+    // L'inverse de « décorative avec alt » : image informative, alt vide.
+    let indice = indice_clip("une photo", 0.0, 0.0, "").await;
+    assert!(
+        matches!(&indice, rgaa_analysis::Indice::Suspect { raison } if raison.contains("1.2")),
+        "{indice:?}"
+    );
+}
+
+#[tokio::test]
+async fn clip_decorative_sans_alt_est_rassurant() {
+    let indice = indice_clip("un motif décoratif, un séparateur", 0.0, 0.0, "").await;
+    assert!(matches!(indice, rgaa_analysis::Indice::Rassurant { .. }));
+}
+
+#[tokio::test]
+async fn clip_decorative_avec_alt_est_suspect_1_2() {
+    let indice = indice_clip(
+        "un motif décoratif, un séparateur",
+        0.4,
+        0.2,
+        "séparateur orné",
+    )
+    .await;
+    assert!(
+        matches!(&indice, rgaa_analysis::Indice::Suspect { raison } if raison.contains("1.2")),
+        "{indice:?}"
+    );
 }

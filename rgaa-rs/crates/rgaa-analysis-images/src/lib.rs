@@ -450,7 +450,12 @@ fn preuve_ocr(
             }),
             ..Mesures::default()
         },
-        &["1.3.1", "1.8.1"],
+        // Texte porteur d'information sous un alt vide : 1.2 est aussi en cause.
+        if image_texte && alt.is_empty() {
+            &["1.2.1", "1.3.1", "1.8.1"]
+        } else {
+            &["1.3.1", "1.8.1"]
+        },
         Portee::Estimee,
         indice,
         empreinte,
@@ -473,19 +478,32 @@ fn preuve_clip(
         .cloned()
         .collect();
     let mesure = backend.analyze(image, alt, &melanges)?;
-    let sans_rapport = mesure.similarite_alt < mesure.ancre_hasard;
-    let decoratif_avec_alt = mesure.classe.contains("décoratif") && !alt.is_empty();
-    let indice = if sans_rapport {
+    let decoratif = mesure.classe.contains("décoratif");
+    let indice = if alt.is_empty() {
+        // Alt vide : la similarité n'a pas de sens, on juge la classe (1.2).
+        if mesure.classe.contains("texte") {
+            Some(Indice::Suspect {
+                raison: "capture de texte sans alternative (1.8)".to_owned(),
+            })
+        } else if ["photo", "graphique", "logo"]
+            .iter()
+            .any(|informative| mesure.classe.contains(informative))
+        {
+            Some(Indice::Suspect {
+                raison: "image informative probable avec un alt vide (1.2)".to_owned(),
+            })
+        } else {
+            Some(Indice::Rassurant {
+                raison: "alt vide cohérent avec une image décorative probable (1.2)".to_owned(),
+            })
+        }
+    } else if mesure.similarite_alt < mesure.ancre_hasard {
         Some(Indice::Suspect {
             raison: "alt sans rapport avec l'image (1.3)".to_owned(),
         })
-    } else if decoratif_avec_alt {
+    } else if decoratif {
         Some(Indice::Suspect {
             raison: "image décorative probable avec un alt non vide (1.2)".to_owned(),
-        })
-    } else if mesure.classe.contains("texte") && alt.is_empty() {
-        Some(Indice::Suspect {
-            raison: "capture de texte sans alternative (1.8)".to_owned(),
         })
     } else {
         Some(Indice::Rassurant {

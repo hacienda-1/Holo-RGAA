@@ -423,4 +423,30 @@ mod tests {
             "{error}"
         );
     }
+
+    // Généré par : ffmpeg -f lavfi -i sine=frequency=440:duration=1 -c:a libopus tone-opus.webm
+    // Taille + SHA-256 documentés dans tests/data/README.md (comme jfk.wav).
+    const TONE_OPUS_WEBM: &[u8] = include_bytes!("../tests/data/tone-opus.webm");
+
+    #[test]
+    fn webm_opus_without_ffmpeg_is_missing_proof() {
+        // symphonia n'est compilé qu'avec mp3/aac/isomp4 : le webm/opus relève
+        // du repli ffmpeg (spec P-04 §5), et sans lui la preuve est manquante.
+        let error = decode_with_ffmpeg(TONE_OPUS_WEBM, Some("webm"), false)
+            .expect_err("webm/opus n'est pas décodé nativement");
+        assert!(
+            error
+                .to_string()
+                .contains("preuve manquante (ffmpeg absent)"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    #[ignore = "ffmpeg requis sur la machine (cargo test -- --ignored)"]
+    fn webm_opus_is_decoded_by_the_ffmpeg_fallback() {
+        let audio = decode_with_ffmpeg(TONE_OPUS_WEBM, Some("webm"), true).expect("repli ffmpeg");
+        assert!(audio.via_ffmpeg);
+        assert!(!audio.samples.is_empty());
+    }
 }
