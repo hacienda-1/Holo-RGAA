@@ -99,6 +99,7 @@ pub(crate) async fn submit(
             reviewed_at: Utc::now().to_rfc3339(),
             reason: input.reason,
             evidence: Vec::new(),
+            qualification: None,
         },
     };
     let key = review_key(auth.id).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;

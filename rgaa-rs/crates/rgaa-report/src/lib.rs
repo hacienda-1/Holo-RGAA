@@ -16,6 +16,7 @@ pub mod brand;
 pub mod declaration;
 pub mod depot;
 pub mod eaa;
+pub mod environnements;
 pub mod format;
 pub mod gouvernance;
 pub mod grille;
@@ -49,6 +50,7 @@ pub use eaa::{
     EaaPublicInformation, EaaPublicInformationFormat, EaaReadinessGate, EaaReadinessIssue,
     EaaRequirementRecord, EaaRetentionCategory, EaaRetentionPolicy, EaaRetentionRule,
 };
+pub use environnements::environnements_du_bundle;
 pub use format::ReportFormat;
 pub use gouvernance::{autoriser_generation, OverrideGouvernance, PackVersion, PEREMPTION_JOURS};
 pub use grille::render_grille_csv;
@@ -814,6 +816,7 @@ mod tests {
                             reviewed_at: "2026-12-03T10:00:00Z".into(),
                             reason: "manual criterion reviewed".into(),
                             evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:review")],
+                            qualification: None,
                         });
                     }
                     criterion
@@ -846,6 +849,7 @@ mod tests {
             reviewed_at: "2026-12-03T10:00:00Z".into(),
             reason: "shared header failure confirmed".into(),
             evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:header")],
+            qualification: None,
         });
         let transverse = PageResult {
             url: rgaa_core::TRANSVERSE_PAGE_URL.into(),
@@ -901,6 +905,7 @@ mod tests {
             reviewed_at: "2026-11-30T10:00:00Z".into(),
             reason: "checked by hand".into(),
             evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:reviewed")],
+            qualification: None,
         });
         let mut legacy_deterministic = result("1.3", CriterionStatus::Pass);
         legacy_deterministic.source = "axe-core".into();
@@ -937,6 +942,7 @@ mod tests {
             reviewed_at: "2026-11-30T09:00:00Z".into(),
             reason: "alternative checked by hand".into(),
             evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:first")],
+            qualification: None,
         });
         assert_eq!(verified_status_for(&criterion), Some(CriterionStatus::Pass));
 
@@ -946,6 +952,7 @@ mod tests {
             reviewed_at: "2026-11-30T10:00:00Z".into(),
             reason: "alternative is not relevant".into(),
             evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:second")],
+            qualification: None,
         });
         assert_eq!(verified_status_for(&criterion), Some(CriterionStatus::Fail));
         assert_eq!(criterion.automated_verdict, Some(AutomatedVerdict::Fail));
@@ -971,6 +978,7 @@ mod tests {
             reviewed_at: "2026-11-30T10:00:00Z".into(),
             reason: "pending".into(),
             evidence: criterion.evidence.clone(),
+            qualification: None,
         });
         assert_eq!(verified_status_for(&criterion), None);
     }

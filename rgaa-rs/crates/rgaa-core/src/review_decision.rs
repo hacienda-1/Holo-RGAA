@@ -256,6 +256,7 @@ mod tests {
             reviewed_at: "2026-10-07T10:00:00Z".to_string(),
             reason: "alternative présente".to_string(),
             evidence: Vec::new(),
+            qualification: None,
         }
     }
 

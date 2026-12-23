@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use chrono::{DateTime, SecondsFormat, Utc};
 use clap::ValueEnum;
 use rgaa_core::{
-    AuditResult, CriterionResult, CriterionStatus, EvidenceRef, ReviewEvent, RgaaCriteria,
-    TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE,
+    AuditResult, CriterionResult, CriterionStatus, EvidenceRef, ReviewEvent, ReviewQualification,
+    RgaaCriteria, UserImpact, TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE,
 };
 
 use crate::commands::CommonArgs;
@@ -22,6 +22,25 @@ pub enum ReviewStatus {
     Pass,
     Fail,
     NotApplicable,
+}
+
+/// User impact a reviewer attaches to a failed criterion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub enum ImpactArg {
+    Mineur,
+    Majeur,
+    Bloquant,
+}
+
+impl From<ImpactArg> for UserImpact {
+    fn from(impact: ImpactArg) -> Self {
+        match impact {
+            ImpactArg::Mineur => Self::Mineur,
+            ImpactArg::Majeur => Self::Majeur,
+            ImpactArg::Bloquant => Self::Bloquant,
+        }
+    }
 }
 
 impl From<ReviewStatus> for CriterionStatus {
@@ -61,6 +80,15 @@ pub struct ReviewArgs {
     /// Exact page URL when the criterion occurs on multiple pages.
     #[clap(long)]
     pub url: Option<String>,
+    /// User impact of the non-conformity: mineur, majeur or bloquant (only with --status fail).
+    #[clap(long, value_enum)]
+    pub impact: Option<ImpactArg>,
+    /// Mark the non-conformity as a quick win (only with --status fail).
+    #[clap(long)]
+    pub quick_win: bool,
+    /// Assistive technology used for this decision, for example "NVDA 2026.3".
+    #[clap(long, value_name = "NAME")]
+    pub assistive_technology: Option<String>,
 }
 
 /// Errors returned when a review cannot be applied to a criterion result.
@@ -114,8 +142,17 @@ pub fn apply_review(
         reviewed_at: reviewed_at.to_rfc3339_opts(SecondsFormat::Secs, true),
         reason: reason.to_owned(),
         evidence: result.evidence.clone(),
+        qualification: None,
     });
     Ok(())
+}
+
+/// Attaches the reviewer's impact, quick-win flag and assistive technology to
+/// the decision `apply_review` just recorded.
+fn qualify(result: &mut CriterionResult, qualification: Option<ReviewQualification>) {
+    if let Some(event) = result.review_events.last_mut() {
+        event.qualification = qualification;
+    }
 }
 
 /// Reads an audit, records exactly one criterion review, and writes the updated JSON.
@@ -133,6 +170,31 @@ pub fn run(args: ReviewArgs) -> Result<i32, CliError> {
             args.input.display()
         ))
     })?;
+    if (args.impact.is_some() || args.quick_win) && args.status != ReviewStatus::Fail {
+        return Err(CliError::invalid_input(
+            "--impact and --quick-win qualify a non-conformity: use them with --status fail"
+                .to_string(),
+        ));
+    }
+    if args.quick_win && args.impact.is_none() {
+        return Err(CliError::invalid_input(
+            "--quick-win requires --impact: the quick-win flag is recorded on the reviewed \
+             non-conformity together with its impact"
+                .to_string(),
+        ));
+    }
+    let assistive_technology = args
+        .assistive_technology
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned);
+    let qualification = (args.impact.is_some() || args.quick_win || assistive_technology.is_some())
+        .then(|| ReviewQualification {
+            impact: args.impact.map(Into::into),
+            quick_win: args.quick_win,
+            technologie_assistance: assistive_technology,
+        });
     let mut audit: AuditResult = serde_json::from_str(&raw)
         .map_err(|error| CliError::invalid_input(format!("invalid audit JSON: {error}")))?;
     let evidence = args
@@ -175,6 +237,7 @@ pub fn run(args: ReviewArgs) -> Result<i32, CliError> {
                 Utc::now(),
                 &args.reason,
             )
+            .map(|()| qualify(result, qualification.clone()))
         }
         ReviewTarget::Site(criterion_index) => {
             let result = &mut audit.site_criteria[criterion_index];
@@ -188,6 +251,7 @@ pub fn run(args: ReviewArgs) -> Result<i32, CliError> {
                 Utc::now(),
                 &args.reason,
             )
+            .map(|()| qualify(result, qualification.clone()))
         }
     }
     .map_err(|error| CliError::invalid_input(error.to_string()))?;

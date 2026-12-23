@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::propose_impact_for_criterion;
 use crate::{
     AuditResult, AuditType, CheckpointResult, CrawlConfig, CriterionResult, CriterionStatus,
     DomainObservation, Finding, NonConformity, PageError, RgaaError, UserImpact, Violation,
@@ -340,6 +341,7 @@ impl TryFrom<AuditResult> for AuditBundle {
 
     fn try_from(result: AuditResult) -> Result<Self, Self::Error> {
         let mut findings = Vec::new();
+        let mut non_conformities = Vec::new();
         let mut page_audits = Vec::with_capacity(result.pages.len());
 
         for (page_idx, page) in result.pages.into_iter().enumerate() {
@@ -347,6 +349,7 @@ impl TryFrom<AuditResult> for AuditBundle {
             let mut page_findings = Vec::new();
 
             for criterion in &page.criteria {
+                non_conformities.extend(non_conformities_of(&page_id, &page.url, criterion)?);
                 for violation in &criterion.violations {
                     let finding = finding_from_violation(
                         violation,
@@ -418,7 +421,7 @@ impl TryFrom<AuditResult> for AuditBundle {
             domain_observations: result.domain_observations,
             controls: Vec::new(),
             findings,
-            non_conformities: Vec::new(),
+            non_conformities,
             checkpoints: Vec::new(),
             summary: AuditSummary {
                 total_pages: page_count,
@@ -432,6 +435,56 @@ impl TryFrom<AuditResult> for AuditBundle {
             },
         })
     }
+}
+
+/// Non-conformities of one failed criterion on one page: one per violation
+/// (several per criterion and page, like Ara's `NotCompliantItem`), or a single
+/// one when a reviewer failed the criterion without any violation. The machine
+/// only proposes an impact (R3); the impact and quick-win flag come from the
+/// latest review event that states them (R5).
+fn non_conformities_of(
+    page_id: &str,
+    page_url: &str,
+    criterion: &CriterionResult,
+) -> Result<Vec<NonConformity>, RgaaError> {
+    if criterion.status != CriterionStatus::Fail {
+        return Ok(Vec::new());
+    }
+    let descriptions: Vec<String> = if criterion.violations.is_empty() {
+        vec![criterion
+            .justification
+            .clone()
+            .unwrap_or_else(|| criterion.title.clone())]
+    } else {
+        criterion
+            .violations
+            .iter()
+            .map(|violation| violation.description.clone())
+            .collect()
+    };
+    let decision = criterion.review_events.iter().rev().find_map(|event| {
+        let qualification = event.qualification.as_ref()?;
+        Some((qualification.impact?, qualification.quick_win, event))
+    });
+    descriptions
+        .into_iter()
+        .enumerate()
+        .map(|(index, description)| {
+            let mut item = NonConformity::new(
+                format!("nc-{page_id}-{}-{index}", criterion.criterion_id),
+                criterion.criterion_id.clone(),
+                page_url,
+                description,
+            );
+            if let Some(impact) = propose_impact_for_criterion(&criterion.criterion_id) {
+                item.set_proposed_impact(impact);
+            }
+            if let Some((impact, quick_win, event)) = decision {
+                item.record_review(impact, quick_win, &event.author, &event.reviewed_at)?;
+            }
+            Ok(item)
+        })
+        .collect()
 }
 
 fn finding_from_violation(
@@ -687,6 +740,99 @@ mod tests {
         // Existing page-processing semantics remain independent from verdict coverage.
         assert!(bundle.pages[0].completed);
         assert_eq!(bundle.summary.completed_pages, 1);
+    }
+
+    fn reviewed(impact: Option<UserImpact>, quick_win: bool) -> crate::ReviewEvent {
+        crate::ReviewEvent {
+            status: CriterionStatus::Fail,
+            author: "relectrice".into(),
+            reviewed_at: "2026-12-22T10:00:00Z".into(),
+            reason: "constat confirmé".into(),
+            evidence: Vec::new(),
+            qualification: Some(crate::ReviewQualification {
+                impact,
+                quick_win,
+                technologie_assistance: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_failed_criterion_becomes_one_non_conformity_per_violation_without_impact() {
+        let mut result = sample_audit_result();
+        let mut second = result.pages[0].criteria[0].violations[0].clone();
+        second.description = "Second image without alt".into();
+        result.pages[0].criteria[0].violations.push(second);
+        let bundle = AuditBundle::try_from(result).unwrap();
+
+        assert_eq!(bundle.non_conformities.len(), 2);
+        assert_ne!(bundle.non_conformities[0].id, bundle.non_conformities[1].id);
+        let first = &bundle.non_conformities[0];
+        assert_eq!(first.criterion_id, "1.1");
+        assert_eq!(first.page_url, "https://example.test");
+        assert_eq!(first.description, "Missing alt");
+        // Nobody reviewed it: no impact, and the machine proposes none for 1.1.
+        assert_eq!(first.authoritative_impact(), None);
+        assert_eq!(first.proposed_user_impact, None);
+        assert!(!first.quick_win);
+    }
+
+    #[test]
+    fn the_reviewer_sets_impact_and_quick_win_the_machine_only_proposes() {
+        let mut result = sample_audit_result();
+        result.pages[0].criteria[0].criterion_id = "12.9".into();
+        result.pages[0].criteria[0]
+            .review_events
+            .push(reviewed(Some(UserImpact::Majeur), true));
+        let bundle = AuditBundle::try_from(result).unwrap();
+
+        let item = &bundle.non_conformities[0];
+        assert_eq!(item.authoritative_impact(), Some(UserImpact::Majeur));
+        assert!(item.quick_win);
+        assert_eq!(item.impact_review.as_ref().unwrap().author, "relectrice");
+        // The 12.9 proposal stays a proposal beside the reviewed impact (R3).
+        assert_eq!(item.proposed_user_impact, Some(UserImpact::Bloquant));
+    }
+
+    #[test]
+    fn a_proposal_alone_never_becomes_the_impact() {
+        let mut result = sample_audit_result();
+        result.pages[0].criteria[0].criterion_id = "12.9".into();
+        let bundle = AuditBundle::try_from(result).unwrap();
+
+        let item = &bundle.non_conformities[0];
+        assert_eq!(item.proposed_user_impact, Some(UserImpact::Bloquant));
+        assert_eq!(item.authoritative_impact(), None);
+    }
+
+    #[test]
+    fn passing_or_unqualified_review_creates_no_impact_and_a_pass_no_non_conformity() {
+        let mut result = sample_audit_result();
+        result.pages[0].criteria[0].status = CriterionStatus::Pass;
+        assert!(AuditBundle::try_from(result)
+            .unwrap()
+            .non_conformities
+            .is_empty());
+
+        let mut result = sample_audit_result();
+        let mut event = reviewed(None, false);
+        event.qualification = None;
+        result.pages[0].criteria[0].review_events.push(event);
+        let bundle = AuditBundle::try_from(result).unwrap();
+        assert_eq!(bundle.non_conformities[0].authoritative_impact(), None);
+    }
+
+    #[test]
+    fn a_reviewer_fail_without_violation_still_yields_one_non_conformity() {
+        let mut result = sample_audit_result();
+        result.pages[0].criteria[0].violations.clear();
+        result.pages[0].criteria[0].justification = Some("Piège clavier constaté".into());
+        let bundle = AuditBundle::try_from(result).unwrap();
+        assert_eq!(bundle.non_conformities.len(), 1);
+        assert_eq!(
+            bundle.non_conformities[0].description,
+            "Piège clavier constaté"
+        );
     }
 
     #[test]

@@ -36,6 +36,7 @@ pub fn generate_html_report_with_brand(
     }
     write_html_domain_observations(&mut html, bundle);
     write_html_findings(&mut html, bundle);
+    crate::environnements::write_html_environnements(&mut html, bundle);
     crate::non_conformity::write_html_non_conformities(&mut html, bundle);
     write_html_all_criteria(&mut html, bundle);
     // White label: the vendor name only signs unbranded reports.
@@ -1047,6 +1048,7 @@ mod tests {
             reviewed_at: "2026-10-07T12:00:00Z".into(),
             reason: "Alternative incomplète".into(),
             evidence: vec![EvidenceRef::new("dom", "sha256:test")],
+            qualification: None,
         });
         bundle.pages.push(PageAudit {
             page_id: "p1".into(),

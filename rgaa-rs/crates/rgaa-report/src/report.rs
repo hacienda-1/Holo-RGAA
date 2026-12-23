@@ -86,6 +86,7 @@ fn render_markdown(bundle: &AuditBundle) -> String {
     let _ = writeln!(out);
 
     write_markdown_sources(&mut out, bundle);
+    crate::environnements::write_markdown_environnements(&mut out, bundle);
     crate::non_conformity::write_markdown_non_conformities(&mut out, bundle);
 
     let findings = all_findings(bundle);

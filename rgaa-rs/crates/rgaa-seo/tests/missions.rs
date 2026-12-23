@@ -69,6 +69,7 @@ fn decision(r: &Resultat, geste: Geste, date: &str) -> ReviewDecision {
         reviewed_at: date.to_owned(),
         reason: String::new(),
         evidence: Vec::new(),
+        qualification: None,
     };
     ReviewDecision::sur_page(
         r.controle.clone(),
