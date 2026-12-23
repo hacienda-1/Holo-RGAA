@@ -241,3 +241,34 @@ async fn purge_applies_each_duration_spares_declared_audits_and_journals_the_run
     .expect("journal");
     assert_eq!(journal, 1, "every purge is journaled");
 }
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+async fn an_eaa_dossier_stays_readable_through_its_effective_retention() {
+    let storage = storage().await;
+    let pool = storage.pool();
+    let org = organization(pool, None).await;
+    let compte: Uuid = sqlx::query_scalar(
+        "INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'compte') RETURNING id",
+    )
+    .bind(org)
+    .fetch_one(pool)
+    .await
+    .expect("compte");
+    // expires_at = creation + 30 days, created 6 months ago.
+    let created = Utc::now() - Duration::days(180);
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO eaa_dossiers (id, org_id, compte_id, dossier, archive, created_at, expires_at) VALUES ($1, $2, $3, '{}', '\\x00', $4, $5)")
+        .bind(id).bind(org).bind(compte).bind(created).bind(created + Duration::days(30))
+        .execute(pool).await.expect("eaa dossier");
+
+    let read = storage
+        .get_eaa_dossier(org, compte, id)
+        .await
+        .expect("read")
+        .expect("a 6-month-old dossier is still readable");
+    assert!(
+        read.expires_at >= created + Duration::days(i64::from(eaa_retention_effective(0))),
+        "the reported expiry is the effective one"
+    );
+}

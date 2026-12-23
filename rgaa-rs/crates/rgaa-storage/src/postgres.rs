@@ -1055,11 +1055,14 @@ impl Storage for PostgresStorage {
         id: Uuid,
     ) -> Result<Option<EaaDossierArchive>, StorageError> {
         let row = sqlx::query_as::<_, (Value, Vec<u8>, DateTime<Utc>, DateTime<Utc>)>(
-            "SELECT dossier, archive, created_at, expires_at FROM eaa_dossiers WHERE id = $1 AND org_id = $2 AND compte_id = $3 AND expires_at > NOW()",
+            // Readable for the whole effective retention: an `expires_at` shorter
+            // than the 5-year floor (legacy rows, short operator setting) is ignored.
+            "SELECT dossier, archive, created_at, GREATEST(expires_at, created_at + make_interval(days => $4)) AS expires_at FROM eaa_dossiers WHERE id = $1 AND org_id = $2 AND compte_id = $3 AND GREATEST(expires_at, created_at + make_interval(days => $4)) > NOW()",
         )
         .bind(id)
         .bind(org_id)
         .bind(compte_id)
+        .bind(crate::EAA_PLANCHER_JOURS as i32)
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.map(

@@ -544,6 +544,18 @@ async fn eaa_dossiers_are_account_scoped_expire_and_cascade_on_account_delete() 
         )
         .await
         .expect("save expired dossier");
+    // An `expires_at` shorter than the 5-year floor does not hide the dossier.
+    assert!(storage
+        .get_eaa_dossier(org.id, other_account, expired_id)
+        .await
+        .expect("floored read")
+        .is_some());
+    // Past the effective retention it is hidden.
+    sqlx::query("UPDATE eaa_dossiers SET created_at = NOW() - interval '6 years' WHERE id = $1")
+        .bind(expired_id)
+        .execute(storage.pool())
+        .await
+        .expect("age dossier");
     assert!(storage
         .get_eaa_dossier(org.id, other_account, expired_id)
         .await
