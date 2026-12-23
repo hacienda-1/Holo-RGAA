@@ -63,6 +63,32 @@ fn main() -> anyhow::Result<()> {
         .block_on(run())
 }
 
+/// Daily data-retention purge (#1051, décision 34): the entry point of
+/// `PostgresStorage::purge_retention`. Every run is journaled per organization
+/// in `retention_purges`.
+///
+/// shortcut: the declarations table (#1058) does not exist, so the predicate
+/// answers "valid declaration" for every audit, log and dossier and only
+/// batches older than 12 months are purged; swap in a real lookup when #1058
+/// lands.
+fn spawn_retention_job(storage: Arc<PostgresStorage>) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
+        loop {
+            interval.tick().await;
+            if let Err(error) = storage
+                .purge_retention(
+                    chrono::Utc::now(),
+                    &rgaa_storage::declaration_valide_par_precaution,
+                )
+                .await
+            {
+                tracing::error!(error = %error, "daily retention purge failed");
+            }
+        }
+    });
+}
+
 async fn run() -> anyhow::Result<()> {
     let subscriber = FmtSubscriber::builder()
         .with_max_level(Level::INFO)
@@ -72,8 +98,8 @@ async fn run() -> anyhow::Result<()> {
     let database_url =
         std::env::var("DATABASE_URL").unwrap_or_else(|_| "postgres://localhost/rgaa".into());
 
-    let storage: Arc<dyn rgaa_storage::Storage> =
-        Arc::new(PostgresStorage::new(&database_url).await?);
+    let postgres = Arc::new(PostgresStorage::new(&database_url).await?);
+    let storage: Arc<dyn rgaa_storage::Storage> = postgres.clone();
     // API requests persist through tenant-scoped storage after evaluation.
     let orchestrator = Arc::new(Orchestrator::new());
     let batch_orchestrator = Arc::new(Orchestrator::with_storage(storage.clone()));
@@ -120,6 +146,8 @@ async fn run() -> anyhow::Result<()> {
         batches,
         eaa_retention_days,
     };
+
+    spawn_retention_job(postgres);
 
     let retention_store = state.storage.clone();
     tokio::spawn(async move {

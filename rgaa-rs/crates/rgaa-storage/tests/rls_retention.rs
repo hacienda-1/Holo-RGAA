@@ -5,7 +5,7 @@
 //! `DATABASE_URL=... cargo nextest run -p rgaa-storage --test rls_retention --run-ignored ignored-only`.
 
 use chrono::{DateTime, Duration, Utc};
-use rgaa_storage::{DeclarationValide, PostgresStorage};
+use rgaa_storage::{declaration_valide_par_precaution, PostgresStorage, Storage};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -152,25 +152,51 @@ async fn purge_applies_each_duration_spares_declared_audits_and_journals_the_run
     sqlx::query("INSERT INTO audit_batches (batch_id, record, created_at, expires_at, org_id) VALUES ($1, '{}', $2, $2, $3)")
         .bind(Uuid::new_v4().to_string()).bind(recent).bind(default_org).execute(pool).await.expect("old batch");
 
-    let declarations = [DeclarationValide {
-        org_id: default_org,
-        audit_id: kept.clone(),
-        valide_jusqu_a: now + Duration::days(30),
-    }];
-    let reports = storage
-        .purge_retention(now, &declarations)
+    // EAA dossiers are technical documentation: 5 years like audits, never the
+    // 90 days of generated exports, even once their own `expires_at` has passed.
+    let compte: Uuid = sqlx::query_scalar(
+        "INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'compte') RETURNING id",
+    )
+    .bind(default_org)
+    .fetch_one(pool)
+    .await
+    .expect("compte");
+    for created_at in [now - Duration::days(180), old] {
+        sqlx::query("INSERT INTO eaa_dossiers (id, org_id, compte_id, dossier, archive, created_at, expires_at) VALUES ($1, $2, $3, '{}', '\\x00', $4, $5)")
+            .bind(Uuid::new_v4()).bind(default_org).bind(compte).bind(created_at).bind(now - Duration::days(1))
+            .execute(pool).await.expect("eaa dossier");
+    }
+
+    // The job's predicate covers everything: no audit or dossier may be purged
+    // in doubt (only the 12-month-old batch, which no declaration covers).
+    let before = count(pool, "audits", default_org).await;
+    storage
+        .purge_retention(now, &declaration_valide_par_precaution)
         .await
-        .expect("purge");
+        .expect("cautious purge");
+    assert_eq!(count(pool, "audits", default_org).await, before);
+    assert_eq!(count(pool, "eaa_dossiers", default_org).await, 2);
+    assert_eq!(count(pool, "audit_batches", default_org).await, 0);
+
+    let kept_id = kept.clone();
+    let valide = move |org: Uuid, id: &str| org == default_org && id == kept_id;
+    let reports = storage.purge_retention(now, &valide).await.expect("purge");
 
     let report = reports
         .iter()
         .find(|r| r.org_id == default_org)
         .expect("report");
-    assert_eq!(
-        (report.audits, report.preuves, report.audits_proteges),
-        (1, 1, 1)
+    assert_eq!((report.audits, report.preuves), (1, 1));
+    assert!(
+        report.proteges >= 1,
+        "the declared audit is reported as kept"
     );
-    assert_eq!(report.batches, 1);
+    assert_eq!(report.dossiers_eaa, 1, "only the 6-year-old dossier goes");
+    assert_eq!(
+        count(pool, "eaa_dossiers", default_org).await,
+        1,
+        "a 6-month-old EAA dossier is never purged"
+    );
     assert_eq!(
         count(pool, "audits", default_org).await,
         2,

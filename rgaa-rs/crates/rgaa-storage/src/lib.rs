@@ -7,7 +7,9 @@ pub use repository::{
     compute_bundle_hash, hash_api_key, ApiKeyRow, AuditRow, CriterionResultRow, FindingRow,
     OrganizationRow, Repository,
 };
-pub use retention::{audits_proteges, DeclarationValide, PurgeReport, Seuils};
+pub use retention::{
+    declaration_valide_par_precaution, partitionner, DeclarationValide, PurgeReport, Seuils,
+};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -104,9 +106,33 @@ pub struct EaaDossierArchive {
     pub expires_at: DateTime<Utc>,
 }
 
+/// Opens a transaction scoped to `org_id` for the row-level-security policies
+/// of migration 022: `app.org_id` is set with `SET LOCAL` semantics
+/// (`set_config(..., true)`), so it dies with the transaction and can never
+/// leak to the next user of the pooled connection. Every statement on a tenant
+/// table (audits, evidence, batches, accounts, assets) must run inside one.
+pub async fn begin_tenant(
+    pool: &PgPool,
+    org_id: Uuid,
+) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT set_config('app.org_id', $1, true)")
+        .bind(org_id.to_string())
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
 #[async_trait]
 pub trait Storage: Send + Sync {
     fn pool(&self) -> &PgPool;
+    /// See [`begin_tenant`].
+    async fn tenant_tx(
+        &self,
+        org_id: Uuid,
+    ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, StorageError> {
+        Ok(begin_tenant(self.pool(), org_id).await?)
+    }
     async fn save_audit(&self, audit: &AuditResult) -> Result<String, StorageError>;
     async fn get_audit(&self, id: &str) -> Result<Option<AuditResult>, StorageError>;
     async fn list_audits(

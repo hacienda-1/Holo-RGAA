@@ -1,7 +1,9 @@
 -- Data retention (#1051, décision 34).
 --
 -- Audits and their evidence are kept 5 years unless the organization sets its
--- own duration. Batches and logs (12 months) and exports (90 days) are fixed.
+-- own duration; EAA technical dossiers follow the same rule (the glossary
+-- requires 5 years). Batches and logs (12 months) are fixed. Generated export
+-- files (90 days) have no table yet, so nothing here purges them.
 ALTER TABLE organizations
     ADD COLUMN IF NOT EXISTS retention_audit_years INT NOT NULL DEFAULT 5
     CHECK (retention_audit_years > 0);
@@ -17,8 +19,8 @@ CREATE TABLE retention_purges (
     preuves BIGINT NOT NULL,
     journaux BIGINT NOT NULL,
     batches BIGINT NOT NULL,
-    exports BIGINT NOT NULL,
-    audits_proteges BIGINT NOT NULL
+    dossiers_eaa BIGINT NOT NULL,
+    proteges BIGINT NOT NULL
 );
 
 CREATE INDEX retention_purges_org_purged_at ON retention_purges (org_id, purged_at DESC);

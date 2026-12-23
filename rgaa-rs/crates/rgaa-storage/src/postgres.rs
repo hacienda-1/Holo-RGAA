@@ -79,21 +79,11 @@ impl PostgresStorage {
         &self.pool
     }
 
-    /// Opens a transaction scoped to `org_id` for the row-level-security
-    /// policies of migration 022: `app.org_id` is set with `SET LOCAL`
-    /// semantics, so it dies with the transaction and can never leak to the
-    /// next user of the pooled connection. Every statement on a tenant table
-    /// must run inside one of these.
-    pub async fn tenant_tx(
-        &self,
-        org_id: Uuid,
-    ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, StorageError> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("SELECT set_config('app.org_id', $1, true)")
-            .bind(org_id.to_string())
-            .execute(&mut *tx)
-            .await?;
-        Ok(tx)
+    /// Wraps an already-migrated pool, e.g. one whose connections run as a
+    /// restricted role. Does not run migrations.
+    #[must_use]
+    pub fn from_pool(pool: PgPool) -> Self {
+        Self { pool }
     }
 }
 
