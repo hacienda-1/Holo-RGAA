@@ -66,6 +66,10 @@ Le profil minimal cible au plus 8 outils visibles :
 
 Les profils spécialisés ajoutent uniquement leurs outils métier. La cible est de 20 à 28 outils visibles par profil, jamais 60.
 
+## Profils implémentés (MCP-03)
+
+`ToolServer::with_capability_profile` sélectionne `minimal`, `a11y`, `seo`, `account` ou `developer`; le binaire stdio accepte aussi `RGAA_MCP_PROFILE` (défaut `developer`, valeur inconnue refusée au démarrage). Le défaut préserve les intégrations existantes; les serveurs de production peuvent choisir explicitement leur profil. Chaque filtre s'applique à la découverte et au dispatch MCP, y compris HTTP, avant le contrôle de groupe/licence. `minimal` expose les six outils d'audit et de lecture RGAA initiaux, plus les trois outils `audit.batch_run`, `audit.batch_status` et `audit.batch_result` (MCP-04, #1038), soit neuf outils : au-dessus de la cible de huit tant que `analyze` et `a11y.get_test_methodology` y restent (décision produit ouverte). `catalog.search` (MCP-05) pourra rejoindre ce profil dans son ticket.
+
 ## Hors périmètre
 
 - Réécriture du moteur d’audit.

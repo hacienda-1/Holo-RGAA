@@ -40,6 +40,16 @@ async fn run() -> anyhow::Result<()> {
         Arc::new(OrchestrationService::new()),
         configured_audit_storage(),
         Arc::new(RegistryAnalysisService::with_bridge(bridge)),
+    )
+    .with_capability_profile(
+        std::env::var("RGAA_MCP_PROFILE")
+            .ok()
+            .map(|name| {
+                rgaa_mcp::registry::CapabilityProfile::parse(&name)
+                    .ok_or_else(|| anyhow::anyhow!("unknown RGAA_MCP_PROFILE: {name}"))
+            })
+            .transpose()?
+            .unwrap_or_default(),
     );
     service.serve(stdio()).await?.waiting().await?;
     Ok(())
