@@ -130,6 +130,9 @@ pub(crate) fn seo_snapshot(
             "crux" => "crux",
             _ => return Err(McpFailure::invalid("fournisseur SEO inconnu")),
         };
+        // Les mesures figées se calculent sur les requêtes en clair : la copie stockée est hachée,
+        // celle qui rejoint l'instantané ne l'est qu'après ce calcul.
+        let clair = import.data.clone();
         anonymize_search_queries(&mut import.data);
         let key = (section, import.scope.clone(), import.period.clone());
         if !sections_seen.insert(key) && !matches!(section, "psi" | "crux") {
@@ -147,24 +150,26 @@ pub(crate) fn seo_snapshot(
             let existing = values.as_array_mut().ok_or_else(|| {
                 McpFailure::invalid(format!("section {section} attendue comme tableau"))
             })?;
-            let mut data = import.data.clone();
+            let mut data = clair;
             let incoming = data.as_array_mut().ok_or_else(|| {
                 McpFailure::invalid(format!("section {section} attendue comme tableau"))
             })?;
             existing.append(incoming);
             existing.sort_by_key(Value::to_string);
         } else if let Some(existing) = object.get(section) {
-            let existing =
+            let mut existing =
                 serde_json::to_value(existing).map_err(|e| McpFailure::invalid(e.to_string()))?;
+            anonymize_search_queries(&mut existing);
             if existing != import.data {
                 return Err(McpFailure::invalid(format!(
                     "imports SEO {section} incompatibles"
                 )));
             }
         } else {
-            object.insert(section.into(), import.data.clone());
+            object.insert(section.into(), clair);
         }
     }
+    freeze_query_measures(&mut snapshot_value)?;
     anonymize_search_queries(&mut snapshot_value);
     let snapshot_bytes = serde_json::to_vec(&snapshot_value)
         .map_err(|e| McpFailure::invalid(format!("instantané : {e}")))?;
@@ -244,6 +249,23 @@ pub(crate) fn validate_run_binding(
         return Err(McpFailure::invalid("liaison de l'audit run non autorisée"));
     }
     Ok(binding)
+}
+
+/// Calcule, sur les requêtes encore en clair, les agrégats que lisent O24–O29, G10 et Q10 et les
+/// ajoute à l'instantané : une fois les requêtes hachées, ces contrôles ne peuvent plus les mesurer.
+fn freeze_query_measures(snapshot: &mut Value) -> Result<(), McpFailure> {
+    let bytes = serde_json::to_vec(snapshot)
+        .map_err(|e| McpFailure::invalid(format!("instantané : {e}")))?;
+    let clear = rgaa_seo::lire(&bytes).map_err(|e| McpFailure::invalid(e.to_string()))?;
+    if let (Some(mesures), Some(object)) =
+        (rgaa_seo::figer_mesures(&clear), snapshot.as_object_mut())
+    {
+        object.insert(
+            "mesures_figees".into(),
+            serde_json::to_value(mesures).map_err(|e| McpFailure::execution(e.to_string()))?,
+        );
+    }
+    Ok(())
 }
 
 fn anonymize_search_queries(value: &mut Value) {
@@ -446,8 +468,8 @@ mod tests {
     use super::{seo_snapshot, valid_sha256, SeoRunBinding, SeoSnapshotInput};
     use serde_json::{json, Value};
 
-    /// Contrôles qui lisent le texte de la requête : sur un instantané stocké, ils ne peuvent
-    /// plus rien mesurer (la requête y est une empreinte) et doivent le dire.
+    /// Contrôles qui lisent le texte de la requête : sur un instantané stocké, ils lisent les
+    /// mesures figées avant le hachage.
     const MESURES_DE_REQUETE: [&str; 8] = ["O24", "O25", "O26", "O27", "O28", "O29", "G10", "Q10"];
 
     fn resultats_de_requete(requetes: &[&str]) -> (Vec<Value>, String) {
@@ -486,28 +508,44 @@ mod tests {
     }
 
     #[test]
-    fn stored_snapshot_reveals_no_query_text_through_derived_measures() {
-        // Deux jeux de requêtes de forme opposée : courte et neutre, longue, question et commerciale.
-        let (courtes, stocke_a) = resultats_de_requete(&["crm"]);
-        let (longues, stocke_b) =
-            resultats_de_requete(&["comment acheter un crm pas cher avec devis pour une pme"]);
-        assert!(!stocke_a.contains("\"crm\"") && !stocke_b.contains("acheter"));
-        // Aucune mesure ne dépend de la forme de la requête : mêmes résultats dans les deux cas.
-        assert_eq!(courtes, longues);
-        for r in &courtes {
-            assert_eq!(r["verdict"], "non_evalue", "{r}");
-            assert!(
-                r["valeurs"].get("conversationnelles").is_none()
-                    && r["valeurs"].get("intention").is_none()
-                    && r["valeurs"].get("densite_pct").is_none(),
-                "mesure dérivée du texte de la requête : {r}"
-            );
-        }
-        let ids: Vec<&str> = courtes
+    fn stored_snapshot_evaluates_query_controls_from_frozen_measures() {
+        let (mesures, stocke) =
+            resultats_de_requete(&["crm", "comment acheter un crm pas cher avec devis"]);
+        let ids: Vec<&str> = mesures
             .iter()
             .filter_map(|r| r["controle"].as_str())
             .collect();
         assert_eq!(ids, MESURES_DE_REQUETE);
+        // Aucune page dans cet instantané : O24–O29 n'ont rien mesuré à figer.
+        assert_eq!(mesures[0]["verdict"], "non_evalue");
+        let g10 = mesures
+            .iter()
+            .find(|r| r["controle"] == "G10")
+            .expect("G10");
+        assert_eq!(g10["verdict"], "rien_a_signaler");
+        assert_eq!(g10["valeurs"]["part"], 0.5);
+        assert_eq!(g10["valeurs"]["mesure"], "mesure figée à la collecte");
+        assert!(stocke.contains("\"mesures_figees\""));
+    }
+
+    #[test]
+    fn stored_snapshot_reveals_no_query_text_through_derived_measures() {
+        // Deux jeux de requêtes de forme opposée (texte, ordre) qui donnent les mêmes agrégats.
+        let (a, stocke_a) = resultats_de_requete(&["crm", "comment choisir un crm pour une pme"]);
+        let (b, stocke_b) = resultats_de_requete(&["comment choisir un erp pour une pme", "erp"]);
+        assert_eq!(a, b);
+        for texte in [&stocke_a, &stocke_b] {
+            for fuite in ["\"crm\"", "\"erp\"", "choisir", "pme"] {
+                assert!(!texte.contains(fuite), "texte de requête stocké : {fuite}");
+            }
+        }
+        for r in &a {
+            assert!(
+                r["valeurs"].get("intention").is_none()
+                    && r["valeurs"].get("densite_pct").is_none(),
+                "mesure dérivée du texte de la requête : {r}"
+            );
+        }
     }
 
     #[test]
