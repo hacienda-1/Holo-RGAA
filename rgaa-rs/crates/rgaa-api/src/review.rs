@@ -9,8 +9,10 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use chrono::Utc;
+use rgaa_core::provider::ModeStatus;
 use rgaa_core::{
-    BusinessImpact, CriterionStatus, ReviewDecision, ReviewEvent, ReviewSigningKey, ReviewTarget,
+    AuditBundle, BusinessImpact, CriterionStatus, ReviewDecision, ReviewEvent, ReviewSigningKey,
+    ReviewTarget,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -123,6 +125,55 @@ pub(crate) fn review_key(key_id: Uuid) -> Option<ReviewSigningKey> {
         .map(ReviewSigningKey::new)
 }
 
+/// Audits read to compute the reopening rate: the team view is a pilot
+/// indicator, not an archive scan.
+const REOUVERTURE_MAX_AUDITS: usize = 500;
+
+/// Reopening rate of the reviewer's organisation (#438): computed on demand
+/// from the stored bundles, so a reviewer enters nothing. Team view only: the
+/// client report never carries it.
+pub(crate) async fn reouverture(
+    State(state): State<AppState>,
+    Extension(auth): Extension<Reviewer>,
+) -> Result<axum::Json<rgaa_report::reouverture::ExportReouverture>, StatusCode> {
+    let audits = state
+        .storage
+        .list_audits_for_org(auth.org_id, REOUVERTURE_MAX_AUDITS, 0)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut bundles = Vec::with_capacity(audits.len());
+    for audit in audits {
+        let bundle = state
+            .storage
+            .get_bundle_for_org(auth.org_id, &audit.id)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        bundles.extend(bundle);
+    }
+    let bundles: Vec<&AuditBundle> = bundles.iter().collect();
+    Ok(axum::Json(rgaa_report::reouverture::compute_reouverture(
+        &bundles,
+    )))
+}
+
+/// Active offer line of the review page (#440): same wording as `rgaa status`.
+fn mode_line() -> String {
+    let text = match ModeStatus::from_env() {
+        Ok(status) => format!(
+            "Mode : {} · IA : {} · Inférence : {} · Envoi externe : {}",
+            status.mode.display_name(),
+            status.mode.as_str(),
+            status.inference_en_texte(),
+            status.envoi_externe_en_texte(),
+        ),
+        Err(error) => format!("Mode : indéterminé — {error}"),
+    };
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 /// Renders the review surface for an authenticated personal account.
 pub(crate) async fn page(Extension(_auth): Extension<Reviewer>) -> Html<String> {
     Html(
@@ -145,11 +196,14 @@ pub(crate) async fn page(Extension(_auth): Extension<Reviewer>) -> Html<String> 
   </style>
 </head>
 <body><main>
-  <header><p>Compte agence · relecture humaine</p><h1>Nouvelle décision de revue</h1></header>
+  <header><p>Compte agence · relecture humaine</p><p id="mode" class="hint"><!--MODE--></p><h1>Nouvelle décision de revue</h1></header>
   <form action="/review/logout" method="post"><button>Se déconnecter</button></form>
   <section aria-labelledby="seo-title"><h2 id="seo-title">Revue SEO</h2>
   <form id="audit"><label for="audit-id">Identifiant de l’audit enregistré</label><input required id="audit-id"><button>Charger les contrôles</button></form>
   <p role="status" id="pending"></p><div id="queue"></div></section>
+  <section aria-labelledby="reo-title"><h2 id="reo-title">Taux de réouverture (équipe)</h2>
+  <p class="hint">Rappel de l'outil : part des non-conformités posées par un relecteur là où l'outil n'avait rien signalé. Indicateur interne, absent du rapport client.</p>
+  <p role="status" id="reo-status">Chargement…</p><div id="reo"></div></section>
   <h2>Autre décision</h2>
   <p class="hint">Saisissez l'identifiant de la cible et l'empreinte exacte de la preuve ou du livrable à examiner.</p>
   <form id="review-form" action="/review/decisions" method="post">
@@ -171,7 +225,8 @@ function updateRequirements(){fingerprint.required=true;reason.required=['refuse
 kind.addEventListener('change',updateRequirements);decision.addEventListener('change',updateRequirements);updateRequirements();
 form.addEventListener('submit',async event=>{event.preventDefault();const saved=document.getElementById('saved'),error=document.getElementById('reason-error');saved.textContent='';error.textContent='';try{const response=await fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(new FormData(form))});if(!response.ok){saved.textContent=`Échec de l'enregistrement (${response.status}).`;return;}const result=await response.json();saved.textContent=`Décision enregistrée : ${result.id}`;}catch{saved.textContent='Échec de connexion. La décision n’a pas été confirmée.';}});
 </script></body></html>"##
-            .replace("</body>",concat!("<script>",include_str!("review_seo.js"),"</script></body>")),
+            .replace("<!--MODE-->", &mode_line())
+            .replace("</body>",concat!("<script>",include_str!("review_seo.js"),include_str!("review_reouverture.js"),"</script></body>")),
     )
 }
 
@@ -200,6 +255,10 @@ mod tests {
             "role=\"alert\"",
             "credentials:'same-origin'",
             "empreinte exacte",
+            "Mode : ",
+            "Envoi externe : ",
+            "Taux de réouverture",
+            "/review/reouverture",
         ] {
             assert!(html.contains(marker), "missing {marker}");
         }

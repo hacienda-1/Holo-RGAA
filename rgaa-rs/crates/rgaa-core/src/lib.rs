@@ -61,8 +61,8 @@ pub use non_conformity::{
     sort_non_conformities, ImpactReview, NonConformity, ProposedImpactKind, UserImpact,
 };
 pub use provider::{
-    endpoint_host, is_agent_publisher_endpoint, provider, LlmCoverage, LlmMode, LlmSettings,
-    ModeStatus, Provider, FORBIDDEN_AGENT_HOSTS, PROVIDERS,
+    endpoint_host, is_agent_publisher_endpoint, provider, Inference, LlmCoverage, LlmMode,
+    LlmSettings, ModeStatus, Provider, FORBIDDEN_AGENT_HOSTS, PROVIDERS,
 };
 pub use qualified_id::{QualifiedId, QualifiedIdError, KNOWN_REFERENTIALS};
 pub use referentiel::{

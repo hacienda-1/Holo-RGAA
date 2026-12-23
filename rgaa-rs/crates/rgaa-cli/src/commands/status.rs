@@ -12,9 +12,11 @@ use crate::CliError;
 #[must_use]
 pub fn report(status: &ModeStatus) -> String {
     format!(
-        "Mode : {}\nIA : {}\nFournisseur : {}\nHôte : {}\nRaison : {}",
+        "Mode : {}\nIA : {}\nExécution des règles, plugins et outils MCP : locale\nInférence : {}\nEnvoi externe : {}\nFournisseur : {}\nHôte : {}\nRaison : {}",
         status.mode.display_name(),
         status.mode.as_str(),
+        status.inference_en_texte(),
+        status.envoi_externe_en_texte(),
         status.provider.unwrap_or("—"),
         status.host.as_deref().unwrap_or("—"),
         status.reason,
@@ -50,7 +52,7 @@ pub fn print_audit_header() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rgaa_core::provider::LlmMode;
+    use rgaa_core::provider::{Inference, LlmMode};
 
     #[test]
     fn status_report_names_the_offer_and_its_reason() {
@@ -58,6 +60,7 @@ mod tests {
             mode: LlmMode::Off,
             provider: None,
             host: None,
+            inference: Inference::Aucune,
             reason: "aucun fournisseur LLM configuré".into(),
         };
         let text = report(&status);
@@ -65,6 +68,9 @@ mod tests {
         assert!(text.contains("IA : off"), "{text}");
         assert!(text.contains("Fournisseur : —"), "{text}");
         assert!(text.contains("Hôte : —"), "{text}");
+        assert!(text.contains("Inférence : aucune"), "{text}");
+        assert!(text.contains("Envoi externe : aucun"), "{text}");
+        assert!(text.contains("outils MCP : locale"), "{text}");
         assert!(text.contains("aucun fournisseur LLM configuré"), "{text}");
     }
 
@@ -74,6 +80,7 @@ mod tests {
             mode: LlmMode::Managed,
             provider: Some("mistral"),
             host: Some("gateway.rgaa.example".into()),
+            inference: Inference::Distante,
             reason: "passerelle managed".into(),
         };
         let text = report(&status);
@@ -89,9 +96,19 @@ mod tests {
             mode: LlmMode::Byok,
             provider: Some("mistral"),
             host: Some("api.mistral.ai".into()),
+            inference: Inference::Distante,
             reason: "clé du client".into(),
         };
         let text = report(&status);
         assert!(text.starts_with("Mode : Souverain\nIA : byok\n"), "{text}");
+        // Souverain n'est pas « rien ne sort » : l'envoi à Mistral est dit (#440).
+        assert!(
+            text.contains("Inférence : distante (api.mistral.ai)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Envoi externe : preuves textuelles vers api.mistral.ai"),
+            "{text}"
+        );
     }
 }
