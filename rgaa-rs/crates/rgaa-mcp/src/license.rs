@@ -40,75 +40,17 @@ pub enum ToolLicense {
     Metered(Feature, u32),
 }
 
-/// The licence class of each tool `ToolServer` registers. `None` for a name
-/// it does not know: the caller refuses rather than guessing.
+/// The licence class of a registered tool (canonical name or legacy alias).
+/// `None` for a name the registry does not know: the caller refuses rather than
+/// guessing. MCP protocol handshake and discovery methods are always exempt.
 pub fn tool_license(tool: &str) -> Option<ToolLicense> {
-    use ToolLicense::*;
-    Some(match tool {
-        // Dev-only exploration is unlicensed by design: it produces no verdict
-        // or evidence and is compiled out of the default build.
-        #[cfg(feature = "dev-explore")]
-        "explore" => Exempt,
-        "a11y.lint_static" | "lint_static" => Metered(Feature::StaticLint, 1),
-        "a11y.analyze" | "a11y.audit_url" | "analyze" | "audit_url" => Metered(Feature::FullAudit, 1),
-        "a11y.igt" | "igt" => Metered(Feature::Igt, 1),
-        // Audit RGESN : lecture seule d'une capture fournie, mais même
-        // domaine facturé qu'un audit complet.
-        "a11y.rgesn_audit" => Metered(Feature::FullAudit, 1),
-        "a11y.remediate" | "a11y.verify_fix" | "remediate" | "verify_fix" => Metered(Feature::Remediation, 1),
-        "depot.source_map" | "source_map" => Metered(Feature::Remediation, 1),
-        "eaa.get_profile" | "eaa.get_requirement" => Access(Feature::EaaDossier),
-        // Domaine `seo` : l'audit ponctuel en local est libre (produit d'appel) ;
-        // la collecte de performance relève de la fonctionnalité `seo`.
-        "seo.evaluate" | "seo.list_controls" => Exempt,
-        "seo.collect_performance" | "seo.snapshot_on_audit_run" => Metered(Feature::Seo, 1),
-        "a11y.get_audit_result" | "a11y.list_audits" | "get_audit_result" | "list_audits" => Access(Feature::FullAudit),
-        // Auto Research (D16) : the only Compte tool with a dedicated Feature.
-        "compte_proposer_recherche" => Metered(Feature::Research, 1),
-        // MCP protocol discovery is always available. These names are not
-        // ToolServer methods, but keeping them classified documents the
-        // transport policy and prevents future dispatch code from metering
-        // the handshake or tool catalogue.
-        "a11y.list_criteria"
-        | "a11y.get_test_methodology"
-        | "a11y.list_analysis_plugins"
-        | "a11y.run_analysis_plugin"
-        | "list_criteria"
-        | "get_test_methodology"
-        | "list_analysis_plugins"
-        // shortcut: Compte has no licence Feature yet; add it when F-DIST-4 lands.
-        | "compte.list_comptes_clients"
-        | "compte.get_compte_client"
-        | "compte.creer_compte_client"
-        | "compte.ajouter_actif"
-        | "compte.importer_comptes_clients"
-        | "compte.brief_de_compte"
-        | "compte.proposer_levier"
-        | "compte_list"
-        | "compte_get"
-        | "compte_create"
-        | "compte_add_asset"
-        | "compte_import"
-        | "compte_brief"
-        | "compte_proposer_levier"
-        | "compte.cartographier_compte_client"
-        | "compte.auditer_compte_client"
-        | "compte.opportunites_compte_client"
-        | "compte.veille_ecarts"
-        | "compte.connecteur_lister"
-        | "compte.connecteur_connecter"
-        | "compte.connecteur_inspecter"
-        | "compte.connecteur_importer"
-        | "compte.connecteur_revoquer"
-        | "compte_demander_validation"
-        | "compte.verifier_rapport"
-        | "initialize"
-        | "tools/list" => Exempt,
-        // shortcut: unmetered today (its handler never calls `admit`); decide whether it
-        // should be Metered(FullAudit) before analysis plugins ship as a paid feature.
-        "run_analysis_plugin" => Exempt,
-        _ => return None,
-    })
+    crate::registry::entry(tool)
+        .map(|entry| entry.license)
+        .or_else(|| {
+            // Not ToolServer methods: documents the transport policy so future
+            // dispatch code never meters the handshake or tool catalogue.
+            matches!(tool, "initialize" | "tools/list").then_some(ToolLicense::Exempt)
+        })
 }
 
 /// What the licence check decided for one tool call.
