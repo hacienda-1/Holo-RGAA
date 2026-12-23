@@ -591,6 +591,7 @@ pub fn assemble_site_audit(
     );
 
     AuditResult {
+        audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
         navigateur_audit: None,
         url,
@@ -1755,6 +1756,7 @@ fn seo_only_audit(
     audit_type: AuditType,
 ) -> AuditResult {
     AuditResult {
+        audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
         url: url.to_owned(),
         navigateur_audit: None,
