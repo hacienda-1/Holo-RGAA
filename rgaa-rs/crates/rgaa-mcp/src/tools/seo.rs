@@ -443,7 +443,72 @@ pub async fn collecter_performance(
 
 #[cfg(test)]
 mod tests {
-    use super::valid_sha256;
+    use super::{seo_snapshot, valid_sha256, SeoRunBinding, SeoSnapshotInput};
+    use serde_json::{json, Value};
+
+    /// Contrôles qui lisent le texte de la requête : sur un instantané stocké, ils ne peuvent
+    /// plus rien mesurer (la requête y est une empreinte) et doivent le dire.
+    const MESURES_DE_REQUETE: [&str; 8] = ["O24", "O25", "O26", "O27", "O28", "O29", "G10", "Q10"];
+
+    fn resultats_de_requete(requetes: &[&str]) -> (Vec<Value>, String) {
+        let lignes: Vec<Value> = requetes
+            .iter()
+            .map(|q| json!({"requete": q, "page": "/", "clics": 5.0, "impressions": 50.0, "position": 3.0}))
+            .collect();
+        let sortie = seo_snapshot(
+            SeoSnapshotInput {
+                snapshot: json!({"date":"2026-12-19","site":"https://example.test/","gsc":{"courant":lignes}}),
+                source: "fixture".into(),
+                period: "2026-12-19".into(),
+                run_id: "run-1".into(),
+                organization_id: "org-1".into(),
+                account_id: "account-1".into(),
+                asset_id: "asset-1".into(),
+            },
+            SeoRunBinding {
+                run_id: "run-1".into(),
+                organization_id: "org-1".into(),
+                account_id: "account-1".into(),
+                asset_id: "asset-1".into(),
+            },
+            vec![],
+        )
+        .expect("snapshot");
+        let payload = &sortie["run"]["observations"][0]["payload"];
+        let mesures = payload["report"]["resultats"]
+            .as_array()
+            .expect("résultats")
+            .iter()
+            .filter(|r| MESURES_DE_REQUETE.contains(&r["controle"].as_str().unwrap_or_default()))
+            .cloned()
+            .collect();
+        (mesures, sortie.to_string())
+    }
+
+    #[test]
+    fn stored_snapshot_reveals_no_query_text_through_derived_measures() {
+        // Deux jeux de requêtes de forme opposée : courte et neutre, longue, question et commerciale.
+        let (courtes, stocke_a) = resultats_de_requete(&["crm"]);
+        let (longues, stocke_b) =
+            resultats_de_requete(&["comment acheter un crm pas cher avec devis pour une pme"]);
+        assert!(!stocke_a.contains("\"crm\"") && !stocke_b.contains("acheter"));
+        // Aucune mesure ne dépend de la forme de la requête : mêmes résultats dans les deux cas.
+        assert_eq!(courtes, longues);
+        for r in &courtes {
+            assert_eq!(r["verdict"], "non_evalue", "{r}");
+            assert!(
+                r["valeurs"].get("conversationnelles").is_none()
+                    && r["valeurs"].get("intention").is_none()
+                    && r["valeurs"].get("densite_pct").is_none(),
+                "mesure dérivée du texte de la requête : {r}"
+            );
+        }
+        let ids: Vec<&str> = courtes
+            .iter()
+            .filter_map(|r| r["controle"].as_str())
+            .collect();
+        assert_eq!(ids, MESURES_DE_REQUETE);
+    }
 
     #[test]
     fn accepts_only_complete_sha256_digests() {

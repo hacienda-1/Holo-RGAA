@@ -4,7 +4,9 @@ use crate::pages::{cle, somme_par, Contexte};
 use crate::schema::noeuds_page;
 use crate::site::{date_w3c, sitemaps_robots};
 use crate::texte::{contient, est_question, mots, occurrences};
-use crate::{empreinte_requete as empreinte, Instantane, LigneGa4, LigneGsc, Sortie};
+use crate::{
+    empreinte_requete as empreinte, est_empreinte_requete, Instantane, LigneGa4, LigneGsc, Sortie,
+};
 use rgaa_robots::RobotsTxt;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -124,6 +126,9 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let (Some(q), Some(p)) = (&l.requete, &l.page) else {
                 continue;
             };
+            if est_empreinte_requete(q) {
+                continue;
+            }
             let Some(k) = page_cle(site, p) else { continue };
             let e = top.entry(k).or_insert((q.as_str(), -1.0));
             if l.clics > e.1 || (l.clics == e.1 && q.as_str() < e.0) {
@@ -208,6 +213,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             .courant
             .iter()
             .filter_map(|l| l.requete.as_deref())
+            .filter(|q| !est_empreinte_requete(q))
             .collect();
         if !requetes.is_empty() {
             let longues = requetes
@@ -224,6 +230,24 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             for q in &requetes {
                 let commerciale = COMMERCIAL.iter().any(|t| contient(q, t));
                 s.si("Q10", true, &empreinte(q), json!({ "intention": if commerciale { "commerciale" } else { "informationnelle" } }));
+            }
+        }
+
+        // Un instantané stocké ne garde que l'empreinte des requêtes : ces contrôles lisent leur
+        // texte, les mesurer sur l'empreinte donnerait des verdicts faux (et une mesure qui
+        // dépendrait de la requête). Ils sont non évalués, pas passés sous silence.
+        if g.courant
+            .iter()
+            .any(|l| l.requete.as_deref().is_some_and(est_empreinte_requete))
+        {
+            for id in ["O24", "O25", "O26", "O27", "O28", "O29", "G10", "Q10"] {
+                if !s.contient(id) {
+                    s.non_evalue(
+                        id,
+                        site_txt,
+                        json!({ "non_collecte": "requêtes anonymisées" }),
+                    );
+                }
             }
         }
 

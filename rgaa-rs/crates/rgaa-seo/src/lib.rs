@@ -642,6 +642,14 @@ pub fn empreinte_requete(requete: &str) -> String {
     format!("sha256:{}", sha256(requete.as_bytes()))
 }
 
+/// Vrai si `requete` est déjà une [`empreinte_requete`] : le texte d'origine n'est plus là.
+#[must_use]
+pub fn est_empreinte_requete(requete: &str) -> bool {
+    requete
+        .strip_prefix("sha256:")
+        .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Erreur {
     TropGros,
