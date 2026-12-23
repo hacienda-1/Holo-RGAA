@@ -5,7 +5,9 @@
 //! `DATABASE_URL=... cargo nextest run -p rgaa-storage --test rls_retention --run-ignored ignored-only`.
 
 use chrono::{DateTime, Duration, Utc};
-use rgaa_storage::{declaration_valide_par_precaution, PostgresStorage, Storage};
+use rgaa_storage::{
+    declaration_valide_par_precaution, eaa_retention_effective, PostgresStorage, Storage,
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -167,6 +169,21 @@ async fn purge_applies_each_duration_spares_declared_audits_and_journals_the_run
             .execute(pool).await.expect("eaa dossier");
     }
 
+    // RGAA_EAA_DOSSIER_RETENTION_DAYS=30 is floored to 1826 days, and the purge
+    // keeps EAA dossiers 5 years even for an organization whose audit duration is 1 year.
+    let short_compte: Uuid = sqlx::query_scalar(
+        "INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'compte') RETURNING id",
+    )
+    .bind(short_org)
+    .fetch_one(pool)
+    .await
+    .expect("short compte");
+    let created = now - Duration::days(180);
+    sqlx::query("INSERT INTO eaa_dossiers (id, org_id, compte_id, dossier, archive, created_at, expires_at) VALUES ($1, $2, $3, '{}', '\\x00', $4, $5)")
+        .bind(Uuid::new_v4()).bind(short_org).bind(short_compte).bind(created)
+        .bind(created + Duration::days(i64::from(eaa_retention_effective(30))))
+        .execute(pool).await.expect("short-org eaa dossier");
+
     // The job's predicate covers everything: no audit or dossier may be purged
     // in doubt (only the 12-month-old batch, which no declaration covers).
     let before = count(pool, "audits", default_org).await;
@@ -204,6 +221,11 @@ async fn purge_applies_each_duration_spares_declared_audits_and_journals_the_run
     );
     assert_eq!(count(pool, "audit_bundle_versions", default_org).await, 2);
     assert_eq!(count(pool, "audit_batches", default_org).await, 0);
+    assert_eq!(
+        count(pool, "eaa_dossiers", short_org).await,
+        1,
+        "EAA dossiers keep the 5-year floor whatever the organization's audit duration"
+    );
     assert_eq!(
         count(pool, "audits", short_org).await,
         0,

@@ -35,6 +35,17 @@ pub const JOURNAUX_MOIS: u32 = 12;
 /// not exports: they are technical documentation kept like audits.
 pub const EXPORTS_JOURS: i64 = 90;
 
+/// Minimum lifetime of an EAA dossier (technical documentation: the glossary
+/// requires 5 years). 5 × 365.25 days, rounded up.
+pub const EAA_PLANCHER_JOURS: u32 = 1826;
+
+/// Effective EAA dossier lifetime for an operator-configured one: never below
+/// [`EAA_PLANCHER_JOURS`], whatever `RGAA_EAA_DOSSIER_RETENTION_DAYS` asks.
+#[must_use]
+pub fn eaa_retention_effective(configured_days: u32) -> u32 {
+    configured_days.max(EAA_PLANCHER_JOURS)
+}
+
 /// Answers "does a still-valid declaration cover this audit or dossier?" for
 /// `(org_id, id)`. `true` forbids deletion.
 pub type DeclarationValide<'a> = &'a (dyn Fn(Uuid, &str) -> bool + Sync);
@@ -66,6 +77,8 @@ pub struct Seuils {
     pub batches: DateTime<Utc>,
     pub journaux: DateTime<Utc>,
     pub exports: DateTime<Utc>,
+    /// EAA dossiers: the organization's audit duration, but never under 5 years.
+    pub eaa: DateTime<Utc>,
 }
 
 impl Seuils {
@@ -77,6 +90,9 @@ impl Seuils {
             batches: now.checked_sub_months(Months::new(BATCHES_MOIS))?,
             journaux: now.checked_sub_months(Months::new(JOURNAUX_MOIS))?,
             exports: now.checked_sub_signed(Duration::try_days(EXPORTS_JOURS)?)?,
+            eaa: now.checked_sub_months(Months::new(
+                audit_years.max(AUDITS_ANNEES_PAR_DEFAUT).checked_mul(12)?,
+            ))?,
         })
     }
 }
@@ -217,7 +233,7 @@ impl PostgresStorage {
         let dossiers: Vec<(Uuid,)> =
             sqlx::query_as("SELECT id FROM eaa_dossiers WHERE org_id = $1 AND created_at < $2")
                 .bind(org_id)
-                .bind(seuils.audits)
+                .bind(seuils.eaa)
                 .fetch_all(&mut *tx)
                 .await?;
         let (dossiers, kept_dossiers) = partitionner(
@@ -291,11 +307,20 @@ mod tests {
         assert_eq!(seuils.batches, at("2025-12-23T00:00:00Z"));
         assert_eq!(seuils.journaux, at("2025-12-23T00:00:00Z"));
         assert_eq!(seuils.exports, at("2026-09-24T00:00:00Z"));
-        // Configured per organization.
+        assert_eq!(seuils.eaa, at("2021-12-23T00:00:00Z"));
+        // Configured per organization, except EAA dossiers keep their 5-year floor.
+        assert_eq!(Seuils::at(now, 1).unwrap().eaa, at("2021-12-23T00:00:00Z"));
         assert_eq!(
             Seuils::at(now, 2).unwrap().audits,
             at("2024-12-23T00:00:00Z")
         );
+    }
+
+    #[test]
+    fn eaa_dossiers_never_live_under_five_years_whatever_the_operator_asks() {
+        assert_eq!(eaa_retention_effective(30), EAA_PLANCHER_JOURS);
+        assert_eq!(eaa_retention_effective(1826), 1826);
+        assert_eq!(eaa_retention_effective(3650), 3650);
     }
 
     #[test]

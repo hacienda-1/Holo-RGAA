@@ -8,7 +8,8 @@ pub use repository::{
     OrganizationRow, Repository,
 };
 pub use retention::{
-    declaration_valide_par_precaution, partitionner, DeclarationValide, PurgeReport, Seuils,
+    declaration_valide_par_precaution, eaa_retention_effective, partitionner, DeclarationValide,
+    PurgeReport, Seuils, EAA_PLANCHER_JOURS,
 };
 
 use async_trait::async_trait;
@@ -300,9 +301,6 @@ pub trait Storage: Send + Sync {
         Err(StorageError::UnsupportedEaaDossiers)
     }
 
-    async fn purge_expired_eaa_dossiers(&self, _now: DateTime<Utc>) -> Result<u64, StorageError> {
-        Err(StorageError::UnsupportedEaaDossiers)
-    }
     // Research plan methods (T1, #824)
     async fn save_research_plan(
         &self,

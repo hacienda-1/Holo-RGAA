@@ -1072,14 +1072,6 @@ impl Storage for PostgresStorage {
             },
         ))
     }
-
-    async fn purge_expired_eaa_dossiers(&self, now: DateTime<Utc>) -> Result<u64, StorageError> {
-        let result = sqlx::query("DELETE FROM eaa_dossiers WHERE expires_at <= $1")
-            .bind(now)
-            .execute(&self.pool)
-            .await?;
-        Ok(result.rows_affected())
-    }
 }
 
 #[cfg(test)]
