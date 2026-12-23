@@ -408,6 +408,7 @@ async fn status_reports_per_url_progress_as_each_url_finishes() {
         .await
         .expect("create json");
     let id = body["batch_id"].as_str().expect("batch_id").to_string();
+    assert_eq!(body["execution_mode"], "fan_out");
 
     // Nothing released yet: both URLs must still be pending, and the batch
     // must not claim to be finished.
@@ -487,10 +488,13 @@ async fn final_results_aggregate_only_the_urls_that_produced_an_audit() {
     let id = body["batch_id"].as_str().expect("batch_id").to_string();
     poll_until(addr, &id, None, |b| b["state"] == "completed").await;
     let settled: Value = status(addr, &id).await.json().await.expect("status json");
+    assert_eq!(settled["execution_mode"], "fan_out");
     assert_eq!(settled["error"], Value::Null);
 
     let aggregated: Value = results(addr, &id).await.json().await.expect("results json");
+    assert_eq!(aggregated["execution_mode"], "fan_out");
     assert_eq!(aggregated["audited"], 2);
+    assert_eq!(aggregated["taux_global_moyen_denominator"], 2);
     assert_eq!(aggregated["failed"], 1);
     // The failed URL must not be averaged in as a zero.
     assert_eq!(aggregated["taux_global_moyen"], 70.0);
