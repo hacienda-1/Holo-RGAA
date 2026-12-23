@@ -1422,20 +1422,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "compact_str"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "79fcda08c33bb58b97008b2cdada6622500e949e060f5913361763121abd2416"
-dependencies = [
- "castaway",
- "cfg-if",
- "itoa",
- "serde",
- "static_assertions",
- "zmij",
-]
-
-[[package]]
 name = "compression-codecs"
 version = "0.4.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3846,47 +3832,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hcl-edit"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b90ff70648711bc9c1da61147a59f95f6b4649aadf188a30e7589d208b6cdbe9"
-dependencies = [
- "fnv",
- "hcl-primitives",
- "pratt",
- "vecmap-rs",
- "winnow 1.0.5",
-]
-
-[[package]]
-name = "hcl-primitives"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f6ff0a128fa0f155637a61857a37bdaea12be65389a69026863528d0ca1371d"
-dependencies = [
- "compact_str 0.10.0",
- "itoa",
- "ryu",
- "serde",
- "unicode-ident",
-]
-
-[[package]]
-name = "hcl-rs"
-version = "0.20.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "decb97f8c9b48023cb5375d58a954f35c1555d83e3fadf127cbb62e6eb2fec49"
-dependencies = [
- "hcl-edit",
- "hcl-primitives",
- "indexmap 2.14.2",
- "itoa",
- "serde",
- "unicode-normalization",
- "vecmap-rs",
-]
-
-[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4783,12 +4728,12 @@ dependencies = [
 
 [[package]]
 name = "jiff"
-version = "1.1.1"
+version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+checksum = "c5e77cbfb9fff4798e283c2d69dff39fc2c45e7da017e5ce95b654e46ea41236"
 dependencies = [
- "jiff-core 1.1.1",
- "jiff-static 1.1.1",
+ "jiff-core 1.0.1",
+ "jiff-static 1.0.2",
  "jiff-tzdb-platform 1.0.0",
  "log",
  "portable-atomic",
@@ -4808,9 +4753,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "1.1.1"
+version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+checksum = "b6b46a105a9874634dd96231021526bf24ca04955a5998c59a9c7666e634b7b8"
 dependencies = [
  "log",
 ]
@@ -4829,11 +4774,11 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
-version = "1.1.1"
+version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+checksum = "e9067a0b23e5be3147d56b2dcf652b18e6b1364caca93fb157653b6fbcab23a9"
 dependencies = [
- "jiff-core 1.1.1",
+ "jiff-core 1.0.1",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
@@ -7151,9 +7096,9 @@ dependencies = [
 
 [[package]]
 name = "orion"
-version = "0.18.2"
+version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84f0aada8804ae528b6e68c4b3c255d41a6ed3d6dfbc4e0d5e90c3af728dbbb6"
+checksum = "ce166f9a98c32a49ccf0684ea3be1a99cdebc0694d96e487ee5df844591a3403"
 dependencies = [
  "cmov",
  "fiat-crypto",
@@ -7607,12 +7552,6 @@ checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
 ]
-
-[[package]]
-name = "pratt"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "17e0a4425d076f0718b820673a38fbf3747080c61017eeb0dd79bc7e472b8bb8"
 
 [[package]]
 name = "precomputed-hash"
@@ -8635,7 +8574,6 @@ dependencies = [
  "dotenvy",
  "hmac 0.12.1",
  "indexmap 2.14.2",
- "lettre",
  "reqwest 0.13.5",
  "rgaa-audit-lisibilite-ia",
  "rgaa-catalogue",
@@ -8650,7 +8588,6 @@ dependencies = [
  "rgaa-remediation",
  "rgaa-report",
  "rgaa-research",
- "rgaa-seo",
  "rgaa-spider",
  "rgaa-storage",
  "serde",
@@ -8764,22 +8701,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rgaa-audit-rgesn"
-version = "0.1.0"
-dependencies = [
- "rgaa-audit-performance",
- "rgaa-config-collector",
- "rgaa-core",
- "rgaa-obscura",
- "serde",
- "serde_json",
- "serde_yaml",
- "thiserror 2.0.21",
- "toml",
- "url",
-]
-
-[[package]]
 name = "rgaa-audit-securite"
 version = "0.1.0"
 dependencies = [
@@ -8881,19 +8802,14 @@ dependencies = [
  "indexmap 2.14.2",
  "lettre",
  "libc",
- "reqwest 0.12.28",
+ "reqwest 0.13.5",
  "rgaa-agent",
  "rgaa-analysis",
- "rgaa-audit-performance",
- "rgaa-audit-rgesn",
- "rgaa-config-collector",
- "rgaa-connecteurs",
  "rgaa-core",
  "rgaa-explore",
  "rgaa-holo",
  "rgaa-leviers",
  "rgaa-license",
- "rgaa-mcp",
  "rgaa-mcp-http",
  "rgaa-obscura",
  "rgaa-opportunites",
@@ -8901,9 +8817,6 @@ dependencies = [
  "rgaa-plugins",
  "rgaa-remediation",
  "rgaa-report",
- "rgaa-rgesn-agent",
- "rgaa-seo",
- "rgaa-spider",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -8913,7 +8826,6 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
- "url",
 ]
 
 [[package]]
@@ -8924,7 +8836,7 @@ dependencies = [
  "cap-std",
  "chrono",
  "libc",
- "reqwest 0.12.28",
+ "reqwest 0.13.5",
  "rgaa-core",
  "roxmltree 0.21.2",
  "serde",
@@ -8972,23 +8884,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rgaa-config-collector"
-version = "0.1.0"
-dependencies = [
- "hcl-rs",
- "regex",
- "rgaa-core",
- "serde",
- "serde_json",
- "serde_yaml",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "walkdir",
-]
-
-[[package]]
 name = "rgaa-connecteurs"
 version = "0.1.0"
 dependencies = [
@@ -8996,7 +8891,6 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "getrandom 0.2.17",
- "keyring",
  "reqwest 0.12.28",
  "rgaa-local-store",
  "serde",
@@ -9016,7 +8910,6 @@ dependencies = [
 name = "rgaa-core"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "hmac 0.12.1",
  "reqwest 0.12.28",
  "schemars 1.2.3",
@@ -9151,13 +9044,10 @@ dependencies = [
  "futures-util",
  "keyring",
  "libc",
- "reqwest 0.12.28",
+ "reqwest 0.13.5",
  "rgaa-analysis",
- "rgaa-audit-performance",
- "rgaa-audit-rgesn",
  "rgaa-brief",
  "rgaa-catalogue",
- "rgaa-config-collector",
  "rgaa-connecteurs",
  "rgaa-core",
  "rgaa-explore",
@@ -9171,8 +9061,6 @@ dependencies = [
  "rgaa-plugins",
  "rgaa-remediation",
  "rgaa-research",
- "rgaa-seo",
- "rgaa-spider",
  "rmcp",
  "schemars 1.2.3",
  "serde",
@@ -9182,8 +9070,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "url",
- "uuid",
  "windows-sys 0.61.2",
 ]
 
@@ -9195,7 +9081,7 @@ dependencies = [
  "chrono",
  "clap",
  "futures",
- "reqwest 0.12.28",
+ "reqwest 0.13.5",
  "rgaa-license",
  "rgaa-mcp",
  "rgaa-obscura",
@@ -9260,7 +9146,7 @@ dependencies = [
  "futures",
  "indexmap 2.14.2",
  "quick-xml",
- "reqwest 0.12.28",
+ "reqwest 0.13.5",
  "rgaa-agent",
  "rgaa-audit-lisibilite-ia",
  "rgaa-browser-tools",
@@ -9270,7 +9156,6 @@ dependencies = [
  "rgaa-obscura",
  "rgaa-report",
  "rgaa-rules",
- "rgaa-seo",
  "rgaa-spider",
  "rgaa-storage",
  "rgaa-test-corpus",
@@ -9377,28 +9262,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rgaa-rgesn-agent"
-version = "0.1.0"
-dependencies = [
- "rgaa-agent",
- "rgaa-audit-rgesn",
- "rgaa-core",
- "rgaa-obscura",
- "rig-agent",
- "rig-core",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "rgaa-robots"
-version = "0.1.0"
-
-[[package]]
 name = "rgaa-rules"
 version = "0.1.0"
 dependencies = [
@@ -9407,26 +9270,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
-]
-
-[[package]]
-name = "rgaa-seo"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "ego-tree",
- "rgaa-core",
- "rgaa-remediation",
- "rgaa-robots",
- "roxmltree 0.21.2",
- "scraper",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "toml",
- "toml_edit 0.22.27",
- "unicode-normalization",
- "url",
 ]
 
 [[package]]
@@ -9477,7 +9320,7 @@ dependencies = [
  "futures",
  "http",
  "psl",
- "rgaa-robots",
+ "reqwest 0.13.5",
  "rig-core",
  "schemars 1.2.3",
  "serde",
@@ -10472,7 +10315,7 @@ dependencies = [
  "indexmap 1.9.3",
  "indexmap 2.14.2",
  "jiff 0.2.46",
- "jiff 1.1.1",
+ "jiff 1.0.2",
  "schemars 0.9.0",
  "schemars 1.2.3",
  "serde_core",
@@ -12693,15 +12536,6 @@ name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
-
-[[package]]
-name = "vecmap-rs"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a65231726fc2f0da522df4b4f3373793a7c6d96a2903728531bdf38aec1b9f56"
-dependencies = [
- "serde",
-]
 
 [[package]]
 name = "version_check"

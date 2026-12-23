@@ -264,8 +264,6 @@ mod tests {
                 links: vec!["https://shop.example.test/terms.PDF?version=1".into()],
                 status_code: 200,
                 truncated: false,
-                headers: Default::default(),
-                redirected_to: None,
             },
             PageSummary {
                 url: "https://shop.example.test/checkout".into(),
@@ -278,8 +276,6 @@ mod tests {
                 ],
                 status_code: 200,
                 truncated: false,
-                headers: Default::default(),
-                redirected_to: None,
             },
         ];
 
@@ -303,8 +299,6 @@ mod tests {
                 .collect(),
             status_code: 200,
             truncated: false,
-            headers: Default::default(),
-            redirected_to: None,
         };
 
         let pages = [page];
