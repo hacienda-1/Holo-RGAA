@@ -50,14 +50,22 @@ pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(
         | "connecteur_inspecter"
         | "compte.connecteur_inspecter"
         | "connecteur_revoquer"
-        | "compte.connecteur_revoquer" => "compte_id",
+        | "compte.connecteur_revoquer"
+        | "batch_run"
+        | "batch_status"
+        | "batch_result"
+        | "audit.batch_run"
+        | "audit.batch_status"
+        | "audit.batch_result" => "compte_id",
         _ => return None,
     };
     let action = match tool {
         "auditer_compte_client"
         | "compte_proposer_recherche"
         | "connecteur_importer"
-        | "compte.connecteur_importer" => Action::Collecter,
+        | "compte.connecteur_importer"
+        | "batch_run"
+        | "audit.batch_run" => Action::Collecter,
         "ajouter_actif" | "compte_add_asset" => Action::GererCompte,
         "connecteur_connecter"
         | "compte.connecteur_connecter"
@@ -156,6 +164,10 @@ mod tests {
             ("compte.connecteur_inspecter", Action::Lire),
             ("connecteur_revoquer", Action::GererConnecteurs),
             ("compte.connecteur_revoquer", Action::GererConnecteurs),
+            ("audit.batch_run", Action::Collecter),
+            ("batch_run", Action::Collecter),
+            ("audit.batch_status", Action::Lire),
+            ("batch_result", Action::Lire),
         ];
         for (name, action) in cases {
             assert_eq!(

@@ -49,7 +49,7 @@ impl Default for CampaignConfig {
 
 /// Échantillonnage déclaré par l'appelant : comment les pages ont été choisies
 /// et, si connue, la taille de la population dont elles sont tirées.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 pub struct SamplingDeclaration {
     pub method: String,
     #[serde(default)]
@@ -59,7 +59,7 @@ pub struct SamplingDeclaration {
 }
 
 /// Page volontairement hors périmètre, avec la raison déclarée.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 pub struct ExcludedPage {
     pub url: String,
     pub reason: String,

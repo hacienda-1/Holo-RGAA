@@ -707,7 +707,11 @@ async fn jsonrpc(
                 }
             };
             let name = rgaa_mcp::groups::dispatch_name(params.name.as_ref());
-            if matches!(name, "get_audit_result" | "list_audits") && authenticated.is_none() {
+            if matches!(
+                name,
+                "get_audit_result" | "list_audits" | "batch_status" | "batch_result"
+            ) && authenticated.is_none()
+            {
                 return (
                     StatusCode::UNAUTHORIZED,
                     Json(rpc_err(
@@ -933,6 +937,21 @@ async fn call_tool(
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize list_audits response: {e}"), None)
             })?
+        }
+        "batch_run" | "audit.batch_run" => {
+            let req: rgaa_mcp::BatchRunInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.audit_batch_run(Parameters(req)).await?;
+            resp
+        }
+        "batch_status" | "audit.batch_status" => {
+            let req: rgaa_mcp::BatchRefInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.audit_batch_status(Parameters(req)).await?;
+            resp
+        }
+        "batch_result" | "audit.batch_result" => {
+            let req: rgaa_mcp::BatchRefInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.audit_batch_result(Parameters(req)).await?;
+            resp
         }
         // A tool is only reachable over HTTP once it has an arm here: this
         // dispatch is hand-written, while `tools/list` comes from the macro
