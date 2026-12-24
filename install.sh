@@ -13,10 +13,15 @@ set -euo pipefail
 # ── Configuration ──────────────────────────────────────────────────────────────
 
 REPO="jamon8888/Holo-RGAA"
+# Unset RGAA_VERSION: download mode resolves the latest stable v* release in main();
+# `latest` is the opt-in pre-release rebuilt on every push to master.
 RELEASE_TAG="${RGAA_VERSION:-latest}"
-PLUGIN_REF="${RGAA_VERSION:-latest}"
-if [[ "$PLUGIN_REF" == "latest" ]]; then PLUGIN_REF="master"; fi
-ENV_TEMPLATE_URL="https://raw.githubusercontent.com/${REPO}/${PLUGIN_REF}/.env.example"
+set_plugin_ref() {
+    PLUGIN_REF="$RELEASE_TAG"
+    if [[ "$PLUGIN_REF" == "latest" ]]; then PLUGIN_REF="master"; fi
+    ENV_TEMPLATE_URL="https://raw.githubusercontent.com/${REPO}/${PLUGIN_REF}/.env.example"
+}
+set_plugin_ref
 LOCAL_PLUGIN_ROOT=""
 INSTALL_DIR="${RGAA_INSTALL_DIR:-$HOME/.local/bin}"
 PLUGIN_DIR="${HOME}/.claude/plugins/rgaa-accessibility"
@@ -136,6 +141,16 @@ platform_to_target() {
         darwin-aarch64)  echo "aarch64-apple-darwin" ;;
         *)               die "Unsupported platform: $1" ;;
     esac
+}
+
+# Tag of the latest stable release: GitHub's releases/latest skips pre-releases and drafts.
+resolve_stable_tag() {
+    local tag
+    tag=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
+        | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1) || true
+    [[ "$tag" == v* ]] || die "Could not resolve the latest stable release from the GitHub API.
+     Pin one explicitly: RGAA_VERSION=vX.Y, or RGAA_VERSION=latest for the master build."
+    echo "$tag"
 }
 
 get_release_url() {
@@ -972,16 +987,18 @@ Usage:
 
 Install option (with either install mode):
   --env-template PATH   Import a trusted local template for new user settings.
-                        Default: fetch from GitHub (master for latest, otherwise RGAA_VERSION).
+                        Default: fetch from GitHub at the installed release tag
+                        (master for RGAA_VERSION=latest and for --build).
 
 Environment variables:
-  RGAA_VERSION          Release tag to install (default: latest)
+  RGAA_VERSION          Release tag to install (default: latest stable v* release;
+                        "latest" = pre-release rebuilt on every push to master)
   RGAA_INSTALL_DIR      Install directory (default: ~/.local/bin)
 
 Examples:
   curl -sSL https://raw.githubusercontent.com/jamon8888/Holo-RGAA/master/install.sh | bash
   curl -sSL .../install.sh | bash -s -- --build
-  RGAA_VERSION=v0.1.0 curl -sSL .../install.sh | bash
+  curl -sSL .../install.sh | RGAA_VERSION=v0.3 bash
 EOF
 }
 
@@ -1034,6 +1051,11 @@ main() {
     info "Platform: ${platform}"
 
     if [[ "$mode" == "download" ]]; then
+        if [[ -z "${RGAA_VERSION:-}" ]]; then
+            RELEASE_TAG=$(resolve_stable_tag) || exit 1
+            set_plugin_ref
+            info "Latest stable release: ${RELEASE_TAG}"
+        fi
         download_and_install "$platform"
         install_obscura "$platform"
     else
