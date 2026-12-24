@@ -255,6 +255,10 @@ jobs:
         if: runner.os == 'Linux'
         run: echo "CARGO_BUILD_JOBS=2" >> $GITHUB_ENV
 
+      - name: Replay golden accounts and enforce thresholds
+        if: runner.os == 'Linux' && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch')
+        run: cargo test -p rgaa-test-corpus --test golden_replay -- --nocapture
+
       - name: Build
         env:
           RUSTC_WRAPPER: sccache
