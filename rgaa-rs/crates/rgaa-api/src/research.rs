@@ -1518,6 +1518,12 @@ mod tests {
         assert!(verifier(&plan, Uuid::new_v4(), compte).is_err());
         assert!(verifier(&plan, org, Uuid::new_v4()).is_err());
         assert!(lire_bundle(&serde_json::to_vec(&plan).unwrap(), org, compte, "faux").is_err());
+        plan.completed_at = Some(chrono::Utc::now());
+        assert!(verifier(&plan, org, compte).is_err());
+        plan.completed_at = None;
+        plan.cout_reel = 1.5;
+        assert!(verifier(&plan, org, compte).is_err());
+        plan.cout_reel = 0.0;
         for statut in ["approved", "running", "completed", "draft"] {
             plan.statut = statut.into();
             assert!(verifier(&plan, org, compte).is_err());
@@ -1748,7 +1754,7 @@ mod tests {
             .and_then(|reste| reste.split(");").next())
             .expect("table research_plans");
         let lues = colonnes!().replace('\\', "");
-        let ecrites = "org_id compte_id statut description marche langue concurrents seeds pages_cibles requetes estimation_cout";
+        let ecrites = "org_id compte_id statut description marche langue concurrents seeds pages_cibles requetes estimation_cout id";
         let noms = lues
             .split(',')
             .map(|c| {
