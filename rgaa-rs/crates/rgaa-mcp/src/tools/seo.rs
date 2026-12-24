@@ -130,6 +130,9 @@ pub(crate) fn seo_snapshot(
             "crux" => "crux",
             _ => return Err(McpFailure::invalid("fournisseur SEO inconnu")),
         };
+        // Les mesures figées se calculent sur les requêtes en clair : la copie stockée est hachée,
+        // celle qui rejoint l'instantané ne l'est qu'après ce calcul.
+        let clair = import.data.clone();
         anonymize_search_queries(&mut import.data);
         let key = (section, import.scope.clone(), import.period.clone());
         if !sections_seen.insert(key) && !matches!(section, "psi" | "crux") {
@@ -147,24 +150,26 @@ pub(crate) fn seo_snapshot(
             let existing = values.as_array_mut().ok_or_else(|| {
                 McpFailure::invalid(format!("section {section} attendue comme tableau"))
             })?;
-            let mut data = import.data.clone();
+            let mut data = clair;
             let incoming = data.as_array_mut().ok_or_else(|| {
                 McpFailure::invalid(format!("section {section} attendue comme tableau"))
             })?;
             existing.append(incoming);
             existing.sort_by_key(Value::to_string);
         } else if let Some(existing) = object.get(section) {
-            let existing =
+            let mut existing =
                 serde_json::to_value(existing).map_err(|e| McpFailure::invalid(e.to_string()))?;
+            anonymize_search_queries(&mut existing);
             if existing != import.data {
                 return Err(McpFailure::invalid(format!(
                     "imports SEO {section} incompatibles"
                 )));
             }
         } else {
-            object.insert(section.into(), import.data.clone());
+            object.insert(section.into(), clair);
         }
     }
+    freeze_query_measures(&mut snapshot_value)?;
     anonymize_search_queries(&mut snapshot_value);
     let snapshot_bytes = serde_json::to_vec(&snapshot_value)
         .map_err(|e| McpFailure::invalid(format!("instantané : {e}")))?;
@@ -275,6 +280,23 @@ pub(crate) fn validate_run_binding(
         return Err(McpFailure::invalid("liaison de l'audit run non autorisée"));
     }
     Ok(binding)
+}
+
+/// Calcule, sur les requêtes encore en clair, les agrégats que lisent O24–O29, G10 et Q10 et les
+/// ajoute à l'instantané : une fois les requêtes hachées, ces contrôles ne peuvent plus les mesurer.
+fn freeze_query_measures(snapshot: &mut Value) -> Result<(), McpFailure> {
+    let bytes = serde_json::to_vec(snapshot)
+        .map_err(|e| McpFailure::invalid(format!("instantané : {e}")))?;
+    let clear = rgaa_seo::lire(&bytes).map_err(|e| McpFailure::invalid(e.to_string()))?;
+    if let (Some(mesures), Some(object)) =
+        (rgaa_seo::figer_mesures(&clear), snapshot.as_object_mut())
+    {
+        object.insert(
+            "mesures_figees".into(),
+            serde_json::to_value(mesures).map_err(|e| McpFailure::execution(e.to_string()))?,
+        );
+    }
+    Ok(())
 }
 
 fn anonymize_search_queries(value: &mut Value) {
@@ -528,7 +550,130 @@ pub async fn collecter_performance(
 
 #[cfg(test)]
 mod tests {
-    use super::valid_sha256;
+    use super::{seo_snapshot, valid_sha256, SeoRunBinding, SeoSnapshotInput};
+    use serde_json::{json, Value};
+
+    /// Contrôles qui lisent le texte de la requête : sur un instantané stocké, ils lisent les
+    /// mesures figées avant le hachage.
+    const MESURES_DE_REQUETE: [&str; 8] = ["O24", "O25", "O26", "O27", "O28", "O29", "G10", "Q10"];
+
+    fn resultats_de_requete(requetes: &[&str]) -> (Vec<Value>, String) {
+        let lignes: Vec<Value> = requetes
+            .iter()
+            .map(|q| json!({"requete": q, "page": "/", "clics": 5.0, "impressions": 50.0, "position": 3.0}))
+            .collect();
+        let sortie = seo_snapshot(
+            SeoSnapshotInput {
+                snapshot: json!({"date":"2026-12-19","site":"https://example.test/","gsc":{"courant":lignes}}),
+                source: "fixture".into(),
+                period: "2026-12-19".into(),
+                run_id: "run-1".into(),
+                organization_id: "org-1".into(),
+                account_id: "account-1".into(),
+                asset_id: "asset-1".into(),
+            },
+            SeoRunBinding {
+                run_id: "run-1".into(),
+                organization_id: "org-1".into(),
+                account_id: "account-1".into(),
+                asset_id: "asset-1".into(),
+            },
+            vec![],
+        )
+        .expect("snapshot");
+        let payload = &sortie["run"]["observations"][0]["payload"];
+        let mesures = payload["report"]["resultats"]
+            .as_array()
+            .expect("résultats")
+            .iter()
+            .filter(|r| MESURES_DE_REQUETE.contains(&r["controle"].as_str().unwrap_or_default()))
+            .cloned()
+            .collect();
+        (mesures, sortie.to_string())
+    }
+
+    /// `n` requêtes distinctes : des mots courts, dont `commerciales` questions d'achat de 6 mots.
+    fn requetes(prefixe: &str, n: usize, commerciales: usize) -> Vec<String> {
+        (0..n)
+            .map(|i| {
+                if i < commerciales {
+                    format!("comment acheter le logiciel {prefixe}{i} pro")
+                } else {
+                    format!("{prefixe}{i}")
+                }
+            })
+            .collect()
+    }
+
+    fn en_refs(v: &[String]) -> Vec<&str> {
+        v.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn stored_snapshot_evaluates_query_controls_from_frozen_measures() {
+        let q = requetes("crm", 10, 5);
+        let (mesures, stocke) = resultats_de_requete(&en_refs(&q));
+        let mut ids: Vec<&str> = mesures
+            .iter()
+            .filter_map(|r| r["controle"].as_str())
+            .collect();
+        // L'ordre de sortie suit le registre des contrôles, pas cette liste.
+        ids.sort_unstable();
+        let mut attendus = MESURES_DE_REQUETE;
+        attendus.sort_unstable();
+        assert_eq!(ids, attendus);
+        // Aucune page dans cet instantané : O24–O29 n'ont rien d'assez grand à figer.
+        for r in mesures
+            .iter()
+            .filter(|r| r["controle"].as_str().is_some_and(|c| c.starts_with('O')))
+        {
+            assert_eq!(r["verdict"], "non_evalue", "{r}");
+        }
+        let g10 = mesures
+            .iter()
+            .find(|r| r["controle"] == "G10")
+            .expect("G10");
+        assert_eq!(g10["verdict"], "rien_a_signaler");
+        assert_eq!(g10["valeurs"]["part"], 0.5);
+        assert_eq!(g10["valeurs"]["mesure"], "mesure figée à la collecte");
+        assert!(stocke.contains("\"mesures_figees\""));
+    }
+
+    #[test]
+    fn stored_snapshot_below_k_anonymity_stays_not_evaluated() {
+        let q = requetes("crm", 9, 3);
+        let (mesures, stocke) = resultats_de_requete(&en_refs(&q));
+        assert_eq!(mesures.len(), MESURES_DE_REQUETE.len());
+        for r in &mesures {
+            assert_eq!(r["verdict"], "non_evalue", "{r}");
+            assert_eq!(
+                r["valeurs"]["non_collecte"],
+                "échantillon trop petit pour être anonymisé"
+            );
+        }
+        assert!(!stocke.contains("\"conversationnelles\":3"));
+    }
+
+    #[test]
+    fn stored_snapshot_reveals_no_query_text_through_derived_measures() {
+        // Deux jeux de requêtes de textes opposés qui donnent les mêmes agrégats.
+        let (qa, qb) = (requetes("zqx", 10, 4), requetes("wvk", 10, 4));
+        let (a, stocke_a) = resultats_de_requete(&en_refs(&qa));
+        let (b, stocke_b) = resultats_de_requete(&en_refs(&qb));
+        assert_eq!(a, b);
+        for texte in [&stocke_a, &stocke_b] {
+            for fuite in ["zqx", "wvk", "acheter", "logiciel"] {
+                assert!(!texte.contains(fuite), "texte de requête stocké : {fuite}");
+            }
+        }
+        for r in &a {
+            assert!(
+                r["valeurs"].get("intention").is_none()
+                    && r["valeurs"].get("densite_pct").is_none(),
+                "mesure dérivée du texte de la requête : {r}"
+            );
+        }
+    }
 
     #[test]
     fn accepts_only_complete_sha256_digests() {
