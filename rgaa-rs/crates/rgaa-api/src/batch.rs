@@ -138,6 +138,11 @@ pub struct BatchRecord {
     /// Kept apart from `urls` so status polling stays light.
     #[serde(default)]
     pub digests: Vec<UrlDigest>,
+    /// Bumped each time a stale lease is reclaimed. A runner only writes
+    /// while the record still carries the generation it was started with, so
+    /// a former runner cannot renew, checkpoint or settle after a takeover.
+    #[serde(default)]
+    pub runner_generation: u64,
 }
 
 /// What the batch keeps of one successful audit.
@@ -196,6 +201,7 @@ impl BatchRecord {
             runner_lease_until: None,
             campaign: CampaignConfig::default(),
             digests: Vec::new(),
+            runner_generation: 0,
         }
     }
 
@@ -287,8 +293,41 @@ impl BatchRecord {
             return false;
         }
         self.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
+        self.runner_generation += 1;
         true
     }
+
+    /// Applies `write` only if `generation` is still the current runner's.
+    /// Returns whether it was applied; `false` means the runner was fenced.
+    fn write_as_runner(&mut self, generation: u64, write: impl FnOnce(&mut Self)) -> bool {
+        if self.runner_generation != generation {
+            return false;
+        }
+        write(self);
+        true
+    }
+}
+
+/// [`BatchStore::update`] restricted to runner `generation`: the mutation is
+/// applied inside the store's own atomic update only if the record still
+/// carries that generation. `Ok(false)` means the runner was fenced off.
+async fn update_as_runner(
+    store: &dyn BatchStore,
+    org_id: Uuid,
+    batch_id: &str,
+    generation: u64,
+    write: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
+) -> Result<bool, BatchStoreError> {
+    let applied = std::sync::atomic::AtomicBool::new(false);
+    store
+        .update(org_id, batch_id, &|record| {
+            applied.store(
+                record.write_as_runner(generation, write),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        })
+        .await?;
+    Ok(applied.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 #[derive(Debug)]
@@ -584,6 +623,23 @@ pub trait BatchRunner: Send + Sync {
         config: CrawlConfig,
         on_url: rgaa_orchestrator::BatchObserver,
     ) -> Result<(), String>;
+
+    /// [`BatchRunner::run`] for a persisted batch. A runner that stores
+    /// audits should key each one on `batch_id` and URL, so a replay after a
+    /// crash between the audit commit and the batch checkpoint keeps one
+    /// audit per item. Runners that store nothing need not override it.
+    async fn run_batch(
+        &self,
+        batch_id: &str,
+        org_id: Uuid,
+        compte_id: Option<Uuid>,
+        urls: Vec<String>,
+        config: CrawlConfig,
+        on_url: rgaa_orchestrator::BatchObserver,
+    ) -> Result<(), String> {
+        let _ = batch_id;
+        self.run(org_id, compte_id, urls, config, on_url).await
+    }
 }
 
 /// Production runner: delegates straight to the existing batch pipeline and
@@ -613,6 +669,20 @@ impl BatchRunner for OrchestratorRunner {
             .run_batch_observed_for_org_and_compte(org_id, compte_id, &urls, &config, on_url)
             .await
             .map(|_| ())
+    }
+
+    async fn run_batch(
+        &self,
+        batch_id: &str,
+        org_id: Uuid,
+        compte_id: Option<Uuid>,
+        urls: Vec<String>,
+        config: CrawlConfig,
+        on_url: rgaa_orchestrator::BatchObserver,
+    ) -> Result<(), String> {
+        self.orchestrator
+            .run_batch_observed_for_batch(batch_id, org_id, compte_id, &urls, &config, on_url)
+            .await
     }
 }
 
@@ -760,23 +830,28 @@ impl BatchService {
                 continue;
             }
             let batch_id = record.batch_id.clone();
-            let did_reconcile = std::sync::atomic::AtomicBool::new(false);
+            // 0 = not claimed: a claimed generation is always at least 1.
+            let claimed = std::sync::atomic::AtomicU64::new(0);
             match self
                 .store
                 .update(record.org_id, &batch_id, &|r| {
-                    did_reconcile.store(
-                        r.claim_after_restart(now),
-                        std::sync::atomic::Ordering::Relaxed,
-                    );
+                    if r.claim_after_restart(now) {
+                        claimed.store(r.runner_generation, std::sync::atomic::Ordering::Relaxed);
+                    }
                 })
                 .await
             {
                 Ok(()) => {
-                    if did_reconcile.load(std::sync::atomic::Ordering::Relaxed) {
+                    let generation = claimed.load(std::sync::atomic::Ordering::Relaxed);
+                    if generation != 0 {
                         if let Some(resumed) = self.store.load(record.org_id, &batch_id).await? {
-                            if resumed.state == BatchState::Running {
+                            // Another instance may have reclaimed it again since:
+                            // only the runner of the latest claim may start.
+                            if resumed.state == BatchState::Running
+                                && resumed.runner_generation == generation
+                            {
                                 reconciled += 1;
-                                spawn_batch(self.clone(), resumed);
+                                spawn_batch(self.clone(), resumed, generation);
                             }
                         }
                     }
@@ -1189,7 +1264,8 @@ pub async fn create_batch(
         expires_at: record.expires_at,
     };
 
-    spawn_batch(service.clone(), record);
+    let generation = record.runner_generation;
+    spawn_batch(service.clone(), record, generation);
 
     // 202: the batch is recorded and will run, but nothing has been audited
     // yet — a 201 would imply the results resource is already readable.
@@ -1201,7 +1277,11 @@ pub async fn create_batch(
 /// Detaches the audit work from the creating request. The task owns only
 /// `Arc`s, so it keeps running (and keeps reporting progress into the
 /// store) after the HTTP response has been sent.
-fn spawn_batch(service: BatchService, record: BatchRecord) {
+///
+/// `generation` is the runner generation this task owns; every store write it
+/// makes goes through [`update_as_runner`], so once the batch is reclaimed the
+/// task can no longer renew the lease, checkpoint an item or settle the batch.
+fn spawn_batch(service: BatchService, record: BatchRecord, generation: u64) {
     let pending: Vec<_> = record
         .urls
         .iter()
@@ -1236,13 +1316,30 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
             );
             loop {
                 interval.tick().await;
-                if let Err(error) = lease_store
-                    .update(org_id, &lease_batch_id, &|record| {
-                        record.runner_lease_until = Some(lease_clock() + BATCH_RUNNER_LEASE);
-                    })
-                    .await
+                let now = lease_clock();
+                match update_as_runner(
+                    &*lease_store,
+                    org_id,
+                    &lease_batch_id,
+                    generation,
+                    &|record| {
+                        record.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
+                    },
+                )
+                .await
                 {
-                    tracing::warn!(batch_id = lease_batch_id, error = %error, "failed to renew batch runner lease");
+                    Ok(true) => {}
+                    Ok(false) => {
+                        tracing::warn!(
+                            batch_id = lease_batch_id,
+                            generation,
+                            "batch reclaimed by a newer runner; heartbeat stops"
+                        );
+                        break;
+                    }
+                    Err(error) => {
+                        tracing::warn!(batch_id = lease_batch_id, error = %error, "failed to renew batch runner lease");
+                    }
                 }
             }
         });
@@ -1270,16 +1367,24 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
         let writer_error = Arc::clone(&infrastructure_error);
         let writer = tokio::spawn(async move {
             while let Some((item_id, outcome)) = rx.recv().await {
-                let update = writer_store
-                    .update(
-                        writer_org_id,
-                        &writer_batch_id,
-                        &move |record: &mut BatchRecord| {
-                            record
-                                .record_summary(item_id, outcome.as_ref().map_err(String::as_str));
-                        },
-                    )
-                    .await;
+                let update = update_as_runner(
+                    &*writer_store,
+                    writer_org_id,
+                    &writer_batch_id,
+                    generation,
+                    &move |record: &mut BatchRecord| {
+                        record.record_summary(item_id, outcome.as_ref().map_err(String::as_str));
+                    },
+                )
+                .await;
+                if matches!(update, Ok(false)) {
+                    tracing::warn!(
+                        batch_id = writer_batch_id,
+                        generation,
+                        "batch reclaimed by a newer runner; checkpoints stop"
+                    );
+                    break;
+                }
                 if let Err(e) = update {
                     tracing::error!(batch_id = writer_batch_id, error = %e, "failed to record batch progress");
                     let mut guard = writer_error.lock().unwrap_or_else(|e| e.into_inner());
@@ -1327,7 +1432,7 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
 
         let run = service
             .runner
-            .run(org_id, compte_id, urls, config, observer)
+            .run_batch(&batch_id, org_id, compte_id, urls, config, observer)
             .await;
 
         drop(tx);
@@ -1367,20 +1472,26 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
         };
         heartbeat.abort();
         for attempt in 0..3 {
-            match service
-                .store
-                .update(org_id, &batch_id, &|record: &mut BatchRecord| {
-                    if force || record.state != BatchState::Completed {
-                        record.fail_pending_as(&reason, state);
-                        if !force {
-                            record.error = None;
-                        }
+            match update_as_runner(&*service.store, org_id, &batch_id, generation, &|record| {
+                if force || record.state != BatchState::Completed {
+                    record.fail_pending_as(&reason, state);
+                    if !force {
+                        record.error = None;
                     }
-                    record.runner_lease_until = None;
-                })
-                .await
+                }
+                record.runner_lease_until = None;
+            })
+            .await
             {
-                Ok(()) => break,
+                Ok(true) => break,
+                Ok(false) => {
+                    tracing::warn!(
+                        batch_id,
+                        generation,
+                        "batch reclaimed by a newer runner; settlement skipped"
+                    );
+                    break;
+                }
                 Err(error) => {
                     tracing::warn!(batch_id, attempt = attempt + 1, error = %error, "failed to settle batch");
                     if attempt < 2 {
@@ -1540,6 +1651,80 @@ pub fn batch_router(service: BatchService) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tenant `BatchRecord::new` assigns.
+    fn org() -> Uuid {
+        rgaa_storage::legacy_org_id()
+    }
+
+    async fn reclaimed_store() -> (InMemoryBatchStore, u64, u64) {
+        let now = Utc::now();
+        let store = InMemoryBatchStore::new();
+        store
+            .insert(&BatchRecord::new(
+                "b".into(),
+                vec!["https://a.test".into()],
+                CrawlConfig::default(),
+                now,
+            ))
+            .await
+            .unwrap();
+        // Lease expired: two successive claims, as after two restarts.
+        let mut generations = Vec::new();
+        for step in 1..=2 {
+            let at = now + ChronoDuration::seconds(1000 * step);
+            let g = std::sync::atomic::AtomicU64::new(0);
+            store
+                .update(org(), "b", &|r| {
+                    r.claim_after_restart(at);
+                    g.store(r.runner_generation, std::sync::atomic::Ordering::Relaxed);
+                })
+                .await
+                .unwrap();
+            generations.push(g.into_inner());
+        }
+        (store, generations[0], generations[1])
+    }
+
+    #[tokio::test]
+    async fn a_former_runner_cannot_heartbeat_checkpoint_or_settle() {
+        let (store, former, current) = reclaimed_store().await;
+        assert_eq!((former, current), (1, 2));
+        let before = store.load(org(), "b").await.unwrap().unwrap();
+
+        let heartbeat = update_as_runner(&store, org(), "b", former, &|r| {
+            r.runner_lease_until = Some(Utc::now() + BATCH_RUNNER_LEASE);
+        });
+        let checkpoint = update_as_runner(&store, org(), "b", former, &|r| {
+            r.record_summary(0, Err("late"));
+        });
+        let settlement = update_as_runner(&store, org(), "b", former, &|r| {
+            r.fail_pending_as("late", BatchState::Failed);
+        });
+        assert!(!heartbeat.await.unwrap());
+        assert!(!checkpoint.await.unwrap());
+        assert!(!settlement.await.unwrap());
+
+        let after = store.load(org(), "b").await.unwrap().unwrap();
+        assert_eq!(after.state, BatchState::Running);
+        assert_eq!(after.runner_lease_until, before.runner_lease_until);
+        assert_eq!(after.urls[0].state, UrlState::Pending);
+        assert!(after.error.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_current_runner_still_writes() {
+        let (store, _, current) = reclaimed_store().await;
+        assert!(update_as_runner(&store, org(), "b", current, &|r| {
+            r.record_summary(0, Err("ok"));
+        })
+        .await
+        .unwrap());
+        assert_eq!(
+            store.load(org(), "b").await.unwrap().unwrap().urls[0].state,
+            UrlState::Failed
+        );
+    }
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
