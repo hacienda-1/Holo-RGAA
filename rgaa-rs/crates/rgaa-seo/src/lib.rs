@@ -27,6 +27,7 @@ pub use consultant::rapport_consultant;
 pub use explication::{
     signer_lot, Affichage, Explication, Statut, EN_COURS_DE_RELECTURE, RELECTURE_MAX_JOURS,
 };
+pub use google::figer_mesures;
 pub use html::contient_citation;
 pub use referentiel::{referentiel, Controle, Moteur, Nature, Referentiel};
 
@@ -392,6 +393,49 @@ pub struct Instantane {
     pub trends: Vec<SerieTrends>,
     #[serde(default)]
     pub seuils: Seuils,
+    /// Agrégats des contrôles qui lisent le texte des requêtes, calculés avant leur hachage.
+    /// Absent d'un instantané en clair (les contrôles lisent alors les requêtes) et des anciens
+    /// instantanés anonymisés (ces contrôles restent « non évalués »).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesures_figees: Option<MesuresFigees>,
+}
+
+/// Version du calcul de [`MesuresFigees`] : à changer avec le calcul, pour qu'un rapport rejoué
+/// dise avec quelle règle ses valeurs ont été figées.
+pub const VERSION_CALCUL_MESURES: u32 = 1;
+
+/// Seuil de k-anonymat des [`MesuresFigees`] : un agrégat n'est figé que s'il porte sur au moins
+/// ce nombre de requêtes distinctes. En dessous, un compteur ou une part suffirait à retrouver
+/// des propriétés d'une requête précise : le contrôle reste « non évalué ».
+pub const SEUIL_K_ANONYMAT: usize = 10;
+
+/// Motif des contrôles laissés non évalués sous [`SEUIL_K_ANONYMAT`].
+pub const MOTIF_ECHANTILLON_TROP_PETIT: &str = "échantillon trop petit pour être anonymisé";
+
+/// Pages évaluées et pages qui respectent le contrôle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    pub evaluees: usize,
+    pub respectees: usize,
+}
+
+/// Mesures O24–O29, G10 et Q10 figées à la collecte : parts et compteurs seulement, jamais le
+/// texte d'une requête ni rien qui permette de le retrouver.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MesuresFigees {
+    pub version_calcul: u32,
+    /// O24–O27, O28 (densité sous le seuil) et O29, par identifiant de contrôle. Un contrôle dont
+    /// les requêtes principales sont moins de [`SEUIL_K_ANONYMAT`] est absent.
+    pub pages: BTreeMap<String, Part>,
+    /// Densité moyenne de la requête principale (O28), en %, sur les pages évaluées.
+    #[serde(default)]
+    pub densite_moyenne_pct: Option<f64>,
+    /// Requêtes distinctes, dont celles de 6 mots ou plus ou en question (G10)… Zéro sous
+    /// [`SEUIL_K_ANONYMAT`] : aucun compteur n'est alors figé.
+    pub requetes: usize,
+    pub conversationnelles: usize,
+    /// … et celles d'intention commerciale (Q10).
+    pub commerciales: usize,
 }
 
 /// Les résultats de toutes les familles, accumulés puis triés.
@@ -640,6 +684,14 @@ pub(crate) fn sha256(octets: &[u8]) -> String {
 #[must_use]
 pub fn empreinte_requete(requete: &str) -> String {
     format!("sha256:{}", sha256(requete.as_bytes()))
+}
+
+/// Vrai si `requete` est déjà une [`empreinte_requete`] : le texte d'origine n'est plus là.
+#[must_use]
+pub fn est_empreinte_requete(requete: &str) -> bool {
+    requete
+        .strip_prefix("sha256:")
+        .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 #[derive(Debug, PartialEq, Eq)]
