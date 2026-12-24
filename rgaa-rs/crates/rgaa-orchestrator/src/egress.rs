@@ -5,10 +5,12 @@
 //! the browser ended on (`page.url`); a capture that ended somewhere private is dropped before
 //! its content can reach a result.
 //!
-//! shortcut: Obscura's audit path does not wire a pre-request CDP interception hook, so a public
-//! URL that redirects or loads subresources from private addresses can reach them before this
-//! final-URL check drops the capture. DNS can also change between validation and browser connect.
-//! Add browser-side interception or connection pinning when the substrate exposes a safe hook.
+//! This check is a second line, not the egress guard itself: it runs after navigation. What stops
+//! a request from leaving is Obscura's own SSRF guard (pinned 0.2.4), which validates every URL
+//! (redirect hops and subresources included) and re-checks, at connect time, the addresses a name
+//! actually resolves to, so DNS rebinding between this validation and the browser connect is
+//! refused too. `rgaa-obscura/tests/egress_guard.rs` proves it per scenario (#659); re-run it on
+//! every Obscura upgrade. Never set `OBSCURA_ALLOW_PRIVATE_NETWORK` outside tests.
 
 use std::collections::HashMap;
 use std::future::Future;
