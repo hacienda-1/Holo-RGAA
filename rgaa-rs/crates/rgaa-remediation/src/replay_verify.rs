@@ -237,6 +237,36 @@ impl ReplayReference {
     pub fn new(input: ReplayReferenceInput) -> Result<Self, ReplayReferenceError> {
         Self::try_from(input)
     }
+
+    // Lecture seule, pour que l'exécuteur du rejeu reproduise ces conditions.
+    #[must_use]
+    pub fn finding_id(&self) -> &str {
+        &self.finding_id
+    }
+    #[must_use]
+    pub fn final_url(&self) -> &str {
+        &self.final_url
+    }
+    #[must_use]
+    pub fn viewport(&self) -> Option<(u32, u32)> {
+        self.viewport
+    }
+    #[must_use]
+    pub fn config(&self) -> &Value {
+        &self.config
+    }
+    #[must_use]
+    pub fn actions(&self) -> &[Value] {
+        &self.actions
+    }
+    #[must_use]
+    pub fn test_id(&self) -> &str {
+        &self.test_id
+    }
+    #[must_use]
+    pub fn target(&self) -> &TargetHints {
+        &self.target
+    }
 }
 
 /// Fin du rejeu côté Obscura.

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="fr">
+<head><meta charset="utf-8"><title>Rejeu d'état (fixed)</title></head>
+<body>
+<main>
+<h1>Rejeu d'état</h1>
+<!-- L'image n'existe qu'après le clic : seul un rejeu de l'action la fait apparaître. -->
+<button type="button" id="open">Ouvrir</button>
+<div id="panel"></div>
+</main>
+<script>
+document.getElementById('open').addEventListener('click', function () {
+  var img = document.createElement('img');
+  img.id = 'logo';
+  img.src = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+  img.setAttribute('alt', 'Logo'); document.getElementById('panel').appendChild(img);
+});
+</script>
+</body>
+</html>
