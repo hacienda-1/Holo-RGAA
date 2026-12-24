@@ -89,6 +89,7 @@ async fn rpc(addr: SocketAddr, body: serde_json::Value) -> serde_json::Value {
     let client = reqwest::Client::new();
     let resp = client
         .post(format!("http://{addr}/mcp"))
+        .header("x-rgaa-confirm-write", "true")
         .json(&body)
         .send()
         .await
@@ -951,6 +952,7 @@ async fn every_advertised_tool_has_a_dispatch_arm() {
         client
             .post(format!("http://{addr}/mcp"))
             .bearer_auth(token)
+            .header("x-rgaa-confirm-write", "true")
             .json(&body)
     };
     let listed: serde_json::Value =
@@ -998,4 +1000,21 @@ async fn every_advertised_tool_has_a_dispatch_arm() {
              so every HTTP caller that believes the tool list gets an error: {message}"
         );
     }
+}
+
+/// Les outils d'écriture de compte exigent l'en-tête de confirmation explicite.
+#[tokio::test]
+async fn account_write_tools_require_the_confirmation_header() {
+    let (addr, _h) = spawn(Duration::ZERO).await;
+    let body = serde_json::json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"compte_create","arguments":{"nom":"Agence"}}
+    });
+    let sans = reqwest::Client::new()
+        .post(format!("http://{addr}/mcp"))
+        .json(&body)
+        .send()
+        .await
+        .expect("post");
+    assert_eq!(sans.status(), reqwest::StatusCode::PRECONDITION_REQUIRED);
 }

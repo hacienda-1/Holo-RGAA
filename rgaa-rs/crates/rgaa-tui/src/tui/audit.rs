@@ -509,7 +509,7 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
                             .title("Criteria (↑/↓: select, ENTER: detail, q: back)")
                             .style(ratatui::style::Style::default()),
                     )
-                    .highlight_style(ratatui::style::Style::default().fg(Color::Yellow).bold())
+                    .row_highlight_style(ratatui::style::Style::default().fg(Color::Yellow).bold())
                     .highlight_symbol("▶ ");
                 // Stateful so the row the user is about to drill into is the
                 // row they can see highlighted.

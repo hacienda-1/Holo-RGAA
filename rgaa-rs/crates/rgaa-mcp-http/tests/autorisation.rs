@@ -126,6 +126,8 @@ async fn tools_call(
     let response = reqwest::Client::new()
         .post(format!("http://{addr}/mcp"))
         .bearer_auth(token)
+        // Ces tests portent sur l'autorisation de compte, pas sur la confirmation d'écriture.
+        .header("x-rgaa-confirm-write", "true")
         .json(&json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": name, "arguments": arguments}
@@ -449,5 +451,59 @@ async fn le_mode_local_sans_configuration_est_inchange() {
     );
     assert!(policy.identite(&h).is_none());
     assert_eq!(policy.check(&h), Ok(()));
+    reset_env();
+}
+
+/// #1038 : une campagne rattachée à un compte se lance et se relit sous le
+/// même contrôle d'accès que les outils de compte — refus avant distribution.
+#[tokio::test]
+async fn une_campagne_ne_se_lance_que_sur_un_compte_accorde() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"collecte"}}]"#),
+    );
+    let (addr, handle) = spawn_serveur(None, Some(IDENTITES)).await;
+    let urls = json!(["https://93.184.216.34/a"]);
+
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "audit.batch_run",
+        json!({"urls": urls, "compte_id": COMPTE_B}),
+    )
+    .await;
+    assert_ne!(status, reqwest::StatusCode::OK, "{body}");
+    assert!(body.get("result").is_none(), "{body}");
+    for outil in ["audit.batch_status", "audit.batch_result"] {
+        let (status, body) = tools_call(
+            addr,
+            JETON_ALICE,
+            outil,
+            json!({"batch_id": "x", "compte_id": COMPTE_B}),
+        )
+        .await;
+        assert_ne!(status, reqwest::StatusCode::OK, "{outil}: {body}");
+    }
+
+    // Sur son propre compte, l'appel franchit la frontière et atteint l'outil
+    // (ici sans stockage : l'outil le dit, la frontière ne s'y oppose plus).
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "audit.batch_run",
+        json!({"urls": urls, "compte_id": COMPTE_A}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("batch not stored")),
+        "{body}"
+    );
+
+    handle.abort();
     reset_env();
 }

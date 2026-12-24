@@ -7,6 +7,8 @@ mod lifecycle;
 mod policy;
 mod priority;
 mod proposals;
+pub mod reaudit;
+mod replay_verify;
 
 pub use adapters::*;
 pub use baseline::*;
@@ -16,6 +18,7 @@ pub use lifecycle::*;
 pub use policy::*;
 pub use priority::*;
 pub use proposals::*;
+pub use replay_verify::*;
 
 /// Convert an [`rgaa_core::Finding`] into a [`RemediationIssue`] so that
 /// `AuditBundle.findings` can be consumed by the remediation engine.

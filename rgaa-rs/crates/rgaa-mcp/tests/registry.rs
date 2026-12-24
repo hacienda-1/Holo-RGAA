@@ -85,11 +85,20 @@ fn capability_profiles_filter_discovery_and_dispatch() {
         vec![
             "a11y.analyze",
             "a11y.audit_url",
+            "audit.batch_run",
+            "audit.batch_status",
+            "audit.batch_result",
             "a11y.get_audit_result",
             "a11y.list_audits",
             "catalog.search"
         ]
     );
+    assert_eq!(names.len(), 8, "target of the MCP surface map");
+    assert!(server(Arc::new(AllGroups))
+        .with_capability_profile(CapabilityProfile::A11y)
+        .available_tool_names()
+        .contains(&"a11y.remediate"));
+    assert!(minimal.get_tool("a11y.remediate").is_none());
     assert!(!names
         .iter()
         .any(|name| name.starts_with("compte.") || name == &"explore"));
@@ -100,6 +109,19 @@ fn capability_profiles_filter_discovery_and_dispatch() {
     assert!(a11y.available_tool_names().contains(&"a11y.analyze"));
     assert!(!a11y.available_tool_names().contains(&"seo.evaluate"));
     assert!(a11y.get_tool("seo.evaluate").is_none());
+
+    let account = server(Arc::new(AllGroups)).with_capability_profile(CapabilityProfile::Account);
+    assert!(account.get_tool("compte.get_compte_client").is_some());
+    for name in [
+        "compte.creer_compte_client",
+        "compte.ajouter_actif",
+        "compte.importer_comptes_clients",
+        "compte.connecteur_connecter",
+        "compte.connecteur_importer",
+        "compte.connecteur_revoquer",
+    ] {
+        assert!(account.get_tool(name).is_none(), "{name} must be isolated");
+    }
 
     let developer =
         server(Arc::new(AllGroups)).with_capability_profile(CapabilityProfile::Developer);
@@ -114,6 +136,14 @@ fn capability_profiles_filter_discovery_and_dispatch() {
     ] {
         assert_eq!(CapabilityProfile::parse(name), expected);
     }
+}
+
+#[test]
+fn generated_registry_matches_published_reference() {
+    assert_eq!(
+        rgaa_mcp::registry::markdown_reference(),
+        include_str!("../../../../docs/reference/mcp-tool-registry.md")
+    );
 }
 
 #[test]

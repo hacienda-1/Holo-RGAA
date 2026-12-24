@@ -22,11 +22,13 @@ pub const LICENSE_EXIT_CODE: i32 = 4;
 pub const UPGRADE_URL_ENV: &str = "RGAA_LICENSE_UPGRADE_URL";
 
 /// Each command's gated feature. `report` only renders an audit already run,
-/// so it goes with the audit; verifying, reviewing and policy-checking are
+/// so it goes with the audit, as does a re-audit, which runs one; verifying, reviewing and policy-checking are
 /// remediation work.
 pub fn feature_for(command: &AuditCommand) -> Feature {
     match command {
-        AuditCommand::Analyze(_) | AuditCommand::Report(_) => Feature::FullAudit,
+        AuditCommand::Analyze(_) | AuditCommand::Reaudit(_) | AuditCommand::Report(_) => {
+            Feature::FullAudit
+        }
         AuditCommand::Igt(_) => Feature::Igt,
         AuditCommand::Approve(_)
         | AuditCommand::Verify(_)

@@ -262,3 +262,31 @@ fn la_source_reste_dans_le_rendu_et_une_revue_expiree_bloque_la_suite() {
     assert!(texte.contains("levier-fixture"));
     assert!(texte.contains(&date().to_string()));
 }
+
+/// #961 : un levier présent au registre mais jamais relu bloque avec un motif
+/// distinct d'un levier absent ou expiré, affichable tel quel au consultant.
+#[test]
+fn levier_non_revu_donne_un_motif_de_blocage_precis() {
+    let r = registre(vec![levier("levier-fixture", false)]);
+    let erreurs =
+        ControleurSortie::controler(sortie(), &preuves(), &r, &catalogue(true, true)).unwrap_err();
+    assert_eq!(
+        erreurs,
+        vec![Blocage::LevierNonRevu("levier-fixture".into())]
+    );
+    assert!(erreurs[0].to_string().contains("non revu"));
+}
+
+/// #961 : une date de revue dans le futur ne rend pas le levier utilisable et
+/// se distingue d'une revue expirée.
+#[test]
+fn levier_a_revue_future_donne_un_motif_de_blocage_precis() {
+    let mut r = registre(vec![levier("levier-fixture", true)]);
+    r.leviers[0].date_revue_humaine = Some((date() + chrono::Days::new(1)).to_string());
+    let erreurs =
+        ControleurSortie::controler(sortie(), &preuves(), &r, &catalogue(true, true)).unwrap_err();
+    assert_eq!(
+        erreurs,
+        vec![Blocage::LevierRevueFuture("levier-fixture".into())]
+    );
+}

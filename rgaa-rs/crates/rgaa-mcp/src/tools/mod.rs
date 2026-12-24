@@ -1,4 +1,5 @@
 pub mod analyze;
+pub mod batch;
 pub mod compte;
 pub mod connector_context;
 pub mod eaa;
@@ -12,8 +13,10 @@ pub mod rgesn;
 pub mod seo;
 pub mod source_map;
 pub mod verify_fix;
+pub mod verify_replay;
 
 pub use analyze::*;
+pub use batch::{BatchRefInput, BatchRunInput};
 pub use compte::*;
 pub use connector_context::*;
 pub use eaa::*;
@@ -29,6 +32,7 @@ pub use seo::{
 };
 pub use source_map::*;
 pub use verify_fix::*;
+pub use verify_replay::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {

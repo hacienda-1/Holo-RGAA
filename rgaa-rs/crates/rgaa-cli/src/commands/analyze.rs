@@ -145,6 +145,9 @@ pub async fn run(args: AnalyzeArgs) -> Result<i32, CliError> {
     }
     .map_err(|error| CliError::execution(error.to_string()))?;
 
+    // Sans cette trace, `rgaa audit reaudit <audit-id>` n'aurait aucun audit à rejouer.
+    rgaa_local_store::record_audit(&result).await;
+
     let format = args.common.format.as_deref().unwrap_or("json");
 
     if args.verbose {
@@ -325,7 +328,7 @@ fn with_scheme(url: String) -> String {
     }
 }
 
-fn crawl_config(
+pub(crate) fn crawl_config(
     _config: &Config,
     audit_type: AuditType,
     domains: Vec<AuditDomain>,

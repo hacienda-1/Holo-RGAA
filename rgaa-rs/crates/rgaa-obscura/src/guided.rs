@@ -357,6 +357,30 @@ fn reason_for(error: &ObscuraError) -> TerminationReason {
     }
 }
 
+/// Rejeu d'un état de page (#514) : étapes guidées, puis axe-core sur l'état atteint.
+#[derive(Debug, Clone, Default)]
+pub struct StateReplayRequest {
+    pub steps: Vec<GuidedStep>,
+    /// Appliqué avant les étapes et de nouveau avant axe-core.
+    pub viewport: Option<(u32, u32)>,
+    /// Sélecteur de la cible, compté dans l'état rejoué.
+    pub target_selector: Option<String>,
+    /// Budget du rejeu, borné dans la session pour que l'onglet soit toujours
+    /// fermé ; au-delà, le rejeu se termine en `Timeout`. `None` : sans borne.
+    pub timeout: Option<std::time::Duration>,
+}
+
+/// Ce que le rejeu a produit. `findings` et `final_url` ne sont remplis que si
+/// toutes les étapes ont abouti (`run.terminated_reason == Completed`).
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct StateReplay {
+    pub run: GuidedRunResult,
+    pub final_url: Option<String>,
+    pub findings: Vec<rgaa_core::Finding>,
+    /// Éléments de l'état rejoué qui répondent à `target_selector`.
+    pub target_matches: usize,
+}
+
 pub(crate) struct ObscuraGuidedExecutor<'a> {
     bridge: &'a crate::ObscuraBridge,
     ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
@@ -368,6 +392,87 @@ pub(crate) struct ObscuraGuidedExecutor<'a> {
 }
 
 impl<'a> ObscuraGuidedExecutor<'a> {
+    /// Rejoue `request.steps` dans cette session, puis relance axe-core sur
+    /// l'état atteint, sans renaviguer.
+    pub(crate) async fn replay_state(
+        &mut self,
+        request: &StateReplayRequest,
+    ) -> Result<StateReplay, ObscuraError> {
+        self.apply_viewport(request.viewport).await?;
+        let test = GuidedTest {
+            id: "state-replay".into(),
+            version: 1,
+            preconditions: Vec::new(),
+            steps: request.steps.clone(),
+            criterion_mapping: Vec::new(),
+            evidence_requirements: Vec::new(),
+        };
+        let run = test.run(self, None).await?;
+        if run.terminated_reason != TerminationReason::Completed {
+            return Ok(StateReplay {
+                run,
+                ..Default::default()
+            });
+        }
+        self.apply_viewport(request.viewport).await?;
+        let final_url = self
+            .observe_state()
+            .await?
+            .get("url")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| ObscuraError::Navigation("replayed state has no URL".into()))?;
+        let raw = self
+            .run_axe_evidence()
+            .await
+            .map_err(crate::ObscuraBridge::classify_error)?;
+        let value = serde_json::from_str(&raw).map_err(|e| ObscuraError::Json(e.to_string()))?;
+        let findings = crate::findings_from_axe(&final_url, &value, &[])?;
+        let target_matches = match request.target_selector.as_deref() {
+            Some(selector) => self.count_matches(selector).await?,
+            None => 0,
+        };
+        Ok(StateReplay {
+            run,
+            final_url: Some(final_url),
+            findings,
+            target_matches,
+        })
+    }
+
+    async fn apply_viewport(&mut self, viewport: Option<(u32, u32)>) -> Result<(), ObscuraError> {
+        if let Some((width, height)) = viewport {
+            self.send(
+                "Emulation.setDeviceMetricsOverride",
+                serde_json::json!({"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false}),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Un sélecteur invalide (cible axe dans un iframe ou un shadow root,
+    /// jointe par ` | `) compte zéro : la cible n'est alors pas retrouvée.
+    async fn count_matches(&mut self, selector: &str) -> Result<usize, ObscuraError> {
+        let literal =
+            serde_json::to_string(selector).map_err(|e| ObscuraError::Json(e.to_string()))?;
+        let result = self
+            .send(
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": format!("(() => {{ try {{ return document.querySelectorAll({literal}).length; }} catch (_) {{ return 0; }} }})()"),
+                    "returnByValue": true,
+                }),
+            )
+            .await?;
+        result
+            .pointer("/result/value")
+            // Obscura renvoie les nombres en flottant (`0.0`).
+            .and_then(serde_json::Value::as_f64)
+            .map(|count| count as usize)
+            .ok_or_else(|| ObscuraError::Evaluation("target count was not returned".into()))
+    }
+
     pub(crate) async fn connect(
         bridge: &'a crate::ObscuraBridge,
     ) -> Result<ObscuraGuidedExecutor<'a>, ObscuraError> {
