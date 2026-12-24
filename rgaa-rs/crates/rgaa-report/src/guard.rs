@@ -72,6 +72,10 @@ pub struct PageEchantillon {
     #[serde(rename = "type")]
     pub page_type: String,
     pub url: String,
+    /// Pourquoi cette page représente le site (gabarit, nombre de pages, représentant).
+    /// Proposée par `rgaa-orchestrator::gabarits`, validée ou modifiée par l'auditeur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub justification: Option<String>,
 }
 
 /// Section Auto Research dans le pack d'export (F-AR-7, #828).
@@ -285,6 +289,7 @@ mod tests {
                     id: format!("P{i:02}"),
                     page_type: "Page".into(),
                     url: format!("https://example.test/{i}"),
+                    justification: None,
                 })
                 .collect(),
             contact: Some(Contact {
