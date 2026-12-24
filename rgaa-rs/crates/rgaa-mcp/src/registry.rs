@@ -167,6 +167,7 @@ define_registry! {
     "a11y.lint_static" => "a11y", Gated, ToolLicense::Metered(Feature::StaticLint, 1);
     "depot.source_map" => "depot", Gated, ToolLicense::Metered(Feature::Remediation, 1);
     "a11y.verify_fix" => "a11y", Gated, ToolLicense::Metered(Feature::Remediation, 1);
+    "a11y.verify_replay" => "a11y", Gated, ToolLicense::Metered(Feature::Remediation, 1);
     "a11y.run_analysis_plugin" => "a11y", Gated, ToolLicense::Exempt;
     "compte.list_comptes_clients" => "compte", Gated, ToolLicense::Exempt;
     "compte.get_compte_client" => "compte", Gated, ToolLicense::Exempt;

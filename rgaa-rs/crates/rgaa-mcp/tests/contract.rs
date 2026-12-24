@@ -69,6 +69,7 @@ fn exposes_every_registered_agent_tool() {
         "a11y.lint_static",
         "depot.source_map",
         "a11y.verify_fix",
+        "a11y.verify_replay",
         "a11y.run_analysis_plugin",
         "compte.list_comptes_clients",
         "compte.get_compte_client",

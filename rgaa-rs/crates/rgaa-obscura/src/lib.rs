@@ -165,7 +165,7 @@ pub use config::{
 pub use evidence::{EvidenceArtifact, EvidenceRef, EvidenceStore};
 pub use guided::{
     is_stable_accessibility_reference, GuidedAction, GuidedExecutor, GuidedObservation,
-    GuidedRunResult, GuidedStep, GuidedTest, TerminationReason,
+    GuidedRunResult, GuidedStep, GuidedTest, StateReplay, StateReplayRequest, TerminationReason,
 };
 pub use results::{AnalyzePageResult, IgtElement, IgtIssue, IgtResult, IgtResults, ObscuraError};
 use rgaa_core::{CriterionStatus, Finding, FindingFingerprint, QualifiedId};
@@ -1447,6 +1447,20 @@ impl ObscuraBridge {
             (Ok(result), Ok(())) => Ok(result),
             (Ok(_), Err(error)) => Err(error),
             (Err(error), _) => Err(error),
+        }
+    }
+
+    /// Rejoue un état de page et relance axe-core sur cet état (#514).
+    pub async fn replay_state(
+        &self,
+        request: &StateReplayRequest,
+    ) -> Result<StateReplay, ObscuraError> {
+        let mut executor = guided::ObscuraGuidedExecutor::connect(self).await?;
+        let result = executor.replay_state(request).await;
+        let cleanup = executor.close().await;
+        match (result, cleanup) {
+            (Ok(replay), Ok(())) => Ok(replay),
+            (Ok(_), Err(error)) | (Err(error), _) => Err(error),
         }
     }
 

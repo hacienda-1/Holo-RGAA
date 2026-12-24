@@ -1,0 +1,420 @@
+//! Wire types and glue for the `a11y.verify_replay` tool (#514).
+//!
+//! The decision stays in `rgaa_remediation::verify_replay`. This module only
+//! turns a [`ReplayReference`] into Obscura steps and the browser's
+//! [`StateReplay`] into a [`ReplayOutcome`], claiming nothing the replay did
+//! not actually reproduce: a condition it cannot honour surfaces as
+//! `unverified`, never as `fixed`.
+
+use std::collections::BTreeMap;
+
+use rgaa_core::Finding;
+use rgaa_obscura::{GuidedStep, StateReplay, StateReplayRequest, TerminationReason};
+use rgaa_remediation::{ObservedElement, ReplayOutcome, ReplayReference, ReplayTermination};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::Value;
+
+/// Default and ceiling of the whole replay budget (all steps plus axe-core).
+pub const DEFAULT_REPLAY_TIMEOUT_MS: u64 = 60_000;
+pub const MAX_REPLAY_TIMEOUT_MS: u64 = 120_000;
+
+/// No `Debug` or `Serialize`: `fill_values` may carry what a user typed.
+#[derive(Clone, Deserialize, JsonSchema)]
+pub struct VerifyReplayRequest {
+    /// Replayable reference without secrets (`ReplayReference`: `finding_id`,
+    /// `final_url`, `viewport`, `config`, `actions`, `test_id`, `target`,
+    /// `provenance`, `complete`). Actions use the `rgaa_explore` trace form.
+    pub reference: Value,
+    /// The reference finding to verify (`rgaa_core::Finding`).
+    pub reference_finding: Value,
+    /// Every finding of the same page in the reference audit, to report new defects.
+    #[serde(default)]
+    pub reference_findings: Vec<Value>,
+    /// Values for `fill_ref` actions that require one, keyed by action reference.
+    /// Used for this replay only: never stored nor returned.
+    #[serde(default)]
+    pub fill_values: BTreeMap<String, String>,
+    /// The reviewer decided that a former `NeedsReview` is resolved.
+    #[serde(default)]
+    pub reviewer_resolved: bool,
+    /// Whole-replay budget, clamped to [`MAX_REPLAY_TIMEOUT_MS`].
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+}
+
+/// Every URL the replay will open: egress must allow each before the browser starts.
+pub fn navigation_urls(reference: &ReplayReference) -> Vec<&str> {
+    std::iter::once(reference.final_url())
+        .chain(
+            reference
+                .actions()
+                .iter()
+                .filter(|a| a["kind"] == "navigate")
+                .filter_map(|a| a["url"].as_str()),
+        )
+        .collect()
+}
+
+/// Only an empty configuration is reproduced: the replay applies the viewport
+/// and the actions, nothing else, so any other setting would be a false claim.
+fn config_reproduced(config: &Value) -> bool {
+    config.is_null() || config.as_object().is_some_and(serde_json::Map::is_empty)
+}
+
+fn is_mutating(step: &GuidedStep) -> bool {
+    matches!(
+        step,
+        GuidedStep::Navigate { .. }
+            | GuidedStep::ClickRef { .. }
+            | GuidedStep::FillRef { .. }
+            | GuidedStep::PressKey { .. }
+    )
+}
+
+fn text(action: &Value, field: &str) -> Result<String, String> {
+    action[field]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("action is missing its '{field}'"))
+}
+
+/// Obscura steps reproducing the reference state.
+///
+/// # Errors
+///
+/// An unknown action, a malformed one, a configuration the replay cannot apply
+/// or a required `fill_ref` value that was not supplied: the state cannot be
+/// reproduced.
+pub fn replay_request(
+    reference: &ReplayReference,
+    fill_values: &BTreeMap<String, String>,
+) -> Result<StateReplayRequest, String> {
+    if !config_reproduced(reference.config()) {
+        return Err("the reference configuration cannot be reproduced by the replay".into());
+    }
+    let mut actions = Vec::new();
+    if reference.actions().first().map(|a| &a["kind"]) != Some(&Value::from("navigate")) {
+        actions.push(GuidedStep::Navigate {
+            url: reference.final_url().to_owned(),
+        });
+    }
+    for action in reference.actions() {
+        actions.push(match action["kind"].as_str().unwrap_or_default() {
+            "navigate" => GuidedStep::Navigate {
+                url: text(action, "url")?,
+            },
+            "click_ref" => GuidedStep::ClickRef {
+                reference: text(action, "reference")?,
+            },
+            "fill_ref" => {
+                let reference = text(action, "reference")?;
+                let value = match fill_values.get(&reference) {
+                    Some(value) => value.clone(),
+                    None if action["requires_value"] == true => {
+                        return Err(format!("no fill value supplied for '{reference}'"))
+                    }
+                    None => String::new(),
+                };
+                GuidedStep::FillRef { reference, value }
+            }
+            "press_key" => GuidedStep::PressKey {
+                key: text(action, "key")?,
+            },
+            "snapshot" => GuidedStep::AccessibilityTree,
+            "assert_state" => GuidedStep::AssertState {
+                expected: action["expected"].clone(),
+            },
+            other => return Err(format!("unsupported replay action '{other}'")),
+        });
+    }
+    // Obscura requires an observation after each state change, and refs only
+    // resolve after an accessibility tree: insert one where the trace has none.
+    let mut steps = Vec::with_capacity(actions.len() * 2);
+    let mut actions = actions.into_iter().peekable();
+    while let Some(step) = actions.next() {
+        let observe = is_mutating(&step) && actions.peek().is_none_or(is_mutating);
+        steps.push(step);
+        if observe {
+            steps.push(GuidedStep::AccessibilityTree);
+        }
+    }
+    Ok(StateReplayRequest {
+        steps,
+        viewport: reference.viewport(),
+        target_selector: reference.target().selector.clone(),
+    })
+}
+
+fn termination(reason: &TerminationReason) -> ReplayTermination {
+    match reason {
+        TerminationReason::Completed => ReplayTermination::Completed,
+        TerminationReason::Timeout => ReplayTermination::Timeout,
+        TerminationReason::AssertionFailed => ReplayTermination::AssertionFailed,
+        _ => ReplayTermination::Failed,
+    }
+}
+
+/// What the replay really produced, in the decision module's terms.
+///
+/// A replay that did not complete repeats the reference conditions so the
+/// decision reports the termination itself (timeout, assertion, failure)
+/// rather than a derived mismatch; it is `unverified` either way.
+pub fn replay_outcome(
+    reference: &ReplayReference,
+    reference_finding: &Finding,
+    replay: Result<StateReplay, String>,
+    reviewer_resolved: bool,
+) -> ReplayOutcome {
+    let replay = replay.unwrap_or_else(|_| StateReplay {
+        run: rgaa_obscura::GuidedRunResult {
+            terminated_reason: TerminationReason::ExecutionError,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let termination = termination(&replay.run.terminated_reason);
+    let completed = termination == ReplayTermination::Completed;
+    let config = if config_reproduced(reference.config()) || !completed {
+        reference.config().clone()
+    } else {
+        Value::Null
+    };
+    // Only axe-core is re-run on the replayed state.
+    let tests_rerun = if completed && reference_finding.source == "axe-core" {
+        vec![reference.test_id().to_owned()]
+    } else {
+        Vec::new()
+    };
+    // shortcut: the target is matched by its reference selector only (role and
+    // name are not read back), so a changed selector is `target_not_found`;
+    // read the AX node behind each match to support role/name hints.
+    let elements = reference
+        .target()
+        .selector
+        .iter()
+        .flat_map(|selector| {
+            std::iter::repeat_n(
+                ObservedElement {
+                    selector: selector.clone(),
+                    role: None,
+                    name: None,
+                },
+                replay.target_matches,
+            )
+        })
+        .collect();
+    ReplayOutcome {
+        final_url: replay
+            .final_url
+            .filter(|_| completed)
+            .unwrap_or_else(|| reference.final_url().to_owned()),
+        viewport: reference.viewport(),
+        config,
+        // Secrets are not injected yet: a reference that needs one stays `auth_missing`.
+        supplied_secrets: Vec::new(),
+        actions: if completed {
+            reference.actions().to_vec()
+        } else {
+            Vec::new()
+        },
+        termination,
+        tests_rerun,
+        missing_evidence: Vec::new(),
+        elements,
+        findings: replay.findings,
+        reviewer_resolved,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rgaa_core::CriterionStatus;
+    use rgaa_remediation::{verify_replay, TargetOutcome, UnverifiedReason};
+    use serde_json::json;
+
+    const URL: &str = "https://example.test/page";
+
+    fn reference(actions: Value, config: Value) -> ReplayReference {
+        serde_json::from_value(json!({
+            "finding_id": "f1", "final_url": URL, "viewport": [1280, 800],
+            "config": config, "actions": actions, "test_id": "rgaa:1.1",
+            "target": {"selector": "#logo", "role": null, "name": null},
+            "provenance": ["test"], "complete": true
+        }))
+        .expect("reference")
+    }
+
+    fn finding(status: CriterionStatus) -> Finding {
+        let mut finding = Finding::new("rgaa-1.1-image-alt-0");
+        finding.rule = "image-alt".into();
+        finding.criterion_id = Some("1.1".parse().expect("criterion"));
+        finding.url = URL.into();
+        finding.target = "#logo".into();
+        finding.status = status;
+        finding.source = "axe-core".into();
+        finding
+    }
+
+    fn completed(matches: usize, findings: Vec<Finding>) -> StateReplay {
+        StateReplay {
+            run: rgaa_obscura::GuidedRunResult {
+                terminated_reason: TerminationReason::Completed,
+                ..Default::default()
+            },
+            final_url: Some(URL.into()),
+            findings,
+            target_matches: matches,
+        }
+    }
+
+    fn decide(reference: &ReplayReference, replay: Result<StateReplay, String>) -> TargetOutcome {
+        let original = finding(CriterionStatus::Fail);
+        let outcome = replay_outcome(reference, &original, replay, false);
+        verify_replay(
+            reference,
+            &original,
+            std::slice::from_ref(&original),
+            &outcome,
+        )
+        .target
+    }
+
+    #[test]
+    fn steps_open_the_page_and_observe_after_each_state_change() {
+        let reference = reference(
+            json!([{"kind": "click_ref", "reference": "ax:1"}, {"kind": "snapshot"},
+                   {"kind": "fill_ref", "reference": "ax:2", "requires_value": true},
+                   {"kind": "press_key", "key": "Enter"}]),
+            json!({}),
+        );
+        let values = BTreeMap::from([("ax:2".to_owned(), "Ada".to_owned())]);
+        let request = replay_request(&reference, &values).expect("request");
+        assert_eq!(
+            request.steps,
+            vec![
+                GuidedStep::Navigate { url: URL.into() },
+                GuidedStep::AccessibilityTree,
+                GuidedStep::ClickRef {
+                    reference: "ax:1".into()
+                },
+                GuidedStep::AccessibilityTree,
+                GuidedStep::FillRef {
+                    reference: "ax:2".into(),
+                    value: "Ada".into()
+                },
+                GuidedStep::AccessibilityTree,
+                GuidedStep::PressKey {
+                    key: "Enter".into()
+                },
+                GuidedStep::AccessibilityTree,
+            ]
+        );
+        assert_eq!(request.viewport, Some((1280, 800)));
+        assert_eq!(request.target_selector.as_deref(), Some("#logo"));
+    }
+
+    #[test]
+    fn a_state_the_replay_cannot_reproduce_is_refused_before_the_browser() {
+        let fill = json!([{"kind": "fill_ref", "reference": "ax:2", "requires_value": true}, {"kind": "snapshot"}]);
+        assert!(replay_request(&reference(fill, json!({})), &BTreeMap::new()).is_err());
+        let unknown = json!([{"kind": "drag"}]);
+        assert!(replay_request(&reference(unknown, json!({})), &BTreeMap::new()).is_err());
+        let config = json!({"selector": "main"});
+        assert!(replay_request(&reference(json!([]), config), &BTreeMap::new()).is_err());
+    }
+
+    #[test]
+    fn navigation_urls_cover_the_final_url_and_every_navigate_action() {
+        let reference = reference(
+            json!([{"kind": "navigate", "url": "https://other.test/"}]),
+            json!({}),
+        );
+        assert_eq!(
+            navigation_urls(&reference),
+            vec![URL, "https://other.test/"]
+        );
+    }
+
+    #[test]
+    fn a_complete_replay_on_a_unique_target_decides_fixed_or_persisting() {
+        let reference = reference(json!([]), json!({}));
+        assert_eq!(
+            decide(&reference, Ok(completed(1, vec![]))),
+            TargetOutcome::Fixed
+        );
+        assert_eq!(
+            decide(
+                &reference,
+                Ok(completed(1, vec![finding(CriterionStatus::Fail)]))
+            ),
+            TargetOutcome::Persisting
+        );
+    }
+
+    #[test]
+    fn an_irreproducible_replay_is_unverified_never_fixed() {
+        let reference = reference(json!([]), json!({}));
+        let unverified = |reason| TargetOutcome::Unverified(reason);
+        assert_eq!(
+            decide(&reference, Ok(completed(0, vec![]))),
+            unverified(UnverifiedReason::TargetNotFound)
+        );
+        assert_eq!(
+            decide(&reference, Ok(completed(2, vec![]))),
+            unverified(UnverifiedReason::TargetAmbiguous)
+        );
+        assert_eq!(
+            decide(&reference, Err("bridge down".into())),
+            unverified(UnverifiedReason::ReplayFailed)
+        );
+        let mut timed_out = completed(1, vec![]);
+        timed_out.run.terminated_reason = TerminationReason::Timeout;
+        assert_eq!(
+            decide(&reference, Ok(timed_out)),
+            unverified(UnverifiedReason::Timeout)
+        );
+        let mut elsewhere = completed(1, vec![]);
+        elsewhere.final_url = Some("https://example.test/other".into());
+        assert_eq!(
+            decide(&reference, Ok(elsewhere)),
+            unverified(UnverifiedReason::ConfigMismatch)
+        );
+        let config = reference_with_config();
+        assert_eq!(
+            decide(&config, Err("not reproduced".into())),
+            unverified(UnverifiedReason::ReplayFailed)
+        );
+    }
+
+    fn reference_with_config() -> ReplayReference {
+        reference(json!([]), json!({"selector": "main"}))
+    }
+
+    #[test]
+    fn a_non_axe_finding_is_not_proven_by_the_axe_rerun() {
+        let reference = reference(json!([]), json!({}));
+        let mut original = finding(CriterionStatus::Fail);
+        original.source = "gapfix".into();
+        let outcome = replay_outcome(&reference, &original, Ok(completed(1, vec![])), false);
+        assert_eq!(
+            verify_replay(&reference, &original, &[], &outcome).target,
+            TargetOutcome::Unverified(UnverifiedReason::TestNotRerun)
+        );
+    }
+
+    #[test]
+    fn a_reference_needing_a_secret_stays_auth_missing() {
+        let reference: ReplayReference = serde_json::from_value(json!({
+            "finding_id": "f1", "final_url": URL, "viewport": [1280, 800],
+            "config": {}, "required_secrets": ["cookies"], "actions": [], "test_id": "rgaa:1.1",
+            "target": {"selector": "#logo"}, "provenance": [], "complete": true
+        }))
+        .expect("reference");
+        assert_eq!(
+            decide(&reference, Ok(completed(1, vec![]))),
+            TargetOutcome::Unverified(UnverifiedReason::AuthMissing)
+        );
+    }
+}
