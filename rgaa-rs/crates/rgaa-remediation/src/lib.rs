@@ -7,6 +7,7 @@ mod lifecycle;
 mod policy;
 mod priority;
 mod proposals;
+pub mod reaudit;
 
 pub use adapters::*;
 pub use baseline::*;
