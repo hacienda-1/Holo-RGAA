@@ -70,7 +70,21 @@ impl PostgresStorage {
         // Single schema source: migrations/001 (the union of legacy /audit
         // columns and every /v1 table/column). Replaces the old inline DDL
         // that created only `audits`+`audit_logs` and left /v1 500-ing.
-        sqlx::migrate!("./migrations").run(&pool).await?;
+        // Two processes migrating a fresh database at once (tests, a rolling
+        // deploy) can deadlock: Postgres aborts one with 40P01 and the other
+        // completes, so the loser retries and finds the migrations applied.
+        let mut attempt = 0;
+        loop {
+            match sqlx::migrate!("./migrations").run(&pool).await {
+                Err(sqlx::migrate::MigrateError::Execute(sqlx::Error::Database(e)))
+                    if e.code().as_deref() == Some("40P01") && attempt < 5 =>
+                {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(200 * attempt)).await;
+                }
+                result => break result?,
+            }
+        }
 
         Ok(Self { pool })
     }

@@ -1,0 +1,62 @@
+# Règles d'alerte Prometheus (#1051, décision 36).
+#
+# Métriques `rgaa_*` : endpoint `/metrics` de rgaa-api (jeton `RGAA_METRICS_TOKEN`,
+# en `Authorization: Bearer`). Métriques `node_*` : node_exporter.
+# Seuils : 80 % = avertissement, 90 % = critique.
+groups:
+  - name: rgaa-quotas
+    rules:
+      - alert: RgaaQuotaWarning
+        expr: rgaa_quota_used / rgaa_quota_limit >= 0.8 and rgaa_quota_used / rgaa_quota_limit < 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Quota {{ $labels.quota }} à 80 % (organisation {{ $labels.org_id }})"
+          description: "{{ $value | humanizePercentage }} du quota consommé : le prochain batch risque d'être refusé en 429."
+      - alert: RgaaQuotaCritical
+        expr: rgaa_quota_used / rgaa_quota_limit >= 0.9
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Quota {{ $labels.quota }} à 90 % (organisation {{ $labels.org_id }})"
+          description: "{{ $value | humanizePercentage }} du quota consommé : relever le plan ou prévenir le client."
+      - alert: RgaaQuotaRefusals
+        expr: increase(rgaa_quota_refusals_total[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Des batches sont refusés pour quota ({{ $labels.quota }})"
+
+  - name: rgaa-disque
+    rules:
+      - alert: RgaaDisqueWarning
+        expr: 1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} >= 0.8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disque à 80 % sur {{ $labels.instance }}"
+      - alert: RgaaDisqueCritical
+        expr: 1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} >= 0.9
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Disque à 90 % sur {{ $labels.instance }}"
+
+  - name: rgaa-batches
+    rules:
+      - alert: RgaaBatchLeaseFailures
+        expr: increase(rgaa_batch_lease_failures_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Le renouvellement du bail d'un batch échoue"
+      - alert: RgaaUrlsEnEchec
+        expr: increase(rgaa_urls_failed_total[30m]) / clamp_min(increase(rgaa_urls_done_total[30m]) + increase(rgaa_urls_failed_total[30m]), 1) > 0.25
+        labels:
+          severity: warning
+        annotations:
+          summary: "Plus d'un quart des URL auditées échouent"
