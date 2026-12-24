@@ -27,7 +27,8 @@ pub(crate) fn validate_inline_document(
     Ok(())
 }
 
-pub(crate) fn document_path(path: &str) -> Result<PathBuf, crate::server::McpFailure> {
+/// Reads a source document beneath the import roots. Returns its resolved path and text.
+pub(crate) fn read_document(path: &str) -> Result<(PathBuf, String), crate::server::McpFailure> {
     let allowed = match std::env::var_os(super::source_map::ALLOWED_ROOTS_ENV) {
         Some(raw) => std::env::split_paths(&raw)
             .filter_map(|root| root.canonicalize().ok())
@@ -43,14 +44,14 @@ pub(crate) fn document_path(path: &str) -> Result<PathBuf, crate::server::McpFai
             "no import directory is allowed",
         ));
     }
-    document_path_within(path, &allowed)
+    read_document_within(path, &allowed)
 }
 
-fn document_path_within(
+fn read_document_within(
     path: &str,
     allowed: &[PathBuf],
-) -> Result<PathBuf, crate::server::McpFailure> {
-    let resolved = file_path_within(path, allowed)?;
+) -> Result<(PathBuf, String), crate::server::McpFailure> {
+    let (resolved, text) = read_within(path, allowed, || {})?;
     if !resolved
         .extension()
         .and_then(|extension| extension.to_str())
@@ -62,11 +63,13 @@ fn document_path_within(
             "source file {path:?} has an unsupported document type"
         )));
     }
-    Ok(resolved)
+    Ok((resolved, text))
 }
 
-pub(crate) fn file_path(path: &str) -> Result<PathBuf, crate::server::McpFailure> {
-    file_path_under(path, super::source_map::ALLOWED_ROOTS_ENV)
+/// Reads a file (a lint config) beneath the import roots. Returns its resolved path and text.
+pub(crate) fn read_file(path: &str) -> Result<(PathBuf, String), crate::server::McpFailure> {
+    let allowed = allowed_roots(super::source_map::ALLOWED_ROOTS_ENV);
+    read_within(path, &allowed, || {})
 }
 
 #[cfg(feature = "dev-explore")]
@@ -276,8 +279,8 @@ fn has_multiple_links_open(_: &cap_std::fs::File, _: &cap_std::fs::Metadata) -> 
     true
 }
 
-fn file_path_under(path: &str, variable: &str) -> Result<PathBuf, crate::server::McpFailure> {
-    let allowed = match std::env::var_os(variable) {
+fn allowed_roots(variable: &str) -> Vec<PathBuf> {
+    match std::env::var_os(variable) {
         Some(raw) => std::env::split_paths(&raw)
             .filter_map(|root| root.canonicalize().ok())
             .collect::<Vec<_>>(),
@@ -286,8 +289,67 @@ fn file_path_under(path: &str, variable: &str) -> Result<PathBuf, crate::server:
             .and_then(|root| root.canonicalize().ok())
             .into_iter()
             .collect(),
+    }
+}
+
+/// Validates `path`, then reads it through a handle opened beneath its root (#603).
+///
+/// The path checks alone are not atomic: a process of the same user can swap a component for a
+/// symlink between the check and an access by path. Every component is therefore re-resolved
+/// relative to the root's descriptor (`cap-std`), which refuses any escape, and the type, link
+/// count and size are checked again on the open handle. `between` runs between the check and
+/// the open: tests use it to swap a component in that window.
+fn read_within(
+    path: &str,
+    allowed: &[PathBuf],
+    between: impl FnOnce(),
+) -> Result<(PathBuf, String), crate::server::McpFailure> {
+    use std::io::Read;
+    let roots = allowed
+        .iter()
+        .map(|root| {
+            cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority())
+                .map(|dir| (root, dir))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| crate::server::McpFailure::invalid(format!("import directory: {e}")))?;
+    let resolved = file_path_within(path, allowed)?;
+    let (root, dir) = roots
+        .iter()
+        .find(|(root, _)| resolved.starts_with(root))
+        .ok_or_else(|| {
+            crate::server::McpFailure::invalid("file is outside the import directory")
+        })?;
+    let relative = resolved
+        .strip_prefix(root)
+        .map_err(|_| crate::server::McpFailure::invalid("file is outside the import directory"))?;
+    between();
+    let refused = || {
+        crate::server::McpFailure::invalid(format!(
+            "file {path:?} is not a regular file under {MAX_DOCUMENT_BYTES} bytes inside the \
+             import directory"
+        ))
     };
-    file_path_within(path, &allowed)
+    let file = dir.open(relative).map_err(|_| refused())?;
+    let metadata = file.metadata().map_err(|_| refused())?;
+    if !metadata.is_file()
+        || has_multiple_links_open(&file, &metadata)
+        || metadata.len() > MAX_DOCUMENT_BYTES
+    {
+        return Err(refused());
+    }
+    let mut bytes = Vec::new();
+    file.into_std()
+        .take(MAX_DOCUMENT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| crate::server::McpFailure::invalid(error.to_string()))?;
+    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+        return Err(refused());
+    }
+    let text = String::from_utf8(bytes).map_err(|_| {
+        crate::server::McpFailure::invalid(format!("file {path:?} is not valid UTF-8"))
+    })?;
+    Ok((resolved, text))
 }
 
 fn file_path_within(path: &str, allowed: &[PathBuf]) -> Result<PathBuf, crate::server::McpFailure> {
@@ -347,9 +409,9 @@ mod tests {
             outside.file_name().unwrap().to_string_lossy()
         );
         assert!(file_path_within(&traversal, &allowed).is_err());
-        assert!(document_path_within("large.html", &allowed).is_err());
+        assert!(read_document_within("large.html", &allowed).is_err());
         std::fs::write(root.join("unsupported.pdf"), b"x").unwrap();
-        assert!(document_path_within("unsupported.pdf", &allowed).is_err());
+        assert!(read_document_within("unsupported.pdf", &allowed).is_err());
         assert!(validate_inline_document("notes.pdf", "text").is_err());
         assert!(validate_inline_document(
             "large.html",
@@ -423,5 +485,32 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(outside);
+    }
+
+    /// #603: a component swapped for a symlink between the check and the read must not let
+    /// the read escape the import directory.
+    #[cfg(unix)]
+    #[test]
+    fn a_component_swapped_after_the_check_cannot_escape() {
+        let base = std::env::temp_dir().join(format!("rgaa-toctou-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, outside) = (base.join("root"), base.join("outside"));
+        std::fs::create_dir_all(root.join("race")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(root.join("race/page.html"), "inside").unwrap();
+        std::fs::write(outside.join("page.html"), "secret").unwrap();
+        let allowed = vec![root.canonicalize().unwrap()];
+
+        let read = read_within("race/page.html", &allowed, || {
+            std::fs::rename(root.join("race"), root.join("moved")).unwrap();
+            std::os::unix::fs::symlink(&outside, root.join("race")).unwrap();
+        });
+
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(
+            !read.as_ref().is_ok_and(|(_, text)| text == "secret"),
+            "the read followed the swapped symlink out of the import directory"
+        );
+        assert!(read.is_err());
     }
 }

@@ -340,18 +340,13 @@ pub fn lint_paths<P: AsRef<Path>>(
     if paths.is_empty() {
         return Err(LintError::NothingToLint);
     }
-    let started = Instant::now();
-    let mut files = Vec::with_capacity(paths.len());
-    let mut findings = Vec::new();
-    let mut budget = WorkBudget::new();
-
+    let mut sources = Vec::with_capacity(paths.len());
     for path in paths {
         let path = path.as_ref();
         let display = path.display().to_string();
-        let language =
-            Language::from_path(&display).ok_or_else(|| LintError::UnsupportedLanguage {
-                path: path.to_path_buf(),
-            })?;
+        Language::from_path(&display).ok_or_else(|| LintError::UnsupportedLanguage {
+            path: path.to_path_buf(),
+        })?;
         let metadata = std::fs::metadata(path).map_err(|source| {
             if source.kind() == std::io::ErrorKind::NotFound {
                 LintError::SourceNotFound(path.to_path_buf())
@@ -373,16 +368,41 @@ pub fn lint_paths<P: AsRef<Path>>(
                 path: path.to_path_buf(),
                 source,
             })?;
+        sources.push(Source {
+            path: display,
+            content,
+        });
+    }
+    lint_files(&sources, options)
+}
+
+/// Lints files the caller has already read from disk, with findings mapped onto their paths.
+///
+/// Same report as [`lint_paths`]; for callers that must read the bytes themselves, such as the
+/// MCP server, which reads through a handle confined to its import directory.
+pub fn lint_files(files: &[Source], options: &LintOptions) -> Result<LintReport, LintError> {
+    if files.is_empty() {
+        return Err(LintError::NothingToLint);
+    }
+    let started = Instant::now();
+    let mut reports = Vec::with_capacity(files.len());
+    let mut findings = Vec::new();
+    let mut budget = WorkBudget::new();
+    for file in files {
+        let language =
+            Language::from_path(&file.path).ok_or_else(|| LintError::UnsupportedLanguage {
+                path: PathBuf::from(&file.path),
+            })?;
         let (report, mut file_findings) =
-            lint_one(&display, &content, language, options, &mut budget)?;
-        files.push(report);
+            lint_one(&file.path, &file.content, language, options, &mut budget)?;
+        reports.push(report);
         findings.append(&mut file_findings);
     }
     Ok(LintReport::assemble(
         options.profile,
         options.config_source.clone(),
         true,
-        files,
+        reports,
         findings,
         started.elapsed().as_micros(),
     ))

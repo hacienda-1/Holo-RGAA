@@ -14,7 +14,6 @@
 use rgaa_linter::{LintOptions, LintReport, Profile, Source};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 use crate::server::McpFailure;
 
@@ -72,21 +71,33 @@ impl LintStaticRequest {
         for source in &self.sources {
             super::path_guard::validate_inline_document(&source.path, &source.content)?;
         }
-        let config_path = self
-            .config_path
-            .as_deref()
-            .map(super::path_guard::file_path)
-            .transpose()?;
-        let options = LintOptions::resolve(self.profile, config_path.as_deref())
-            .map_err(|error| McpFailure::invalid(error.to_string()))?;
+        let options = match self.config_path.as_deref() {
+            Some(path) => {
+                let (resolved, text) = super::path_guard::read_file(path)?;
+                let config = rgaa_linter::LintConfig::parse(&resolved, &text)
+                    .map_err(|error| McpFailure::invalid(error.to_string()))?;
+                LintOptions {
+                    profile: self.profile.unwrap_or(config.profile),
+                    config,
+                    config_source: resolved.display().to_string(),
+                }
+            }
+            None => LintOptions::resolve(self.profile, None)
+                .map_err(|error| McpFailure::invalid(error.to_string()))?,
+        };
 
         if !self.source_files.is_empty() {
-            let paths: Vec<PathBuf> = self
+            let files: Vec<Source> = self
                 .source_files
                 .iter()
-                .map(|path| super::path_guard::document_path(path))
+                .map(|path| {
+                    super::path_guard::read_document(path).map(|(resolved, content)| Source {
+                        path: resolved.display().to_string(),
+                        content,
+                    })
+                })
                 .collect::<Result<_, _>>()?;
-            return rgaa_linter::lint_paths(&paths, &options)
+            return rgaa_linter::lint_files(&files, &options)
                 .map_err(|error| McpFailure::invalid(error.to_string()));
         }
         let sources: Vec<Source> = self
