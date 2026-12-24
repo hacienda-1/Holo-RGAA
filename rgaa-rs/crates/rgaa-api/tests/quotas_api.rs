@@ -2,9 +2,12 @@
 //! réel sur un routeur local. Les audits viennent d'un runner scripté.
 
 use reqwest_egress as reqwest;
-use rgaa_api::batch::{batch_router, BatchRunner, BatchService, Clock, InMemoryBatchStore};
+use rgaa_api::batch::{
+    batch_router, BatchRecord, BatchRunner, BatchService, BatchStore, BatchStoreError, Clock,
+    InMemoryBatchStore,
+};
 use rgaa_api::metrics::{metrics, MetricsState, METRICS};
-use rgaa_api::quota::QuotaLimits;
+use rgaa_api::quota::{OrgQuotaUsage, QuotaLimits};
 use rgaa_core::CrawlConfig;
 use rgaa_license::LicenseGate;
 use serde_json::{json, Value};
@@ -206,6 +209,99 @@ async fn metrics_need_the_token_and_expose_quota_consumption() {
     let samples = server.service.quota_samples().await.unwrap();
     assert_eq!(samples.len(), 1);
     server.release.notify_one();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn racing_creations_cannot_overshoot_the_simultaneous_batch_quota() {
+    let server = Arc::new(
+        spawn(QuotaLimits {
+            urls_mensuel: None,
+            batches_simultanes: Some(1),
+        })
+        .await,
+    );
+    let attempts: Vec<_> = (0..12)
+        .map(|i| {
+            let server = Arc::clone(&server);
+            tokio::spawn(async move { create(&server, &[&format!("https://{i}.example")]).await.0 })
+        })
+        .collect();
+    let mut accepted = 0;
+    for attempt in attempts {
+        match attempt.await.unwrap().as_u16() {
+            202 => accepted += 1,
+            429 => {}
+            other => panic!("unexpected status {other}"),
+        }
+    }
+    assert_eq!(accepted, 1, "the limit is one running batch");
+    server.release.notify_one();
+}
+
+/// Store dont la lecture de consommation échoue : la base est injoignable.
+struct UnreachableUsage;
+
+#[async_trait::async_trait]
+impl BatchStore for UnreachableUsage {
+    async fn insert(&self, _: &BatchRecord) -> Result<(), BatchStoreError> {
+        Ok(())
+    }
+    async fn load(&self, _: uuid::Uuid, _: &str) -> Result<Option<BatchRecord>, BatchStoreError> {
+        Ok(None)
+    }
+    async fn update(
+        &self,
+        _: uuid::Uuid,
+        _: &str,
+        _: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
+    ) -> Result<(), BatchStoreError> {
+        Ok(())
+    }
+    async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError> {
+        Ok(Vec::new())
+    }
+    async fn purge_expired(
+        &self,
+        _: chrono::DateTime<chrono::Utc>,
+    ) -> Result<u64, BatchStoreError> {
+        Ok(0)
+    }
+    async fn quota_usage(
+        &self,
+        _: chrono::NaiveDate,
+    ) -> Result<Vec<OrgQuotaUsage>, BatchStoreError> {
+        Err(BatchStoreError("database unreachable".to_string()))
+    }
+}
+
+#[tokio::test]
+async fn metrics_fail_the_scrape_when_quota_consumption_cannot_be_read() {
+    let service = BatchService::new(
+        Arc::new(UnreachableUsage),
+        Arc::new(HeldRunner {
+            release: Arc::new(Notify::new()),
+        }),
+        Arc::new(chrono::Utc::now),
+        Arc::new(LicenseGate::unrestricted()),
+    );
+    let app = axum::Router::new()
+        .route("/metrics", axum::routing::get(metrics))
+        .with_state(MetricsState {
+            service,
+            token: Some("secret".to_string()),
+        });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let response = reqwest::Client::new()
+        .get(format!("http://{addr}/metrics"))
+        .bearer_auth("secret")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 503, "Prometheus must see `up` drop");
 }
 
 #[test]

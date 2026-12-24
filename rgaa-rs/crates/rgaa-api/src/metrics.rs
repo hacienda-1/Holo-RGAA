@@ -45,28 +45,56 @@ pub static METRICS: Metrics = Metrics {
     quota_refused_batches: AtomicU64::new(0),
 };
 
+/// Place d'un batch dans les jauges `queued` / `running`, rendue au `Drop`.
+pub struct BatchGauge<'a> {
+    metrics: &'a Metrics,
+    running: bool,
+}
+
+impl BatchGauge<'_> {
+    /// Le batch quitte la file et démarre.
+    pub fn started(&mut self) {
+        self.metrics.batches_queued.fetch_sub(1, Relaxed);
+        self.metrics.batches_running.fetch_add(1, Relaxed);
+        self.running = true;
+    }
+    /// Règle les compteurs du batch terminé ; les jauges sont rendues au `Drop`.
+    pub fn finished(self, failed: bool, duration: std::time::Duration) {
+        let counter = if failed {
+            &self.metrics.batches_failed
+        } else {
+            &self.metrics.batches_completed
+        };
+        counter.fetch_add(1, Relaxed);
+        let millis = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+        self.metrics.batch_duration_ms.fetch_add(millis, Relaxed);
+    }
+}
+
+impl Drop for BatchGauge<'_> {
+    fn drop(&mut self) {
+        let gauge = if self.running {
+            &self.metrics.batches_running
+        } else {
+            &self.metrics.batches_queued
+        };
+        gauge.fetch_sub(1, Relaxed);
+    }
+}
+
 impl Metrics {
     pub fn batch_created(&self) {
         self.batches_created.fetch_add(1, Relaxed);
     }
-    pub fn batch_queued(&self) {
+    /// Le batch entre dans la file ; la jauge qu'il occupe est rendue quand le
+    /// garde tombe, même si la tâche panique ou est annulée.
+    #[must_use]
+    pub fn batch_queued(&self) -> BatchGauge<'_> {
         self.batches_queued.fetch_add(1, Relaxed);
-    }
-    /// Le batch quitte la file et démarre.
-    pub fn batch_started(&self) {
-        self.batches_queued.fetch_sub(1, Relaxed);
-        self.batches_running.fetch_add(1, Relaxed);
-    }
-    pub fn batch_finished(&self, failed: bool, duration: std::time::Duration) {
-        self.batches_running.fetch_sub(1, Relaxed);
-        let counter = if failed {
-            &self.batches_failed
-        } else {
-            &self.batches_completed
-        };
-        counter.fetch_add(1, Relaxed);
-        let millis = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
-        self.batch_duration_ms.fetch_add(millis, Relaxed);
+        BatchGauge {
+            metrics: self,
+            running: false,
+        }
     }
     pub fn url_outcome(&self, ok: bool) {
         let counter = if ok {
@@ -140,6 +168,12 @@ impl Metrics {
                 "{:.3}",
                 self.batch_duration_ms.load(Relaxed) as f64 / 1000.0
             ),
+        );
+        metric(
+            "rgaa_batch_duration_seconds_count",
+            "counter",
+            "Number of settled batches.",
+            (self.batches_completed.load(Relaxed) + self.batches_failed.load(Relaxed)).to_string(),
         );
         metric(
             "rgaa_urls_done_total",
@@ -227,8 +261,10 @@ pub async fn metrics(State(state): State<MetricsState>, headers: HeaderMap) -> R
     let quotas = match state.service.quota_samples().await {
         Ok(quotas) => quotas,
         Err(error) => {
+            // Un 200 aux séries vides ferait passer les alertes de quota pour
+            // « sans donnée » sans que `up` ne bouge : le scrape doit échouer.
             tracing::error!(%error, "quota metrics unavailable");
-            Vec::new()
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
     };
     let mut response = METRICS.render(&quotas).into_response();
@@ -248,12 +284,13 @@ mod tests {
     fn render_exposes_counters_gauges_and_per_organization_quotas() {
         let metrics = Metrics::default();
         metrics.batch_created();
-        metrics.batch_queued();
-        metrics.batch_started();
+        let mut gauge = metrics.batch_queued();
+        gauge.started();
         metrics.url_outcome(false);
         metrics.url_outcome(true);
         metrics.quota_refused(QuotaKind::UrlsMensuel);
-        metrics.batch_finished(true, std::time::Duration::from_millis(1500));
+        assert!(metrics.render(&[]).contains("rgaa_batches_running 1\n"));
+        gauge.finished(true, std::time::Duration::from_millis(1500));
         let org = uuid::Uuid::nil();
         let text = metrics.render(&[QuotaSample {
             org_id: org,
@@ -266,6 +303,7 @@ mod tests {
         assert!(text.contains("rgaa_batches_running 0\n"));
         assert!(text.contains("rgaa_batches_failed_total 1\n"));
         assert!(text.contains("rgaa_batch_duration_seconds_sum 1.500\n"));
+        assert!(text.contains("rgaa_batch_duration_seconds_count 1\n"));
         assert!(text.contains("rgaa_urls_failed_total 1\n"));
         assert!(text.contains("rgaa_quota_refusals_total{quota=\"urls_mensuel\"} 1\n"));
         assert!(text.contains(&format!(
@@ -274,5 +312,20 @@ mod tests {
         assert!(text.contains(&format!(
             "rgaa_quota_limit{{org_id=\"{org}\",quota=\"urls_mensuel\"}} 100\n"
         )));
+    }
+
+    #[test]
+    fn a_batch_task_that_dies_gives_back_its_gauge() {
+        let metrics = Metrics::default();
+        let queued = metrics.batch_queued();
+        assert!(metrics.render(&[]).contains("rgaa_batches_queued 1\n"));
+        drop(queued); // annulé dans la file
+        let mut running = metrics.batch_queued();
+        running.started();
+        drop(running); // paniqué en cours de route, sans `finished`
+        let text = metrics.render(&[]);
+        assert!(text.contains("rgaa_batches_queued 0\n"));
+        assert!(text.contains("rgaa_batches_running 0\n"));
+        assert!(text.contains("rgaa_batch_duration_seconds_count 0\n"));
     }
 }
