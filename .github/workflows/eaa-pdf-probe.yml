@@ -91,6 +91,7 @@ jobs:
       - name: Rerun the V8 build script if the cache omitted its native archive
         run: |
           if [ ! -s rgaa-rs/target/debug/gn_out/obj/librusty_v8.a ]; then
+            rm -f rgaa-rs/target/debug/gn_out/obj/librusty_v8.sum
             rm -f rgaa-rs/target/debug/.fingerprint/v8-*/run-build-script-build-script-build
           fi
       - name: Verify sampled-page PDF capture, local probe and dossier evidence
