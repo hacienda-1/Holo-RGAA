@@ -613,13 +613,22 @@ mod tests {
     fn stored_snapshot_evaluates_query_controls_from_frozen_measures() {
         let q = requetes("crm", 10, 5);
         let (mesures, stocke) = resultats_de_requete(&en_refs(&q));
-        let ids: Vec<&str> = mesures
+        let mut ids: Vec<&str> = mesures
             .iter()
             .filter_map(|r| r["controle"].as_str())
             .collect();
-        assert_eq!(ids, MESURES_DE_REQUETE);
+        // L'ordre de sortie suit le registre des contrôles, pas cette liste.
+        ids.sort_unstable();
+        let mut attendus = MESURES_DE_REQUETE;
+        attendus.sort_unstable();
+        assert_eq!(ids, attendus);
         // Aucune page dans cet instantané : O24–O29 n'ont rien d'assez grand à figer.
-        assert_eq!(mesures[0]["verdict"], "non_evalue");
+        for r in mesures
+            .iter()
+            .filter(|r| r["controle"].as_str().is_some_and(|c| c.starts_with('O')))
+        {
+            assert_eq!(r["verdict"], "non_evalue", "{r}");
+        }
         let g10 = mesures
             .iter()
             .find(|r| r["controle"] == "G10")
