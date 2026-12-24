@@ -502,6 +502,10 @@ async fn final_results_aggregate_only_the_urls_that_produced_an_audit() {
 
     let aggregated: Value = results(addr, &id).await.json().await.expect("results json");
     assert_eq!(aggregated["execution_mode"], "fan_out");
+    let html = report(addr, &id).await.text().await.unwrap();
+    assert!(html.contains("Campagne incomplète"));
+    assert!(html.contains("Déclaration bloquée"));
+    assert!(html.contains("https://c.test"));
     assert_eq!(aggregated["audited"], 2);
     assert_eq!(aggregated["taux_global_moyen_denominator"], 2);
     assert_eq!(aggregated["failed"], 1);
@@ -1169,6 +1173,12 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
     }
 
     for (id, foreign_compte_id) in ids.iter().zip([account_b, account_a]) {
+        let report = reqwest::get(format!(
+            "http://{restarted_addr}/v1/batches/{id}/report?compte_id={foreign_compte_id}"
+        ))
+        .await
+        .expect("report");
+        assert_eq!(report.status(), 404);
         let response = reqwest::get(format!(
             "http://{restarted_addr}/v1/batches/{id}?compte_id={foreign_compte_id}"
         ))
@@ -1316,4 +1326,36 @@ async fn a_reclaimed_batch_rejects_the_former_runner_checkpoint_and_settlement()
         record.urls[0].audit_id.as_deref(),
         Some("audit-for-https://a.test")
     );
+}
+
+async fn report(addr: SocketAddr, id: &str) -> reqwest::Response {
+    reqwest::get(format!("http://{addr}/v1/batches/{id}/report"))
+        .await
+        .expect("get report")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn campaign_html_at_the_batch_limit_lists_every_audit() {
+    let urls: Vec<_> = (0..MAX_BATCH_URLS)
+        .map(|i| format!("https://example.test/{i}"))
+        .collect();
+    let urls: Vec<_> = urls.iter().map(String::as_str).collect();
+    let runner = scripted(
+        urls.iter()
+            .map(|&url| (url, Ok(audit(url, 80.0))))
+            .collect(),
+    );
+    let addr = spawn(runner, TestClock::new().as_clock()).await;
+    let body: Value = create(addr, &urls).await.json().await.expect("create");
+    let id = body["batch_id"].as_str().expect("batch id");
+    poll_until(addr, id, None, |b| b["state"] == "completed").await;
+    let response = report(addr, id).await;
+    assert_eq!(response.status(), 200);
+    assert!(response.headers()["content-type"]
+        .to_str()
+        .unwrap()
+        .starts_with("text/html"));
+    let html = response.text().await.unwrap();
+    assert!(html.contains("Campagne complète"));
+    assert_eq!(html.matches("Audit terminé").count(), MAX_BATCH_URLS);
 }
