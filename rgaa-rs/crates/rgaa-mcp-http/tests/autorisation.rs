@@ -126,6 +126,8 @@ async fn tools_call(
     let response = reqwest::Client::new()
         .post(format!("http://{addr}/mcp"))
         .bearer_auth(token)
+        // Ces tests portent sur l'autorisation de compte, pas sur la confirmation d'écriture.
+        .header("x-rgaa-confirm-write", "true")
         .json(&json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": name, "arguments": arguments}

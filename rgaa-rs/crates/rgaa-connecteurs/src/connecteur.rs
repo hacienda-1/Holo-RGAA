@@ -34,7 +34,7 @@ pub trait Connecteur {
 }
 
 /// Bornes incluses.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Periode {
     pub debut: NaiveDate,
     pub fin: NaiveDate,
@@ -103,7 +103,7 @@ impl Device {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DemandeRecherche {
     /// `https://www.example.com/` ou `sc-domain:example.com`.
     pub propriete: String,
@@ -208,8 +208,7 @@ impl Connecteur for SearchConsole {
         verifier_propriete(propriete)?;
 
         let mut dimensions = demande.dimensions.clone();
-        let has_device = demande.device.is_some();
-        if has_device {
+        if demande.device.is_some() && !dimensions.iter().any(|d| d == "device") {
             dimensions.push("device".to_string());
         }
 

@@ -59,8 +59,16 @@ async fn mcp_server_serves_health_and_tools_then_exits_zero_on_sigterm() {
     #[cfg(unix)]
     std::fs::set_permissions(isolated_home.path(), std::fs::Permissions::from_mode(0o700))
         .expect("restrict isolated test home");
-    let user_config = isolated_home.path().join(".config/rgaa");
+    let config_root = isolated_home.path().join(".config");
+    let user_config = config_root.join("rgaa");
     std::fs::create_dir_all(&user_config).expect("create user configuration directory");
+    // `load_mcp_secrets` refuses a secret directory (or any ancestor) writable
+    // by group/other users: a permissive umask (e.g. 0002) makes the created
+    // directories 0775 and fails startup before /health is served.
+    for dir in [&config_root, &user_config] {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .expect("restrict user secret directory chain");
+    }
     let env_file = user_config.join(".env");
     std::fs::write(&env_file, "RGAA_MCP_TOKEN=synthetic-mcp-test-token\n")
         .expect("write synthetic MCP configuration");

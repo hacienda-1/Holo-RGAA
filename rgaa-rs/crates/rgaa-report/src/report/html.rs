@@ -45,14 +45,7 @@ pub fn generate_html_report_with_brand(
     html
 }
 
-fn write_html_header(
-    html: &mut String,
-    audit_id: &str,
-    url: &str,
-    audit_type: AuditType,
-    navigateur: &str,
-    brand: Option<&CabinetBrand>,
-) {
+fn write_document_start(html: &mut String, title: &str, brand: Option<&CabinetBrand>) {
     let _ = writeln!(
         html,
         r#"<!DOCTYPE html>
@@ -60,7 +53,7 @@ fn write_html_header(
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RGAA Audit Report - {}</title>
+    <title>{}</title>
     <style>
         * {{ margin: 0; padding: 0; box-sizing: border-box; }}
         * {{ -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
@@ -101,17 +94,67 @@ fn write_html_header(
 </head>
 <body>
     <div class="container">
-        <header>
+"#,
+        escape_html(title),
+        brand
+            .map(|b| format!("\n{}", b.style_html()))
+            .unwrap_or_default(),
+    );
+}
+
+/// Render campaign coverage and page outcomes without inferring compliance from completion.
+pub fn generate_campaign_html<'a>(
+    id: &str,
+    completion: &str,
+    declaration_allowed: bool,
+    coverage: f64,
+    pages: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+) -> String {
+    let mut html = String::new();
+    write_document_start(&mut html, &format!("Rapport de campagne — {id}"), None);
+    let gate = if declaration_allowed {
+        "Déclaration autorisée par le contrôle de complétude"
+    } else {
+        "Déclaration bloquée"
+    };
+    let _ = writeln!(
+        html,
+        "<header><h1>Campagne {}</h1><p>Identifiant de campagne — {}</p></header>
+<main><p>Couverture du périmètre audité — {coverage:.2} %</p><p>{gate}</p>
+<h2>Pages de la campagne</h2><ul style='overflow-wrap:anywhere'>",
+        escape_html(completion),
+        escape_html(id)
+    );
+    for (url, state, reason) in pages {
+        let _ = write!(html, "<li>{} — {}", escape_html(url), escape_html(state));
+        if !reason.is_empty() {
+            let _ = write!(html, " — {}", escape_html(reason));
+        }
+        html.push_str("</li>");
+    }
+    html.push_str("</ul>");
+    write_html_footer(&mut html, " par Holo-RGAA");
+    html
+}
+
+fn write_html_header(
+    html: &mut String,
+    audit_id: &str,
+    url: &str,
+    audit_type: AuditType,
+    navigateur: &str,
+    brand: Option<&CabinetBrand>,
+) {
+    write_document_start(html, &format!("RGAA Audit Report - {audit_id}"), brand);
+    let _ = writeln!(
+        html,
+        r#"        <header>
             <h1>RGAA Audit Report</h1>{}
             <p class="meta">ID: {} | URL: {}</p>
             <p class="meta">Type d'audit : {} ({} critères){}</p>
             <p class="meta">Navigateur : {}</p>
         </header>
         <main>"#,
-        escape_html(audit_id),
-        brand
-            .map(|b| format!("\n{}", b.style_html()))
-            .unwrap_or_default(),
         brand
             .map(|b| format!("\n<p>{}</p>", b.identity_html()))
             .unwrap_or_default(),

@@ -6,8 +6,8 @@
 //!   conversion de client).
 //! * HTTP : le router axum appelé directement par `tower::ServiceExt::oneshot`.
 //!
-//! Divergences voulues, nommées : [`JETON_HTTP`], [`sans_schema_de_sortie_non_objet`]
-//! et [`ALIAS_MARQUE_HTTP_SEULEMENT`].
+//! Divergences voulues, nommées : [`JETON_HTTP`], [`CONFIRMATION_HTTP`],
+//! [`sans_schema_de_sortie_non_objet`] et [`ALIAS_MARQUE_HTTP_SEULEMENT`].
 
 use axum::body::Body;
 use axum::http::{header, Request};
@@ -59,6 +59,13 @@ fn sans_schema_de_sortie_non_objet(mut listed: Value) -> Value {
 /// configuré avec un jeton et chaque requête HTTP le présente : on compare ainsi
 /// le comportement des outils, pas le garde d'authentification.
 const JETON_HTTP: &str = "jeton-de-parite";
+
+/// Divergence voulue (#1040) : en HTTP, une écriture de compte ou de connecteur
+/// exige l'en-tête `x-rgaa-confirm-write: true` (428 sans lui, voir
+/// `tests/http_transport.rs`) ; stdio est local et ne demande rien. Chaque
+/// requête HTTP de ce fichier l'envoie, comme le jeton, sauf celles du refus
+/// hors profil : ce refus passe avant la confirmation, et le test l'épingle.
+const CONFIRMATION_HTTP: (&str, &str) = ("x-rgaa-confirm-write", "true");
 
 struct UnusedAnalyze;
 impl AnalyzeService for UnusedAnalyze {
@@ -176,9 +183,17 @@ fn router(profile: CapabilityProfile) -> Router {
 }
 
 async fn http(router: &Router, method: &str, params: Value) -> Value {
-    let request = Request::post("/mcp")
+    http_confirme(router, method, params, true).await
+}
+
+async fn http_confirme(router: &Router, method: &str, params: Value, confirme: bool) -> Value {
+    let mut request = Request::post("/mcp")
         .header(header::CONTENT_TYPE, "application/json")
-        .header(header::AUTHORIZATION, format!("Bearer {JETON_HTTP}"))
+        .header(header::AUTHORIZATION, format!("Bearer {JETON_HTTP}"));
+    if confirme {
+        request = request.header(CONFIRMATION_HTTP.0, CONFIRMATION_HTTP.1);
+    }
+    let request = request
         .body(Body::from(
             json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string(),
         ))
@@ -303,7 +318,7 @@ async fn tool_outside_the_profile_is_refused_the_same_way() {
         for entry in TOOLS.iter().filter(|entry| !profile.includes(entry)) {
             let params = json!({"name": entry.name, "arguments": {}});
             let over_stdio = stdio.request("tools/call", params.clone()).await;
-            let over_http = http(&router, "tools/call", params).await;
+            let over_http = http_confirme(&router, "tools/call", params, false).await;
             assert_eq!(
                 over_stdio, over_http,
                 "refus hors profil {label} pour {} diverge",

@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use chrono::NaiveDate;
 use rgaa_catalogue::{citable_offers, Catalogue, FourchettePrix};
 use rgaa_core::{CriterionStatus, ReviewDecision, ReviewSigningKey, ReviewTarget};
-use rgaa_leviers::{usable_levers, Registre};
+use rgaa_leviers::{motif_blocage, usable_levers, MotifBlocage, Registre};
 use rgaa_remediation::deliverable_hash;
 use thiserror::Error;
 
@@ -23,8 +23,12 @@ pub enum Blocage {
     EmpreinteInvalide { controle: String, empreinte: String },
     #[error("{controle} : preuve inexistante {empreinte}")]
     PreuveInconnue { controle: String, empreinte: String },
-    #[error("levier absent de F-LEV-1 ou non revu : {0}")]
+    #[error("levier absent de F-LEV-1 : {0}")]
     LevierHorsRegistre(String),
+    #[error("levier non revu par un humain : {0}")]
+    LevierNonRevu(String),
+    #[error("levier à revue datée dans le futur : {0}")]
+    LevierRevueFuture(String),
     #[error("levier à relire avant envoi, revue expirée : {0}")]
     LevierExpire(String),
     #[error("offre non citable : {0}")]
@@ -176,17 +180,19 @@ impl ControleurSortie {
             if let Some(levier) = &affirmation.levier_id {
                 if let Some(l) = usable_levers(leviers, sortie.date).find(|l| l.id == *levier) {
                     sources.insert(levier.clone(), l.source.clone());
-                } else if leviers.leviers.iter().any(|l| {
-                    l.id == *levier
-                        && l.date_revue_humaine
-                            .as_deref()
-                            .and_then(|d| d.parse::<NaiveDate>().ok())
-                            .is_some_and(|d| {
-                                (sortie.date - d).num_days()
-                                    > rgaa_leviers::FRAICHEUR_MAX_REVUE_JOURS
-                            })
-                }) {
-                    blocages.push(Blocage::LevierExpire(levier.clone()));
+                } else if let Some(l) = leviers.leviers.iter().find(|l| l.id == *levier) {
+                    // #961 : le motif de blocage distingue précisément « non relu »,
+                    // « revue future » et « revue expirée » pour le consultant.
+                    let motif = match motif_blocage(l, sortie.date) {
+                        Some(MotifBlocage::NonRevu) => Blocage::LevierNonRevu(levier.clone()),
+                        Some(MotifBlocage::RevueFuture) => {
+                            Blocage::LevierRevueFuture(levier.clone())
+                        }
+                        Some(MotifBlocage::RevueExpiree) | None => {
+                            Blocage::LevierExpire(levier.clone())
+                        }
+                    };
+                    blocages.push(motif);
                 } else {
                     blocages.push(Blocage::LevierHorsRegistre(levier.clone()));
                 }
