@@ -568,6 +568,7 @@ impl RefusAppel {
             Self::PasDAccord | Self::RoleInsuffisant | Self::GestionComptes => {
                 StatusCode::FORBIDDEN
             }
+            Self::Confirmation => StatusCode::PRECONDITION_REQUIRED,
         }
     }
 }
@@ -673,11 +674,16 @@ fn filtrer_liste_comptes(value: &mut Value, contexte: &ContexteAutorisation) {
 /// A refusal before dispatch, as a JSON-RPC error with the status that tells
 /// the caller what to change (403 for a right, 500 for a broken config).
 fn reponse_refus(id: Option<Value>, refus: RefusAppel) -> Response {
-    (
+    let mut response = (
         refus.status(),
         Json(rpc_err(id, ErrorCode::INVALID_REQUEST.0, refus.message())),
     )
-        .into_response()
+        .into_response();
+    if refus == RefusAppel::Confirmation {
+        // Tells the caller which header to resend with the request.
+        append_headers(&mut response, vec![("x-rgaa-confirm-write", "true".into())]);
+    }
+    response
 }
 
 async fn jsonrpc(
@@ -728,14 +734,6 @@ async fn jsonrpc(
                 }
             };
             let name = rgaa_mcp::groups::dispatch_name(params.name.as_ref());
-            if !state.server.allows_tool(params.name.as_ref()) {
-                return Json(rpc_err(
-                    id,
-                    ErrorCode::INVALID_PARAMS.0,
-                    format!("tool is not available in the configured capability profile: {name}"),
-                ))
-                .into_response();
-            }
             if matches!(name, "get_audit_result" | "list_audits") && authenticated.is_none() {
                 return (
                     StatusCode::UNAUTHORIZED,
@@ -776,6 +774,16 @@ async fn jsonrpc(
                     .is_some_and(|value| value.eq_ignore_ascii_case("true"))
             {
                 return reponse_refus(id, RefusAppel::Confirmation);
+            }
+            // The capability profile narrows what authorization allows; it never
+            // replaces it, so it runs after the account check (#1004).
+            if !state.server.allows_tool(params.name.as_ref()) {
+                return Json(rpc_err(
+                    id,
+                    ErrorCode::INVALID_PARAMS.0,
+                    format!("tool is not available in the configured capability profile: {name}"),
+                ))
+                .into_response();
             }
             let tool_name = params.name.to_string();
             let _ = state.events.send(ProgressEvent {
