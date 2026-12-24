@@ -322,6 +322,22 @@ pub struct SeoImport {
     pub data: Value,
 }
 
+/// Kind of a registered client asset (`actifs.type`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetKind {
+    Url,
+    Domaine,
+    Depot,
+}
+
+/// One row of `actifs`, as registered for an account (`valeur` and `hote` columns).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssetRecord {
+    pub kind: AssetKind,
+    pub valeur: String,
+    pub hote: Option<String>,
+}
+
 /// Read-only provider boundary, kept stub-able until agency connector wiring is available.
 pub trait SeoImportProvider: Send + Sync {
     /// Resolves a run from trusted storage; returning `None` makes snapshot creation fail closed.
@@ -338,6 +354,21 @@ pub trait SeoImportProvider: Send + Sync {
     ) -> std::pin::Pin<
         Box<dyn std::future::Future<Output = Result<Vec<SeoImport>, String>> + Send + 'a>,
     >;
+
+    /// Resolves an asset from trusted storage, scoped to the organization and the account:
+    /// `SELECT type, valeur, hote FROM actifs WHERE id = $asset AND org_id = $org AND compte_id
+    /// = $account`. An asset of another account must answer `None`, exactly like an unknown one,
+    /// so that its existence is not revealed. The default knows no asset.
+    fn resolve_asset<'a>(
+        &'a self,
+        _organization_id: &'a str,
+        _account_id: &'a str,
+        _asset_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Option<AssetRecord>, String>> + Send + 'a>,
+    > {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 impl SeoImportProvider for NoSeoImports {
