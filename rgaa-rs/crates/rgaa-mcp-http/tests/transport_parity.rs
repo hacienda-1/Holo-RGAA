@@ -37,7 +37,7 @@ const PROFILS: [(&str, CapabilityProfile); 5] = [
 /// reste appelable sur les deux transports (route rmcp comprise) sans figurer
 /// dans `tools/list`, mais seul HTTP annonce sa dépréciation (`_meta.deprecation`
 /// et en-têtes `Deprecation`). Choisi sans effet de bord : outil sans service.
-const ALIAS_MARQUE_HTTP_SEULEMENT: (&str, &str) = ("list_criteria", "a11y.list_criteria");
+const ALIAS_MARQUE_HTTP_SEULEMENT: &str = "list_criteria";
 
 /// Divergence voulue, imposée par rmcp (SEP-2106) : pour un pair négocié avant
 /// la 2026-07-28, stdio retire l'`outputSchema` dont la racine n'est pas
@@ -362,7 +362,8 @@ async fn legacy_alias_is_callable_and_judged_the_same_on_both_transports() {
 /// les deux transports, hormis `_meta.deprecation`, propre à HTTP.
 #[tokio::test]
 async fn legacy_alias_deprecation_is_marked_over_http_only() {
-    let (alias, canonique) = ALIAS_MARQUE_HTTP_SEULEMENT;
+    let alias = ALIAS_MARQUE_HTTP_SEULEMENT;
+    let canonique = rgaa_mcp::groups::canonical_for_alias(alias).expect("alias enregistré");
     let profile = CapabilityProfile::Developer;
     let params = json!({"name": alias, "arguments": {}});
     let mut stdio = Stdio::connect(server(profile)).await;
