@@ -431,8 +431,9 @@ install_claude_code() (
         warn "Could not register the ${CLAUDE_MARKETPLACE} marketplace from ${marketplace_src}."
     fi
 
-    # ADR 0010: the guard is a hook of the plugin, a bare MCP entry cannot carry it.
-    warn "Without the plugin, the hook that refuses agent review decisions (ADR 0010) is not active."
+    # ADR 0010: the guard is a hook of the Claude Code plugin; a bare MCP entry
+    # (this fallback, Claude Desktop, Codex) cannot carry it.
+    warn "Without the Claude Code plugin, the hook that refuses agent review decisions (ADR 0010) is not active."
     info "Registering rgaa-mcp alone (user scope)."
     claude mcp remove rgaa-mcp --scope user >/dev/null 2>&1 || true
     if claude mcp add rgaa-mcp --scope user \
@@ -486,6 +487,7 @@ tmp.replace(path)
 PY
     then
         ok "Claude Desktop MCP server registered in ${config} (restart Claude Desktop)"
+        warn "Without the Claude Code plugin, the hook that refuses agent review decisions (ADR 0010) is not active."
     else
         warn "Could not update ${config}; check its JSON syntax and write permissions, then retry."
     fi
@@ -697,6 +699,7 @@ JSON_EOF
     rm -rf "${CODEX_HOME_DIR}/plugins/cache/${CODEX_MARKETPLACE_NAME}/${CODEX_LEGACY_PLUGIN_NAME}"
     configure_codex_plugin
     ok "Codex plugin installed: ${package_dir}"
+    warn "Without the Claude Code plugin, the hook that refuses agent review decisions (ADR 0010) is not active."
 }
 
 # ── Default config ────────────────────────────────────────────────────────────

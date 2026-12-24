@@ -7,7 +7,7 @@
 # variables, base64) gets through. Static parsing cannot resolve these forms;
 # the reviewer key and personal session remain the trust boundary.
 # Shipped twice (rgaa-accessibility and holo-agency); plugins/tests/review-guard.sh keeps the copies identical.
-set -u
+set -uo pipefail
 
 deny() {
   echo "Refusé : une décision de revue ou une approbation est un acte du relecteur humain, jamais de l'agent (ADR 0010). Demandez au relecteur de la poser sur la page de revue ou avec sa propre clé." >&2
@@ -45,7 +45,7 @@ if [[ "$tool" == "Bash" ]]; then
   # Decoded command, with line continuations joined and shell quotes dropped,
   # so `"rgaa" audit\<newline>approve` reads as `rgaa audit approve`.
   text="$(jq -r '.tool_input.command // empty' <<<"$payload")" || deny
-  text="$(sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' <<<"$text" | tr -d "\"'")"
+  text="$(sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' <<<"$text" | tr -d "\"'")" || deny
   hits "$cli|$cargo|$secret" "$text" && deny
 else
   # Other tools only run a command through Bash: check where they read or

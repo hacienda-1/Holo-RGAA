@@ -59,6 +59,7 @@ expect 0 Read '{"file_path":"/srv/projet/src/review.rs"}'
 expect 0 mcp__rgaa-mcp__remediate '{"issues":[]}'
 expect 0 Edit '{"file_path":"/srv/projet/README.md","old_string":"x","new_string":"rgaa leviers approve lev-1"}'
 expect 0 Write '{"file_path":"/srv/projet/README.md","content":"rgaa audit review"}'
+expect 0 MultiEdit '{"file_path":"/srv/projet/README.md","edits":[{"old_string":"x","new_string":"rgaa audit review"}]}'
 expect 2 Write '{"file_path":"/home/moi/.config/rgaa/approval.key","content":"x"}'
 
 # Without jq the guard still refuses (raw payload), and without grep it refuses everything.
