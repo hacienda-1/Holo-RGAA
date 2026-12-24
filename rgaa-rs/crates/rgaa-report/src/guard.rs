@@ -78,18 +78,6 @@ pub struct PageEchantillon {
     pub justification: Option<String>,
 }
 
-impl From<&rgaa_core::PageProposee> for PageEchantillon {
-    /// A page of the sample recorded with the audit, as the export pack lists it.
-    fn from(page: &rgaa_core::PageProposee) -> Self {
-        Self {
-            id: page.id.clone(),
-            page_type: page.page_type.clone(),
-            url: page.url.clone(),
-            justification: Some(page.justification.clone()),
-        }
-    }
-}
-
 /// Section Auto Research dans le pack d'export (F-AR-7, #828).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct RechercheAuto {
