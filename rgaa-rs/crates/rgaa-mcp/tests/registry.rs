@@ -97,8 +97,8 @@ fn capability_profiles_filter_discovery_and_dispatch() {
     assert!(server(Arc::new(AllGroups))
         .with_capability_profile(CapabilityProfile::A11y)
         .available_tool_names()
-        .contains(&"a11y.get_test_methodology"));
-    assert!(minimal.get_tool("a11y.get_test_methodology").is_none());
+        .contains(&"a11y.remediate"));
+    assert!(minimal.get_tool("a11y.remediate").is_none());
     assert!(!names
         .iter()
         .any(|name| name.starts_with("compte.") || name == &"explore"));
