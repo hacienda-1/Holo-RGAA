@@ -255,7 +255,15 @@ pub fn markdown_reference() -> String {
             entry.name, entry.group, entry.handler
         );
     }
-    output.push_str("\n## Alias de compatibilité\n\n| Alias HTTP | Remplacé par |\n|---|---|\n");
+    {
+        use std::fmt::Write as _;
+        let _ = write!(
+            output,
+            "\n## Alias de compatibilité\n\nCes alias ne figurent plus dans `tools/list` mais restent appelables jusqu'au **{}**, date de leur retrait (décision produit du 2026-12-23 : 90 jours de dépréciation). Chaque appel par un alias renvoie les en-têtes `Deprecation: true`, `Sunset: {}` (RFC 8594) et `X-Rgaa-Tool-Replacement`, ainsi que `_meta.deprecation.sunset` dans le résultat.\n\n| Alias HTTP | Remplacé par |\n|---|---|\n",
+            crate::groups::ALIAS_SUNSET_DATE,
+            crate::groups::ALIAS_SUNSET_HTTP_DATE
+        );
+    }
     for (alias, canonical) in ALIASES {
         use std::fmt::Write as _;
         let _ = writeln!(output, "| `{alias}` | `{canonical}` |");

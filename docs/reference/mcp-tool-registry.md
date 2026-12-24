@@ -2,24 +2,23 @@
 
 | Outil canonique | Groupe | Profil | Licence | Handler |
 |---|---|---|---|---|
-| `explore` | `a11y` | `specialized` | `exempt` | `explore` |
 | `seo.list_controls` | `seo` | `specialized` | `exempt` | `seo.list_controls` |
 | `seo.evaluate` | `seo` | `specialized` | `exempt` | `seo.evaluate` |
-| `seo.snapshot_on_audit_run` | `seo` | `specialized` | `metered:Seo:1` | `seo.snapshot_on_audit_run` |
-| `seo.collect_performance` | `seo` | `specialized` | `metered:Seo:1` | `seo.collect_performance` |
-| `eaa.get_profile` | `eaa` | `specialized` | `access:EaaDossier` | `eaa.get_profile` |
-| `eaa.get_requirement` | `eaa` | `specialized` | `access:EaaDossier` | `eaa.get_requirement` |
-| `a11y.rgesn_audit` | `a11y` | `specialized` | `metered:FullAudit:1` | `a11y.rgesn_audit` |
-| `a11y.analyze` | `a11y` | `specialized` | `metered:FullAudit:1` | `a11y.analyze` |
-| `a11y.remediate` | `a11y` | `specialized` | `metered:Remediation:1` | `a11y.remediate` |
-| `a11y.igt` | `a11y` | `specialized` | `metered:Igt:1` | `a11y.igt` |
-| `a11y.audit_url` | `a11y` | `specialized` | `metered:FullAudit:1` | `a11y.audit_url` |
-| `a11y.get_audit_result` | `a11y` | `specialized` | `access:FullAudit` | `a11y.get_audit_result` |
-| `a11y.list_audits` | `a11y` | `specialized` | `access:FullAudit` | `a11y.list_audits` |
+| `seo.snapshot_on_audit_run` | `seo` | `specialized` | `metered:seo:1` | `seo.snapshot_on_audit_run` |
+| `seo.collect_performance` | `seo` | `specialized` | `metered:seo:1` | `seo.collect_performance` |
+| `eaa.get_profile` | `eaa` | `specialized` | `access:eaa_dossier` | `eaa.get_profile` |
+| `eaa.get_requirement` | `eaa` | `specialized` | `access:eaa_dossier` | `eaa.get_requirement` |
+| `a11y.rgesn_audit` | `a11y` | `specialized` | `metered:full_audit:1` | `a11y.rgesn_audit` |
+| `a11y.analyze` | `a11y` | `specialized` | `metered:full_audit:1` | `a11y.analyze` |
+| `a11y.remediate` | `a11y` | `specialized` | `metered:remediation:1` | `a11y.remediate` |
+| `a11y.igt` | `a11y` | `specialized` | `metered:igt:1` | `a11y.igt` |
+| `a11y.audit_url` | `a11y` | `specialized` | `metered:full_audit:1` | `a11y.audit_url` |
+| `a11y.get_audit_result` | `a11y` | `specialized` | `access:full_audit` | `a11y.get_audit_result` |
+| `a11y.list_audits` | `a11y` | `specialized` | `access:full_audit` | `a11y.list_audits` |
 | `a11y.list_criteria` | `a11y` | `specialized` | `exempt` | `a11y.list_criteria` |
-| `a11y.lint_static` | `a11y` | `specialized` | `metered:StaticLint:1` | `a11y.lint_static` |
-| `depot.source_map` | `depot` | `specialized` | `metered:Remediation:1` | `depot.source_map` |
-| `a11y.verify_fix` | `a11y` | `specialized` | `metered:Remediation:1` | `a11y.verify_fix` |
+| `a11y.lint_static` | `a11y` | `specialized` | `metered:static_lint:1` | `a11y.lint_static` |
+| `depot.source_map` | `depot` | `specialized` | `metered:remediation:1` | `depot.source_map` |
+| `a11y.verify_fix` | `a11y` | `specialized` | `metered:remediation:1` | `a11y.verify_fix` |
 | `a11y.get_test_methodology` | `a11y` | `specialized` | `exempt` | `a11y.get_test_methodology` |
 | `a11y.list_analysis_plugins` | `a11y` | `specialized` | `exempt` | `a11y.list_analysis_plugins` |
 | `a11y.run_analysis_plugin` | `a11y` | `specialized` | `exempt` | `a11y.run_analysis_plugin` |
@@ -39,7 +38,7 @@
 | `compte.connecteur_importer` | `compte` | `account` | `exempt` | `compte.connecteur_importer` |
 | `compte.connecteur_inspecter` | `compte` | `account` | `exempt` | `compte.connecteur_inspecter` |
 | `compte.connecteur_revoquer` | `compte` | `account` | `exempt` | `compte.connecteur_revoquer` |
-| `compte_proposer_recherche` | `compte` | `account` | `metered:Research:1` | `compte_proposer_recherche` |
+| `compte_proposer_recherche` | `compte` | `account` | `metered:research:1` | `compte_proposer_recherche` |
 | `compte_demander_validation` | `compte` | `account` | `exempt` | `compte_demander_validation` |
 | `compte.verifier_rapport` | `compte` | `account` | `exempt` | `compte.verifier_rapport` |
 
