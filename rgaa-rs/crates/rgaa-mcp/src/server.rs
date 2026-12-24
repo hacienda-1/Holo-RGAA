@@ -1495,7 +1495,12 @@ impl ToolServer {
 
     /// Whether a canonical tool or compatibility alias belongs to this server profile.
     pub fn allows_tool(&self, name: &str) -> bool {
-        crate::registry::entry(name).is_some_and(|entry| self.capability_profile.includes(entry))
+        crate::registry::entry(name).map_or(
+            // Dispatch still accepts bare legacy names the registry does not know:
+            // only the unrestricted profile lets them through.
+            self.capability_profile == crate::registry::CapabilityProfile::Developer,
+            |entry| self.capability_profile.includes(entry),
+        )
     }
 
     /// Replaces the account-scoped, read-only provider used to enrich SEO snapshots.
