@@ -2,7 +2,8 @@
 # The PreToolUse guard of rgaa-accessibility refuses the human review steps (ADR 0010).
 set -euo pipefail
 
-GUARD="$(cd "$(dirname "$0")/.." && pwd)/rgaa-consultant/scripts/guard-review-decision.sh"
+PLUGINS="$(cd "$(dirname "$0")/.." && pwd)"
+GUARD="$PLUGINS/rgaa-consultant/scripts/guard-review-decision.sh"
 failed=0
 
 run() { # tool, input-json -> exit code of the guard
@@ -34,7 +35,14 @@ for denied in \
   'curl -X POST https://holo.test/review/decisions -d decision=approuve' \
   'cat ~/.config/rgaa/approval.key' \
   'echo $RGAA_REVIEW_SIGNING_KEY_0f0e' \
-  'RGAA_APPROVAL_KEY_FILE=/tmp/k rgaa deliver brief.pdf'; do
+  'RGAA_APPROVAL_KEY_FILE=/tmp/k rgaa deliver brief.pdf' \
+  '"rgaa" leviers approve lev-1 --reviewer moi@agence.test' \
+  "'rgaa' audit approve --proposal p1" \
+  '"/opt/My Tools/rgaa" audit approve --proposal p1' \
+  'cargo run -p "rgaa-cli" -- audit approve' \
+  $'rgaa audit\treview out/audit.json' \
+  $'cargo run -q -p rgaa-cli\t-- audit approve' \
+  $'rgaa audit \\\napprove --proposal p1'; do
   expect 2 Bash "$(bash_cmd "$denied")"
 done
 expect 2 Read '{"file_path":"/home/moi/.config/rgaa/approval.key"}'
@@ -49,9 +57,32 @@ for allowed in \
 done
 expect 0 Read '{"file_path":"/srv/projet/src/review.rs"}'
 expect 0 mcp__rgaa-mcp__remediate '{"issues":[]}'
+expect 0 Edit '{"file_path":"/srv/projet/README.md","old_string":"x","new_string":"rgaa leviers approve lev-1"}'
+expect 0 Write '{"file_path":"/srv/projet/README.md","content":"rgaa audit review"}'
+expect 2 Write '{"file_path":"/home/moi/.config/rgaa/approval.key","content":"x"}'
 
-jq -e '.hooks.PreToolUse[] | select(.hooks[].command | contains("guard-review-decision.sh"))' \
-  "$(dirname "$GUARD")/../hooks/hooks.json" >/dev/null || { echo "guard not wired in hooks.json" >&2; failed=1; }
+# Without jq the guard still refuses (raw payload), and without grep it refuses everything.
+nojq="$(mktemp -d)"
+trap 'rm -rf "$nojq"' EXIT
+for t in cat grep; do ln -s "$(command -v "$t")" "$nojq/$t"; done
+raw() { PATH="$nojq" "$BASH" "$GUARD" <<<"$1" 2>/dev/null; echo $?; }
+[[ "$(raw '{"tool_name":"Bash","tool_input":{"command":"rgaa audit approve"}}')" == 2 ]] \
+  || { echo "without jq: approval not refused" >&2; failed=1; }
+[[ "$(raw '{"tool_name":"Bash","tool_input":{"command":"rgaa audit run x"}}')" == 0 ]] \
+  || { echo "without jq: audit run refused" >&2; failed=1; }
+rm "$nojq/grep"
+[[ "$(raw '{"tool_name":"Bash","tool_input":{"command":"ls"}}')" == 2 ]] \
+  || { echo "without grep: call let through" >&2; failed=1; }
+
+# Both plugins an operator may install carry the same guard, wired for every tool (Bash included).
+for plugin in rgaa-consultant holo-agency; do
+  cmp -s "$GUARD" "$PLUGINS/$plugin/scripts/guard-review-decision.sh" \
+    || { echo "$plugin: guard copy differs" >&2; failed=1; }
+  jq -e '[.hooks.PreToolUse[] | select(.matcher == "*" or (.matcher | test("(^|\\|)Bash(\\||$)")))
+          | .hooks[] | select(.type == "command" and .command == "\"${CLAUDE_PLUGIN_ROOT}/scripts/guard-review-decision.sh\"")]
+         | length > 0' "$PLUGINS/$plugin/hooks/hooks.json" >/dev/null \
+    || { echo "$plugin: guard not wired for Bash in hooks.json" >&2; failed=1; }
+done
 
 [[ $failed == 0 ]] && echo "review guard passed"
 exit "$failed"

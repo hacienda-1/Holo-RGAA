@@ -431,6 +431,8 @@ install_claude_code() (
         warn "Could not register the ${CLAUDE_MARKETPLACE} marketplace from ${marketplace_src}."
     fi
 
+    # ADR 0010: the guard is a hook of the plugin, a bare MCP entry cannot carry it.
+    warn "Without the plugin, the hook that refuses agent review decisions (ADR 0010) is not active."
     info "Registering rgaa-mcp alone (user scope)."
     claude mcp remove rgaa-mcp --scope user >/dev/null 2>&1 || true
     if claude mcp add rgaa-mcp --scope user \
