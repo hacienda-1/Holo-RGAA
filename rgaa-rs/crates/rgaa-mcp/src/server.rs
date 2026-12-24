@@ -1533,6 +1533,17 @@ impl ToolServer {
         )
     }
 
+    /// The refusal both transports return for a tool outside this server's profile (#1049).
+    pub fn profile_refusal(&self, name: &str) -> Result<(), ErrorData> {
+        if self.allows_tool(name) {
+            return Ok(());
+        }
+        Err(ErrorData::invalid_params(
+            format!("tool is not available in the configured capability profile: {name}"),
+            None,
+        ))
+    }
+
     /// Searches the embedded RGAA reference catalog with stable ordering and bounded pagination.
     pub fn catalog_search(
         &self,
@@ -2402,6 +2413,42 @@ impl ServerHandler for ToolServer {
             ttl_ms: supports_cache_hints.then_some(0),
             cache_scope: supports_cache_hints.then_some(rmcp::model::CacheScope::Public),
         })
+    }
+
+    // Same profile refusal as the HTTP transport; the generated `call_tool`
+    // would route straight to the router and ignore the profile (#1049).
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
+        self.profile_refusal(request.name.as_ref())?;
+        let router = Self::tool_router();
+        // Same wording as the HTTP dispatch's fallback arm (rmcp says "tool not found").
+        if !router.has_route(request.name.as_ref()) {
+            return Err(ErrorData::invalid_params(
+                format!("unknown tool: {}", request.name),
+                None,
+            ));
+        }
+        let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        let response = router.call(tcc).await?;
+        // rmcp 3.x turns undecodable arguments into an `isError` result; HTTP
+        // answers JSON-RPC -32602 (fixed by `tests/http_transport.rs`), so
+        // restore it here for one contract on both transports (#1049).
+        if let rmcp::model::CallToolResponse::Complete(result) = &response {
+            let message = result
+                .content
+                .first()
+                .and_then(rmcp::model::ContentBlock::as_text)
+                .map(|text| text.text.as_str());
+            if let (Some(true), Some(message)) = (result.is_error, message) {
+                if message.starts_with("failed to deserialize parameters:") {
+                    return Err(ErrorData::invalid_params(message.to_owned(), None));
+                }
+            }
+        }
+        Ok(response)
     }
 
     fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
