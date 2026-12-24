@@ -1284,7 +1284,9 @@ async fn a_reclaimed_batch_rejects_the_former_runner_checkpoint_and_settlement()
     clock.advance(ChronoDuration::seconds(300));
     // A second instance reclaims it; its runner completes the batch.
     assert_eq!(service.reconcile_stale().await.unwrap(), 1);
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    // Generous: on a saturated CI runner the reclaiming runner can take
+    // seconds to be scheduled; locally this settles in well under 1 s.
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
     while store
         .load(record_org, "takeover")
         .await

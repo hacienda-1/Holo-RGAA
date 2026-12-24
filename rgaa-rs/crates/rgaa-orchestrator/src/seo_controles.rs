@@ -91,6 +91,7 @@ pub(crate) fn observations(
         psi: Vec::new(),
         trends: Vec::new(),
         seuils: rgaa_seo::Seuils::default(),
+        mesures_figees: None,
     };
     let rapport = rgaa_seo::evaluer(&instantane);
     // shortcut: un résultat ne dit pas quelles captures il a lues (une page, plusieurs, le

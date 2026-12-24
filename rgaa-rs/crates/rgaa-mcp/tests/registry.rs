@@ -90,7 +90,7 @@ fn capability_profiles_filter_discovery_and_dispatch() {
             "audit.batch_result",
             "a11y.get_audit_result",
             "a11y.list_audits",
-            "a11y.list_criteria"
+            "catalog.search"
         ]
     );
     assert_eq!(names.len(), 8, "target of the MCP surface map");
@@ -123,6 +123,39 @@ fn capability_profiles_filter_discovery_and_dispatch() {
     ] {
         assert_eq!(CapabilityProfile::parse(name), expected);
     }
+}
+
+#[test]
+fn catalog_search_is_versioned_filtered_and_paginated() {
+    let server = server(Arc::new(AllGroups));
+    let page = server
+        .catalog_search(rgaa_mcp::CatalogSearchInput {
+            referentiel: "rgaa".into(),
+            type_resultat: "criteres".into(),
+            critere: None,
+            moteur: Some("AxeCore".into()),
+            version: Some("4.1.2".into()),
+            limit: Some(1),
+            offset: Some(0),
+        })
+        .expect("catalog page");
+    assert_eq!(page["version"], "4.1.2");
+    assert_eq!(page["total"], 3);
+    assert_eq!(page["items"].as_array().expect("items").len(), 1);
+    assert_eq!(page["items"][0]["moteur"], "AxeCore");
+
+    let next = server
+        .catalog_search(rgaa_mcp::CatalogSearchInput {
+            referentiel: "rgaa".into(),
+            type_resultat: "criteres".into(),
+            critere: None,
+            moteur: Some("AxeCore".into()),
+            version: None,
+            limit: Some(1),
+            offset: Some(1),
+        })
+        .expect("next page");
+    assert_ne!(page["items"][0]["id"], next["items"][0]["id"]);
 }
 
 /// Acceptance criteria 2 and 3, plus the guard that a newly added `#[tool]`
