@@ -240,10 +240,10 @@ verify against `#[tool(name = ...)]` in
 > **Alias dépréciés (#1035).** `tools/list` ne publie plus que les noms namespacés
 > (`a11y.analyze`, `depot.source_map`, `compte.list_comptes_clients`, …) ; la table
 > alias → nom canonique est `groups::LEGACY_ALIASES`. Les noms historiques ci-dessous
-> restent appelables pendant la période de compatibilité (au moins deux versions mineures
-> de `rgaa-mcp`, retrait annoncé au CHANGELOG). Un appel par alias répond avec
-> `Deprecation: true`, `X-Rgaa-Tool-Replacement: <nom canonique>` et
-> `result._meta.deprecation.use`. `explore` n'est listé qu'avec la feature `dev-explore`.
+> restent appelables jusqu'au **2027-03-23**, date de leur retrait (90 jours de dépréciation,
+> décision du 2026-12-23). Un appel par alias répond avec `Deprecation: true`,
+> `Sunset: Tue, 23 Mar 2027 00:00:00 GMT`, `X-Rgaa-Tool-Replacement: <nom canonique>`,
+> `result._meta.deprecation.use` et `result._meta.deprecation.sunset`. `explore` n'est listé qu'avec la feature `dev-explore`.
 
 | Tool | Input | Returns |
 |---|---|---|

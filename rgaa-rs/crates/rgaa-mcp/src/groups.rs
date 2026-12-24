@@ -68,8 +68,13 @@ pub fn gating_group(name: &str) -> Option<&'static str> {
 
 /// Compatibility window announced to clients still calling an alias.
 pub const ALIAS_COMPATIBILITY_NOTICE: &str =
-    "Alias retiré de tools/list ; appel toujours accepté pendant la période de compatibilité \
-     (au moins deux versions mineures de rgaa-mcp, retrait annoncé au CHANGELOG).";
+    "Alias retiré de tools/list ; appel toujours accepté jusqu'au 2027-03-23, \
+     date de retrait (90 jours de dépréciation, décision produit du 2026-12-23).";
+
+/// Retrait des alias HTTP historiques : 90 jours après leur dépréciation (décision du 2026-12-23).
+pub const ALIAS_SUNSET_DATE: &str = "2027-03-23";
+/// La même date au format HTTP-date, pour l'en-tête `Sunset` (RFC 8594).
+pub const ALIAS_SUNSET_HTTP_DATE: &str = "Tue, 23 Mar 2027 00:00:00 GMT";
 
 /// Returns the dispatch name for a canonical or legacy MCP tool name.
 ///
@@ -107,6 +112,25 @@ mod tests {
         assert_eq!(dispatch_name("eaa.get_profile"), "get_profile");
         assert_eq!(dispatch_name("analyze"), "analyze");
         assert_eq!(dispatch_name("unknown.analyze"), "unknown.analyze");
+    }
+
+    #[test]
+    fn alias_sunset_signals_name_the_same_day() {
+        assert!(ALIAS_COMPATIBILITY_NOTICE.contains(ALIAS_SUNSET_DATE));
+        let [year, month, day] = ALIAS_SUNSET_DATE.split('-').collect::<Vec<_>>()[..] else {
+            panic!("ISO date expected");
+        };
+        let month = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ][month.parse::<usize>().expect("month") - 1];
+        let http = ALIAS_SUNSET_HTTP_DATE;
+        assert!(
+            http.contains(&format!(
+                "{} {month} {year} 00:00:00 GMT",
+                day.parse::<u8>().unwrap()
+            )),
+            "{http} is not {ALIAS_SUNSET_DATE}"
+        );
     }
 
     #[test]
