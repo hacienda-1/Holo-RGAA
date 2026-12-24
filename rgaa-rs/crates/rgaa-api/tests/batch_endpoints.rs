@@ -505,6 +505,10 @@ async fn final_results_aggregate_only_the_urls_that_produced_an_audit() {
     assert_eq!(aggregated["audited"], 2);
     assert_eq!(aggregated["taux_global_moyen_denominator"], 2);
     assert_eq!(aggregated["failed"], 1);
+    assert_eq!(aggregated["completion_status"], "incomplete");
+    assert_eq!(aggregated["coverage_percent"], 200.0 / 3.0);
+    assert_eq!(aggregated["pending"], 0);
+    assert_eq!(aggregated["untested_urls"], serde_json::json!([]));
     // The failed URL must not be averaged in as a zero.
     assert_eq!(aggregated["taux_global_moyen"], 70.0);
     let failed = aggregated["urls"]
@@ -515,6 +519,219 @@ async fn final_results_aggregate_only_the_urls_that_produced_an_audit() {
         .expect("failed url present");
     assert_eq!(failed["state"], "failed");
     assert_eq!(failed["error"], "navigation timed out");
+}
+
+/// An audit carrying one page-level finding, one transverse finding, one
+/// site-level criterion and one SEO observation with an opaque provenance.
+fn audit_with_evidence(url: &str, taux: f64) -> AuditResult {
+    let criterion = |id: &str, source: &str, rule: Option<&str>| -> rgaa_core::CriterionResult {
+        serde_json::from_value(json!({
+            "criterion_id": id, "title": "t", "classification": "Deterministe",
+            "status": "fail", "confidence": null, "justification": null, "source": source,
+            "violations": rule.map(|r| json!([{
+                "rule_id": r, "impact": "serious", "description": "d", "nodes_affected": 2
+            }])).unwrap_or(json!([])),
+        }))
+        .expect("criterion")
+    };
+    let page = |page_url: &str, c: rgaa_core::CriterionResult| rgaa_core::PageResult {
+        url: page_url.to_string(),
+        title: None,
+        criteria: vec![c],
+        compliance_rate: 0.0,
+        crawl_depth: 0,
+    };
+    let mut result = audit(url, taux);
+    result.pages = vec![
+        page(url, criterion("1.1", "axe-core", Some("image-alt"))),
+        page(
+            rgaa_core::TRANSVERSE_PAGE_URL,
+            criterion("12.6", "axe-core", Some("region")),
+        ),
+    ];
+    result.site_criteria = vec![criterion("12.1", "site", None)];
+    result.domain_observations = vec![serde_json::from_value(json!({
+        "domain": "seo", "subject_url": url, "source": "collecteur", "state": "issue",
+        "detail": {"provenance": {"collector": "c1"}}, "observed_at": "2026-12-23",
+        "complete": true, "evidence_sha256": null,
+    }))
+    .expect("observation")];
+    result
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn campaign_results_group_findings_once_per_site_and_keep_seo_out_of_the_score() {
+    let addr = spawn(
+        scripted(vec![
+            (
+                "https://a.test/x",
+                Ok(audit_with_evidence("https://a.test/x", 80.0)),
+            ),
+            (
+                "https://a.test/y",
+                Ok(audit_with_evidence("https://a.test/y", 60.0)),
+            ),
+        ]),
+        TestClock::new().as_clock(),
+    )
+    .await;
+    let body: Value = create(addr, &["https://a.test/x", "https://a.test/y"])
+        .await
+        .json()
+        .await
+        .expect("create json");
+    let id = body["batch_id"].as_str().expect("batch_id").to_string();
+    poll_until(addr, &id, None, |b| b["state"] == "completed").await;
+    let r: Value = results(addr, &id).await.json().await.expect("results json");
+
+    let groups = r["grouped_findings"].as_array().expect("grouped_findings");
+    assert_eq!(
+        groups.len(),
+        2,
+        "page finding + one transverse finding for the site"
+    );
+    let page_group = groups.iter().find(|g| g["rule_id"] == "image-alt").unwrap();
+    assert_eq!(page_group["occurrences"], 4);
+    assert_eq!(
+        page_group["urls"],
+        json!(["https://a.test/x", "https://a.test/y"])
+    );
+    let transverse = groups.iter().find(|g| g["rule_id"] == "region").unwrap();
+    assert_eq!(transverse["site"], "a.test");
+    assert_eq!(
+        transverse["occurrences"], 2,
+        "same block seen twice counts once"
+    );
+
+    let site = r["transverse_criteria"]
+        .as_array()
+        .expect("transverse_criteria");
+    assert_eq!(site.len(), 1, "a site criterion is decided once per site");
+    assert_eq!(site[0]["source_urls"].as_array().unwrap().len(), 2);
+
+    let observations = r["domain_observations"]
+        .as_array()
+        .expect("domain_observations");
+    assert_eq!(observations.len(), 2);
+    assert_eq!(observations[0]["asset"], "https://a.test/x");
+    assert_eq!(observations[0]["provenance"], json!({"collector": "c1"}));
+    assert!(observations[0].get("compte_id").is_some());
+    assert_eq!(
+        r["taux_global_moyen"], 70.0,
+        "SEO observations never move the RGAA score"
+    );
+    assert_eq!(r["campaign_id"], id);
+    assert_eq!(r["contract_version"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn excluded_pages_leave_the_perimeter_and_the_declared_sampling_is_echoed() {
+    let post = |addr: SocketAddr, body: Value| async move {
+        reqwest::Client::new()
+            .post(format!("http://{addr}/v1/batches"))
+            .json(&body)
+            .send()
+            .await
+            .expect("create batch")
+    };
+    let addr = spawn(
+        scripted(vec![
+            ("https://a.test", Ok(audit("https://a.test", 80.0))),
+            ("https://b.test", Err("navigation timed out".to_string())),
+        ]),
+        TestClock::new().as_clock(),
+    )
+    .await;
+    let body = json!({
+        "urls": ["https://a.test", "https://b.test"],
+        "sampling": {"method": "pages représentatives", "population_size": 40},
+        "excluded_pages": [{"url": "https://a.test/admin", "reason": "espace privé"}],
+    });
+    let created: Value = post(addr, body).await.json().await.expect("create json");
+    let id = created["batch_id"].as_str().expect("batch_id").to_string();
+    poll_until(addr, &id, None, |b| b["state"] == "completed").await;
+
+    let r: Value = results(addr, &id).await.json().await.expect("results json");
+    assert_eq!(r["excluded"], 1);
+    assert_eq!(
+        r["excluded_pages"],
+        json!([{"url": "https://a.test/admin", "reason": "espace privé"}])
+    );
+    assert_eq!(
+        r["coverage_percent"], 50.0,
+        "excluded pages are not in the denominator"
+    );
+    assert_eq!(r["completion_status"], "incomplete");
+    assert_eq!(r["declaration_allowed"], false);
+    assert_eq!(r["sampling"]["method"], "pages représentatives");
+    assert_eq!(r["sampling"]["population_size"], 40);
+    let st: Value = status(addr, &id).await.json().await.expect("status json");
+    assert_eq!(st["excluded"], 1);
+
+    // Same campaign shape with every in-scope URL audited: complete, declarable.
+    let addr = spawn(
+        scripted(vec![("https://a.test", Ok(audit("https://a.test", 80.0)))]),
+        TestClock::new().as_clock(),
+    )
+    .await;
+    let created: Value = post(
+        addr,
+        json!({
+            "urls": ["https://a.test"],
+            "excluded_pages": [{"url": "https://a.test/admin", "reason": "espace privé"}],
+        }),
+    )
+    .await
+    .json()
+    .await
+    .expect("create json");
+    let id = created["batch_id"].as_str().expect("batch_id").to_string();
+    poll_until(addr, &id, None, |b| b["state"] == "completed").await;
+    let r: Value = results(addr, &id).await.json().await.expect("results json");
+    assert_eq!(r["completion_status"], "complete");
+    assert_eq!(r["declaration_allowed"], true);
+    assert_eq!(r["coverage_percent"], 100.0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_campaign_declaration_must_be_well_formed() {
+    let addr = spawn(scripted(vec![]), TestClock::new().as_clock()).await;
+    for body in [
+        json!({"urls": ["https://a.test"], "excluded_pages": [{"url": "https://b.test", "reason": " "}]}),
+        json!({"urls": ["https://a.test"], "excluded_pages": [{"url": "https://a.test", "reason": "x"}]}),
+        json!({"urls": ["https://a.test"], "sampling": {"method": ""}}),
+    ] {
+        let response = reqwest::Client::new()
+            .post(format!("http://{addr}/v1/batches"))
+            .json(&body)
+            .send()
+            .await
+            .expect("create batch");
+        assert_eq!(response.status(), 400, "{body}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn final_results_report_complete_only_when_every_url_succeeded() {
+    let addr = spawn(
+        scripted(vec![
+            ("https://a.test", Ok(audit("https://a.test", 80.0))),
+            ("https://b.test", Ok(audit("https://b.test", 60.0))),
+        ]),
+        TestClock::new().as_clock(),
+    )
+    .await;
+    let body: Value = create(addr, &["https://a.test", "https://b.test"])
+        .await
+        .json()
+        .await
+        .expect("create json");
+    let id = body["batch_id"].as_str().expect("batch_id").to_string();
+    poll_until(addr, &id, None, |b| b["state"] == "completed").await;
+    let aggregated: Value = results(addr, &id).await.json().await.expect("results json");
+    assert_eq!(aggregated["completion_status"], "complete");
+    assert_eq!(aggregated["coverage_percent"], 100.0);
+    assert_eq!(aggregated["pending"], 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -167,8 +167,13 @@ create, status, and results responses expose `execution_mode: "fan_out"`.
 Results expose `audited` and `taux_global_moyen_denominator`; the average uses
 that number of successful URL audits and is not a site conformity declaration.
 The local CLI `analyze --urls-file` instead assembles one site-level audit.
-The `site_campaign` contract still needs coverage, sampling,
-cross-page criteria, or completeness gate.
+The results also carry a versioned campaign contract (`campaign_id` = `batch_id`,
+`contract_version`): the optional `sampling` declaration (`method`, `population_size`,
+`note`) sent at creation, `excluded_pages` (`url` + mandatory `reason`, never audited
+and out of the coverage denominator), `grouped_findings` (identical findings merged,
+all source URLs kept), `transverse_criteria` (decided once per site) and
+`domain_observations` (account, asset, opaque `provenance`; never part of the RGAA
+score). `declaration_allowed` is true only when `completion_status` is `complete`.
 
 Every gated response carries `X-License-Tier`, `X-License-Status`
 (`unlicensed`, `valid`, `grace`, `expired`, `grace_exceeded`, `invalid`),
