@@ -723,3 +723,57 @@ async fn account_purge_cascades_capture_dom_bundle_and_derivatives() {
         .await
         .expect("cleanup organization");
 }
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing at a disposable PostgreSQL database"]
+async fn batch_item_replay_keeps_one_audit_and_distinct_items_stay_independent() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    let storage = PostgresStorage::new(&url)
+        .await
+        .expect("connect and provision schema");
+    let repo = Repository::new(storage.pool());
+    let org = repo
+        .create_organization(&format!("batch-replay-{}", uuid::Uuid::new_v4()), "free")
+        .await
+        .expect("org");
+    let key = |batch: &str, url: &str| rgaa_storage::batch_item_audit_id(org.id, None, batch, url);
+
+    // First run commits the audit, then "crashes" before the checkpoint.
+    let mut first = audit(&key("b1", "https://a.test"));
+    first.taux_global = 10.0;
+    let stored = storage
+        .save_audit_once_for_org_and_compte(org.id, None, &first)
+        .await
+        .unwrap();
+    assert_eq!(stored.taux_global, 10.0);
+
+    // Replay re-audits the item (different content, same key): the first
+    // observation is returned and no second row appears.
+    let mut replay = audit(&key("b1", "https://a.test"));
+    replay.taux_global = 99.0;
+    let stored = storage
+        .save_audit_once_for_org_and_compte(org.id, None, &replay)
+        .await
+        .unwrap();
+    assert_eq!(stored.taux_global, 10.0);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM audits WHERE org_id = $1")
+        .bind(org.id)
+        .fetch_one(storage.pool())
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+
+    // Another URL, and the same URL in another scheduled batch, are new rows.
+    for (batch, url) in [("b1", "https://b.test"), ("b2", "https://a.test")] {
+        storage
+            .save_audit_once_for_org_and_compte(org.id, None, &audit(&key(batch, url)))
+            .await
+            .unwrap();
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM audits WHERE org_id = $1")
+        .bind(org.id)
+        .fetch_one(storage.pool())
+        .await
+        .unwrap();
+    assert_eq!(count, 3);
+}
