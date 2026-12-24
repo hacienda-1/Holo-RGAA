@@ -230,6 +230,7 @@ rgaa-api
 # POST /v1/batches - Start a multi-URL batch audit (requires API key)
 # GET /v1/batches/:id - Batch status, per-URL progress (requires API key)
 # GET /v1/batches/:id/results - Final aggregated batch results (requires API key)
+# Batch responses identify this as execution_mode=fan_out, not a site campaign.
 #   Batches expire 24h after creation; reads return 410 afterwards.
 ```
 

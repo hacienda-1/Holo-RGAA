@@ -16,6 +16,18 @@ Le CLI `urls-file` construit un audit de site global. L’API batch réalise un 
 - CLI, API, MCP et rapports utilisent le même vocabulaire ;
 - reprise et idempotence sont documentées.
 
+## Tranche #1048
+
+L’API expose `execution_mode: "fan_out"` à la création, au statut et aux
+résultats. `taux_global_moyen_denominator` reprend le nombre d’URLs auditées
+utilisé par la moyenne. Le CLI `analyze --urls-file` reste un audit site
+agrégé. Ces deux formes ne sont pas interchangeables et `fan_out` ne constitue
+pas une déclaration de conformité du site.
+
+La séparation `execution_completed` / `assessment_complete`, les états
+`excluded` / `not_tested`, le contrat complet d’échantillonnage et le gate de
+campagne sont laissés à #1042; ils ne sont pas ajoutés par cette tranche.
+
 ## Dépendances
 
 #33, #42, #91, #1038, #1042, #180, #500.

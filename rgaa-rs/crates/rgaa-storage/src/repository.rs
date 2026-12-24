@@ -449,7 +449,14 @@ impl Repository {
         }
         q = q.bind(limit).bind(offset);
 
-        let rows = q.fetch_all(&self.pool).await?;
+        let rows = match org_id {
+            Some(org_id) => {
+                let mut tx = crate::begin_tenant(&self.pool, org_id).await?;
+                q.fetch_all(&mut *tx).await?
+            }
+            // shortcut: unscoped legacy reads skip RLS (they need a BYPASSRLS role), until legacy callers are gone.
+            None => q.fetch_all(&self.pool).await?,
+        };
         Ok(rows)
     }
 

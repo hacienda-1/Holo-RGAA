@@ -507,4 +507,107 @@ mod tests {
         )]);
         assert_eq!(summary.types, ["Nested", "Root"]);
     }
+
+    fn contenu(title: Option<&str>, h1: Option<&str>, main: Option<&str>) -> PageContent {
+        PageContent {
+            title: title.map(Into::into),
+            headings: h1
+                .map(|text| Heading {
+                    level: 1,
+                    text: text.into(),
+                })
+                .into_iter()
+                .collect(),
+            main_text: main.map(Into::into),
+        }
+    }
+
+    fn etats(comparison: &HtmlComparison) -> Vec<HtmlFieldState> {
+        comparison.fields.iter().map(|f| f.state.clone()).collect()
+    }
+
+    #[test]
+    fn contenu_brut_identique_au_rendu_reste_observe() {
+        let page = contenu(Some("T"), Some("H"), Some("M"));
+        let comparison = compare_page_content(
+            Some(page.clone()),
+            false,
+            Some(page),
+            RenderedTruncation::default(),
+        );
+        assert_eq!(etats(&comparison), vec![HtmlFieldState::Identique; 3]);
+        assert!(!comparison.needs_review);
+    }
+
+    #[test]
+    fn ajout_uniquement_au_rendu_et_valeurs_differentes_ne_sont_pas_un_verdict() {
+        let comparison = compare_page_content(
+            Some(contenu(Some("Brut"), None, Some("seul brut"))),
+            false,
+            Some(contenu(Some("Rendu"), Some("JS"), None)),
+            RenderedTruncation::default(),
+        );
+        assert_eq!(
+            etats(&comparison),
+            [
+                HtmlFieldState::Different,
+                HtmlFieldState::RenduSeulement,
+                HtmlFieldState::BrutSeulement
+            ]
+        );
+        assert!(!comparison.needs_review);
+    }
+
+    #[test]
+    fn page_sans_contenu_comparable_est_a_revoir() {
+        let vide = contenu(None, None, None);
+        let comparison = compare_page_content(
+            Some(vide.clone()),
+            false,
+            Some(vide),
+            RenderedTruncation::default(),
+        );
+        assert_eq!(etats(&comparison), vec![HtmlFieldState::AbsentDesDeux; 3]);
+        assert!(comparison.needs_review);
+    }
+
+    #[test]
+    fn html_brut_tronque_garde_les_differences_mais_reste_a_revoir() {
+        let comparison = compare_page_content(
+            Some(contenu(Some("T"), None, Some("coupé"))),
+            true,
+            Some(contenu(Some("T"), Some("JS"), Some("coupé puis suite"))),
+            RenderedTruncation::default(),
+        );
+        assert_eq!(comparison.fields[1].state, HtmlFieldState::RenduSeulement);
+        assert_eq!(comparison.fields[2].state, HtmlFieldState::NeedsReview);
+        assert!(comparison.needs_review);
+    }
+
+    #[test]
+    fn json_ld_objet_racine_tableau_graph_et_json_valide_sans_type() {
+        let summary = extract_json_ld_bodies(&[
+            (
+                r#"{"@context":"https://schema.org","@type":"Article"}"#.into(),
+                false,
+            ),
+            (r#"[{"@type":"Person"},{"@type":"Article"}]"#.into(), false),
+            (
+                r#"{"@graph":[{"@type":"Product","offers":{"@type":"Offer"}}]}"#.into(),
+                false,
+            ),
+            (r#"{"name":"sans type"}"#.into(), false),
+            (r#"{"@type": "#.into(), false),
+        ]);
+        assert_eq!(summary.types, ["Article", "Person", "Product", "Offer"]);
+        assert_eq!(summary.valid_blocks, 4);
+        assert!(summary.blocks[3].valid && summary.blocks[3].types.is_empty());
+        let invalide = &summary.blocks[4];
+        assert_eq!(invalide.index, 5);
+        assert!(!invalide.valid && invalide.parse_error.is_some());
+        assert_eq!(
+            summary.blocks.iter().map(|b| b.index).collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5]
+        );
+    }
 }
