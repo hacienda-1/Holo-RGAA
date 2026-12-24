@@ -541,6 +541,25 @@ pub trait AuditOrchestrationService: Send + Sync {
     ) -> std::pin::Pin<
         Box<dyn std::future::Future<Output = Result<rgaa_core::AuditResult, String>> + Send + '_>,
     >;
+
+    /// Audits every URL of a campaign (#1038), reporting each outcome through
+    /// `observer` as it lands. The default runs the URLs one after the other
+    /// through [`Self::run_audit`]; the production service overrides it with
+    /// the orchestrator's bounded fan-out.
+    fn run_batch(
+        &self,
+        urls: Vec<String>,
+        config: CrawlConfig,
+        observer: rgaa_orchestrator::BatchObserver,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(async move {
+            for url in urls {
+                let outcome = self.run_audit(&url, &config, config.audit_type).await;
+                observer(&url, outcome.as_ref().map_err(String::as_str));
+            }
+            Ok(())
+        })
+    }
 }
 
 /// Persistence behind `audit_url` and `get_audit_result` (ADR 0009).
@@ -575,7 +594,29 @@ pub trait AuditStorageService: Send + Sync {
                 + '_,
         >,
     >;
+
+    /// Stores a campaign batch (#1038) as the JSON its owner serialised, so it
+    /// outlives the process. `expires_at` is unix seconds.
+    fn save_batch<'a>(
+        &'a self,
+        _batch_id: &'a str,
+        _record: String,
+        _expires_at: i64,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async { Err(NO_BATCH_STORAGE.to_owned()) })
+    }
+
+    fn get_batch<'a>(
+        &'a self,
+        _batch_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Option<String>, String>> + Send + 'a>,
+    > {
+        Box::pin(async { Err(NO_BATCH_STORAGE.to_owned()) })
+    }
 }
+
+const NO_BATCH_STORAGE: &str = "no batch storage is configured for this server";
 
 /// Analysis plugins are exposed through this narrow seam so the tool schema
 /// can be tested without a browser (P-00 §7).
@@ -1041,6 +1082,20 @@ impl AuditOrchestrationService for OrchestrationService {
         config.audit_type = audit_type;
         Box::pin(async move { self.orchestrator.run_crawl_and_audit(&url, &config).await })
     }
+
+    fn run_batch(
+        &self,
+        urls: Vec<String>,
+        config: CrawlConfig,
+        observer: rgaa_orchestrator::BatchObserver,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(async move {
+            self.orchestrator
+                .run_batch_observed(&urls, &config, observer)
+                .await
+                .map(|_| ())
+        })
+    }
 }
 
 /// No backend: nothing is stored, and `audit_url` says so (`stored: false`).
@@ -1164,6 +1219,32 @@ impl AuditStorageService for LocalAuditStorage {
     > {
         Box::pin(async move {
             self.with_store(move |store| store.list_audits(limit, offset))
+                .await
+        })
+    }
+
+    fn save_batch<'a>(
+        &'a self,
+        batch_id: &'a str,
+        record: String,
+        expires_at: i64,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        let batch_id = batch_id.to_owned();
+        Box::pin(async move {
+            self.with_store(move |store| store.save_batch(&batch_id, &record, expires_at))
+                .await
+        })
+    }
+
+    fn get_batch<'a>(
+        &'a self,
+        batch_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Option<String>, String>> + Send + 'a>,
+    > {
+        let batch_id = batch_id.to_owned();
+        Box::pin(async move {
+            self.with_store(move |store| store.get_batch(&batch_id))
                 .await
         })
     }
@@ -1427,6 +1508,14 @@ fn validate_outcomes(
         }
     }
     Ok(())
+}
+
+fn to_json_value<T: Serialize>(
+    value: &T,
+) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+    serde_json::to_value(value)
+        .map(rmcp::handler::server::wrapper::Json)
+        .map_err(|e| ErrorData::internal_error(format!("serialize batch response: {e}"), None))
 }
 
 pub struct ToolServer {
@@ -2062,6 +2151,78 @@ macro_rules! tool_router_impl {
                     Ok(rmcp::handler::server::wrapper::Json(
                         results.into_iter().map(AuditSummaryDto::from).collect(),
                     ))
+                }
+
+                #[tool(
+                    name = "audit.batch_run",
+                    description = "Start a multi-page audit campaign in ONE call and return its stable `batch_id`; do not call `a11y.audit_url` page by page. Pass `urls` (1 to 1000), optionally `compte_id`, `audit_type`, the `sampling` declaration (how the pages were chosen) and `excluded_pages` (each with a reason). The audits run in the background and the campaign is stored, so it survives a restart for 24 hours. Poll `audit.batch_status`, then read `audit.batch_result`. Metered at one unit per URL."
+                )]
+                pub async fn audit_batch_run(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<BatchRunInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("audit.batch_run")?;
+                    let request = request
+                        .0
+                        .into_request()
+                        .await
+                        .map_err(McpFailure::into_error_data)?;
+                    // One unit per URL, all or nothing, after validation so a malformed
+                    // request costs nothing (same rule as `POST /v1/batches`).
+                    let cost = u32::try_from(request.urls.len()).unwrap_or(u32::MAX);
+                    match self.license.check(rgaa_license::Feature::Batch, cost) {
+                        Ok(admission) => crate::license::record(LicenseOutcome::Admitted(admission)),
+                        Err(denial) => {
+                            let refused = denial_error_data_for_tool("audit.batch_run", &denial);
+                            crate::license::record(LicenseOutcome::Denied(denial));
+                            return Err(refused);
+                        }
+                    }
+                    let response = crate::tools::batch::launch(
+                        Arc::clone(&self.audit_service),
+                        Arc::clone(&self.storage_service),
+                        request,
+                    )
+                    .await
+                    .map_err(McpFailure::into_error_data)?;
+                    to_json_value(&response)
+                }
+
+                #[tool(
+                    name = "audit.batch_status",
+                    description = "Progress of a campaign started by `audit.batch_run`: state (running, completed, failed), counts, and for every URL its own state, audit_id and error. A failed URL stays listed with its error; excluded pages keep their declared reason. Pass `compte_id` when the batch was started with one."
+                )]
+                pub async fn audit_batch_status(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<BatchRefInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("audit.batch_status")?;
+                    let record = crate::tools::batch::load(self.storage_service.as_ref(), &request.0)
+                        .await
+                        .map_err(McpFailure::into_error_data)?;
+                    to_json_value(&record.status_response())
+                }
+
+                #[tool(
+                    name = "audit.batch_result",
+                    description = "Final aggregated result of a COMPLETED campaign: per-URL results, failures, `untested_urls`, `excluded_pages`, `coverage_percent`, `completion_status`, `declaration_allowed`, the declared `sampling`, findings grouped across URLs (`grouped_findings`), site-wide criteria decided once (`transverse_criteria`) and cross-domain `domain_observations`. `taux_global_moyen` is an average over the audited URLs only: read it with `coverage_percent`, never alone. A conformity declaration is allowed only when `declaration_allowed` is true. A running or failed campaign is refused: read `audit.batch_status` instead."
+                )]
+                pub async fn audit_batch_result(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<BatchRefInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("audit.batch_result")?;
+                    let record = crate::tools::batch::load(self.storage_service.as_ref(), &request.0)
+                        .await
+                        .map_err(McpFailure::into_error_data)?;
+                    if record.state != rgaa_api::batch::BatchState::Completed {
+                        return Err(McpFailure::incomplete(format!(
+                            "batch {} is {:?}: no final result; read audit.batch_status",
+                            record.batch_id, record.state
+                        ))
+                        .into_error_data());
+                    }
+                    to_json_value(&record.results_response())
                 }
 
                 #[tool(

@@ -68,7 +68,7 @@ Les profils spécialisés ajoutent uniquement leurs outils métier. La cible est
 
 ## Profils implémentés (MCP-03)
 
-`ToolServer::with_capability_profile` sélectionne `minimal`, `a11y`, `seo`, `account` ou `developer`; le binaire stdio accepte aussi `RGAA_MCP_PROFILE` (défaut `developer`, valeur inconnue refusée au démarrage). Le défaut préserve les intégrations existantes; les serveurs de production peuvent choisir explicitement leur profil. Chaque filtre s'applique à la découverte et au dispatch MCP, y compris HTTP, avant le contrôle de groupe/licence. `minimal` expose les six outils d'audit et de lecture RGAA actuellement présents; les futurs outils `audit.batch_*` et `catalog.search` de MCP-04/MCP-05 pourront rejoindre ce profil dans leurs tickets respectifs.
+`ToolServer::with_capability_profile` sélectionne `minimal`, `a11y`, `seo`, `account` ou `developer`; le binaire stdio accepte aussi `RGAA_MCP_PROFILE` (défaut `developer`, valeur inconnue refusée au démarrage). Le défaut préserve les intégrations existantes; les serveurs de production peuvent choisir explicitement leur profil. Chaque filtre s'applique à la découverte et au dispatch MCP, y compris HTTP, avant le contrôle de groupe/licence. `minimal` expose cinq outils d'audit et de lecture RGAA, plus les trois outils `audit.batch_run`, `audit.batch_status` et `audit.batch_result` (MCP-04, #1038), soit huit outils, la cible. `a11y.get_test_methodology` est un outil de référence : il reste disponible dans les profils `a11y` et `developer`, pas dans `minimal`. `catalog.search` (MCP-05) pourra rejoindre ce profil dans son ticket.
 
 ## Hors périmètre
 

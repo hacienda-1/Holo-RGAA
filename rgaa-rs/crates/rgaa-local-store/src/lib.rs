@@ -226,7 +226,46 @@ impl Storage {
             "CREATE INDEX IF NOT EXISTS connector_observations_compte ON connector_observations (compte_id, collecte_le)",
             [],
         )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS audit_batches (
+                batch_id TEXT PRIMARY KEY,
+                record TEXT NOT NULL,
+                expires_at INTEGER NOT NULL
+            )",
+            [],
+        )?;
         Ok(Self { conn })
+    }
+
+    /// Stores a campaign batch (#1038) as the opaque JSON its owner serialised,
+    /// replacing the previous version of the same `batch_id`. The record's
+    /// shape belongs to `rgaa-api`; this store only round-trips it. Rows past
+    /// their `expires_at` (unix seconds) are dropped on every write.
+    pub fn save_batch(
+        &self,
+        batch_id: &str,
+        record: &str,
+        expires_at: i64,
+    ) -> Result<(), StorageError> {
+        self.conn.execute(
+            "DELETE FROM audit_batches WHERE expires_at <= ?1",
+            params![chrono::Utc::now().timestamp()],
+        )?;
+        self.conn.execute(
+            "INSERT INTO audit_batches (batch_id, record, expires_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(batch_id) DO UPDATE SET record = excluded.record, expires_at = excluded.expires_at",
+            params![batch_id, record, expires_at],
+        )?;
+        Ok(())
+    }
+
+    /// The batch as last saved, expired or not: expiry is the owner's decision.
+    pub fn get_batch(&self, batch_id: &str) -> Result<Option<String>, StorageError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT record FROM audit_batches WHERE batch_id = ?1")?;
+        let mut rows = stmt.query(params![batch_id])?;
+        Ok(rows.next()?.map(|row| row.get(0)).transpose()?)
     }
 
     /// Persists a connector observation without allowing one account to overwrite another.
@@ -827,6 +866,41 @@ mod tests {
             .expect("make fixture directory permissive before storage opens it");
         let path = directory.path().join("audits.db");
         (directory, path)
+    }
+
+    #[test]
+    fn a_batch_survives_reopening_and_is_replaced_by_its_id() {
+        let (_directory, path) = temp_db();
+        let far = chrono::Utc::now().timestamp() + 3600;
+        Storage::new(&path)
+            .expect("open")
+            .save_batch("b1", "{\"v\":1}", far)
+            .expect("save");
+        let reopened = Storage::new(&path).expect("reopen");
+        assert_eq!(
+            reopened.get_batch("b1").expect("get").as_deref(),
+            Some("{\"v\":1}")
+        );
+        reopened
+            .save_batch("b1", "{\"v\":2}", far)
+            .expect("replace");
+        assert_eq!(
+            reopened.get_batch("b1").expect("get").as_deref(),
+            Some("{\"v\":2}")
+        );
+        assert_eq!(reopened.get_batch("other").expect("get"), None);
+    }
+
+    #[test]
+    fn an_expired_batch_is_purged_by_the_next_write() {
+        let (_directory, path) = temp_db();
+        let storage = Storage::new(&path).expect("open");
+        storage.save_batch("old", "{}", 1).expect("save old");
+        storage
+            .save_batch("new", "{}", chrono::Utc::now().timestamp() + 3600)
+            .expect("save new");
+        assert_eq!(storage.get_batch("old").expect("get"), None);
+        assert!(storage.get_batch("new").expect("get").is_some());
     }
 
     #[test]
