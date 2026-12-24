@@ -6,7 +6,8 @@
 //!   conversion de client).
 //! * HTTP : le router axum appelé directement par `tower::ServiceExt::oneshot`.
 //!
-//! Divergence voulue, nommée : [`ALIAS_HTTP_SEULEMENT`].
+//! Divergences voulues, nommées : [`JETON_HTTP`], [`sans_schema_de_sortie_non_objet`]
+//! et [`ALIAS_MARQUE_HTTP_SEULEMENT`].
 
 use axum::body::Body;
 use axum::http::{header, Request};
@@ -33,9 +34,31 @@ const PROFILS: [(&str, CapabilityProfile); 5] = [
 ];
 
 /// Divergence voulue (#1035, décision de la map #1034) : un alias historique
-/// reste appelable en HTTP pendant la période de compatibilité, mais n'a
-/// jamais été un outil du routeur rmcp, donc stdio ne l'accepte pas.
-const ALIAS_HTTP_SEULEMENT: &str = "analyze";
+/// reste appelable sur les deux transports (route rmcp comprise) sans figurer
+/// dans `tools/list`, mais seul HTTP annonce sa dépréciation (`_meta.deprecation`
+/// et en-têtes `Deprecation`). Choisi sans effet de bord : outil sans service.
+const ALIAS_MARQUE_HTTP_SEULEMENT: (&str, &str) = ("list_criteria", "a11y.list_criteria");
+
+/// Divergence voulue, imposée par rmcp (SEP-2106) : pour un pair négocié avant
+/// la 2026-07-28, stdio retire l'`outputSchema` dont la racine n'est pas
+/// `type: "object"` (`anyOf`, tableau), alors que HTTP, sans négociation de
+/// version, le sert tel quel. On aligne le côté HTTP sur cette règle avant de
+/// comparer ; tout autre écart reste une erreur.
+fn sans_schema_de_sortie_non_objet(mut listed: Value) -> Value {
+    for tool in listed["result"]["tools"].as_array_mut().expect("tools") {
+        if tool["outputSchema"]["type"] != "object" {
+            tool.as_object_mut().expect("tool").remove("outputSchema");
+        }
+    }
+    listed
+}
+
+/// Divergence voulue : l'historique d'audits (`get_audit_result`, `list_audits`)
+/// exige un jeton porteur en HTTP (401 sans jeton, voir `tests/autorisation.rs`) ;
+/// stdio est local et n'authentifie rien. Le routeur de ce fichier est donc
+/// configuré avec un jeton et chaque requête HTTP le présente : on compare ainsi
+/// le comportement des outils, pas le garde d'authentification.
+const JETON_HTTP: &str = "jeton-de-parite";
 
 struct UnusedAnalyze;
 impl AnalyzeService for UnusedAnalyze {
@@ -110,7 +133,7 @@ impl Stdio {
         stdio
             .request(
                 "initialize",
-                json!({"protocolVersion": "2025-03-26", "capabilities": {},
+                json!({"protocolVersion": "2025-11-25", "capabilities": {},
                        "clientInfo": {"name": "parity", "version": "0"}}),
             )
             .await;
@@ -149,12 +172,13 @@ impl Stdio {
 }
 
 fn router(profile: CapabilityProfile) -> Router {
-    app_with_auth(AppState::new(server(profile)), None, None)
+    app_with_auth(AppState::new(server(profile)), None, Some(JETON_HTTP))
 }
 
 async fn http(router: &Router, method: &str, params: Value) -> Value {
     let request = Request::post("/mcp")
         .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {JETON_HTTP}"))
         .body(Body::from(
             json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string(),
         ))
@@ -209,7 +233,11 @@ async fn tools_list_is_identical_on_both_transports_for_every_profile() {
         let http_list = http(&router(profile), "tools/list", json!({})).await;
 
         // Noms, descriptions, schémas d'entrée et de sortie, annotations : tout le contrat.
-        assert_eq!(stdio_list, http_list, "tools/list diverge, profil {label}");
+        assert_eq!(
+            stdio_list,
+            sans_schema_de_sortie_non_objet(http_list.clone()),
+            "tools/list diverge, profil {label}"
+        );
 
         let expected: Vec<&str> = TOOLS
             .iter()
@@ -305,29 +333,50 @@ async fn unknown_tool_is_refused_the_same_way() {
     assert_eq!(over_http["error"]["code"], -32602);
 }
 
-/// Exception nommée : voir [`ALIAS_HTTP_SEULEMENT`]. Ce test documente la
-/// divergence ; si elle disparaît (alias retirés, ou acceptés sur stdio), il
-/// doit être supprimé en même temps, pas contourné.
+/// Un alias historique est appelable sur les deux transports, jugé pareil sur
+/// des arguments invalides, et absent des deux `tools/list`.
 #[tokio::test]
-async fn legacy_alias_is_accepted_over_http_only() {
+async fn legacy_alias_is_callable_and_judged_the_same_on_both_transports() {
     let profile = CapabilityProfile::Developer;
-    let params = json!({"name": ALIAS_HTTP_SEULEMENT, "arguments": {"invalide": true}});
-    let over_http = http(&router(profile), "tools/call", params.clone()).await;
+    let router = router(profile);
     let mut stdio = Stdio::connect(server(profile)).await;
-    let over_stdio = stdio.request("tools/call", params).await;
-
-    // HTTP route l'alias vers `a11y.analyze` : ses arguments sont jugés.
-    let http_message = over_http["error"]["message"].as_str().unwrap_or_default();
+    let params = json!({"name": "analyze", "arguments": {"invalide": true}});
+    let over_stdio = stdio.request("tools/call", params.clone()).await;
+    let over_http = http(&router, "tools/call", params).await;
+    assert_eq!(over_stdio, over_http);
     assert!(
-        http_message.contains("failed to deserialize parameters"),
-        "l'alias doit atteindre l'outil en HTTP: {over_http}"
-    );
-    // stdio ne connaît que les noms canoniques du routeur.
-    assert!(
-        !over_stdio["error"]["message"]
+        over_http["error"]["message"]
             .as_str()
-            .unwrap_or_default()
-            .contains("failed to deserialize parameters"),
-        "l'alias ne doit pas atteindre l'outil en stdio: {over_stdio}"
+            .is_some_and(|m| m.contains("missing field `url`")),
+        "l'alias doit atteindre l'outil: {over_http}"
+    );
+    for listed in [
+        names(&stdio.request("tools/list", json!({})).await),
+        names(&http(&router, "tools/list", json!({})).await),
+    ] {
+        assert!(!listed.iter().any(|name| name == "analyze"));
+    }
+}
+
+/// Exception nommée : voir [`ALIAS_MARQUE_HTTP_SEULEMENT`]. Même résultat sur
+/// les deux transports, hormis `_meta.deprecation`, propre à HTTP.
+#[tokio::test]
+async fn legacy_alias_deprecation_is_marked_over_http_only() {
+    let (alias, canonique) = ALIAS_MARQUE_HTTP_SEULEMENT;
+    let profile = CapabilityProfile::Developer;
+    let params = json!({"name": alias, "arguments": {}});
+    let mut stdio = Stdio::connect(server(profile)).await;
+    let over_stdio = stdio.request("tools/call", params.clone()).await;
+    let mut over_http = http(&router(profile), "tools/call", params).await;
+
+    assert_eq!(
+        over_http["result"]["_meta"]["deprecation"]["use"],
+        canonique
+    );
+    assert!(over_stdio["result"]["_meta"]["deprecation"].is_null());
+    over_http["result"].as_object_mut().unwrap().remove("_meta");
+    assert_eq!(
+        over_stdio["result"]["structuredContent"], over_http["result"]["structuredContent"],
+        "le contenu de l'alias diverge"
     );
 }
