@@ -204,6 +204,36 @@ pub struct GetTestMethodologyResponse {
     pub source: String,
 }
 
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct CatalogSearchInput {
+    /// Reference catalog (currently `rgaa`).
+    #[serde(default = "default_catalog_referentiel")]
+    pub referentiel: String,
+    /// Optional result family: `criteres`, `methodologies`, or `moteurs`.
+    #[serde(default = "default_catalog_type")]
+    pub type_resultat: String,
+    /// Exact criterion ID or test key, depending on `type_resultat`.
+    #[serde(default)]
+    pub critere: Option<String>,
+    /// Exact primary engine (`AxeCore`, `Deterministic`, `Holo`, `Human`) or plugin ID.
+    #[serde(default)]
+    pub moteur: Option<String>,
+    /// Exact referential version.
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub offset: Option<usize>,
+}
+
+fn default_catalog_referentiel() -> String {
+    "rgaa".to_owned()
+}
+fn default_catalog_type() -> String {
+    "criteres".to_owned()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct GuidedTestRequest {
     pub test: GuidedTestInput,
@@ -1409,6 +1439,7 @@ pub struct ToolServer {
     analysis_service: Arc<dyn AnalysisService>,
     license: Arc<LicenseGate>,
     group_gate: Arc<dyn GroupGate>,
+    capability_profile: crate::registry::CapabilityProfile,
     seo_import_provider: Arc<dyn crate::tools::seo::SeoImportProvider>,
 }
 
@@ -1464,6 +1495,7 @@ impl ToolServer {
             // with a metering gate through `with_license`.
             license: Arc::clone(&license),
             group_gate: Arc::new(LicenseGroups::new(Arc::clone(&license))),
+            capability_profile: crate::registry::CapabilityProfile::default(),
             seo_import_provider: Arc::new(crate::tools::seo::NoSeoImports),
         }
     }
@@ -1485,6 +1517,77 @@ impl ToolServer {
         self
     }
 
+    /// Selects the discovery and dispatch profile independently of licence gates.
+    pub fn with_capability_profile(mut self, profile: crate::registry::CapabilityProfile) -> Self {
+        self.capability_profile = profile;
+        self
+    }
+
+    /// Whether a canonical tool or compatibility alias belongs to this server profile.
+    pub fn allows_tool(&self, name: &str) -> bool {
+        crate::registry::entry(name).map_or(
+            // Dispatch still accepts bare legacy names the registry does not know:
+            // only the unrestricted profile lets them through.
+            self.capability_profile == crate::registry::CapabilityProfile::Developer,
+            |entry| self.capability_profile.includes(entry),
+        )
+    }
+
+    /// Searches the embedded RGAA reference catalog with stable ordering and bounded pagination.
+    pub fn catalog_search(
+        &self,
+        input: CatalogSearchInput,
+    ) -> Result<serde_json::Value, McpFailure> {
+        const VERSION: &str = "4.1.2";
+        let CatalogSearchInput {
+            referentiel,
+            type_resultat,
+            critere,
+            moteur,
+            version,
+            limit,
+            offset,
+        } = input;
+        if referentiel != "rgaa" || version.as_deref().is_some_and(|v| v != VERSION) {
+            return Err(McpFailure::invalid("unsupported referentiel or version"));
+        }
+        let limit = limit.unwrap_or(100);
+        let offset = offset.unwrap_or(0);
+        if !(1..=500).contains(&limit) || offset > 1_000_000 {
+            return Err(McpFailure::invalid(
+                "pagination is outside the allowed bounds",
+            ));
+        }
+        let criteria = rgaa_core::RgaaCriteria::all();
+        let items: Vec<serde_json::Value> = match type_resultat.as_str() {
+            "criteres" => criteria.iter().filter_map(|c| {
+                let engine = rgaa_core::EnginePlan::primary(c.id).map(|e| format!("{e:?}"))?;
+                (critere.as_deref().is_none_or(|id| id == c.id) && moteur.as_deref().is_none_or(|m| m == engine))
+                    .then(|| serde_json::json!({"id":c.id,"titre":c.title,"classification":format!("{:?}",c.classification),"moteur":engine}))
+            }).collect(),
+            "methodologies" => rgaa_core::RgaaMethodologies::all().iter().filter_map(|(test, steps)| {
+                let criterion = test.rsplit_once('.').map(|(id, _)| id)?;
+                let engine = rgaa_core::EnginePlan::primary(criterion).map(|e| format!("{e:?}"))?;
+                (critere.as_deref().is_none_or(|id| id == test || id == criterion)
+                    && moteur.as_deref().is_none_or(|m| m == engine))
+                    .then(|| serde_json::json!({"test":test,"critere":criterion,"moteur":engine,"etapes":steps,"source_commit":rgaa_core::METHODOLOGIES_COMMIT}))
+            }).collect(),
+            "moteurs" => {
+                let mut plugins = self.analysis_service.list();
+                plugins.sort_by(|a, b| a.id.cmp(&b.id));
+                plugins.into_iter().filter(|plugin| {
+                critere.as_deref().is_none_or(|id| plugin.tests.iter().any(|test| test == id || test.starts_with(&format!("{id}."))))
+                    && moteur.as_deref().is_none_or(|id| id == plugin.id)
+                }).map(|plugin| serde_json::json!({"id":plugin.id,"version_moteur":plugin.version,"tests":plugin.tests,"type":plugin.kind,"modeles":plugin.models,"commande":plugin.commande,"sha256_executable":plugin.sha256_executable})).collect()
+            }
+            _ => return Err(McpFailure::invalid("type_resultat must be criteres, methodologies, or moteurs")),
+        };
+        let total = items.len();
+        Ok(
+            serde_json::json!({"referentiel":referentiel,"version":VERSION,"type":type_resultat,"total":total,"limit":limit,"offset":offset,"items":items.into_iter().skip(offset).take(limit).collect::<Vec<_>>() }),
+        )
+    }
+
     /// Replaces the account-scoped, read-only provider used to enrich SEO snapshots.
     pub fn with_seo_import_provider(
         mut self,
@@ -1498,6 +1601,7 @@ impl ToolServer {
     pub fn available_tool_names(&self) -> Vec<&'static str> {
         crate::registry::TOOLS
             .iter()
+            .filter(|entry| self.capability_profile.includes(entry))
             .filter(|entry| entry.is_available(self.group_gate.as_ref()))
             .map(|entry| entry.name)
             .collect()
@@ -1509,6 +1613,7 @@ impl ToolServer {
         let router = Self::tool_router();
         crate::registry::TOOLS
             .iter()
+            .filter(|entry| self.capability_profile.includes(entry))
             .filter(|entry| entry.is_available(self.group_gate.as_ref()))
             .filter_map(|entry| entry.route_in(&router))
             .collect()
@@ -1669,7 +1774,11 @@ macro_rules! tool_router_impl {
                 #[tool(name = "a11y.rgesn_audit", description = "Audit RGESN des 78 critères sur une URL publique ou depuis une capture JSON de fixture, avec rattachement facultatif à un audit_run. La capture URL inclut réseau et preuve de page en un seul passage. Aucun score n'est calculé ; les critères incomplets restent à revoir.")]
                 pub async fn a11y_rgesn_audit(&self, request: rmcp::handler::server::wrapper::Parameters<RgesnAuditInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("a11y.rgesn_audit")?;
-                    crate::tools::rgesn_audit_run(request.0, &self.rgesn_bridge).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                    let input = request.0;
+                    let trusted = crate::tools::rgesn::trusted_binding(&input, self.seo_import_provider.as_ref())
+                        .await
+                        .map_err(McpFailure::into_error_data)?;
+                    crate::tools::rgesn_audit_run(input, &self.rgesn_bridge, trusted).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.cartographier_compte_client", description = "Cartographier les actifs d'un compte client en lecture seule.")]
                 pub async fn cartographier_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<CompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
@@ -2070,13 +2179,27 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
+                    name = "catalog.search",
+                    description = "Search the versioned RGAA reference catalog. Explicit filters: referentiel (rgaa), type_resultat (criteres, methodologies, moteurs), critere, moteur, version (4.1.2), limit and offset. Results are stable and include referentiel version."
+                )]
+                pub fn catalog_search_tool(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<CatalogSearchInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("catalog.search")?;
+                    self.catalog_search(request.0)
+                        .map(rmcp::handler::server::wrapper::Json)
+                        .map_err(McpFailure::into_error_data)
+                }
+
+                #[tool(
                     name = "a11y.list_criteria",
                     description = "List all 106 RGAA criteria with their IDs, titles, and classifications."
                 )]
                 pub fn list_criteria(
                     &self,
                 ) -> Result<rmcp::handler::server::wrapper::Json<ListCriteriaResponse>, ErrorData> {
-                    self.admit("a11y.list_criteria")?;
+                    self.admit("catalog.search")?;
                     let criteria = rgaa_core::RgaaCriteria::all()
                         .iter()
                         .map(|c| CriterionDto {
@@ -2098,6 +2221,7 @@ macro_rules! tool_router_impl {
                     &self,
                     request: rmcp::handler::server::wrapper::Parameters<GetTestMethodologyRequest>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<GetTestMethodologyResponse>, ErrorData> {
+                    self.admit("catalog.search")?;
                     let test = request.0.test;
                     let methodology = rgaa_core::RgaaMethodologies::get(&test);
                     Ok(rmcp::handler::server::wrapper::Json(
@@ -2119,6 +2243,7 @@ macro_rules! tool_router_impl {
                 pub fn list_analysis_plugins(
                     &self,
                 ) -> Result<rmcp::handler::server::wrapper::Json<ListAnalysisPluginsResponse>, ErrorData> {
+                    self.admit("catalog.search")?;
                     Ok(rmcp::handler::server::wrapper::Json(
                         ListAnalysisPluginsResponse {
                             plugins: self.analysis_service.list(),
@@ -2280,6 +2405,9 @@ impl ServerHandler for ToolServer {
     }
 
     fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
+        if !self.allows_tool(name) {
+            return None;
+        }
         match gating_group(name) {
             Some(group) if !self.group_gate.enabled(group) => None,
             _ => Self::tool_router().get(name).cloned(),

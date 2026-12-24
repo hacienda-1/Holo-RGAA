@@ -64,7 +64,7 @@ async fn batch_state_survives_a_round_trip_through_postgres() {
     store.insert(&record).await.expect("insert");
 
     let loaded = store
-        .load(&batch_id)
+        .load(rgaa_storage::legacy_org_id(), &batch_id)
         .await
         .expect("load")
         .expect("inserted batch is readable");
@@ -77,20 +77,28 @@ async fn batch_state_survives_a_round_trip_through_postgres() {
     // `SELECT ... FOR UPDATE` instead of overwriting a caller-held copy.
     let first = audit("https://a.test");
     store
-        .update(&batch_id, &move |r: &mut BatchRecord| {
-            r.record_outcome(0, Ok(&first));
-        })
+        .update(
+            rgaa_storage::legacy_org_id(),
+            &batch_id,
+            &move |r: &mut BatchRecord| {
+                r.record_outcome(0, Ok(&first));
+            },
+        )
         .await
         .expect("update first");
     store
-        .update(&batch_id, &|r: &mut BatchRecord| {
-            r.record_outcome(1, Err("navigation timed out"));
-        })
+        .update(
+            rgaa_storage::legacy_org_id(),
+            &batch_id,
+            &|r: &mut BatchRecord| {
+                r.record_outcome(1, Err("navigation timed out"));
+            },
+        )
         .await
         .expect("update second");
 
     let progress = store
-        .load(&batch_id)
+        .load(rgaa_storage::legacy_org_id(), &batch_id)
         .await
         .expect("load progress")
         .expect("batch still readable");
@@ -98,15 +106,19 @@ async fn batch_state_survives_a_round_trip_through_postgres() {
 
     // Settlement is a separate write after the runner returns.
     store
-        .update(&batch_id, &|r: &mut BatchRecord| {
-            r.state = BatchState::Completed;
-            r.runner_lease_until = None;
-        })
+        .update(
+            rgaa_storage::legacy_org_id(),
+            &batch_id,
+            &|r: &mut BatchRecord| {
+                r.state = BatchState::Completed;
+                r.runner_lease_until = None;
+            },
+        )
         .await
         .expect("settle batch");
 
     let settled = store
-        .load(&batch_id)
+        .load(rgaa_storage::legacy_org_id(), &batch_id)
         .await
         .expect("load")
         .expect("batch still readable");
@@ -136,8 +148,16 @@ async fn batch_state_survives_a_round_trip_through_postgres() {
         .purge_expired(now + ChronoDuration::hours(24))
         .await
         .expect("purge");
-    assert!(store.load(&batch_id).await.expect("load").is_none());
-    assert!(store.load(&fresh_id).await.expect("load").is_some());
+    assert!(store
+        .load(rgaa_storage::legacy_org_id(), &batch_id)
+        .await
+        .expect("load")
+        .is_none());
+    assert!(store
+        .load(rgaa_storage::legacy_org_id(), &fresh_id)
+        .await
+        .expect("load")
+        .is_some());
 
     store
         .purge_expired(now + ChronoDuration::hours(48))

@@ -182,7 +182,11 @@ async fn stale_account_batch_resumes_only_pending_items_and_keeps_checkpoint() {
     assert_eq!(service.reconcile_stale().await.unwrap(), 1);
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let resumed = loop {
-        let record = store.load("resumable").await.unwrap().unwrap();
+        let record = store
+            .load(uuid::Uuid::nil(), "resumable")
+            .await
+            .unwrap()
+            .unwrap();
         if record.state == BatchState::Completed {
             break record;
         }
@@ -270,12 +274,17 @@ impl BatchStore for FailFirstUpdatesStore {
         self.inner.insert(record).await
     }
 
-    async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError> {
-        self.inner.load(batch_id).await
+    async fn load(
+        &self,
+        org_id: uuid::Uuid,
+        batch_id: &str,
+    ) -> Result<Option<BatchRecord>, BatchStoreError> {
+        self.inner.load(org_id, batch_id).await
     }
 
     async fn update(
         &self,
+        org_id: uuid::Uuid,
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError> {
@@ -283,7 +292,7 @@ impl BatchStore for FailFirstUpdatesStore {
             self.remaining.fetch_sub(1, Ordering::SeqCst);
             return Err(BatchStoreError("database write failed".to_string()));
         }
-        self.inner.update(batch_id, mutate).await
+        self.inner.update(org_id, batch_id, mutate).await
     }
 
     async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError> {
@@ -408,6 +417,7 @@ async fn status_reports_per_url_progress_as_each_url_finishes() {
         .await
         .expect("create json");
     let id = body["batch_id"].as_str().expect("batch_id").to_string();
+    assert_eq!(body["execution_mode"], "fan_out");
 
     // Nothing released yet: both URLs must still be pending, and the batch
     // must not claim to be finished.
@@ -487,11 +497,18 @@ async fn final_results_aggregate_only_the_urls_that_produced_an_audit() {
     let id = body["batch_id"].as_str().expect("batch_id").to_string();
     poll_until(addr, &id, None, |b| b["state"] == "completed").await;
     let settled: Value = status(addr, &id).await.json().await.expect("status json");
+    assert_eq!(settled["execution_mode"], "fan_out");
     assert_eq!(settled["error"], Value::Null);
 
     let aggregated: Value = results(addr, &id).await.json().await.expect("results json");
+    assert_eq!(aggregated["execution_mode"], "fan_out");
     assert_eq!(aggregated["audited"], 2);
+    assert_eq!(aggregated["taux_global_moyen_denominator"], 2);
     assert_eq!(aggregated["failed"], 1);
+    assert_eq!(aggregated["completion_status"], "incomplete");
+    assert_eq!(aggregated["coverage_percent"], 200.0 / 3.0);
+    assert_eq!(aggregated["pending"], 0);
+    assert_eq!(aggregated["untested_urls"], serde_json::json!([]));
     // The failed URL must not be averaged in as a zero.
     assert_eq!(aggregated["taux_global_moyen"], 70.0);
     let failed = aggregated["urls"]
@@ -502,6 +519,219 @@ async fn final_results_aggregate_only_the_urls_that_produced_an_audit() {
         .expect("failed url present");
     assert_eq!(failed["state"], "failed");
     assert_eq!(failed["error"], "navigation timed out");
+}
+
+/// An audit carrying one page-level finding, one transverse finding, one
+/// site-level criterion and one SEO observation with an opaque provenance.
+fn audit_with_evidence(url: &str, taux: f64) -> AuditResult {
+    let criterion = |id: &str, source: &str, rule: Option<&str>| -> rgaa_core::CriterionResult {
+        serde_json::from_value(json!({
+            "criterion_id": id, "title": "t", "classification": "Deterministe",
+            "status": "fail", "confidence": null, "justification": null, "source": source,
+            "violations": rule.map(|r| json!([{
+                "rule_id": r, "impact": "serious", "description": "d", "nodes_affected": 2
+            }])).unwrap_or(json!([])),
+        }))
+        .expect("criterion")
+    };
+    let page = |page_url: &str, c: rgaa_core::CriterionResult| rgaa_core::PageResult {
+        url: page_url.to_string(),
+        title: None,
+        criteria: vec![c],
+        compliance_rate: 0.0,
+        crawl_depth: 0,
+    };
+    let mut result = audit(url, taux);
+    result.pages = vec![
+        page(url, criterion("1.1", "axe-core", Some("image-alt"))),
+        page(
+            rgaa_core::TRANSVERSE_PAGE_URL,
+            criterion("12.6", "axe-core", Some("region")),
+        ),
+    ];
+    result.site_criteria = vec![criterion("12.1", "site", None)];
+    result.domain_observations = vec![serde_json::from_value(json!({
+        "domain": "seo", "subject_url": url, "source": "collecteur", "state": "issue",
+        "detail": {"provenance": {"collector": "c1"}}, "observed_at": "2026-12-23",
+        "complete": true, "evidence_sha256": null,
+    }))
+    .expect("observation")];
+    result
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn campaign_results_group_findings_once_per_site_and_keep_seo_out_of_the_score() {
+    let addr = spawn(
+        scripted(vec![
+            (
+                "https://a.test/x",
+                Ok(audit_with_evidence("https://a.test/x", 80.0)),
+            ),
+            (
+                "https://a.test/y",
+                Ok(audit_with_evidence("https://a.test/y", 60.0)),
+            ),
+        ]),
+        TestClock::new().as_clock(),
+    )
+    .await;
+    let body: Value = create(addr, &["https://a.test/x", "https://a.test/y"])
+        .await
+        .json()
+        .await
+        .expect("create json");
+    let id = body["batch_id"].as_str().expect("batch_id").to_string();
+    poll_until(addr, &id, None, |b| b["state"] == "completed").await;
+    let r: Value = results(addr, &id).await.json().await.expect("results json");
+
+    let groups = r["grouped_findings"].as_array().expect("grouped_findings");
+    assert_eq!(
+        groups.len(),
+        2,
+        "page finding + one transverse finding for the site"
+    );
+    let page_group = groups.iter().find(|g| g["rule_id"] == "image-alt").unwrap();
+    assert_eq!(page_group["occurrences"], 4);
+    assert_eq!(
+        page_group["urls"],
+        json!(["https://a.test/x", "https://a.test/y"])
+    );
+    let transverse = groups.iter().find(|g| g["rule_id"] == "region").unwrap();
+    assert_eq!(transverse["site"], "a.test");
+    assert_eq!(
+        transverse["occurrences"], 2,
+        "same block seen twice counts once"
+    );
+
+    let site = r["transverse_criteria"]
+        .as_array()
+        .expect("transverse_criteria");
+    assert_eq!(site.len(), 1, "a site criterion is decided once per site");
+    assert_eq!(site[0]["source_urls"].as_array().unwrap().len(), 2);
+
+    let observations = r["domain_observations"]
+        .as_array()
+        .expect("domain_observations");
+    assert_eq!(observations.len(), 2);
+    assert_eq!(observations[0]["asset"], "https://a.test/x");
+    assert_eq!(observations[0]["provenance"], json!({"collector": "c1"}));
+    assert!(observations[0].get("compte_id").is_some());
+    assert_eq!(
+        r["taux_global_moyen"], 70.0,
+        "SEO observations never move the RGAA score"
+    );
+    assert_eq!(r["campaign_id"], id);
+    assert_eq!(r["contract_version"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn excluded_pages_leave_the_perimeter_and_the_declared_sampling_is_echoed() {
+    let post = |addr: SocketAddr, body: Value| async move {
+        reqwest::Client::new()
+            .post(format!("http://{addr}/v1/batches"))
+            .json(&body)
+            .send()
+            .await
+            .expect("create batch")
+    };
+    let addr = spawn(
+        scripted(vec![
+            ("https://a.test", Ok(audit("https://a.test", 80.0))),
+            ("https://b.test", Err("navigation timed out".to_string())),
+        ]),
+        TestClock::new().as_clock(),
+    )
+    .await;
+    let body = json!({
+        "urls": ["https://a.test", "https://b.test"],
+        "sampling": {"method": "pages représentatives", "population_size": 40},
+        "excluded_pages": [{"url": "https://a.test/admin", "reason": "espace privé"}],
+    });
+    let created: Value = post(addr, body).await.json().await.expect("create json");
+    let id = created["batch_id"].as_str().expect("batch_id").to_string();
+    poll_until(addr, &id, None, |b| b["state"] == "completed").await;
+
+    let r: Value = results(addr, &id).await.json().await.expect("results json");
+    assert_eq!(r["excluded"], 1);
+    assert_eq!(
+        r["excluded_pages"],
+        json!([{"url": "https://a.test/admin", "reason": "espace privé"}])
+    );
+    assert_eq!(
+        r["coverage_percent"], 50.0,
+        "excluded pages are not in the denominator"
+    );
+    assert_eq!(r["completion_status"], "incomplete");
+    assert_eq!(r["declaration_allowed"], false);
+    assert_eq!(r["sampling"]["method"], "pages représentatives");
+    assert_eq!(r["sampling"]["population_size"], 40);
+    let st: Value = status(addr, &id).await.json().await.expect("status json");
+    assert_eq!(st["excluded"], 1);
+
+    // Same campaign shape with every in-scope URL audited: complete, declarable.
+    let addr = spawn(
+        scripted(vec![("https://a.test", Ok(audit("https://a.test", 80.0)))]),
+        TestClock::new().as_clock(),
+    )
+    .await;
+    let created: Value = post(
+        addr,
+        json!({
+            "urls": ["https://a.test"],
+            "excluded_pages": [{"url": "https://a.test/admin", "reason": "espace privé"}],
+        }),
+    )
+    .await
+    .json()
+    .await
+    .expect("create json");
+    let id = created["batch_id"].as_str().expect("batch_id").to_string();
+    poll_until(addr, &id, None, |b| b["state"] == "completed").await;
+    let r: Value = results(addr, &id).await.json().await.expect("results json");
+    assert_eq!(r["completion_status"], "complete");
+    assert_eq!(r["declaration_allowed"], true);
+    assert_eq!(r["coverage_percent"], 100.0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_campaign_declaration_must_be_well_formed() {
+    let addr = spawn(scripted(vec![]), TestClock::new().as_clock()).await;
+    for body in [
+        json!({"urls": ["https://a.test"], "excluded_pages": [{"url": "https://b.test", "reason": " "}]}),
+        json!({"urls": ["https://a.test"], "excluded_pages": [{"url": "https://a.test", "reason": "x"}]}),
+        json!({"urls": ["https://a.test"], "sampling": {"method": ""}}),
+    ] {
+        let response = reqwest::Client::new()
+            .post(format!("http://{addr}/v1/batches"))
+            .json(&body)
+            .send()
+            .await
+            .expect("create batch");
+        assert_eq!(response.status(), 400, "{body}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn final_results_report_complete_only_when_every_url_succeeded() {
+    let addr = spawn(
+        scripted(vec![
+            ("https://a.test", Ok(audit("https://a.test", 80.0))),
+            ("https://b.test", Ok(audit("https://b.test", 60.0))),
+        ]),
+        TestClock::new().as_clock(),
+    )
+    .await;
+    let body: Value = create(addr, &["https://a.test", "https://b.test"])
+        .await
+        .json()
+        .await
+        .expect("create json");
+    let id = body["batch_id"].as_str().expect("batch_id").to_string();
+    poll_until(addr, &id, None, |b| b["state"] == "completed").await;
+    let aggregated: Value = results(addr, &id).await.json().await.expect("results json");
+    assert_eq!(aggregated["completion_status"], "complete");
+    assert_eq!(aggregated["coverage_percent"], 100.0);
+    assert_eq!(aggregated["pending"], 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -665,7 +895,11 @@ async fn reconciliation_resumes_batches_left_running_by_a_restart() {
     assert_eq!(service.reconcile_stale().await.expect("reconcile"), 1);
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let stale = loop {
-        let stale = store.load("stale").await.expect("load").expect("present");
+        let stale = store
+            .load(uuid::Uuid::nil(), "stale")
+            .await
+            .expect("load")
+            .expect("present");
         if stale.state == BatchState::Completed {
             break stale;
         }
@@ -676,7 +910,7 @@ async fn reconciliation_resumes_batches_left_running_by_a_restart() {
     assert!(stale.error.is_none());
     assert_eq!(stale.urls[0].state, rgaa_api::batch::UrlState::Completed);
     let settled = store
-        .load("already-done")
+        .load(uuid::Uuid::nil(), "already-done")
         .await
         .expect("load")
         .expect("present");
@@ -755,16 +989,21 @@ impl BatchStore for OneAccountStore {
         self.inner.insert(record).await
     }
 
-    async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError> {
-        self.inner.load(batch_id).await
+    async fn load(
+        &self,
+        org_id: uuid::Uuid,
+        batch_id: &str,
+    ) -> Result<Option<BatchRecord>, BatchStoreError> {
+        self.inner.load(org_id, batch_id).await
     }
 
     async fn update(
         &self,
+        org_id: uuid::Uuid,
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError> {
-        self.inner.update(batch_id, mutate).await
+        self.inner.update(org_id, batch_id, mutate).await
     }
 
     async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError> {
@@ -972,5 +1211,107 @@ async fn retrying_scheduled_batch_id_does_not_start_duplicate_work() {
     assert!(
         rx.try_recv().is_err(),
         "idempotent retry does not launch a second batch"
+    );
+}
+
+/// First call is the former runner: it holds until released, then reports a
+/// failure and itself fails. Every later call is the current runner and
+/// completes the item at once.
+struct TakeoverRunner {
+    calls: AtomicUsize,
+    release_former: tokio::sync::Notify,
+    former_done: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl BatchRunner for TakeoverRunner {
+    async fn run(
+        &self,
+        _org_id: uuid::Uuid,
+        _compte_id: Option<uuid::Uuid>,
+        urls: Vec<String>,
+        _config: CrawlConfig,
+        on_url: rgaa_orchestrator::BatchObserver,
+    ) -> Result<(), String> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            self.release_former.notified().await;
+            on_url(&urls[0], Err("former runner result"));
+            self.former_done.notify_one();
+            return Err("former runner crashed".to_string());
+        }
+        on_url(&urls[0], Ok(&audit(&urls[0], 90.0)));
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reclaimed_batch_rejects_the_former_runner_checkpoint_and_settlement() {
+    let clock = TestClock::new();
+    let store = Arc::new(InMemoryBatchStore::new());
+    let mut record = BatchRecord::new(
+        "takeover".into(),
+        vec!["https://a.test".into()],
+        CrawlConfig::default(),
+        Utc::now(),
+    );
+    record.runner_lease_until = Some(Utc::now() - ChronoDuration::seconds(1));
+    let record_org = record.org_id;
+    store.insert(&record).await.unwrap();
+    let runner = Arc::new(TakeoverRunner {
+        calls: AtomicUsize::new(0),
+        release_former: tokio::sync::Notify::new(),
+        former_done: tokio::sync::Notify::new(),
+    });
+    let service = BatchService::new(
+        store.clone(),
+        runner.clone(),
+        clock.as_clock(),
+        Arc::new(LicenseGate::unrestricted()),
+    )
+    .with_concurrent_batches(2);
+
+    // The former runner claims the batch, then stalls past its lease.
+    assert_eq!(service.reconcile_stale().await.unwrap(), 1);
+    assert_eq!(
+        store
+            .load(record_org, "takeover")
+            .await
+            .unwrap()
+            .unwrap()
+            .runner_generation,
+        1
+    );
+    clock.advance(ChronoDuration::seconds(300));
+    // A second instance reclaims it; its runner completes the batch.
+    assert_eq!(service.reconcile_stale().await.unwrap(), 1);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while store
+        .load(record_org, "takeover")
+        .await
+        .unwrap()
+        .unwrap()
+        .state
+        != BatchState::Completed
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "current runner did not settle"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // The former runner wakes up: its checkpoint and its forced failure
+    // settlement must both be rejected.
+    runner.release_former.notify_one();
+    runner.former_done.notified().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let record = store.load(record_org, "takeover").await.unwrap().unwrap();
+    assert_eq!(record.runner_generation, 2);
+    assert_eq!(record.state, BatchState::Completed);
+    assert_eq!(record.error, None);
+    assert_eq!(record.urls[0].state, rgaa_api::batch::UrlState::Completed);
+    assert_eq!(
+        record.urls[0].audit_id.as_deref(),
+        Some("audit-for-https://a.test")
     );
 }

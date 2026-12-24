@@ -265,7 +265,18 @@ async fn compte_verifier_rapport_to(
     })
 }
 
-fn verify_report_bundle(
+/// Verify that an evidence bundle matches the audit_id, proofs, and report.
+///
+/// # Errors
+///
+/// Returns an error if:
+/// - The bundle is invalid JSON
+/// - The audit_id doesn't match
+/// - The report doesn't contain the bundle URL
+/// - The proofs list is empty or contains empty strings
+/// - The bundle doesn't contain the evidence hashes
+/// - The report doesn't contain the bundle fingerprint
+pub fn verify_report_bundle(
     value: &serde_json::Value,
     audit_id: &str,
     proofs: &[String],

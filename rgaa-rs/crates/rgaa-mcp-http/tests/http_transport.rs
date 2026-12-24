@@ -124,6 +124,41 @@ async fn tools_list_returns_every_registered_tool() {
 }
 
 #[tokio::test]
+async fn capability_profile_filters_http_listing_and_calls() {
+    let state = AppState::new(
+        test_server(Duration::ZERO)
+            .with_capability_profile(rgaa_mcp::registry::CapabilityProfile::Minimal),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app(state)).await;
+    });
+
+    let listed = rpc(
+        addr,
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+    )
+    .await;
+    let names: Vec<_> = listed["result"]["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(names.contains(&"a11y.analyze"));
+    assert!(!names.contains(&"seo.evaluate") && !names.contains(&"compte.creer_compte_client"));
+
+    let refused = rpc(addr, serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"compte.creer_compte_client","arguments":{}}})).await;
+    assert!(refused["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("capability profile"));
+}
+
+#[tokio::test]
 async fn eaa_profile_and_requirement_are_readable_over_http() {
     let (addr, _h) = spawn(Duration::ZERO).await;
     let profile = rpc(

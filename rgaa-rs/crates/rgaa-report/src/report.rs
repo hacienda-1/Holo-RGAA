@@ -199,7 +199,10 @@ fn render_sarif(bundle: &AuditBundle, navigateur: &str) -> String {
         "runs": [{
             "tool": { "driver": { "name": "rgaa", "informationUri": "https://rgaa.test", "rules": rules } },
             "results": results,
-            "properties": { "navigateur_audit": navigateur },
+            "properties": {
+                "navigateur_audit": navigateur,
+                "provenance": bundle.provenance,
+            },
         }],
     });
     serde_json::to_string_pretty(&sarif).unwrap_or_else(|_| "{}".into())
@@ -773,6 +776,64 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&output).expect("valid sarif json");
         assert_eq!(value["version"], "2.1.0");
         assert_eq!(value["runs"][0]["results"][0]["level"], "error");
+    }
+
+    #[test]
+    fn json_html_and_sarif_exports_keep_the_evidence_id_of_each_observation() {
+        let evidence = format!("sha256:{}", "ab".repeat(32));
+        let run = rgaa_core::AuditRun {
+            schema_version: rgaa_core::AUDIT_RUN_SCHEMA_VERSION,
+            run_id: "run".into(),
+            organization_id: "org".into(),
+            account_id: "acc".into(),
+            asset_id: "asset".into(),
+            source: rgaa_core::AuditRunSource::Import,
+            created_at: "2026-12-23T00:00:00Z".into(),
+            updated_at: "2026-12-23T00:00:00Z".into(),
+            lifecycle: rgaa_core::AuditRunLifecycle::Completed,
+            captures: vec![],
+            observations: vec![],
+            evidence_bundles: vec![],
+            review_decisions: vec![],
+            remediation_references: vec![],
+            provenance: vec![],
+            report_fingerprint: None,
+        };
+        let record = rgaa_core::AuditRunRecord {
+            domain: "seo".into(),
+            source: "gsc".into(),
+            completeness: "complete".into(),
+            provenance: String::new(),
+            canonical_hash: evidence.clone(),
+            payload: None,
+        };
+        let mut bundle = sample_bundle();
+        bundle.provenance.push(
+            rgaa_core::ObservationProvenance::for_record(
+                &run,
+                &record,
+                "SEO",
+                "1",
+                "https://example.test",
+            )
+            .with_gap(
+                rgaa_core::ObservationStatus::Incomplete,
+                "sections absentes : ga4",
+            ),
+        );
+        let json: serde_json::Value =
+            serde_json::from_str(&render(&bundle, ReportFormat::Json).expect("json")).unwrap();
+        assert_eq!(json["provenance"][0]["evidence_ref"], evidence.as_str());
+        let sarif: serde_json::Value =
+            serde_json::from_str(&render(&bundle, ReportFormat::Sarif).expect("sarif")).unwrap();
+        assert_eq!(
+            sarif["runs"][0]["properties"]["provenance"][0]["evidence_ref"],
+            evidence.as_str()
+        );
+        // The PDF is this HTML printed through Chromium, so it carries the same text.
+        let html = render(&bundle, ReportFormat::Html).expect("html");
+        assert!(html.contains(&format!("Identifiant de preuve : {evidence}")));
+        assert!(html.contains("Motif d'incomplétude : sections absentes : ga4"));
     }
 
     #[test]

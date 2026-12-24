@@ -1,0 +1,452 @@
+//! Campagne multi-audit (#1042): contrat versionné, échantillonnage déclaré,
+//! et agrégation des audits d'un batch sans perdre les URLs sources.
+//!
+//! Le batch ne garde pas les `AuditResult` complets (1000 audits par lot) : il
+//! garde un [`UrlDigest`] par URL, juste assez pour regrouper les findings,
+//! dédupliquer les critères transverses et conserver les observations
+//! inter-domaines. L'agrégation ([`aggregate`]) est pure, donc testable sans
+//! store ni serveur.
+//!
+//! Le score RGAA n'est jamais calculé ici : les observations SEO/AEO/RGESN/EAA
+//! restent dans leur propre liste et ne touchent ni `taux_global` ni le gate.
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use uuid::Uuid;
+
+use rgaa_core::{
+    AuditDomain, AuditResult, CriterionStatus, DomainObservationState, TRANSVERSE_PAGE_URL,
+    TRANSVERSE_REFERENCE_SOURCE,
+};
+
+/// Version du contrat de campagne (forme de [`CampaignConfig`] et de la réponse
+/// d'agrégation). À incrémenter à tout changement non rétrocompatible.
+pub const CAMPAIGN_CONTRACT_VERSION: u32 = 1;
+
+fn current_contract_version() -> u32 {
+    CAMPAIGN_CONTRACT_VERSION
+}
+
+/// Configuration versionnée d'une campagne. L'identifiant de campagne est le
+/// `batch_id`. Les enregistrements antérieurs à ce champ reçoivent la version
+/// courante et aucun échantillonnage déclaré.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CampaignConfig {
+    #[serde(default = "current_contract_version")]
+    pub contract_version: u32,
+    #[serde(default)]
+    pub sampling: Option<SamplingDeclaration>,
+}
+
+impl Default for CampaignConfig {
+    fn default() -> Self {
+        Self {
+            contract_version: CAMPAIGN_CONTRACT_VERSION,
+            sampling: None,
+        }
+    }
+}
+
+/// Échantillonnage déclaré par l'appelant : comment les pages ont été choisies
+/// et, si connue, la taille de la population dont elles sont tirées.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SamplingDeclaration {
+    pub method: String,
+    #[serde(default)]
+    pub population_size: Option<usize>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// Page volontairement hors périmètre, avec la raison déclarée.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ExcludedPage {
+    pub url: String,
+    pub reason: String,
+}
+
+/// Un finding (violation) d'un audit, sans les nœuds : le détail reste dans
+/// l'audit individuel, joignable par `audit_id`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FindingDigest {
+    pub criterion_id: String,
+    pub rule_id: String,
+    pub impact: String,
+    pub description: String,
+    pub nodes_affected: usize,
+    /// Vrai si le finding vient de la page virtuelle des blocs transverses (#429).
+    #[serde(default)]
+    pub transverse: bool,
+}
+
+/// Critère décidé une fois pour tout le site (RGAA 12.x, #269).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SiteCriterionDigest {
+    pub criterion_id: String,
+    pub title: String,
+    pub status: CriterionStatus,
+}
+
+/// Observation inter-domaines d'un audit. `provenance` reprend `detail.provenance`
+/// tel quel : le contrat de provenance (#1043) n'est pas typé ici.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ObservationDigest {
+    pub domain: AuditDomain,
+    pub asset: String,
+    pub source: String,
+    pub state: DomainObservationState,
+    #[serde(default)]
+    pub provenance: Option<serde_json::Value>,
+}
+
+/// Ce que le batch retient d'un audit réussi, indexé par `item_id`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct UrlDigest {
+    #[serde(default)]
+    pub item_id: usize,
+    #[serde(default)]
+    pub findings: Vec<FindingDigest>,
+    #[serde(default)]
+    pub site_criteria: Vec<SiteCriterionDigest>,
+    #[serde(default)]
+    pub observations: Vec<ObservationDigest>,
+}
+
+impl UrlDigest {
+    /// `item_id` est posé par le batch quand il enregistre le digest.
+    #[must_use]
+    pub fn of(audit: &AuditResult) -> Self {
+        let findings = audit
+            .pages
+            .iter()
+            .flat_map(|page| {
+                let transverse = page.url == TRANSVERSE_PAGE_URL;
+                page.criteria
+                    .iter()
+                    // Un renvoi vers la page transverses n'est pas un second finding.
+                    .filter(|c| c.source != TRANSVERSE_REFERENCE_SOURCE)
+                    .flat_map(move |c| {
+                        c.violations.iter().map(move |v| FindingDigest {
+                            criterion_id: c.criterion_id.clone(),
+                            rule_id: v.rule_id.clone(),
+                            impact: v.impact.clone(),
+                            description: v.description.clone(),
+                            nodes_affected: v.nodes_affected,
+                            transverse,
+                        })
+                    })
+            })
+            .collect();
+        Self {
+            item_id: 0,
+            findings,
+            site_criteria: audit
+                .site_criteria
+                .iter()
+                .map(|c| SiteCriterionDigest {
+                    criterion_id: c.criterion_id.clone(),
+                    title: c.title.clone(),
+                    status: c.status.clone(),
+                })
+                .collect(),
+            observations: audit
+                .domain_observations
+                .iter()
+                .map(|o| ObservationDigest {
+                    domain: o.domain,
+                    asset: o.subject_url.clone(),
+                    source: o.source.clone(),
+                    state: o.state,
+                    provenance: o.detail.get("provenance").cloned(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Findings identiques regroupés, avec toutes les URLs sources.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct FindingGroup {
+    pub criterion_id: String,
+    pub rule_id: String,
+    pub impact: String,
+    pub description: String,
+    /// Site (hôte) d'un finding transverse ; `None` pour un finding de page.
+    pub site: Option<String>,
+    /// Nœuds affectés : somme sur les URLs pour un finding de page ; pour un
+    /// finding transverse, le maximum, car le même bloc vu depuis plusieurs URLs
+    /// du site n'est qu'un seul défaut.
+    pub occurrences: usize,
+    pub urls: Vec<String>,
+}
+
+/// Critère transverse décidé une seule fois par site.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct TransverseCriterion {
+    pub site: String,
+    pub criterion_id: String,
+    pub title: String,
+    /// Statut le plus sévère rendu par les audits du site.
+    pub status: CriterionStatus,
+    pub source_urls: Vec<String>,
+}
+
+/// Observation inter-domaines avec compte, actif et provenance. Jamais
+/// comptée dans le score RGAA.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct CampaignObservation {
+    pub domain: AuditDomain,
+    pub compte_id: Option<Uuid>,
+    /// Actif observé (URL du sujet de l'observation).
+    pub asset: String,
+    pub source: String,
+    pub state: DomainObservationState,
+    /// Contrat de provenance opaque (#1043) ; absent si l'observation n'en porte pas.
+    pub provenance: Option<serde_json::Value>,
+    pub source_url: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct CampaignAggregate {
+    pub grouped_findings: Vec<FindingGroup>,
+    pub transverse_criteria: Vec<TransverseCriterion>,
+    pub domain_observations: Vec<CampaignObservation>,
+}
+
+fn host(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_else(|| url.to_owned())
+}
+
+fn severity(status: &CriterionStatus) -> u8 {
+    match status {
+        CriterionStatus::Fail => 5,
+        CriterionStatus::Error => 4,
+        CriterionStatus::NeedsReview => 3,
+        CriterionStatus::NotTested => 2,
+        CriterionStatus::Pass => 1,
+        CriterionStatus::NotApplicable => 0,
+    }
+}
+
+/// Agrège les digests des URLs réussies. `audited` donne `(item_id, url)` dans
+/// l'ordre de soumission ; la sortie suit cet ordre, donc elle est déterministe.
+#[must_use]
+pub fn aggregate(
+    audited: &[(usize, &str)],
+    digests: &[UrlDigest],
+    compte_id: Option<Uuid>,
+) -> CampaignAggregate {
+    let mut out = CampaignAggregate::default();
+    let mut finding_index: HashMap<(String, String, Option<String>), usize> = HashMap::new();
+    let mut transverse_index: HashMap<(String, String), usize> = HashMap::new();
+
+    for &(item_id, url) in audited {
+        let Some(digest) = digests.iter().find(|d| d.item_id == item_id) else {
+            continue;
+        };
+        let site = host(url);
+
+        for f in &digest.findings {
+            let site_key = f.transverse.then(|| site.clone());
+            let key = (f.criterion_id.clone(), f.rule_id.clone(), site_key.clone());
+            let idx = *finding_index.entry(key).or_insert_with(|| {
+                out.grouped_findings.push(FindingGroup {
+                    criterion_id: f.criterion_id.clone(),
+                    rule_id: f.rule_id.clone(),
+                    impact: f.impact.clone(),
+                    description: f.description.clone(),
+                    site: site_key,
+                    occurrences: 0,
+                    urls: Vec::new(),
+                });
+                out.grouped_findings.len() - 1
+            });
+            let group = &mut out.grouped_findings[idx];
+            group.occurrences = if f.transverse {
+                group.occurrences.max(f.nodes_affected)
+            } else {
+                group.occurrences + f.nodes_affected
+            };
+            if !group.urls.iter().any(|u| u == url) {
+                group.urls.push(url.to_owned());
+            }
+        }
+
+        for c in &digest.site_criteria {
+            let idx = *transverse_index
+                .entry((site.clone(), c.criterion_id.clone()))
+                .or_insert_with(|| {
+                    out.transverse_criteria.push(TransverseCriterion {
+                        site: site.clone(),
+                        criterion_id: c.criterion_id.clone(),
+                        title: c.title.clone(),
+                        status: c.status.clone(),
+                        source_urls: Vec::new(),
+                    });
+                    out.transverse_criteria.len() - 1
+                });
+            let entry = &mut out.transverse_criteria[idx];
+            if severity(&c.status) > severity(&entry.status) {
+                entry.status = c.status.clone();
+            }
+            entry.source_urls.push(url.to_owned());
+        }
+
+        out.domain_observations
+            .extend(digest.observations.iter().map(|o| CampaignObservation {
+                domain: o.domain,
+                compte_id,
+                asset: o.asset.clone(),
+                source: o.source.clone(),
+                state: o.state,
+                provenance: o.provenance.clone(),
+                source_url: url.to_owned(),
+            }));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finding(rule: &str, nodes: usize, transverse: bool) -> FindingDigest {
+        FindingDigest {
+            criterion_id: "1.1".into(),
+            rule_id: rule.into(),
+            impact: "serious".into(),
+            description: "image sans alternative".into(),
+            nodes_affected: nodes,
+            transverse,
+        }
+    }
+
+    fn digest(item_id: usize, findings: Vec<FindingDigest>) -> UrlDigest {
+        UrlDigest {
+            item_id,
+            findings,
+            ..UrlDigest::default()
+        }
+    }
+
+    #[test]
+    fn identical_findings_are_grouped_and_keep_every_source_url() {
+        let digests = [
+            digest(0, vec![finding("image-alt", 2, false)]),
+            digest(
+                1,
+                vec![finding("image-alt", 3, false), finding("label", 1, false)],
+            ),
+        ];
+        let out = aggregate(
+            &[(0, "https://a.test/x"), (1, "https://a.test/y")],
+            &digests,
+            None,
+        );
+        assert_eq!(out.grouped_findings.len(), 2);
+        let alt = &out.grouped_findings[0];
+        assert_eq!(alt.rule_id, "image-alt");
+        assert_eq!(alt.occurrences, 5);
+        assert_eq!(alt.urls, ["https://a.test/x", "https://a.test/y"]);
+        assert_eq!(out.grouped_findings[1].urls, ["https://a.test/y"]);
+    }
+
+    #[test]
+    fn a_transverse_finding_seen_from_two_urls_of_one_site_counts_once() {
+        let digests = [
+            digest(0, vec![finding("region", 4, true)]),
+            digest(1, vec![finding("region", 4, true)]),
+            digest(2, vec![finding("region", 4, true)]),
+        ];
+        let out = aggregate(
+            &[
+                (0, "https://a.test/x"),
+                (1, "https://a.test/y"),
+                (2, "https://b.test/"),
+            ],
+            &digests,
+            None,
+        );
+        // Un groupe par site : le même bloc sur a.test n'est pas compté deux fois.
+        assert_eq!(out.grouped_findings.len(), 2);
+        assert_eq!(out.grouped_findings[0].site.as_deref(), Some("a.test"));
+        assert_eq!(out.grouped_findings[0].occurrences, 4);
+        assert_eq!(out.grouped_findings[0].urls.len(), 2);
+    }
+
+    #[test]
+    fn a_site_criterion_is_decided_once_per_site_with_the_worst_status() {
+        let site = |status| UrlDigest {
+            site_criteria: vec![SiteCriterionDigest {
+                criterion_id: "12.1".into(),
+                title: "Menu de navigation".into(),
+                status,
+            }],
+            ..UrlDigest::default()
+        };
+        let digests = [
+            UrlDigest {
+                item_id: 0,
+                ..site(CriterionStatus::Pass)
+            },
+            UrlDigest {
+                item_id: 1,
+                ..site(CriterionStatus::Fail)
+            },
+            UrlDigest {
+                item_id: 2,
+                ..site(CriterionStatus::Pass)
+            },
+        ];
+        let out = aggregate(
+            &[
+                (0, "https://a.test/x"),
+                (1, "https://a.test/y"),
+                (2, "https://b.test/"),
+            ],
+            &digests,
+            None,
+        );
+        assert_eq!(out.transverse_criteria.len(), 2);
+        assert_eq!(out.transverse_criteria[0].site, "a.test");
+        assert_eq!(out.transverse_criteria[0].status, CriterionStatus::Fail);
+        assert_eq!(out.transverse_criteria[0].source_urls.len(), 2);
+        assert_eq!(out.transverse_criteria[1].status, CriterionStatus::Pass);
+    }
+
+    #[test]
+    fn observations_keep_account_asset_and_opaque_provenance() {
+        let compte = Uuid::new_v4();
+        let digests = [UrlDigest {
+            item_id: 0,
+            observations: vec![ObservationDigest {
+                domain: AuditDomain::Seo,
+                asset: "https://a.test/".into(),
+                source: "controles-seo:titre".into(),
+                state: DomainObservationState::Issue,
+                provenance: Some(serde_json::json!({"collector": "x"})),
+            }],
+            ..UrlDigest::default()
+        }];
+        let out = aggregate(&[(0, "https://a.test/")], &digests, Some(compte));
+        let o = &out.domain_observations[0];
+        assert_eq!(o.compte_id, Some(compte));
+        assert_eq!(o.asset, "https://a.test/");
+        assert_eq!(o.provenance, Some(serde_json::json!({"collector": "x"})));
+        assert!(
+            out.grouped_findings.is_empty(),
+            "SEO never becomes an RGAA finding"
+        );
+    }
+
+    #[test]
+    fn legacy_digest_json_without_optional_fields_still_loads() {
+        let d: UrlDigest = serde_json::from_str("{}").expect("legacy digest");
+        assert_eq!(d, UrlDigest::default());
+        let c: CampaignConfig = serde_json::from_str("{}").expect("legacy config");
+        assert_eq!(c, CampaignConfig::default());
+    }
+}
