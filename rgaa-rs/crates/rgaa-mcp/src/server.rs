@@ -1409,6 +1409,7 @@ pub struct ToolServer {
     analysis_service: Arc<dyn AnalysisService>,
     license: Arc<LicenseGate>,
     group_gate: Arc<dyn GroupGate>,
+    capability_profile: crate::registry::CapabilityProfile,
     seo_import_provider: Arc<dyn crate::tools::seo::SeoImportProvider>,
 }
 
@@ -1464,6 +1465,7 @@ impl ToolServer {
             // with a metering gate through `with_license`.
             license: Arc::clone(&license),
             group_gate: Arc::new(LicenseGroups::new(Arc::clone(&license))),
+            capability_profile: crate::registry::CapabilityProfile::default(),
             seo_import_provider: Arc::new(crate::tools::seo::NoSeoImports),
         }
     }
@@ -1485,6 +1487,22 @@ impl ToolServer {
         self
     }
 
+    /// Selects the discovery and dispatch profile independently of licence gates.
+    pub fn with_capability_profile(mut self, profile: crate::registry::CapabilityProfile) -> Self {
+        self.capability_profile = profile;
+        self
+    }
+
+    /// Whether a canonical tool or compatibility alias belongs to this server profile.
+    pub fn allows_tool(&self, name: &str) -> bool {
+        crate::registry::entry(name).map_or(
+            // Dispatch still accepts bare legacy names the registry does not know:
+            // only the unrestricted profile lets them through.
+            self.capability_profile == crate::registry::CapabilityProfile::Developer,
+            |entry| self.capability_profile.includes(entry),
+        )
+    }
+
     /// Replaces the account-scoped, read-only provider used to enrich SEO snapshots.
     pub fn with_seo_import_provider(
         mut self,
@@ -1498,6 +1516,7 @@ impl ToolServer {
     pub fn available_tool_names(&self) -> Vec<&'static str> {
         crate::registry::TOOLS
             .iter()
+            .filter(|entry| self.capability_profile.includes(entry))
             .filter(|entry| entry.is_available(self.group_gate.as_ref()))
             .map(|entry| entry.name)
             .collect()
@@ -1509,6 +1528,7 @@ impl ToolServer {
         let router = Self::tool_router();
         crate::registry::TOOLS
             .iter()
+            .filter(|entry| self.capability_profile.includes(entry))
             .filter(|entry| entry.is_available(self.group_gate.as_ref()))
             .filter_map(|entry| entry.route_in(&router))
             .collect()
@@ -2284,6 +2304,9 @@ impl ServerHandler for ToolServer {
     }
 
     fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
+        if !self.allows_tool(name) {
+            return None;
+        }
         match gating_group(name) {
             Some(group) if !self.group_gate.enabled(group) => None,
             _ => Self::tool_router().get(name).cloned(),
