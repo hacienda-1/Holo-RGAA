@@ -28,18 +28,34 @@ const SECRET_KEY_MARKERS: &[&str] = &[
     "bearer",
     "credential",
     "session",
+    "passphrase",
+    "pwd",
+    "jwt",
 ];
+
+fn is_secret_name(name: &str) -> bool {
+    let lowered = name.to_ascii_lowercase();
+    SECRET_KEY_MARKERS.iter().any(|m| lowered.contains(m))
+}
 
 /// Retire de `config` toute clé secrète (à tout niveau) et retourne leurs noms.
 fn strip_secrets(config: &Value, names: &mut Vec<String>) -> Value {
     match config {
         Value::Object(map) => {
+            // `{"name": "Authorization", "value": "…"}` ou `{"selector": "#password",
+            // "value": "…"}` : le nom désigne le secret, `value` le porte.
+            let label = map
+                .iter()
+                .filter(|(key, _)| key.as_str() != "value")
+                .find_map(|(_, v)| v.as_str().filter(|s| is_secret_name(s)));
+            if let Some(label) = label {
+                names.push(label.to_owned());
+            }
             let mut kept = serde_json::Map::new();
             for (key, value) in map {
-                let lowered = key.to_ascii_lowercase();
-                if SECRET_KEY_MARKERS.iter().any(|m| lowered.contains(m)) {
+                if is_secret_name(key) {
                     names.push(key.clone());
-                } else {
+                } else if label.is_none() || key != "value" {
                     kept.insert(key.clone(), strip_secrets(value, names));
                 }
             }
@@ -52,6 +68,35 @@ fn strip_secrets(config: &Value, names: &mut Vec<String>) -> Value {
     }
 }
 
+/// URL qui porte un identifiant (`user:pass@`) ou un paramètre secret.
+fn url_has_secret(text: &str) -> bool {
+    let Some((_, rest)) = text.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let query = rest
+        .split('#')
+        .next()
+        .and_then(|before_fragment| before_fragment.split_once('?'))
+        .map_or("", |(_, query)| query);
+    authority.contains('@')
+        || query
+            .split('&')
+            .any(|pair| is_secret_name(pair.split('=').next().unwrap_or_default()))
+}
+
+/// Une action persistée ne doit porter ni valeur saisie, ni clé ou URL secrète.
+fn action_has_secret(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map
+            .iter()
+            .any(|(key, v)| is_secret_name(key) || action_has_secret(v)),
+        Value::Array(items) => items.iter().any(action_has_secret),
+        Value::String(text) => url_has_secret(text),
+        _ => false,
+    }
+}
+
 /// Indices de rapprochement de la cible, issus du constat de référence.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TargetHints {
@@ -61,6 +106,9 @@ pub struct TargetHints {
 }
 
 /// Données d'entrée d'une référence, avant retrait des secrets.
+///
+/// Sert aussi de forme de lecture : une référence déjà persistée repasse par
+/// [`ReplayReference::try_from`], qui retire ce qui aurait pu s'y glisser.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReplayReferenceInput {
     pub finding_id: String,
@@ -68,6 +116,9 @@ pub struct ReplayReferenceInput {
     pub viewport: Option<(u32, u32)>,
     /// Configuration d'analyse ; les clés secrètes sont retirées à la construction.
     pub config: Value,
+    /// Noms de secrets déjà exigés par une référence antérieure.
+    #[serde(default)]
+    pub required_secrets: Vec<String>,
     /// Actions typées telles que `rgaa_explore` les émet (sans valeurs saisies).
     pub actions: Vec<Value>,
     /// Test RGAA que le rejeu doit couvrir (par ex. `rgaa:1.1`).
@@ -80,9 +131,11 @@ pub struct ReplayReferenceInput {
 
 /// Référence persistable : ne contient jamais de secret d'authentification.
 ///
-/// Les champs sont privés pour que la seule voie de construction soit
-/// [`ReplayReference::new`], qui retire les secrets.
+/// Les champs sont privés et la lecture passe par `try_from` : la seule voie de
+/// construction, y compris depuis du JSON, retire les secrets et refuse les URL
+/// et actions qui en portent.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(try_from = "ReplayReferenceInput")]
 pub struct ReplayReference {
     finding_id: String,
     final_url: String,
@@ -97,14 +150,35 @@ pub struct ReplayReference {
     complete: bool,
 }
 
-impl ReplayReference {
-    #[must_use]
-    pub fn new(input: ReplayReferenceInput) -> Self {
-        let mut required_secrets = Vec::new();
+/// Référence refusée : elle porterait un secret qu'on ne peut pas retirer.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct ReplayReferenceError(String);
+
+impl TryFrom<ReplayReferenceInput> for ReplayReference {
+    type Error = ReplayReferenceError;
+
+    fn try_from(input: ReplayReferenceInput) -> Result<Self, Self::Error> {
+        if url_has_secret(&input.final_url) {
+            return Err(ReplayReferenceError(
+                "final_url carries credentials; supply them to the replay instead".into(),
+            ));
+        }
+        // `value` à la racine d'une action est une saisie : l'exploration ne la garde pas.
+        if input
+            .actions
+            .iter()
+            .any(|action| action.get("value").is_some() || action_has_secret(action))
+        {
+            return Err(ReplayReferenceError(
+                "actions must not carry typed values, secret keys or credential URLs".into(),
+            ));
+        }
+        let mut required_secrets = input.required_secrets;
         let config = strip_secrets(&input.config, &mut required_secrets);
         required_secrets.sort();
         required_secrets.dedup();
-        Self {
+        Ok(Self {
             finding_id: input.finding_id,
             final_url: input.final_url,
             viewport: input.viewport,
@@ -115,7 +189,19 @@ impl ReplayReference {
             target: input.target,
             provenance: input.provenance,
             complete: input.complete,
-        }
+        })
+    }
+}
+
+impl ReplayReference {
+    /// Construit une référence persistable.
+    ///
+    /// # Errors
+    ///
+    /// Refuse une URL ou une action qui porte un identifiant, une valeur saisie
+    /// ou une clé secrète : seule la configuration peut être expurgée.
+    pub fn new(input: ReplayReferenceInput) -> Result<Self, ReplayReferenceError> {
+        Self::try_from(input)
     }
 }
 
@@ -175,6 +261,8 @@ pub enum UnverifiedReason {
     EvidenceMissing,
     TargetNotFound,
     TargetAmbiguous,
+    /// Le rejeu a rendu `Error` ou `NotTested` pour la cible : rien n'est prouvé.
+    TargetInconclusive,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -321,22 +409,45 @@ pub fn verify_replay(
     }
 
     let resolved = resolve_target(&reference.target, &outcome.elements);
-    let target_finding = resolved.as_ref().ok().and_then(|element| {
-        outcome.findings.iter().find(|f| {
-            is_open(&f.status)
-                && f.rule == reference_finding.rule
-                && f.criterion_id == reference_finding.criterion_id
-                && f.url == reference_finding.url
-                && f.target == element.selector
-        })
+    let on_target: Vec<&Finding> = resolved.as_ref().map_or_else(
+        |_| Vec::new(),
+        |element| {
+            outcome
+                .findings
+                .iter()
+                .filter(|f| {
+                    f.rule == reference_finding.rule
+                        && f.criterion_id == reference_finding.criterion_id
+                        && f.url == reference_finding.url
+                        && f.target == element.selector
+                })
+                .collect()
+        },
+    );
+    let target_finding = on_target.iter().copied().find(|f| is_open(&f.status));
+    let inconclusive = on_target.iter().any(|f| {
+        matches!(
+            f.status,
+            CriterionStatus::Error | CriterionStatus::NotTested
+        )
     });
 
-    // Un constat ne devient « nouveau » ni parce que son sélecteur a changé
-    // (c'est la cible), ni parce qu'il existait déjà ouvert dans la référence.
+    // Les constats déjà ouverts de la référence suivent la cible si son
+    // sélecteur a changé : ils ne deviennent pas « nouveaux » pour autant.
+    let moved_to = resolved
+        .as_ref()
+        .ok()
+        .map(|element| element.selector.as_str());
     let known: HashSet<String> = reference_findings
         .iter()
         .filter(|f| is_open(&f.status))
-        .map(FindingFingerprint::from_finding)
+        .map(|f| {
+            let mut f = f.clone();
+            if let Some(selector) = moved_to.filter(|_| f.target == reference_finding.target) {
+                f.target = selector.to_owned();
+            }
+            FindingFingerprint::from_finding(&f)
+        })
         .collect();
     let new_findings = outcome
         .findings
@@ -350,6 +461,9 @@ pub fn verify_replay(
     let target = match (resolved, target_finding) {
         (Err(reason), _) => TargetOutcome::Unverified(reason),
         (Ok(_), Some(_)) => TargetOutcome::Persisting,
+        (Ok(_), None) if inconclusive => {
+            TargetOutcome::Unverified(UnverifiedReason::TargetInconclusive)
+        }
         (Ok(_), None)
             if reference_finding.status == CriterionStatus::NeedsReview
                 && !outcome.reviewer_resolved =>
@@ -387,6 +501,7 @@ mod tests {
 
     fn reference() -> ReplayReference {
         ReplayReference::new(ReplayReferenceInput {
+            required_secrets: vec![],
             finding_id: "f1".into(),
             final_url: "https://example.test/".into(),
             viewport: Some((1280, 720)),
@@ -401,6 +516,7 @@ mod tests {
             provenance: vec!["agent-browser exploration".into()],
             complete: true,
         })
+        .expect("reference")
     }
 
     fn element(selector: &str) -> ObservedElement {
@@ -597,5 +713,113 @@ mod tests {
         assert_eq!(result.target, TargetOutcome::Fixed);
         assert_eq!(result.new_findings.len(), 1);
         assert_eq!(result.new_findings[0].id, fresh.id);
+    }
+
+    fn input_with(config: Value, actions: Vec<Value>, final_url: &str) -> ReplayReferenceInput {
+        ReplayReferenceInput {
+            finding_id: "f1".into(),
+            final_url: final_url.into(),
+            viewport: None,
+            config,
+            required_secrets: vec![],
+            actions,
+            test_id: "rgaa:11.9".into(),
+            target: TargetHints::default(),
+            provenance: vec![],
+            complete: true,
+        }
+    }
+
+    #[test]
+    fn credential_structures_and_extra_key_names_are_stripped() {
+        let config = json!({
+            "pre_scan_actions": [{"kind": "fill", "selector": "#password", "value": "pw-1"}],
+            "headers": [{"name": "Authorization", "value": "tok-2"}],
+            "passphrase": "pp-3", "pwd": "pw-4", "jwt": "jw-5",
+            "profile": "default",
+        });
+        let reference =
+            ReplayReference::new(input_with(config, vec![], "https://example.test/")).unwrap();
+        let json = serde_json::to_string(&reference).unwrap();
+        for leaked in ["pw-1", "tok-2", "pp-3", "pw-4", "jw-5"] {
+            assert!(!json.contains(leaked), "{leaked} leaked");
+        }
+        assert!(json.contains("\"profile\":\"default\"") && json.contains("\"kind\":\"fill\""));
+        for name in ["#password", "Authorization", "passphrase", "pwd", "jwt"] {
+            assert!(
+                reference.required_secrets.contains(&name.to_owned()),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn deserializing_re_strips_secrets_and_keeps_existing_requirements() {
+        let raw = json!({
+            "finding_id": "f1", "final_url": "https://example.test/", "viewport": null,
+            "config": {"password": "hunter2", "profile": "default"},
+            "required_secrets": ["cookies"], "actions": [], "test_id": "rgaa:11.9",
+            "target": {}, "provenance": [], "complete": true,
+        });
+        let reference: ReplayReference = serde_json::from_value(raw).unwrap();
+        let json = serde_json::to_string(&reference).unwrap();
+        assert!(!json.contains("hunter2"));
+        assert_eq!(reference.required_secrets, ["cookies", "password"]);
+    }
+
+    #[test]
+    fn credential_urls_and_typed_values_are_refused() {
+        let refused = |url: &str, actions: Vec<Value>| {
+            ReplayReference::new(input_with(json!({}), actions, url)).is_err()
+        };
+        assert!(refused("https://example.test/?token=abc", vec![]));
+        assert!(refused("https://user:pw@example.test/", vec![]));
+        assert!(refused(
+            "https://example.test/",
+            vec![json!({"kind": "navigate", "url": "https://example.test/?api_key=k"})]
+        ));
+        assert!(refused(
+            "https://example.test/",
+            vec![json!({"kind": "fill_ref", "reference": "@e1", "value": "typed"})]
+        ));
+        assert!(!refused(
+            "https://example.test/?page=2",
+            vec![json!({"kind": "fill_ref", "reference": "@e1", "requires_value": true})]
+        ));
+    }
+
+    #[test]
+    fn inconclusive_target_result_is_never_fixed() {
+        for status in [CriterionStatus::Error, CriterionStatus::NotTested] {
+            let result = run(&outcome(vec![finding("f1", "#menu button", status)]));
+            assert_eq!(
+                result.target,
+                TargetOutcome::Unverified(UnverifiedReason::TargetInconclusive)
+            );
+        }
+        // Un constat `Pass` sur la cible reste une disparition : corrigé.
+        let pass = finding("f1", "#menu button", CriterionStatus::Pass);
+        assert_eq!(run(&outcome(vec![pass])).target, TargetOutcome::Fixed);
+    }
+
+    #[test]
+    fn sibling_findings_follow_a_moved_target_instead_of_becoming_new() {
+        let mut reference = reference();
+        reference.target.selector = Some("#old".into());
+        reference.target.name = Some("Menu".into());
+        let mut moved = element("#new");
+        moved.name = Some("Menu".into());
+        let contrast = |target: &str| {
+            let mut f = finding("c", target, CriterionStatus::Fail);
+            f.rule = "color-contrast".into();
+            f
+        };
+        let open = finding("f1", "#old", CriterionStatus::Fail);
+        let reference_findings = [open.clone(), contrast("#old")];
+        let mut out = outcome(vec![contrast("#new")]);
+        out.elements = vec![moved];
+        let result = verify_replay(&reference, &open, &reference_findings, &out);
+        assert_eq!(result.target, TargetOutcome::Fixed);
+        assert!(result.new_findings.is_empty());
     }
 }
