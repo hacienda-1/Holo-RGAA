@@ -1562,24 +1562,31 @@ fn count_state(record: &BatchRecord, state: UrlState) -> usize {
 }
 
 impl BatchRecord {
-    /// Progress view of the batch, shared by the REST status route and the
+    /// Progress view of the batch (consumes the record: callers drop it right
+    /// after, so the URL list moves instead of being cloned), shared by the REST status route and the
     /// MCP `audit.batch_status` tool.
     #[must_use]
-    pub fn status_response(&self) -> BatchStatusResponse {
+    pub fn status_response(self) -> BatchStatusResponse {
+        let (completed, failed, pending, excluded) = (
+            count_state(&self, UrlState::Completed),
+            count_state(&self, UrlState::Failed),
+            count_state(&self, UrlState::Pending),
+            count_state(&self, UrlState::Excluded),
+        );
         BatchStatusResponse {
             execution_mode: "fan_out",
-            batch_id: self.batch_id.clone(),
+            batch_id: self.batch_id,
             compte_id: self.compte_id,
             state: self.state,
             created_at: self.created_at,
             expires_at: self.expires_at,
             total: self.urls.len(),
-            completed: count_state(self, UrlState::Completed),
-            failed: count_state(self, UrlState::Failed),
-            pending: count_state(self, UrlState::Pending),
-            excluded: count_state(self, UrlState::Excluded),
-            error: self.error.clone(),
-            urls: self.urls.clone(),
+            completed,
+            failed,
+            pending,
+            excluded,
+            error: self.error,
+            urls: self.urls,
         }
     }
 
@@ -1587,7 +1594,7 @@ impl BatchRecord {
     /// [`BatchState::Completed`]: a running or failed batch has no final
     /// result, and both transports refuse it rather than show a partial one.
     #[must_use]
-    pub fn results_response(&self) -> BatchResultsResponse {
+    pub fn results_response(self) -> BatchResultsResponse {
         let scores: Vec<f64> = self.urls.iter().filter_map(|u| u.taux_global).collect();
         let taux_global_moyen = if scores.is_empty() {
             None
@@ -1595,10 +1602,10 @@ impl BatchRecord {
             Some(scores.iter().sum::<f64>() / scores.len() as f64)
         };
 
-        let audited = count_state(self, UrlState::Completed);
-        let failed = count_state(self, UrlState::Failed);
-        let pending = count_state(self, UrlState::Pending);
-        let excluded = count_state(self, UrlState::Excluded);
+        let audited = count_state(&self, UrlState::Completed);
+        let failed = count_state(&self, UrlState::Failed);
+        let pending = count_state(&self, UrlState::Pending);
+        let excluded = count_state(&self, UrlState::Excluded);
         // Coverage and the gate are measured on the perimeter actually in scope.
         let in_scope = self.urls.len() - excluded;
         let audited_urls: Vec<(usize, &str)> = self
@@ -1651,8 +1658,8 @@ impl BatchRecord {
                 .map(|u| u.url.clone())
                 .collect(),
             taux_global_moyen,
-            error: self.error.clone(),
-            urls: self.urls.clone(),
+            error: self.error,
+            urls: self.urls,
         }
     }
 }
