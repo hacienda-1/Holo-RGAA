@@ -1012,6 +1012,11 @@ async fn call_tool(
                 ErrorData::internal_error(format!("serialize verify_fix response: {e}"), None)
             })?
         }
+        "verify_replay" | "a11y.verify_replay" => {
+            let req: rgaa_mcp::VerifyReplayRequest = parse_args(name, arguments)?;
+            let McpJson(resp) = server.verify_replay(Parameters(req)).await?;
+            resp
+        }
         "list_criteria" | "a11y.list_criteria" => {
             let McpJson(resp) = server.list_criteria()?;
             serde_json::to_value(resp).map_err(|e| {
