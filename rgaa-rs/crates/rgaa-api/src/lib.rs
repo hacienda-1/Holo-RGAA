@@ -51,11 +51,29 @@ pub struct AppState {
 
 #[must_use]
 pub fn configured_eaa_retention_days() -> Option<u32> {
-    parse_eaa_retention_days(
+    apply_eaa_retention_floor(parse_eaa_retention_days(
         std::env::var("RGAA_EAA_DOSSIER_RETENTION_DAYS")
             .ok()
             .as_deref(),
-    )
+    ))
+}
+
+/// EAA dossiers are technical documentation kept 5 years (glossary): the
+/// effective lifetime is `max(configured, 1826 days)`, with a warning when the
+/// operator asked for less. Deletion is the daily retention purge's job alone.
+#[must_use]
+pub fn apply_eaa_retention_floor(configured: Option<u32>) -> Option<u32> {
+    configured.map(|days| {
+        let effective = rgaa_storage::eaa_retention_effective(days);
+        if effective != days {
+            tracing::warn!(
+                configured_days = days,
+                effective_days = effective,
+                "RGAA_EAA_DOSSIER_RETENTION_DAYS is below the 5-year legal minimum; using the minimum"
+            );
+        }
+        effective
+    })
 }
 
 #[must_use]
@@ -528,8 +546,8 @@ pub fn build_app_with_api_keys(
 #[cfg(test)]
 mod cors_tests {
     use super::{
-        classify_route, parse_cors_origins, parse_eaa_retention_days, request_timeout_secs,
-        CorsConfigError, MAX_REQUEST_TIMEOUT_SECS,
+        apply_eaa_retention_floor, classify_route, parse_cors_origins, parse_eaa_retention_days,
+        request_timeout_secs, CorsConfigError, MAX_REQUEST_TIMEOUT_SECS,
     };
     use axum::http::Method;
     use rgaa_license::{middleware::Classification, Feature};
@@ -604,6 +622,13 @@ mod cors_tests {
         assert_eq!(parse_eaa_retention_days(Some("0")), None);
         assert_eq!(parse_eaa_retention_days(Some("invalid")), None);
         assert_eq!(parse_eaa_retention_days(Some("365")), Some(365));
+    }
+
+    #[test]
+    fn eaa_retention_is_floored_at_five_years() {
+        assert_eq!(apply_eaa_retention_floor(None), None);
+        assert_eq!(apply_eaa_retention_floor(Some(30)), Some(1826));
+        assert_eq!(apply_eaa_retention_floor(Some(3650)), Some(3650));
     }
 
     #[test]

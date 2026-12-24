@@ -312,6 +312,31 @@ fn app_with_storage(storage: Arc<dyn Storage>) -> Router {
 }
 
 #[tokio::test]
+async fn legacy_audit_rejects_anonymous_and_foreign_tenant_requests() {
+    let app = app();
+
+    let anonymous = send(
+        &app,
+        Method::POST,
+        "/audit",
+        None,
+        Some(json!({"url": "https://example.com"})),
+    )
+    .await;
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
+    let foreign = send(
+        &app,
+        Method::GET,
+        "/audit/foreign-audit-id",
+        Some("key-b"),
+        None,
+    )
+    .await;
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 #[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
 async fn foreign_account_is_hidden_as_not_found() {
     let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");

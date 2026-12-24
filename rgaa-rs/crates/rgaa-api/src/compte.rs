@@ -99,12 +99,13 @@ pub async fn active_action(
         Action::GererCompte
     };
     ensure_compte_autorise(&auth, id, action_autorisation)?;
+    let mut tx = tenant_tx(&state, auth.org_id).await?;
     let row = sqlx::query(
         "SELECT statut, mandat_portees, mandat_date, mandat_signataire, mandat_document FROM comptes_clients WHERE org_id = $1 AND id = $2",
     )
     .bind(auth.org_id)
     .bind(id)
-    .fetch_optional(state.storage.pool())
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|error| internal_error("load account mandate", error))?
     .ok_or(StatusCode::NOT_FOUND)?;
@@ -369,12 +370,7 @@ pub async fn purge(
 ) -> Result<Json<PurgeReport>, StatusCode> {
     let Json(input) = input.map_err(|_| StatusCode::BAD_REQUEST)?;
     ensure_gestion_comptes_autorisee(&auth)?;
-    let mut tx = state
-        .storage
-        .pool()
-        .begin()
-        .await
-        .map_err(|error| internal_error("begin account purge", error))?;
+    let mut tx = tenant_tx(&state, auth.org_id).await?;
     let rows = sqlx::query("SELECT id, nom, statut, created_at, suivi_termine_at, mandat_date IS NOT NULL AS mandat_present FROM comptes_clients WHERE org_id = $1 ORDER BY id FOR UPDATE")
         .bind(auth.org_id).fetch_all(&mut *tx).await
         .map_err(|error| internal_error("list accounts for purge", error))?;
@@ -429,12 +425,16 @@ pub async fn create(
     if !valid_compte_name(nom) || !valid_initial_status(input.statut.as_deref()) {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let mut tx = tenant_tx(&state, auth.org_id).await?;
     let row = sqlx::query("INSERT INTO comptes_clients (org_id, nom, statut) VALUES ($1, $2, 'prospect') RETURNING id, nom, statut, created_at, suivi_termine_at, FALSE AS mandat_present")
         .bind(auth.org_id)
         .bind(nom)
-        .fetch_one(state.storage.pool())
+        .fetch_one(&mut *tx)
         .await
         .map_err(|error| internal_error("create account", error))?;
+    tx.commit()
+        .await
+        .map_err(|error| internal_error("commit account creation", error))?;
     Ok((StatusCode::CREATED, Json(account_from_row(&row)?)))
 }
 
@@ -478,12 +478,13 @@ pub async fn get(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Compte>, StatusCode> {
     ensure_compte_autorise(&auth, id, Action::Lire)?;
+    let mut tx = tenant_tx(&state, auth.org_id).await?;
     let row = sqlx::query(
         "SELECT id, nom, statut, created_at, suivi_termine_at, mandat_date IS NOT NULL AS mandat_present FROM comptes_clients WHERE org_id = $1 AND id = $2",
     )
     .bind(auth.org_id)
     .bind(id)
-    .fetch_optional(state.storage.pool())
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|error| internal_error("get account", error))?
     .ok_or(StatusCode::NOT_FOUND)?;
@@ -497,15 +498,19 @@ pub async fn delete(
     Path(compte_id): Path<Uuid>,
 ) -> Result<StatusCode, StatusCode> {
     ensure_compte_autorise(&auth, compte_id, Action::GererCompte)?;
+    let mut tx = tenant_tx(&state, auth.org_id).await?;
     let deleted: Option<(Uuid,)> =
         sqlx::query_as("DELETE FROM comptes_clients WHERE id = $1 AND org_id = $2 RETURNING id")
             .bind(compte_id)
             .bind(auth.org_id)
-            .fetch_optional(state.storage.pool())
+            .fetch_optional(&mut *tx)
             .await
             .map_err(|error| {
                 internal_error("delete client account and retained artifacts", error)
             })?;
+    tx.commit()
+        .await
+        .map_err(|error| internal_error("commit account deletion", error))?;
     deleted
         .map(|_| StatusCode::NO_CONTENT)
         .ok_or(StatusCode::NOT_FOUND)
@@ -518,10 +523,11 @@ pub async fn list_assets(
 ) -> Result<Json<Vec<Actif>>, StatusCode> {
     ensure_compte_autorise(&auth, id, Action::Lire)?;
     owned_account(&state, auth.org_id, id).await?;
+    let mut tx = tenant_tx(&state, auth.org_id).await?;
     let rows = sqlx::query("SELECT id, compte_id, type, valeur FROM actifs WHERE org_id = $1 AND compte_id = $2 ORDER BY created_at, id")
         .bind(auth.org_id)
         .bind(id)
-        .fetch_all(state.storage.pool())
+        .fetch_all(&mut *tx)
         .await
         .map_err(|error| internal_error("list account assets", error))?;
     rows.iter()
@@ -552,13 +558,14 @@ pub async fn get_account_bundle(
 ) -> Result<Json<rgaa_core::AuditBundle>, StatusCode> {
     ensure_compte_autorise(&auth, compte_id, Action::Lire)?;
     owned_account(&state, auth.org_id, compte_id).await?;
+    let mut tx = tenant_tx(&state, auth.org_id).await?;
     let row: Option<(serde_json::Value,)> = sqlx::query_as(
         "SELECT data FROM audits WHERE audit_id = $1 AND org_id = $2 AND compte_id = $3 ORDER BY updated_at DESC LIMIT 1",
     )
     .bind(audit_id)
     .bind(auth.org_id)
     .bind(compte_id)
-    .fetch_optional(state.storage.pool())
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|error| internal_error("get account evidence bundle", error))?;
     let (data,) = row.ok_or(StatusCode::NOT_FOUND)?;
@@ -572,11 +579,12 @@ pub async fn list(
     Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<Compte>>, StatusCode> {
+    let mut tx = tenant_tx(&state, auth.org_id).await?;
     let rows = sqlx::query("SELECT id, nom, statut, created_at, suivi_termine_at, mandat_date IS NOT NULL AS mandat_present FROM comptes_clients WHERE org_id = $1 ORDER BY created_at DESC, id LIMIT $2 OFFSET $3")
         .bind(auth.org_id)
         .bind(page_limit(query.limit))
         .bind(i64::from(query.offset.unwrap_or_default()))
-        .fetch_all(state.storage.pool())
+        .fetch_all(&mut *tx)
         .await
         .map_err(|error| internal_error("list accounts", error))?;
     // #1004 : en déploiement hébergé, une identité ne lit que les comptes
@@ -606,10 +614,11 @@ pub(crate) async fn owned_account(
     org_id: Uuid,
     id: Uuid,
 ) -> Result<(), StatusCode> {
+    let mut tx = tenant_tx(state, org_id).await?;
     sqlx::query("SELECT 1 FROM comptes_clients WHERE org_id = $1 AND id = $2")
         .bind(org_id)
         .bind(id)
-        .fetch_optional(state.storage.pool())
+        .fetch_optional(&mut *tx)
         .await
         .map_err(|error| internal_error("check account ownership", error))?
         .ok_or(StatusCode::NOT_FOUND)
@@ -637,18 +646,22 @@ pub async fn add_asset(
         return Err(StatusCode::BAD_REQUEST);
     }
     owned_account(&state, auth.org_id, id).await?;
+    let mut tx = tenant_tx(&state, auth.org_id).await?;
     let result = sqlx::query("INSERT INTO actifs (org_id, compte_id, type, valeur, hote) VALUES ($1, $2, $3, $4, $5) RETURNING id")
         .bind(auth.org_id)
         .bind(id)
         .bind(kind)
         .bind(&value)
         .bind(host)
-        .fetch_one(state.storage.pool())
+        .fetch_one(&mut *tx)
         .await;
     let row = match result {
         Ok(row) => row,
         Err(error) => return Err(sql_error_status("add account asset", error)),
     };
+    tx.commit()
+        .await
+        .map_err(|error| internal_error("commit account asset", error))?;
     Ok((
         StatusCode::CREATED,
         Json(Actif {
@@ -705,12 +718,7 @@ pub async fn record_mandate(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let mut tx = state
-        .storage
-        .pool()
-        .begin()
-        .await
-        .map_err(|error| internal_error("begin mandate transaction", error))?;
+    let mut tx = tenant_tx(&state, auth.org_id).await?;
     sqlx::query("SELECT id FROM comptes_clients WHERE org_id = $1 AND id = $2 FOR UPDATE")
         .bind(auth.org_id)
         .bind(id)
@@ -754,12 +762,7 @@ pub async fn end_follow_up(
     Json(input): Json<EndFollowUp>,
 ) -> Result<StatusCode, StatusCode> {
     ensure_compte_autorise(&auth, id, Action::GererCompte)?;
-    let mut tx = state
-        .storage
-        .pool()
-        .begin()
-        .await
-        .map_err(|error| internal_error("begin follow-up transaction", error))?;
+    let mut tx = tenant_tx(&state, auth.org_id).await?;
     let row = sqlx::query(
         "SELECT statut, created_at FROM comptes_clients WHERE org_id = $1 AND id = $2 FOR UPDATE",
     )
@@ -829,12 +832,7 @@ pub async fn import(
 
     let mut imported = 0;
     if !accepted.is_empty() {
-        let mut tx = state
-            .storage
-            .pool()
-            .begin()
-            .await
-            .map_err(|error| internal_error("begin portfolio import", error))?;
+        let mut tx = tenant_tx(&state, auth.org_id).await?;
         for (_, value, host) in accepted {
             let existing = sqlx::query("SELECT compte_id FROM actifs WHERE org_id = $1 AND type = 'url' AND hote = $2 ORDER BY created_at, id LIMIT 1")
                 .bind(auth.org_id)
@@ -957,6 +955,20 @@ fn validate_import_url(raw: &str) -> Result<(String, String), String> {
         return Err("nom de compte supérieur à 200 caractères".into());
     }
     Ok((parsed.to_string(), host))
+}
+
+/// Opens the per-organization transaction row-level security requires
+/// (`app.org_id`, migration 022). Every query on a tenant table goes through
+/// one, so the database enforces isolation even if a `WHERE org_id` is lost.
+pub(crate) async fn tenant_tx(
+    state: &AppState,
+    org_id: Uuid,
+) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, StatusCode> {
+    state
+        .storage
+        .tenant_tx(org_id)
+        .await
+        .map_err(|error| internal_error("open tenant transaction", error))
 }
 
 pub(crate) fn internal_error(operation: &'static str, error: impl Display) -> StatusCode {

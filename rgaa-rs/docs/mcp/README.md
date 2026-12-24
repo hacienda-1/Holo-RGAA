@@ -64,8 +64,10 @@ The authenticated API accepts a validated local ZIP at
 `GET /v1/comptes/{id}/eaa-dossiers/{dossier_id}`. Both routes require the
 account scope and `EaaDossier` feature. Configure a positive
 `RGAA_EAA_DOSSIER_RETENTION_DAYS` value for the API to accept uploads; without
-that operator setting, creation returns `503`. Expired archives are hidden
-immediately and removed by the hourly retention worker. The API rejects
+that operator setting, creation returns `503`. The effective lifetime is at least
+1826 days (5 years): a lower value is raised to that floor with a startup
+warning. Expired archives are hidden immediately and removed only by the
+daily retention purge, which keeps EAA dossiers 5 years at minimum. The API rejects
 archives unless their dossier passes the embedded technical gate and every
 evidence hash matches its archived bytes.
 
