@@ -25,7 +25,7 @@ const POOL_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 const STATEMENT_TIMEOUT_SQL: &str = "SET statement_timeout = 30000";
 
 pub struct PostgresStorage {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
 }
 
 impl PostgresStorage {
@@ -78,6 +78,13 @@ impl PostgresStorage {
     pub fn pool(&self) -> &PgPool {
         &self.pool
     }
+
+    /// Wraps an already-migrated pool, e.g. one whose connections run as a
+    /// restricted role. Does not run migrations.
+    #[must_use]
+    pub fn from_pool(pool: PgPool) -> Self {
+        Self { pool }
+    }
 }
 
 /// Listing-only projection: never selects the `data` JSONB column, which
@@ -97,6 +104,14 @@ struct AuditSummaryDbRow {
 /// Hard ceiling on `list_audits`' page size, regardless of what a caller
 /// requests, so listing stays fast even at thousands of audits.
 const MAX_LIST_PAGE_SIZE: usize = 200;
+
+/// Under row-level security an `ON CONFLICT DO UPDATE` that hits another
+/// organization's (invisible) audit row fails with `insufficient_privilege`
+/// instead of matching nothing. Callers report it as `NotFound`, exactly like
+/// the explicit owner check does, so the owner stays private.
+fn rls_denied(error: &sqlx::Error) -> bool {
+    matches!(error, sqlx::Error::Database(db) if db.code().as_deref() == Some("42501"))
+}
 
 /// An account id that is unknown or owned by another organization violates the
 /// composite `(org_id, compte_id)` FK. Report it as `NotFound` (a 404, without
@@ -220,6 +235,7 @@ impl Storage for PostgresStorage {
         let id = audit_uuid.to_string();
 
         let data = serde_json::to_value(audit)?;
+        let mut tx = self.tenant_tx(org_id).await?;
         let written = sqlx::query(
             r#"
             INSERT INTO audits (id, url, data, taux_global, etat_conformite, org_id, created_at, updated_at)
@@ -233,8 +249,9 @@ impl Storage for PostgresStorage {
         .bind(audit.taux_global)
         .bind(&audit.etat_conformite)
         .bind(org_id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
 
         if written.rows_affected() == 0 {
             return match self.get_audit_for_org(org_id, &id).await? {
@@ -262,7 +279,7 @@ impl Storage for PostgresStorage {
             Uuid::parse_str(&audit.audit_id).map_err(|_| StorageError::InvalidAuditId)?;
         let id = audit_uuid.to_string();
         let data = serde_json::to_value(audit)?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.tenant_tx(org_id).await?;
         let written = sqlx::query(
             "INSERT INTO audits (id, url, data, taux_global, etat_conformite, org_id, compte_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW()) ON CONFLICT (id) DO NOTHING",
         )
@@ -302,11 +319,12 @@ impl Storage for PostgresStorage {
             return Ok(None);
         };
         let id = id.to_string();
+        let mut tx = self.tenant_tx(org_id).await?;
         let row: Option<(sqlx::types::Json<AuditResult>,)> =
             sqlx::query_as("SELECT data FROM audits WHERE id = $1 AND org_id = $2")
                 .bind(&id)
                 .bind(org_id)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *tx)
                 .await?;
         Ok(row.map(|(data,)| data.0))
     }
@@ -316,11 +334,12 @@ impl Storage for PostgresStorage {
         org_id: Uuid,
         id: &str,
     ) -> Result<Option<Option<Uuid>>, StorageError> {
+        let mut tx = self.tenant_tx(org_id).await?;
         let row: Option<(Option<Uuid>,)> =
             sqlx::query_as("SELECT compte_id FROM audits WHERE id = $1 AND org_id = $2")
                 .bind(id)
                 .bind(org_id)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *tx)
                 .await?;
         Ok(row.map(|(compte_id,)| compte_id))
     }
@@ -333,6 +352,7 @@ impl Storage for PostgresStorage {
     ) -> Result<Vec<AuditSummary>, StorageError> {
         let limit = limit.clamp(1, MAX_LIST_PAGE_SIZE);
         let offset = offset.min(i64::MAX as usize);
+        let mut tx = self.tenant_tx(org_id).await?;
         let rows: Vec<AuditSummaryDbRow> = sqlx::query_as(
             r#"
             SELECT id, url, taux_global, etat_conformite, created_at
@@ -345,7 +365,7 @@ impl Storage for PostgresStorage {
         .bind(org_id)
         .bind(limit as i64)
         .bind(offset as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await?;
 
         Ok(rows
@@ -367,9 +387,10 @@ impl Storage for PostgresStorage {
         limit: usize,
         offset: usize,
     ) -> Result<Vec<AuditSummary>, StorageError> {
+        let mut tx = self.tenant_tx(org_id).await?;
         let rows: Vec<AuditSummaryDbRow> = sqlx::query_as(
             "SELECT id, url, taux_global, etat_conformite, created_at FROM audits WHERE org_id = $1 AND compte_id = ANY($2) ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4"
-        ).bind(org_id).bind(comptes).bind(limit.clamp(1, MAX_LIST_PAGE_SIZE) as i64).bind(offset.min(i64::MAX as usize) as i64).fetch_all(&self.pool).await?;
+        ).bind(org_id).bind(comptes).bind(limit.clamp(1, MAX_LIST_PAGE_SIZE) as i64).bind(offset.min(i64::MAX as usize) as i64).fetch_all(&mut *tx).await?;
         Ok(rows
             .into_iter()
             .map(|r| AuditSummary {
@@ -383,7 +404,7 @@ impl Storage for PostgresStorage {
     }
 
     async fn delete_audit_for_org(&self, org_id: Uuid, id: &str) -> Result<(), StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.tenant_tx(org_id).await?;
         let owner: Option<(Uuid,)> =
             sqlx::query_as("SELECT org_id FROM audits WHERE id = $1 AND org_id = $2 FOR UPDATE")
                 .bind(id)
@@ -422,7 +443,7 @@ impl Storage for PostgresStorage {
         org_id: Uuid,
         bundle: &AuditBundle,
     ) -> Result<(), StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.tenant_tx(org_id).await?;
 
         // Refuse to let another organization take over an existing audit id.
         // Reporting it as NotFound keeps the id's owner private.
@@ -475,7 +496,14 @@ impl Storage for PostgresStorage {
         .bind(serde_json::to_value(&bundle.config)?)
         .bind(org_id)
         .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(|e| {
+            if rls_denied(&e) {
+                StorageError::NotFound(bundle.audit_id.clone())
+            } else {
+                e.into()
+            }
+        })?;
         if written.rows_affected() == 0 {
             return Err(StorageError::NotFound(bundle.audit_id.clone()));
         }
@@ -604,7 +632,7 @@ impl Storage for PostgresStorage {
     ) -> Result<(), StorageError> {
         // The account FK is composite (org_id, compte_id), so PostgreSQL rejects
         // cross-organization account ids atomically with the bundle transaction.
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.tenant_tx(org_id).await?;
         // Same guard as `put_bundle_for_org`: another organization must not
         // reach (or overwrite the children of) an existing audit id.
         let owner: Option<(Uuid,)> =
@@ -628,7 +656,13 @@ impl Storage for PostgresStorage {
             .bind(&bundle.audit_id).bind(&bundle.url).bind(data).bind(taux).bind("incomplet")
             .bind(&bundle.schema_version).bind(&bundle.audit_id).bind(serde_json::to_value(&bundle.config)?)
             .bind(org_id).bind(compte_id).execute(&mut *tx).await
-            .map_err(|e| compte_fk_error(e, compte_id))?;
+            .map_err(|e| {
+                if rls_denied(&e) {
+                    StorageError::NotFound(bundle.audit_id.clone())
+                } else {
+                    compte_fk_error(e, compte_id)
+                }
+            })?;
         // The owner is this organization (checked above), so a refused upsert
         // means the audit is already attached to another account (or none):
         // reassigning it would split its children from the audit row.
@@ -676,6 +710,7 @@ impl Storage for PostgresStorage {
         org_id: Uuid,
         audit_id: &str,
     ) -> Result<Option<AuditBundle>, StorageError> {
+        let mut tx = self.tenant_tx(org_id).await?;
         let row: Option<(Value,)> = sqlx::query_as(
             r#"
             SELECT data FROM audits
@@ -685,7 +720,7 @@ impl Storage for PostgresStorage {
         )
         .bind(audit_id)
         .bind(org_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
 
         row.map(|(data,)| serde_json::from_value(data).map_err(StorageError::from))
@@ -1020,11 +1055,14 @@ impl Storage for PostgresStorage {
         id: Uuid,
     ) -> Result<Option<EaaDossierArchive>, StorageError> {
         let row = sqlx::query_as::<_, (Value, Vec<u8>, DateTime<Utc>, DateTime<Utc>)>(
-            "SELECT dossier, archive, created_at, expires_at FROM eaa_dossiers WHERE id = $1 AND org_id = $2 AND compte_id = $3 AND expires_at > NOW()",
+            // Readable for the whole effective retention: an `expires_at` shorter
+            // than the 5-year floor (legacy rows, short operator setting) is ignored.
+            "SELECT dossier, archive, created_at, GREATEST(expires_at, created_at + make_interval(days => $4)) AS expires_at FROM eaa_dossiers WHERE id = $1 AND org_id = $2 AND compte_id = $3 AND GREATEST(expires_at, created_at + make_interval(days => $4)) > NOW()",
         )
         .bind(id)
         .bind(org_id)
         .bind(compte_id)
+        .bind(crate::EAA_PLANCHER_JOURS as i32)
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.map(
@@ -1036,14 +1074,6 @@ impl Storage for PostgresStorage {
                 expires_at,
             },
         ))
-    }
-
-    async fn purge_expired_eaa_dossiers(&self, now: DateTime<Utc>) -> Result<u64, StorageError> {
-        let result = sqlx::query("DELETE FROM eaa_dossiers WHERE expires_at <= $1")
-            .bind(now)
-            .execute(&self.pool)
-            .await?;
-        Ok(result.rows_affected())
     }
 }
 

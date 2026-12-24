@@ -544,18 +544,31 @@ async fn eaa_dossiers_are_account_scoped_expire_and_cascade_on_account_delete() 
         )
         .await
         .expect("save expired dossier");
+    // An `expires_at` shorter than the 5-year floor does not hide the dossier.
+    assert!(storage
+        .get_eaa_dossier(org.id, other_account, expired_id)
+        .await
+        .expect("floored read")
+        .is_some());
+    // Past the effective retention it is hidden.
+    sqlx::query("UPDATE eaa_dossiers SET created_at = NOW() - interval '6 years' WHERE id = $1")
+        .bind(expired_id)
+        .execute(storage.pool())
+        .await
+        .expect("age dossier");
     assert!(storage
         .get_eaa_dossier(org.id, other_account, expired_id)
         .await
         .expect("expired read")
         .is_none());
-    assert!(
-        storage
-            .purge_expired_eaa_dossiers(chrono::Utc::now())
-            .await
-            .expect("purge expired dossier")
-            >= 1
-    );
+    // Reading hides an expired dossier but nothing deletes it before the
+    // 5-year retention purge (`purge_retention`, see `rls_retention.rs`).
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM eaa_dossiers WHERE id = $1")
+        .bind(expired_id)
+        .fetch_one(storage.pool())
+        .await
+        .expect("count expired dossier");
+    assert_eq!(kept, 1);
 
     sqlx::query("DELETE FROM comptes_clients WHERE org_id = $1 AND id = $2")
         .bind(org.id)

@@ -182,7 +182,11 @@ async fn stale_account_batch_resumes_only_pending_items_and_keeps_checkpoint() {
     assert_eq!(service.reconcile_stale().await.unwrap(), 1);
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let resumed = loop {
-        let record = store.load("resumable").await.unwrap().unwrap();
+        let record = store
+            .load(uuid::Uuid::nil(), "resumable")
+            .await
+            .unwrap()
+            .unwrap();
         if record.state == BatchState::Completed {
             break record;
         }
@@ -270,12 +274,17 @@ impl BatchStore for FailFirstUpdatesStore {
         self.inner.insert(record).await
     }
 
-    async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError> {
-        self.inner.load(batch_id).await
+    async fn load(
+        &self,
+        org_id: uuid::Uuid,
+        batch_id: &str,
+    ) -> Result<Option<BatchRecord>, BatchStoreError> {
+        self.inner.load(org_id, batch_id).await
     }
 
     async fn update(
         &self,
+        org_id: uuid::Uuid,
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError> {
@@ -283,7 +292,7 @@ impl BatchStore for FailFirstUpdatesStore {
             self.remaining.fetch_sub(1, Ordering::SeqCst);
             return Err(BatchStoreError("database write failed".to_string()));
         }
-        self.inner.update(batch_id, mutate).await
+        self.inner.update(org_id, batch_id, mutate).await
     }
 
     async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError> {
@@ -408,6 +417,7 @@ async fn status_reports_per_url_progress_as_each_url_finishes() {
         .await
         .expect("create json");
     let id = body["batch_id"].as_str().expect("batch_id").to_string();
+    assert_eq!(body["execution_mode"], "fan_out");
 
     // Nothing released yet: both URLs must still be pending, and the batch
     // must not claim to be finished.
@@ -487,10 +497,13 @@ async fn final_results_aggregate_only_the_urls_that_produced_an_audit() {
     let id = body["batch_id"].as_str().expect("batch_id").to_string();
     poll_until(addr, &id, None, |b| b["state"] == "completed").await;
     let settled: Value = status(addr, &id).await.json().await.expect("status json");
+    assert_eq!(settled["execution_mode"], "fan_out");
     assert_eq!(settled["error"], Value::Null);
 
     let aggregated: Value = results(addr, &id).await.json().await.expect("results json");
+    assert_eq!(aggregated["execution_mode"], "fan_out");
     assert_eq!(aggregated["audited"], 2);
+    assert_eq!(aggregated["taux_global_moyen_denominator"], 2);
     assert_eq!(aggregated["failed"], 1);
     // The failed URL must not be averaged in as a zero.
     assert_eq!(aggregated["taux_global_moyen"], 70.0);
@@ -665,7 +678,11 @@ async fn reconciliation_resumes_batches_left_running_by_a_restart() {
     assert_eq!(service.reconcile_stale().await.expect("reconcile"), 1);
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let stale = loop {
-        let stale = store.load("stale").await.expect("load").expect("present");
+        let stale = store
+            .load(uuid::Uuid::nil(), "stale")
+            .await
+            .expect("load")
+            .expect("present");
         if stale.state == BatchState::Completed {
             break stale;
         }
@@ -676,7 +693,7 @@ async fn reconciliation_resumes_batches_left_running_by_a_restart() {
     assert!(stale.error.is_none());
     assert_eq!(stale.urls[0].state, rgaa_api::batch::UrlState::Completed);
     let settled = store
-        .load("already-done")
+        .load(uuid::Uuid::nil(), "already-done")
         .await
         .expect("load")
         .expect("present");
@@ -755,16 +772,21 @@ impl BatchStore for OneAccountStore {
         self.inner.insert(record).await
     }
 
-    async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError> {
-        self.inner.load(batch_id).await
+    async fn load(
+        &self,
+        org_id: uuid::Uuid,
+        batch_id: &str,
+    ) -> Result<Option<BatchRecord>, BatchStoreError> {
+        self.inner.load(org_id, batch_id).await
     }
 
     async fn update(
         &self,
+        org_id: uuid::Uuid,
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError> {
-        self.inner.update(batch_id, mutate).await
+        self.inner.update(org_id, batch_id, mutate).await
     }
 
     async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError> {
@@ -1016,6 +1038,7 @@ async fn a_reclaimed_batch_rejects_the_former_runner_checkpoint_and_settlement()
         Utc::now(),
     );
     record.runner_lease_until = Some(Utc::now() - ChronoDuration::seconds(1));
+    let record_org = record.org_id;
     store.insert(&record).await.unwrap();
     let runner = Arc::new(TakeoverRunner {
         calls: AtomicUsize::new(0),
@@ -1034,7 +1057,7 @@ async fn a_reclaimed_batch_rejects_the_former_runner_checkpoint_and_settlement()
     assert_eq!(service.reconcile_stale().await.unwrap(), 1);
     assert_eq!(
         store
-            .load("takeover")
+            .load(record_org, "takeover")
             .await
             .unwrap()
             .unwrap()
@@ -1045,7 +1068,14 @@ async fn a_reclaimed_batch_rejects_the_former_runner_checkpoint_and_settlement()
     // A second instance reclaims it; its runner completes the batch.
     assert_eq!(service.reconcile_stale().await.unwrap(), 1);
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while store.load("takeover").await.unwrap().unwrap().state != BatchState::Completed {
+    while store
+        .load(record_org, "takeover")
+        .await
+        .unwrap()
+        .unwrap()
+        .state
+        != BatchState::Completed
+    {
         assert!(
             std::time::Instant::now() < deadline,
             "current runner did not settle"
@@ -1058,7 +1088,7 @@ async fn a_reclaimed_batch_rejects_the_former_runner_checkpoint_and_settlement()
     runner.release_former.notify_one();
     runner.former_done.notified().await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let record = store.load("takeover").await.unwrap().unwrap();
+    let record = store.load(record_org, "takeover").await.unwrap().unwrap();
     assert_eq!(record.runner_generation, 2);
     assert_eq!(record.state, BatchState::Completed);
     assert_eq!(record.error, None);
