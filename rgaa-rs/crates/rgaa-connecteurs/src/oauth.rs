@@ -128,7 +128,7 @@ impl PassageRecherche<'_> {
         if self
             .dernier
             .as_ref()
-            .is_none_or(|(precedente, signature, export)| {
+            .map_or(true, |(precedente, signature, export)| {
                 precedente != demande
                     || signature != &mandat
                     || export.donnees.tronque
@@ -139,9 +139,14 @@ impl PassageRecherche<'_> {
             self.dernier = None;
             let export = self
                 .connecteurs
-                .importer_recherche(self.compte, demande, identifiant_externe, periode)
+                .importer_sous_mandat(self.compte, demande, identifiant_externe, periode, accord)
                 .await?;
             self.dernier = Some((demande.clone(), mandat, export));
+        } else {
+            // Le client peut avoir retiré son consentement chez Google depuis la collecte.
+            self.connecteurs
+                .jeton_acces(&accord.rafraichissement)
+                .await?;
         }
         Ok(&self.dernier.as_ref().expect("export chargé").2)
     }
@@ -347,9 +352,18 @@ impl Connecteurs {
         compte: Uuid,
         demande: &DemandeRecherche,
     ) -> Result<RapportRechercheComplet, Erreur> {
+        let accord = self.accord(compte, SearchConsole::ID)?;
+        self.collecter_sous_mandat(compte, demande, &accord).await
+    }
+
+    async fn collecter_sous_mandat(
+        &self,
+        compte: Uuid,
+        demande: &DemandeRecherche,
+        accord: &Accord,
+    ) -> Result<RapportRechercheComplet, Erreur> {
         let definition = self.catalogue.actif(SearchConsole::ID)?;
         let api = definition.api.as_ref().ok_or(Erreur::Desactive)?;
-        let accord = self.accord(compte, SearchConsole::ID)?;
         // Valider avant tout appel réseau : une demande invalide ne consomme
         // ni jeton ni quota.
         SearchConsole::appel(api, demande)?;
@@ -451,9 +465,21 @@ impl Connecteurs {
         identifiant_externe: &str,
         periode: &str,
     ) -> Result<Observation<RapportRechercheComplet>, Erreur> {
-        let definition = self.catalogue.actif(SearchConsole::ID)?;
         let accord = self.accord(compte, SearchConsole::ID)?;
-        let donnees = self.interroger_recherche(compte, demande).await?;
+        self.importer_sous_mandat(compte, demande, identifiant_externe, periode, accord)
+            .await
+    }
+
+    async fn importer_sous_mandat(
+        &self,
+        compte: Uuid,
+        demande: &DemandeRecherche,
+        identifiant_externe: &str,
+        periode: &str,
+        accord: Accord,
+    ) -> Result<Observation<RapportRechercheComplet>, Erreur> {
+        let definition = self.catalogue.actif(SearchConsole::ID)?;
+        let donnees = self.collecter_sous_mandat(compte, demande, &accord).await?;
         let canonique = serde_json::to_value(&donnees).map_err(|_| Erreur::Reponse)?;
         let contenu = serde_json::to_vec(&canonique).map_err(|_| Erreur::Reponse)?;
         Ok(Observation {

@@ -996,6 +996,12 @@ async fn export_device_par_passage() {
             assert_eq!(export.donnees.nombre_lignes, 1);
             assert_eq!(export.donnees.lignes[0].cles, ["test", appareil]);
         }
+        banc.faux.lock().unwrap().refus_jeton = true;
+        assert!(matches!(
+            passage.importer_recherche(&mobile, "site", "28j").await,
+            Err(Erreur::AutorisationRetiree)
+        ));
+        banc.faux.lock().unwrap().refus_jeton = false;
     }
     let offsets: Vec<_> = banc
         .faux
