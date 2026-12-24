@@ -11,6 +11,7 @@ use rgaa_core::{
     ConformityStatus, CriterionResult, CriterionStatus, PageResult, RgaaCatalog, RgaaCriteria,
 };
 
+pub mod ara;
 pub mod auto_research;
 pub mod brand;
 pub mod declaration;

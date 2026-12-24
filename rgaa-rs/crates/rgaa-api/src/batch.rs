@@ -743,7 +743,10 @@ impl BatchStore for PostgresBatchStore {
             None
         } else {
             sqlx::query_scalar(
-                "INSERT INTO quota_usage (org_id, mois, urls) VALUES ($1, $2, $3)                  ON CONFLICT (org_id, mois) DO UPDATE SET urls = quota_usage.urls + EXCLUDED.urls                  WHERE $4::bigint IS NULL OR quota_usage.urls + EXCLUDED.urls <= $4                  RETURNING urls",
+                r"INSERT INTO quota_usage (org_id, mois, urls) VALUES ($1, $2, $3)
+                 ON CONFLICT (org_id, mois) DO UPDATE SET urls = quota_usage.urls + EXCLUDED.urls
+                 WHERE $4::bigint IS NULL OR quota_usage.urls + EXCLUDED.urls <= $4
+                 RETURNING urls",
             )
             .bind(org_id)
             .bind(month)
@@ -919,6 +922,9 @@ pub struct BatchService {
     /// load. Holding a permit for the batch's lifetime keeps total in-flight
     /// audits at the pipeline's own bound.
     run_slots: Arc<Semaphore>,
+    /// Serializes "count the running batches, then insert the new one" for
+    /// organizations with a simultaneous-batch quota; see [`Self::admit_quota`].
+    admission: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl BatchService {
@@ -937,6 +943,7 @@ impl BatchService {
             runner,
             clock,
             license,
+            admission: Arc::new(tokio::sync::Mutex::new(())),
             run_slots: Arc::new(Semaphore::new(
                 std::env::var("RGAA_BATCH_MAX_CONCURRENT_BATCHES")
                     .ok()
@@ -970,17 +977,25 @@ impl BatchService {
 
     /// Admits a batch of `urls` URLs against the organization's quotas, or
     /// returns the refusal. Refuses only a *new* batch: a running one is never
-    /// cut. shortcut: the simultaneous-batch check is read-then-insert, so two
-    /// racing creations can overshoot by one; make it atomic if a plan sells
-    /// that limit as a hard guarantee.
-    async fn admit_quota(&self, org_id: Uuid, urls: u64) -> Result<(), Box<Response>> {
+    /// cut. When the plan limits simultaneous batches, the returned guard must
+    /// be held until the batch record is inserted: the count and the insert
+    /// are otherwise a check-then-act and N racing creations all pass.
+    /// shortcut: the guard is process-local, so several API replicas can still
+    /// overshoot; move it to a Postgres advisory lock if that is deployed.
+    async fn admit_quota(
+        &self,
+        org_id: Uuid,
+        urls: u64,
+    ) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, Box<Response>> {
         let now = self.now();
         let internal = |error: BatchStoreError| {
             tracing::error!(%error, "quota check failed");
             Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response())
         };
         let limits = self.store.quota_limits(org_id).await.map_err(internal)?;
+        let mut admission = None;
         if let Some(max) = limits.batches_simultanes {
+            admission = Some(Arc::clone(&self.admission).lock_owned().await);
             let running = self.store.running_batches(org_id).await.map_err(internal)?;
             if running >= max as usize {
                 METRICS.quota_refused(QuotaKind::BatchesSimultanes);
@@ -1002,7 +1017,7 @@ impl BatchService {
             .await
             .map_err(internal)?
         {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(admission),
             Err(used) => {
                 METRICS.quota_refused(QuotaKind::UrlsMensuel);
                 Err(Box::new(
@@ -1466,12 +1481,13 @@ pub async fn create_batch(
     let cost = u32::try_from(payload.urls.len()).unwrap_or(u32::MAX);
     // Plan quotas come first: a refused batch consumes nothing, and the
     // licence units below are only spent once the quota has admitted it.
-    if let Err(response) = service
+    let _admission = match service
         .admit_quota(batch_org(&auth), payload.urls.len() as u64)
         .await
     {
-        return *response;
-    }
+        Ok(admission) => admission,
+        Err(response) => return *response,
+    };
     let admission = match service
         .license
         .clone()
@@ -1659,12 +1675,12 @@ fn spawn_batch(service: BatchService, record: BatchRecord, generation: u64) {
 
         // Keep the number of active batches bounded. A queued batch stays
         // Pending and readable until a slot frees.
-        METRICS.batch_queued();
+        let mut gauge = METRICS.batch_queued();
         let _slot = run_slots
             .acquire()
             .await
             .expect("batch run slots are never closed");
-        METRICS.batch_started();
+        gauge.started();
         let started = std::time::Instant::now();
 
         // The orchestrator's observer is synchronous while a store write is
@@ -1788,7 +1804,7 @@ fn spawn_batch(service: BatchService, record: BatchRecord, generation: u64) {
             },
         };
         heartbeat.abort();
-        METRICS.batch_finished(state == BatchState::Failed, started.elapsed());
+        gauge.finished(state == BatchState::Failed, started.elapsed());
         for attempt in 0..3 {
             match update_as_runner(&*service.store, org_id, &batch_id, generation, &|record| {
                 if force || record.state != BatchState::Completed {
