@@ -115,6 +115,25 @@ mod tests {
     }
 
     #[test]
+    fn alias_sunset_signals_name_the_same_day() {
+        assert!(ALIAS_COMPATIBILITY_NOTICE.contains(ALIAS_SUNSET_DATE));
+        let [year, month, day] = ALIAS_SUNSET_DATE.split('-').collect::<Vec<_>>()[..] else {
+            panic!("ISO date expected");
+        };
+        let month = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ][month.parse::<usize>().expect("month") - 1];
+        let http = ALIAS_SUNSET_HTTP_DATE;
+        assert!(
+            http.contains(&format!(
+                "{} {month} {year} 00:00:00 GMT",
+                day.parse::<u8>().unwrap()
+            )),
+            "{http} is not {ALIAS_SUNSET_DATE}"
+        );
+    }
+
+    #[test]
     fn every_alias_dispatches_like_its_canonical_name() {
         for (alias, canonical) in LEGACY_ALIASES {
             assert_eq!(group_of_tool(alias), group_of_tool(canonical), "{alias}");

@@ -56,6 +56,25 @@ impl CapabilityProfile {
         }
     }
 
+    /// Profile name as accepted by [`Self::parse`].
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Minimal => "minimal",
+            Self::A11y => "a11y",
+            Self::Seo => "seo",
+            Self::Account => "account",
+            Self::Developer => "developer",
+        }
+    }
+
+    /// Narrowest profile that lists `entry`, so the published reference follows [`Self::includes`].
+    pub fn narrowest_for(entry: &ToolEntry) -> Self {
+        [Self::Minimal, Self::A11y, Self::Seo, Self::Account]
+            .into_iter()
+            .find(|profile| profile.includes(entry))
+            .unwrap_or(Self::Developer)
+    }
+
     /// Whether the profile includes a canonical registry entry.
     pub fn includes(self, entry: &ToolEntry) -> bool {
         match self {
@@ -239,11 +258,7 @@ pub fn markdown_reference() -> String {
     );
     for entry in TOOLS {
         use std::fmt::Write as _;
-        let profile = if entry.group == "compte" {
-            "account"
-        } else {
-            "specialized"
-        };
+        let profile = CapabilityProfile::narrowest_for(entry).name();
         let license = match entry.license {
             ToolLicense::Exempt => "exempt".to_owned(),
             ToolLicense::Access(feature) => format!("access:{feature}"),
