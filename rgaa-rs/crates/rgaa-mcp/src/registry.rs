@@ -68,7 +68,6 @@ impl CapabilityProfile {
                     | "audit.batch_result"
                     | "a11y.get_audit_result"
                     | "a11y.list_audits"
-                    | "a11y.valider_echantillon"
                     | "catalog.search"
             ),
             Self::A11y => matches!(entry.group, "a11y" | "depot" | "eaa"),
