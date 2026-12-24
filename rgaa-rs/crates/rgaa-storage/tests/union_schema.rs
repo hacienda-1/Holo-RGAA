@@ -103,6 +103,7 @@ async fn union_schema_supports_every_live_api_path() {
 
 fn sample_audit_result(audit_id: &str) -> AuditResult {
     AuditResult {
+        cost: None,
         audit_run: None,
         audit_id: audit_id.to_string(),
         navigateur_audit: None,

@@ -332,6 +332,7 @@ mod tests {
     #[test]
     fn audit_result_dto_exposes_domain_observations_and_keeps_rgaa_summary() {
         let result = AuditResult {
+            cost: None,
             audit_run: None,
             audit_id: "seo-audit".into(),
             url: "https://example.test".into(),
