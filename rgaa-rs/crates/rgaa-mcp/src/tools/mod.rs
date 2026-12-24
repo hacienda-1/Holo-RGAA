@@ -24,8 +24,8 @@ pub use lint::*;
 pub use remediate::*;
 pub use rgesn::*;
 pub use seo::{
-    collecter_performance, CollectPerformanceInput, EvaluateSeoInput, NoSeoImports, SeoImport,
-    SeoImportProvider, SeoRunBinding, SeoSnapshotInput,
+    collecter_performance, AssetKind, AssetRecord, CollectPerformanceInput, EvaluateSeoInput,
+    NoSeoImports, SeoImport, SeoImportProvider, SeoRunBinding, SeoSnapshotInput,
 };
 pub use source_map::*;
 pub use verify_fix::*;

@@ -19,6 +19,7 @@ use axum::{
     Json, Router,
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use rgaa_storage::begin_tenant;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::collections::{HashMap, HashSet};
@@ -267,9 +268,17 @@ pub trait BatchStore: Send + Sync {
         Ok(true)
     }
     async fn insert(&self, record: &BatchRecord) -> Result<(), BatchStoreError>;
-    async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError>;
+    /// `org_id` is the tenant the batch belongs to: Postgres row-level security
+    /// hides every other organization's batches, so it cannot be looked up
+    /// by `batch_id` alone.
+    async fn load(
+        &self,
+        org_id: Uuid,
+        batch_id: &str,
+    ) -> Result<Option<BatchRecord>, BatchStoreError>;
     async fn update(
         &self,
+        org_id: Uuid,
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError>;
@@ -311,12 +320,17 @@ impl BatchStore for InMemoryBatchStore {
         Ok(())
     }
 
-    async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError> {
+    async fn load(
+        &self,
+        _org_id: Uuid,
+        batch_id: &str,
+    ) -> Result<Option<BatchRecord>, BatchStoreError> {
         Ok(self.lock().get(batch_id).cloned())
     }
 
     async fn update(
         &self,
+        _org_id: Uuid,
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError> {
@@ -362,6 +376,16 @@ impl PostgresBatchStore {
     }
 }
 
+impl PostgresBatchStore {
+    /// `organizations` is not under row-level security.
+    async fn org_ids(&self) -> Result<Vec<Uuid>, BatchStoreError> {
+        sqlx::query_scalar("SELECT id FROM organizations")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(store_err)
+    }
+}
+
 fn store_err(e: impl std::fmt::Display) -> BatchStoreError {
     BatchStoreError(e.to_string())
 }
@@ -373,18 +397,22 @@ impl BatchStore for PostgresBatchStore {
         org_id: Uuid,
         compte_id: Uuid,
     ) -> Result<bool, BatchStoreError> {
+        let mut tx = begin_tenant(&self.pool, org_id).await.map_err(store_err)?;
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM comptes_clients WHERE org_id = $1 AND id = $2)",
         )
         .bind(org_id)
         .bind(compte_id)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(store_err)
     }
 
     async fn insert(&self, record: &BatchRecord) -> Result<(), BatchStoreError> {
         let json = serde_json::to_value(record).map_err(store_err)?;
+        let mut tx = begin_tenant(&self.pool, record.org_id)
+            .await
+            .map_err(store_err)?;
         sqlx::query(
             "INSERT INTO audit_batches (batch_id, record, org_id, compte_id, created_at, expires_at) \
              VALUES ($1, $2, $3, $4, $5, $6)",
@@ -395,17 +423,23 @@ impl BatchStore for PostgresBatchStore {
         .bind(record.compte_id)
         .bind(record.created_at)
         .bind(record.expires_at)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(store_err)?;
+        tx.commit().await.map_err(store_err)?;
         Ok(())
     }
 
-    async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError> {
+    async fn load(
+        &self,
+        org_id: Uuid,
+        batch_id: &str,
+    ) -> Result<Option<BatchRecord>, BatchStoreError> {
+        let mut tx = begin_tenant(&self.pool, org_id).await.map_err(store_err)?;
         let row: Option<(sqlx::types::Json<BatchRecord>,)> =
             sqlx::query_as("SELECT record FROM audit_batches WHERE batch_id = $1")
                 .bind(batch_id)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *tx)
                 .await
                 .map_err(store_err)?;
         Ok(row.map(|(r,)| r.0))
@@ -413,13 +447,14 @@ impl BatchStore for PostgresBatchStore {
 
     async fn update(
         &self,
+        org_id: Uuid,
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError> {
         // `FOR UPDATE` inside the transaction: two URLs of the same batch
         // finishing concurrently would otherwise both read the pre-update
         // document and the second write would erase the first's progress.
-        let mut tx = self.pool.begin().await.map_err(store_err)?;
+        let mut tx = begin_tenant(&self.pool, org_id).await.map_err(store_err)?;
         let row: Option<(sqlx::types::Json<BatchRecord>,)> =
             sqlx::query_as("SELECT record FROM audit_batches WHERE batch_id = $1 FOR UPDATE")
                 .bind(batch_id)
@@ -446,21 +481,35 @@ impl BatchStore for PostgresBatchStore {
         // Query the JSONB document, not a gossip column: `state` lives only
         // inside `record`, and adding a synchronised column would need a
         // migration every time the record shape changed.
-        let rows: Vec<(sqlx::types::Json<BatchRecord>,)> =
-            sqlx::query_as("SELECT record FROM audit_batches WHERE record->>'state' = 'running'")
-                .fetch_all(&self.pool)
-                .await
-                .map_err(store_err)?;
-        Ok(rows.into_iter().map(|(r,)| r.0).collect())
+        // Cross-organization maintenance: row-level security shows one
+        // organization per transaction, so visit each in turn.
+        let mut active = Vec::new();
+        for org_id in self.org_ids().await? {
+            let mut tx = begin_tenant(&self.pool, org_id).await.map_err(store_err)?;
+            let rows: Vec<(sqlx::types::Json<BatchRecord>,)> = sqlx::query_as(
+                "SELECT record FROM audit_batches WHERE record->>'state' = 'running'",
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(store_err)?;
+            active.extend(rows.into_iter().map(|(r,)| r.0));
+        }
+        Ok(active)
     }
 
     async fn purge_expired(&self, now: DateTime<Utc>) -> Result<u64, BatchStoreError> {
-        let result = sqlx::query("DELETE FROM audit_batches WHERE expires_at <= $1")
-            .bind(now)
-            .execute(&self.pool)
-            .await
-            .map_err(store_err)?;
-        Ok(result.rows_affected())
+        let mut purged = 0;
+        for org_id in self.org_ids().await? {
+            let mut tx = begin_tenant(&self.pool, org_id).await.map_err(store_err)?;
+            purged += sqlx::query("DELETE FROM audit_batches WHERE expires_at <= $1")
+                .bind(now)
+                .execute(&mut *tx)
+                .await
+                .map_err(store_err)?
+                .rows_affected();
+            tx.commit().await.map_err(store_err)?;
+        }
+        Ok(purged)
     }
 }
 
@@ -606,7 +655,7 @@ impl BatchService {
     ) -> Result<BatchRecord, StatusCode> {
         let record = self
             .store
-            .load(batch_id)
+            .load(org_id, batch_id)
             .await
             .map_err(|e| {
                 tracing::error!(batch_id, error = %e, "batch store read failed");
@@ -656,7 +705,7 @@ impl BatchService {
             let did_reconcile = std::sync::atomic::AtomicBool::new(false);
             match self
                 .store
-                .update(&batch_id, &|r| {
+                .update(record.org_id, &batch_id, &|r| {
                     did_reconcile.store(
                         r.claim_after_restart(now),
                         std::sync::atomic::Ordering::Relaxed,
@@ -666,7 +715,7 @@ impl BatchService {
             {
                 Ok(()) => {
                     if did_reconcile.load(std::sync::atomic::Ordering::Relaxed) {
-                        if let Some(resumed) = self.store.load(&batch_id).await? {
+                        if let Some(resumed) = self.store.load(record.org_id, &batch_id).await? {
                             if resumed.state == BatchState::Running {
                                 reconciled += 1;
                                 spawn_batch(self.clone(), resumed);
@@ -707,6 +756,7 @@ pub struct CreateBatchRequest {
 
 #[derive(Serialize)]
 pub struct CreateBatchResponse {
+    pub execution_mode: &'static str,
     pub batch_id: String,
     pub state: BatchState,
     pub url_count: usize,
@@ -715,6 +765,7 @@ pub struct CreateBatchResponse {
 
 #[derive(Serialize)]
 pub struct BatchStatusResponse {
+    pub execution_mode: &'static str,
     pub batch_id: String,
     pub compte_id: Option<Uuid>,
     pub state: BatchState,
@@ -732,11 +783,14 @@ pub struct BatchStatusResponse {
 
 #[derive(Serialize)]
 pub struct BatchResultsResponse {
+    pub execution_mode: &'static str,
     pub batch_id: String,
     pub compte_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     pub audited: usize,
+    /// Denominator used by `taux_global_moyen` (the successfully audited URLs).
+    pub taux_global_moyen_denominator: usize,
     pub failed: usize,
     /// Mean `taux_global` over the URLs that produced a result. `None` when
     /// every URL failed — an average of nothing is not zero conformity.
@@ -895,7 +949,7 @@ pub async fn create_batch(
         }
     }
     if let Some(batch_id) = payload.batch_id.as_deref() {
-        match service.store.load(batch_id).await {
+        match service.store.load(batch_org(&auth), batch_id).await {
             Ok(Some(existing))
                 if existing.org_id == batch_org(&auth)
                     && existing.compte_id == payload.compte_id =>
@@ -903,6 +957,7 @@ pub async fn create_batch(
                 return (
                     StatusCode::ACCEPTED,
                     Json(CreateBatchResponse {
+                        execution_mode: "fan_out",
                         batch_id: existing.batch_id,
                         state: existing.state,
                         url_count: existing.urls.len(),
@@ -978,11 +1033,12 @@ pub async fn create_batch(
     // event never has to be withdrawn.
     if let Err(e) = service.store.insert(&record).await {
         if idempotent {
-            if let Ok(Some(existing)) = service.store.load(&record.batch_id).await {
+            if let Ok(Some(existing)) = service.store.load(record.org_id, &record.batch_id).await {
                 if existing.org_id == record.org_id && existing.compte_id == record.compte_id {
                     return (
                         StatusCode::ACCEPTED,
                         Json(CreateBatchResponse {
+                            execution_mode: "fan_out",
                             batch_id: existing.batch_id,
                             state: existing.state,
                             url_count: existing.urls.len(),
@@ -1007,6 +1063,7 @@ pub async fn create_batch(
     }
 
     let response = CreateBatchResponse {
+        execution_mode: "fan_out",
         batch_id: record.batch_id.clone(),
         state: record.state,
         url_count: record.urls.len(),
@@ -1061,7 +1118,7 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
             loop {
                 interval.tick().await;
                 if let Err(error) = lease_store
-                    .update(&lease_batch_id, &|record| {
+                    .update(org_id, &lease_batch_id, &|record| {
                         record.runner_lease_until = Some(lease_clock() + BATCH_RUNNER_LEASE);
                     })
                     .await
@@ -1090,19 +1147,24 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
 
         let writer_store = Arc::clone(&service.store);
         let writer_batch_id = batch_id.clone();
+        let writer_org_id = org_id;
         let writer_error = Arc::clone(&infrastructure_error);
         let writer = tokio::spawn(async move {
             while let Some((item_id, outcome)) = rx.recv().await {
                 let update = writer_store
-                    .update(&writer_batch_id, &move |record: &mut BatchRecord| {
-                        record.record_summary(
-                            item_id,
-                            outcome
-                                .as_ref()
-                                .map(|(id, rate, state)| (id.as_str(), *rate, state.as_str()))
-                                .map_err(String::as_str),
-                        );
-                    })
+                    .update(
+                        writer_org_id,
+                        &writer_batch_id,
+                        &move |record: &mut BatchRecord| {
+                            record.record_summary(
+                                item_id,
+                                outcome
+                                    .as_ref()
+                                    .map(|(id, rate, state)| (id.as_str(), *rate, state.as_str()))
+                                    .map_err(String::as_str),
+                            );
+                        },
+                    )
                     .await;
                 if let Err(e) = update {
                     tracing::error!(batch_id = writer_batch_id, error = %e, "failed to record batch progress");
@@ -1204,7 +1266,7 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
         for attempt in 0..3 {
             match service
                 .store
-                .update(&batch_id, &|record: &mut BatchRecord| {
+                .update(org_id, &batch_id, &|record: &mut BatchRecord| {
                     if force || record.state != BatchState::Completed {
                         record.fail_pending_as(&reason, state);
                         if !force {
@@ -1248,6 +1310,7 @@ pub async fn get_batch_status(
     let pending = count_state(&record, UrlState::Pending);
 
     Ok(Json(BatchStatusResponse {
+        execution_mode: "fan_out",
         batch_id: record.batch_id.clone(),
         compte_id: record.compte_id,
         state: record.state,
@@ -1292,12 +1355,15 @@ pub async fn get_batch_results(
         Some(scores.iter().sum::<f64>() / scores.len() as f64)
     };
 
+    let audited = count_state(&record, UrlState::Completed);
     Ok(Json(BatchResultsResponse {
+        execution_mode: "fan_out",
         batch_id: record.batch_id.clone(),
         compte_id: record.compte_id,
         created_at: record.created_at,
         expires_at: record.expires_at,
-        audited: count_state(&record, UrlState::Completed),
+        audited,
+        taux_global_moyen_denominator: audited,
         failed: count_state(&record, UrlState::Failed),
         taux_global_moyen,
         error: record.error,
