@@ -18,7 +18,7 @@ Every one of the 106 criteria is classified in `rgaa-core/data/rgaa-4.1.2/automa
 | **Partially automatable** (`IaAssiste`) | 48 | MyIA LLM evaluates judgment-required criteria using page context (alt-text relevance, focus visibility, reading order, link purpose, media alternatives); low confidence escalates to `NeedsReview`, never a fake PASS |
 | **Not automatable** (`Manuel`) | 15 | Human decision guided by the IGT/test protocol; the result declares the audit incomplete until they are decided |
 
-These are catalog labels, not engine routing counts. Some `Deterministe` criteria are still decided by partial DOM probes and some `IaAssiste` criteria use axe evidence first; partial mechanisms can only produce `Fail`/`NeedsReview`, never a conformant `Pass`.
+These are catalog labels, not engine routing counts. Some `Deterministe` criteria are still decided by partial DOM probes and some `IaAssiste` criteria use axe evidence first; partial mechanisms can only produce `Fail`/`NeedsReview`, never a conformant `Pass`. The 23 criteria decided by a partial probe, with why each one is partial and what is missing, are listed in [docs/sondes-partielles.md](docs/sondes-partielles.md).
 
 Every finding ships with DOM node, AXTree path, screenshot hash, and justification. `rgaa-remediation` turns verdicts into framework-aware patches (React/Vue/Angular/vanilla) that the agent re-verifies against a fresh screenshot.
 
