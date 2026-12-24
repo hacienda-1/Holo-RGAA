@@ -9,8 +9,10 @@
 //! a request from leaving is Obscura's own SSRF guard (pinned 0.2.4), which validates every URL
 //! (redirect hops and subresources included) and re-checks, at connect time, the addresses a name
 //! actually resolves to, so DNS rebinding between this validation and the browser connect is
-//! refused too. `rgaa-obscura/tests/egress_guard.rs` proves it per scenario (#659); re-run it on
-//! every Obscura upgrade. Never set `OBSCURA_ALLOW_PRIVATE_NETWORK` outside tests.
+//! refused too. `rgaa-obscura/tests/egress_guard.rs` checks it on the pinned binary (#659) for
+//! private subresources, a script redirect and a private name resolved at connect time; HTTP 3xx
+//! hops rely on Obscura's per-hop check and have no test here. Re-run it on every Obscura upgrade.
+//! Never set `OBSCURA_ALLOW_PRIVATE_NETWORK` outside tests.
 
 use std::collections::HashMap;
 use std::future::Future;
