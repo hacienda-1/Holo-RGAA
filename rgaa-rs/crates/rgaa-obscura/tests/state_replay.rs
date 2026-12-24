@@ -69,6 +69,7 @@ fn request(url: &str, click: bool) -> StateReplayRequest {
         steps,
         viewport: Some((1280, 800)),
         target_selector: Some("#logo".into()),
+        timeout: Some(std::time::Duration::from_secs(60)),
     }
 }
 

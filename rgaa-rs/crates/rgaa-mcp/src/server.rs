@@ -2151,6 +2151,8 @@ macro_rules! tool_router_impl {
                         .map(serde_json::from_value)
                         .collect::<Result<Vec<rgaa_core::Finding>, _>>()
                         .map_err(|e| invalid("reference_findings must be Findings", e))?;
+                    check_reference_finding(&reference, &finding)
+                        .map_err(|message| McpFailure::invalid(message).into_error_data())?;
                     for url in navigation_urls(&reference) {
                         validate_analyze_egress(url)
                             .await
@@ -2162,9 +2164,12 @@ macro_rules! tool_router_impl {
                             .unwrap_or(DEFAULT_REPLAY_TIMEOUT_MS)
                             .clamp(1, MAX_REPLAY_TIMEOUT_MS),
                     );
-                    let replay = match replay_request(&reference, &input.fill_values) {
+                    // The budget is enforced inside the browser session so its tab is
+                    // always closed; this outer bound only backstops connect and close.
+                    let backstop = budget + std::time::Duration::from_secs(60);
+                    let replay = match replay_request(&reference, &input.fill_values, budget) {
                         Err(message) => Err(message),
-                        Ok(steps) => match tokio::time::timeout(budget, self.guided_service.replay(steps)).await {
+                        Ok(steps) => match tokio::time::timeout(backstop, self.guided_service.replay(steps)).await {
                             Err(_) => Ok(rgaa_obscura::StateReplay {
                                 run: rgaa_obscura::GuidedRunResult {
                                     terminated_reason: rgaa_obscura::TerminationReason::Timeout,

@@ -240,6 +240,10 @@ impl ReplayReference {
 
     // Lecture seule, pour que l'exécuteur du rejeu reproduise ces conditions.
     #[must_use]
+    pub fn finding_id(&self) -> &str {
+        &self.finding_id
+    }
+    #[must_use]
     pub fn final_url(&self) -> &str {
         &self.final_url
     }

@@ -1456,7 +1456,20 @@ impl ObscuraBridge {
         request: &StateReplayRequest,
     ) -> Result<StateReplay, ObscuraError> {
         let mut executor = guided::ObscuraGuidedExecutor::connect(self).await?;
-        let result = executor.replay_state(request).await;
+        let replay = executor.replay_state(request);
+        let result = match request.timeout {
+            Some(budget) => timeout(budget, replay).await.unwrap_or_else(|_| {
+                Ok(StateReplay {
+                    run: GuidedRunResult {
+                        terminated_reason: TerminationReason::Timeout,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+            }),
+            None => replay.await,
+        };
+        // Toujours fermer l'onglet, y compris après un dépassement de budget.
         let cleanup = executor.close().await;
         match (result, cleanup) {
             (Ok(replay), Ok(())) => Ok(replay),

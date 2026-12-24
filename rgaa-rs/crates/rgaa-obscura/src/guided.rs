@@ -365,6 +365,9 @@ pub struct StateReplayRequest {
     pub viewport: Option<(u32, u32)>,
     /// Sélecteur de la cible, compté dans l'état rejoué.
     pub target_selector: Option<String>,
+    /// Budget du rejeu, borné dans la session pour que l'onglet soit toujours
+    /// fermé ; au-delà, le rejeu se termine en `Timeout`. `None` : sans borne.
+    pub timeout: Option<std::time::Duration>,
 }
 
 /// Ce que le rejeu a produit. `findings` et `final_url` ne sont remplis que si

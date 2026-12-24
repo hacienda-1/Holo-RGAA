@@ -43,7 +43,46 @@ pub struct VerifyReplayRequest {
     pub timeout_ms: Option<u64>,
 }
 
-/// Every URL the replay will open: egress must allow each before the browser starts.
+/// The reference and its finding must describe the same target on the same
+/// page: otherwise no replayed finding could match and a defect still present
+/// would read as `fixed`.
+///
+/// # Errors
+///
+/// The finding's id, URL or target differs from the reference.
+pub fn check_reference_finding(
+    reference: &ReplayReference,
+    finding: &Finding,
+) -> Result<(), String> {
+    if finding.id != reference.finding_id() {
+        return Err("reference_finding.id differs from reference.finding_id".into());
+    }
+    if finding.url != reference.final_url() {
+        return Err("reference_finding.url differs from reference.final_url".into());
+    }
+    if reference.target().selector.as_deref() != Some(finding.target.as_str()) {
+        return Err("reference_finding.target differs from reference.target.selector".into());
+    }
+    Ok(())
+}
+
+/// Element references valid in a fresh tab: `ax-role=…;name=…` only. Explore's
+/// `@eN` and `ax:<backend id>` belong to the recording session, and replayed
+/// elsewhere they fail or hit another node.
+fn stable_reference(action: &Value) -> Result<String, String> {
+    let reference = text(action, "reference")?;
+    if reference.starts_with("ax-role=") && reference.contains(";name=") {
+        Ok(reference)
+    } else {
+        Err(format!(
+            "reference '{reference}' is bound to the recording session; replay needs ax-role=…;name=…"
+        ))
+    }
+}
+
+/// Every URL the replay will open: egress must allow each before the browser
+/// starts. Links followed and redirects during the replay are held by the
+/// pinned Obscura's own guard, which checks every address it connects to (#659).
 pub fn navigation_urls(reference: &ReplayReference) -> Vec<&str> {
     std::iter::once(reference.final_url())
         .chain(
@@ -89,6 +128,7 @@ fn text(action: &Value, field: &str) -> Result<String, String> {
 pub fn replay_request(
     reference: &ReplayReference,
     fill_values: &BTreeMap<String, String>,
+    timeout: std::time::Duration,
 ) -> Result<StateReplayRequest, String> {
     if !config_reproduced(reference.config()) {
         return Err("the reference configuration cannot be reproduced by the replay".into());
@@ -105,10 +145,10 @@ pub fn replay_request(
                 url: text(action, "url")?,
             },
             "click_ref" => GuidedStep::ClickRef {
-                reference: text(action, "reference")?,
+                reference: stable_reference(action)?,
             },
             "fill_ref" => {
-                let reference = text(action, "reference")?;
+                let reference = stable_reference(action)?;
                 let value = match fill_values.get(&reference) {
                     Some(value) => value.clone(),
                     None if action["requires_value"] == true => {
@@ -143,6 +183,7 @@ pub fn replay_request(
         steps,
         viewport: reference.viewport(),
         target_selector: reference.target().selector.clone(),
+        timeout: Some(timeout),
     })
 }
 
@@ -235,6 +276,7 @@ mod tests {
     use serde_json::json;
 
     const URL: &str = "https://example.test/page";
+    const BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 
     fn reference(actions: Value, config: Value) -> ReplayReference {
         serde_json::from_value(json!({
@@ -247,7 +289,7 @@ mod tests {
     }
 
     fn finding(status: CriterionStatus) -> Finding {
-        let mut finding = Finding::new("rgaa-1.1-image-alt-0");
+        let mut finding = Finding::new("f1");
         finding.rule = "image-alt".into();
         finding.criterion_id = Some("1.1".parse().expect("criterion"));
         finding.url = URL.into();
@@ -284,24 +326,24 @@ mod tests {
     #[test]
     fn steps_open_the_page_and_observe_after_each_state_change() {
         let reference = reference(
-            json!([{"kind": "click_ref", "reference": "ax:1"}, {"kind": "snapshot"},
-                   {"kind": "fill_ref", "reference": "ax:2", "requires_value": true},
+            json!([{"kind": "click_ref", "reference": "ax-role=button;name=Ouvrir"}, {"kind": "snapshot"},
+                   {"kind": "fill_ref", "reference": "ax-role=textbox;name=Nom", "requires_value": true},
                    {"kind": "press_key", "key": "Enter"}]),
             json!({}),
         );
-        let values = BTreeMap::from([("ax:2".to_owned(), "Ada".to_owned())]);
-        let request = replay_request(&reference, &values).expect("request");
+        let values = BTreeMap::from([("ax-role=textbox;name=Nom".to_owned(), "Ada".to_owned())]);
+        let request = replay_request(&reference, &values, BUDGET).expect("request");
         assert_eq!(
             request.steps,
             vec![
                 GuidedStep::Navigate { url: URL.into() },
                 GuidedStep::AccessibilityTree,
                 GuidedStep::ClickRef {
-                    reference: "ax:1".into()
+                    reference: "ax-role=button;name=Ouvrir".into()
                 },
                 GuidedStep::AccessibilityTree,
                 GuidedStep::FillRef {
-                    reference: "ax:2".into(),
+                    reference: "ax-role=textbox;name=Nom".into(),
                     value: "Ada".into()
                 },
                 GuidedStep::AccessibilityTree,
@@ -317,12 +359,42 @@ mod tests {
 
     #[test]
     fn a_state_the_replay_cannot_reproduce_is_refused_before_the_browser() {
-        let fill = json!([{"kind": "fill_ref", "reference": "ax:2", "requires_value": true}, {"kind": "snapshot"}]);
-        assert!(replay_request(&reference(fill, json!({})), &BTreeMap::new()).is_err());
+        let fill = json!([{"kind": "fill_ref", "reference": "ax-role=textbox;name=Nom", "requires_value": true}, {"kind": "snapshot"}]);
+        assert!(replay_request(&reference(fill, json!({})), &BTreeMap::new(), BUDGET).is_err());
         let unknown = json!([{"kind": "drag"}]);
-        assert!(replay_request(&reference(unknown, json!({})), &BTreeMap::new()).is_err());
+        assert!(replay_request(&reference(unknown, json!({})), &BTreeMap::new(), BUDGET).is_err());
         let config = json!({"selector": "main"});
-        assert!(replay_request(&reference(json!([]), config), &BTreeMap::new()).is_err());
+        assert!(replay_request(&reference(json!([]), config), &BTreeMap::new(), BUDGET).is_err());
+    }
+
+    #[test]
+    fn session_bound_references_are_refused() {
+        for reference in ["@e3", "ax:42"] {
+            let trace =
+                json!([{"kind": "click_ref", "reference": reference}, {"kind": "snapshot"}]);
+            let error = replay_request(&reference_with(trace), &BTreeMap::new(), BUDGET)
+                .expect_err("session-bound reference");
+            assert!(error.contains(reference), "{error}");
+        }
+    }
+
+    fn reference_with(actions: Value) -> ReplayReference {
+        reference(actions, json!({}))
+    }
+
+    #[test]
+    fn a_finding_that_does_not_match_its_reference_is_refused() {
+        let reference = reference_with(json!([]));
+        assert!(check_reference_finding(&reference, &finding(CriterionStatus::Fail)).is_ok());
+        let mut other_page = finding(CriterionStatus::Fail);
+        other_page.url = "https://example.test/page#menu".into();
+        let mut other_target = finding(CriterionStatus::Fail);
+        other_target.target = "#other".into();
+        let mut other_id = finding(CriterionStatus::Fail);
+        other_id.id = "f2".into();
+        for wrong in [other_page, other_target, other_id] {
+            assert!(check_reference_finding(&reference, &wrong).is_err());
+        }
     }
 
     #[test]
