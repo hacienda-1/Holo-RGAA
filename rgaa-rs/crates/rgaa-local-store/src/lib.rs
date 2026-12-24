@@ -226,6 +226,21 @@ impl Storage {
             "CREATE INDEX IF NOT EXISTS connector_observations_compte ON connector_observations (compte_id, collecte_le)",
             [],
         )?;
+        // Append-only: an audit stays immutable (ADR 0009); decisions on it are added here.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS review_decisions (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                audit_id TEXT NOT NULL,
+                evidence_digest TEXT,
+                decision TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS review_decisions_audit ON review_decisions (audit_id, seq)",
+            [],
+        )?;
         Ok(Self { conn })
     }
 
@@ -396,6 +411,39 @@ impl Storage {
         Ok(results)
     }
 
+    /// Appends a review decision on a stored audit; nothing is ever updated.
+    pub fn append_review_decision(
+        &self,
+        audit_id: &str,
+        decision: &rgaa_core::ReviewDecision,
+    ) -> Result<(), StorageError> {
+        if self.get_audit(audit_id)?.is_none() {
+            return Err(StorageError::NotFound(audit_id.to_string()));
+        }
+        self.conn.execute(
+            "INSERT INTO review_decisions (audit_id, evidence_digest, decision, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                audit_id,
+                decision.evidence_digest,
+                serde_json::to_string(decision)?,
+                chrono::Utc::now().to_rfc3339()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Review decisions on `audit_id`, in the order they were appended.
+    pub fn review_decisions_for_audit(
+        &self,
+        audit_id: &str,
+    ) -> Result<Vec<rgaa_core::ReviewDecision>, StorageError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT decision FROM review_decisions WHERE audit_id = ?1 ORDER BY seq")?;
+        let rows = statement.query_map(params![audit_id], |row| row.get::<_, String>(0))?;
+        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    }
+
     pub fn delete_audit(&self, id: &str) -> Result<(), StorageError> {
         let n = self
             .conn
@@ -403,6 +451,10 @@ impl Storage {
         if n == 0 {
             return Err(StorageError::NotFound(id.to_string()));
         }
+        self.conn.execute(
+            "DELETE FROM review_decisions WHERE audit_id = ?1",
+            params![id],
+        )?;
         Ok(())
     }
 
@@ -870,6 +922,7 @@ mod tests {
 
     fn audit(url: &str, taux: f64) -> rgaa_core::AuditResult {
         rgaa_core::AuditResult {
+            echantillon_propose: Vec::new(),
             audit_run: None,
             // One pipeline id per audit, as the orchestrator assigns.
             audit_id: format!("pipeline-{url}"),
@@ -893,6 +946,46 @@ mod tests {
             audit_type: rgaa_core::AuditType::Complet,
             domain_observations: Vec::new(),
         }
+    }
+
+    #[test]
+    fn review_decisions_are_appended_in_order_and_leave_the_audit_untouched() {
+        let (_dir, path) = temp_db();
+        let storage = Storage::new(&path).expect("open database");
+        let mut stored = audit("https://e.test/", 40.0);
+        stored.echantillon_propose = vec![rgaa_core::PageProposee {
+            id: "P01".into(),
+            page_type: "Page obligatoire".into(),
+            url: "https://e.test/".into(),
+            justification: "accueil".into(),
+        }];
+        let id = storage.save_audit(&stored).expect("save");
+        let decide = |d: &rgaa_core::DecisionEchantillon, par: &str| {
+            rgaa_core::decider_echantillon(&stored, d, par, "t").expect("decision")
+        };
+        let remplacer = rgaa_core::DecisionEchantillon::Remplacer {
+            urls: vec!["https://e.test/panier".into()],
+            justification: "panier".into(),
+        };
+        storage
+            .append_review_decision(&id, &decide(&remplacer, "A"))
+            .expect("append");
+        storage
+            .append_review_decision(&id, &decide(&rgaa_core::DecisionEchantillon::Accepter, "B"))
+            .expect("append");
+        let journal = storage.review_decisions_for_audit(&id).expect("list");
+        assert_eq!(journal.len(), 2);
+        let audit = storage.get_audit(&id).unwrap().unwrap();
+        assert_eq!(audit, stored);
+        let retenu = rgaa_core::echantillon_retenu(&audit, &journal);
+        assert_eq!(retenu.etat, rgaa_core::EtatEchantillon::Valide);
+        assert_eq!(retenu.decide_par.as_deref(), Some("B"));
+        assert!(matches!(
+            storage.append_review_decision("absent", &journal[0]),
+            Err(StorageError::NotFound(_))
+        ));
+        storage.delete_audit(&id).expect("delete");
+        assert!(storage.review_decisions_for_audit(&id).unwrap().is_empty());
     }
 
     #[test]

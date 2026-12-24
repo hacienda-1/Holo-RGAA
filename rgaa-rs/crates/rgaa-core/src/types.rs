@@ -524,6 +524,10 @@ pub struct AuditResult {
     /// SEO/AEO evidence, kept independent from RGAA criteria and rates.
     #[serde(default)]
     pub domain_observations: Vec<DomainObservation>,
+    /// Page sample proposed by the pipeline (#452). The auditor's decision is a
+    /// separate, append-only review decision: see [`crate::echantillon_retenu`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub echantillon_propose: Vec<crate::PageProposee>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]

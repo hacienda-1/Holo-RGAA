@@ -8,6 +8,61 @@ pub struct GetAuditInput {
     pub audit_id: String,
 }
 
+/// What the auditor decides about the proposed page sample.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionEchantillonInput {
+    /// Keep the proposed sample as is.
+    Accepter,
+    /// Replace it with `urls`; `justification` is then required.
+    Remplacer,
+}
+
+/// Input of `a11y.valider_echantillon`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ValiderEchantillonInput {
+    /// Stored audit whose sample is decided (from `audit_url` with `stored: true`).
+    pub audit_id: String,
+    pub decision: DecisionEchantillonInput,
+    /// Replacement URLs (http or https), with `decision: remplacer` only.
+    #[serde(default)]
+    pub urls: Vec<String>,
+    /// Why the proposal is replaced; required with `decision: remplacer`.
+    #[serde(default)]
+    pub justification: Option<String>,
+    /// Auditor name.
+    pub auteur: String,
+}
+
+impl ValiderEchantillonInput {
+    /// The core decision; URLs or a justification sent with `accepter` are refused
+    /// rather than silently ignored.
+    pub fn decision(&self) -> Result<rgaa_core::DecisionEchantillon, String> {
+        match self.decision {
+            DecisionEchantillonInput::Accepter => {
+                if !self.urls.is_empty() || self.justification.is_some() {
+                    return Err("`accepter` ne prend ni `urls` ni `justification`".to_owned());
+                }
+                Ok(rgaa_core::DecisionEchantillon::Accepter)
+            }
+            DecisionEchantillonInput::Remplacer => Ok(rgaa_core::DecisionEchantillon::Remplacer {
+                urls: self.urls.clone(),
+                justification: self.justification.clone().unwrap_or_default(),
+            }),
+        }
+    }
+}
+
+/// Output of `a11y.valider_echantillon`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ValiderEchantillonOutput {
+    pub audit_id: String,
+    /// Sample now in force, read back from the decision log.
+    pub echantillon: rgaa_core::EchantillonRetenu,
+    /// Retained URLs this audit did not cover: audit them before declaring.
+    pub urls_non_auditees: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ListAuditsInput {
     #[serde(default = "default_audit_page_size")]
@@ -58,6 +113,9 @@ pub struct AuditResultDto {
     #[serde(default)]
     #[schemars(with = "Vec<serde_json::Value>")]
     pub domain_observations: Vec<rgaa_core::DomainObservation>,
+    /// Page sample proposed by the pipeline; decide it with `a11y.valider_echantillon`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub echantillon_propose: Vec<rgaa_core::PageProposee>,
 }
 
 impl From<AuditResult> for AuditResultDto {
@@ -73,6 +131,7 @@ impl From<AuditResult> for AuditResultDto {
             na: result.na,
             duration_ms: result.duration_ms,
             domain_observations: result.domain_observations,
+            echantillon_propose: result.echantillon_propose,
         }
     }
 }
@@ -332,6 +391,7 @@ mod tests {
     #[test]
     fn audit_result_dto_exposes_domain_observations_and_keeps_rgaa_summary() {
         let result = AuditResult {
+            echantillon_propose: Vec::new(),
             audit_run: None,
             audit_id: "seo-audit".into(),
             url: "https://example.test".into(),

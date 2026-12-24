@@ -65,6 +65,7 @@ impl CapabilityProfile {
                     | "a11y.audit_url"
                     | "a11y.get_audit_result"
                     | "a11y.list_audits"
+                    | "a11y.valider_echantillon"
                     | "catalog.search"
             ),
             Self::A11y => matches!(entry.group, "a11y" | "depot" | "eaa"),
@@ -163,6 +164,7 @@ define_registry! {
     "a11y.audit_url" => "a11y", Gated, ToolLicense::Metered(Feature::FullAudit, 1);
     "a11y.get_audit_result" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "a11y.list_audits" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
+    "a11y.valider_echantillon" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "catalog.search" => "a11y", Gated, ToolLicense::Exempt;
     "a11y.lint_static" => "a11y", Gated, ToolLicense::Metered(Feature::StaticLint, 1);
     "depot.source_map" => "depot", Gated, ToolLicense::Metered(Feature::Remediation, 1);

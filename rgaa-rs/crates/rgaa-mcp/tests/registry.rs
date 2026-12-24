@@ -87,6 +87,7 @@ fn capability_profiles_filter_discovery_and_dispatch() {
             "a11y.audit_url",
             "a11y.get_audit_result",
             "a11y.list_audits",
+            "a11y.valider_echantillon",
             "catalog.search"
         ]
     );

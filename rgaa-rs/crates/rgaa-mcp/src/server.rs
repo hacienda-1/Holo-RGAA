@@ -575,7 +575,35 @@ pub trait AuditStorageService: Send + Sync {
                 + '_,
         >,
     >;
+
+    /// Appends a review decision on a stored audit (append-only, ADR 0009: the
+    /// audit itself is never rewritten). Only the Local backend records them yet.
+    fn append_review_decision<'a>(
+        &'a self,
+        _audit_id: &'a str,
+        _decision: &'a rgaa_core::ReviewDecision,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async { Err(DECISIONS_NON_PRISES_EN_CHARGE.to_owned()) })
+    }
+
+    /// Review decisions on `audit_id`, in the order they were appended.
+    fn review_decisions<'a>(
+        &'a self,
+        _audit_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<rgaa_core::ReviewDecision>, String>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async { Err(DECISIONS_NON_PRISES_EN_CHARGE.to_owned()) })
+    }
 }
+
+/// Backends without an append-only decision log (Instance, none) say so explicitly.
+const DECISIONS_NON_PRISES_EN_CHARGE: &str =
+    "ce stockage n'enregistre pas encore les décisions de revue (Mode Local uniquement)";
 
 /// Analysis plugins are exposed through this narrow seam so the tool schema
 /// can be tested without a browser (P-00 §7).
@@ -1164,6 +1192,35 @@ impl AuditStorageService for LocalAuditStorage {
     > {
         Box::pin(async move {
             self.with_store(move |store| store.list_audits(limit, offset))
+                .await
+        })
+    }
+
+    fn append_review_decision<'a>(
+        &'a self,
+        audit_id: &'a str,
+        decision: &'a rgaa_core::ReviewDecision,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        let (audit_id, decision) = (audit_id.to_owned(), decision.clone());
+        Box::pin(async move {
+            self.with_store(move |store| store.append_review_decision(&audit_id, &decision))
+                .await
+        })
+    }
+
+    fn review_decisions<'a>(
+        &'a self,
+        audit_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<rgaa_core::ReviewDecision>, String>>
+                + Send
+                + 'a,
+        >,
+    > {
+        let audit_id = audit_id.to_owned();
+        Box::pin(async move {
+            self.with_store(move |store| store.review_decisions_for_audit(&audit_id))
                 .await
         })
     }
@@ -2062,6 +2119,45 @@ macro_rules! tool_router_impl {
                     Ok(rmcp::handler::server::wrapper::Json(
                         results.into_iter().map(AuditSummaryDto::from).collect(),
                     ))
+                }
+
+                #[tool(
+                    name = "a11y.valider_echantillon",
+                    description = "Record the auditor's decision on the page sample proposed for a stored audit (`echantillon_propose` in `get_audit_result`): `decision: accepter` keeps the proposal; `decision: remplacer` replaces it with `urls` and requires a `justification`. The audit itself is never rewritten: the decision is appended to a separate log, tied to the audit_id and to the fingerprint of the audit read. Returns the sample now in force (`etat`: propose, valide, remplace or perime) and `urls_non_auditees`, the retained URLs this audit did not cover. Until a decision is recorded, the declaration states that the sample is not validated. Local storage only for now."
+                )]
+                pub async fn valider_echantillon(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<ValiderEchantillonInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<ValiderEchantillonOutput>, ErrorData> {
+                    self.admit("a11y.valider_echantillon")?;
+                    let input = request.0;
+                    let execution = |e: String| McpFailure::execution(e).into_error_data();
+                    let invalid = |e: String| McpFailure::invalid(e).into_error_data();
+                    let decision = input.decision().map_err(invalid)?;
+                    let audit = self
+                        .storage_service
+                        .get_audit(&input.audit_id)
+                        .await
+                        .map_err(execution)?
+                        .ok_or_else(|| invalid(format!("aucun audit stocké sous l'identifiant {}", input.audit_id)))?;
+                    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                    let decision = rgaa_core::decider_echantillon(&audit, &decision, &input.auteur, &now)
+                        .map_err(|e| invalid(e.to_string()))?;
+                    self.storage_service
+                        .append_review_decision(&audit.audit_id, &decision)
+                        .await
+                        .map_err(execution)?;
+                    let journal = self
+                        .storage_service
+                        .review_decisions(&audit.audit_id)
+                        .await
+                        .map_err(execution)?;
+                    let echantillon = rgaa_core::echantillon_retenu(&audit, &journal);
+                    Ok(rmcp::handler::server::wrapper::Json(ValiderEchantillonOutput {
+                        audit_id: audit.audit_id.clone(),
+                        urls_non_auditees: echantillon.non_auditees(&audit),
+                        echantillon,
+                    }))
                 }
 
                 #[tool(

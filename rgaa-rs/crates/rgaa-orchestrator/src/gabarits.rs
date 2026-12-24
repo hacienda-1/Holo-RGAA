@@ -2,12 +2,14 @@
 //! DOM et points de repère, puis propose les pages obligatoires plus un
 //! représentant par gabarit, chacun avec sa justification écrite.
 //!
-//! La proposition n'est pas un verdict : l'auditeur la valide ou la modifie
-//! avant l'export, et `rgaa_report::guard` reste la référence du minimum de pages.
+//! La proposition n'est pas un verdict : elle est enregistrée dans
+//! `AuditResult::echantillon_propose` et l'auditeur l'accepte ou la remplace
+//! (`rgaa audit echantillon`, outil MCP `a11y.valider_echantillon`) ;
+//! `rgaa_report::guard` reste la référence du minimum de pages.
 
 use std::collections::{BTreeSet, HashMap};
 
-use rgaa_report::PageEchantillon;
+use rgaa_core::PageProposee;
 use rgaa_spider::PageSummary;
 use scraper::Html;
 
@@ -103,10 +105,7 @@ struct Groupe<'a> {
 /// Propose l'échantillon : `obligatoires` d'abord, puis un représentant par gabarit.
 /// Un gabarit dont toutes les pages sont déjà obligatoires n'ajoute rien.
 #[must_use]
-pub fn proposer_echantillon(
-    pages: &[PageSummary],
-    obligatoires: &[String],
-) -> Vec<PageEchantillon> {
+pub fn proposer_echantillon(pages: &[PageSummary], obligatoires: &[String]) -> Vec<PageProposee> {
     let mut groupes: Vec<Groupe> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     // Une page en erreur ou sans HTML n'a pas de structure à comparer.
@@ -125,13 +124,13 @@ pub fn proposer_echantillon(
         groupes[i].membres.push(page);
     }
 
-    let mut echantillon: Vec<PageEchantillon> = Vec::new();
+    let mut echantillon: Vec<PageProposee> = Vec::new();
     let mut ajoute = |page_type: String, url: &str, justification: String| {
-        echantillon.push(PageEchantillon {
+        echantillon.push(PageProposee {
             id: format!("P{:02}", echantillon.len() + 1),
             page_type,
             url: url.to_string(),
-            justification: Some(justification),
+            justification,
         });
     };
     for url in obligatoires {
@@ -215,7 +214,7 @@ mod tests {
         assert_eq!(e.len(), 3);
         assert_eq!(e[0].url, "https://e.test/");
         assert_eq!(e[1].url, "https://e.test/produit/1");
-        let j = e[1].justification.as_deref().unwrap();
+        let j = &e[1].justification;
         assert!(
             j.starts_with("gabarit /produit/{id}, 3 pages, représentant https://e.test/produit/1")
         );

@@ -1,0 +1,134 @@
+//! `rgaa audit echantillon` : l'auditeur accepte l'échantillon proposé par le
+//! pipeline, ou le remplace par ses URL avec une justification (#452).
+//!
+//! Le fichier d'audit n'est jamais réécrit (ADR 0009) : la décision est ajoutée
+//! au journal `<audit>.decisions.jsonl`, comme `a11y.valider_echantillon` l'ajoute
+//! au journal du stockage local. Les deux passent par `rgaa_core::decider_echantillon`.
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use chrono::{SecondsFormat, Utc};
+use rgaa_core::{AuditResult, DecisionEchantillon, ReviewDecision};
+
+use crate::commands::CommonArgs;
+use crate::CliError;
+
+/// Arguments to accept or replace the page sample of a saved audit JSON file.
+#[derive(Debug, clap::Args)]
+pub struct EchantillonArgs {
+    /// Shared CLI options; --output receives the sample now in force (JSON).
+    #[clap(flatten)]
+    pub common: CommonArgs,
+    /// Path to the audit JSON file whose sample is decided. It is not modified.
+    #[clap(long, value_name = "PATH")]
+    pub input: PathBuf,
+    /// Append-only decision log (defaults to `<input>.decisions.jsonl`).
+    #[clap(long, value_name = "PATH")]
+    pub decisions: Option<PathBuf>,
+    /// Accept the proposed sample as is.
+    #[clap(long, conflicts_with_all = ["remplacer", "justification"], required_unless_present = "remplacer")]
+    pub accepter: bool,
+    /// Replace the sample with these URLs (repeat the option or separate with commas).
+    #[clap(long, value_name = "URL", value_delimiter = ',', num_args = 1.., requires = "justification")]
+    pub remplacer: Vec<String>,
+    /// Why the proposed sample is replaced (required with --remplacer).
+    #[clap(long)]
+    pub justification: Option<String>,
+    /// Auditor name.
+    #[clap(long)]
+    pub author: String,
+}
+
+/// Default decision log of an audit file: `audit.json` → `audit.json.decisions.jsonl`.
+#[must_use]
+pub fn journal_par_defaut(input: &Path) -> PathBuf {
+    let mut name = input.as_os_str().to_owned();
+    name.push(".decisions.jsonl");
+    PathBuf::from(name)
+}
+
+/// Decisions of a log, in the order they were appended; a missing log is empty.
+pub fn lire_journal(path: &Path) -> Result<Vec<ReviewDecision>, CliError> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(CliError::execution(format!(
+                "failed to read decisions '{}': {error}",
+                path.display()
+            )))
+        }
+    };
+    raw.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            serde_json::from_str(line).map_err(|error| {
+                CliError::invalid_input(format!(
+                    "invalid decision in '{}': {error}",
+                    path.display()
+                ))
+            })
+        })
+        .collect()
+}
+
+/// Reads an audit, appends the auditor's sample decision to its log, and prints
+/// the sample now in force.
+pub fn run(args: EchantillonArgs) -> Result<i32, CliError> {
+    let raw = fs::read_to_string(&args.input).map_err(|error| {
+        CliError::execution(format!(
+            "failed to read audit '{}': {error}",
+            args.input.display()
+        ))
+    })?;
+    let audit: AuditResult = serde_json::from_str(&raw)
+        .map_err(|error| CliError::invalid_input(format!("invalid audit JSON: {error}")))?;
+    let decision = if args.accepter {
+        DecisionEchantillon::Accepter
+    } else {
+        DecisionEchantillon::Remplacer {
+            urls: args.remplacer,
+            justification: args.justification.unwrap_or_default(),
+        }
+    };
+    let decision = rgaa_core::decider_echantillon(
+        &audit,
+        &decision,
+        &args.author,
+        &Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+    )
+    .map_err(|error| CliError::invalid_input(error.to_string()))?;
+
+    let journal = args
+        .decisions
+        .unwrap_or_else(|| journal_par_defaut(&args.input));
+    let mut line = serde_json::to_string(&decision)
+        .map_err(|error| CliError::execution(format!("failed to serialize decision: {error}")))?;
+    line.push('\n');
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&journal)
+        .and_then(|mut file| file.write_all(line.as_bytes()))
+        .map_err(|error| {
+            CliError::execution(format!(
+                "failed to append decision to '{}': {error}",
+                journal.display()
+            ))
+        })?;
+
+    let retenu = rgaa_core::echantillon_retenu(&audit, &lire_journal(&journal)?);
+    let non_auditees = retenu.non_auditees(&audit);
+    let rendu = serde_json::to_string_pretty(&retenu)
+        .map_err(|error| CliError::execution(format!("failed to serialize sample: {error}")))?;
+    crate::commands::write_output(&args.common.output, &rendu)?;
+    if !non_auditees.is_empty() {
+        eprintln!(
+            "Pages de l'échantillon que cet audit n'a pas couvertes, à auditer avant de déclarer : {}",
+            non_auditees.join(", ")
+        );
+    }
+    Ok(0)
+}

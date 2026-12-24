@@ -24,6 +24,7 @@ use std::time::Duration;
 
 fn audit(url: &str, taux: f64) -> AuditResult {
     AuditResult {
+        echantillon_propose: Vec::new(),
         audit_run: None,
         audit_id: format!("audit-for-{url}"),
         navigateur_audit: None,

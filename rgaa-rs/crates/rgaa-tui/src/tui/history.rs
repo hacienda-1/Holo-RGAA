@@ -376,6 +376,7 @@ mod tests {
 
     fn audit(statuses: &[rgaa_core::CriterionStatus]) -> rgaa_core::AuditResult {
         rgaa_core::AuditResult {
+            echantillon_propose: Vec::new(),
             audit_run: None,
             audit_id: "a".to_string(),
             navigateur_audit: None,

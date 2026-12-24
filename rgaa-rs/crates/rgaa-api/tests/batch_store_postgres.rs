@@ -13,6 +13,7 @@ use rgaa_storage::PostgresStorage;
 
 fn audit(url: &str) -> AuditResult {
     AuditResult {
+        echantillon_propose: Vec::new(),
         audit_run: None,
         audit_id: format!("audit-for-{url}"),
         navigateur_audit: None,

@@ -8,8 +8,8 @@ use rgaa_mcp::server::{
     RemediationServiceImpl,
 };
 use rgaa_mcp::{
-    AuditUrlInput, GetAuditInput, LazyObscuraBridge, ListAuditsInput, ObscuraAnalyzeService,
-    ObscuraGuidedService, ToolServer,
+    AuditUrlInput, DecisionEchantillonInput, GetAuditInput, LazyObscuraBridge, ListAuditsInput,
+    ObscuraAnalyzeService, ObscuraGuidedService, ToolServer, ValiderEchantillonInput,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
@@ -32,6 +32,7 @@ impl AuditOrchestrationService for FixedAudit {
         let url = url.to_owned();
         Box::pin(async move {
             Ok(rgaa_core::AuditResult {
+                echantillon_propose: Vec::new(),
                 audit_run: None,
                 audit_id: AUDIT_ID.to_owned(),
                 navigateur_audit: None,
@@ -126,6 +127,81 @@ async fn an_audit_run_by_audit_url_is_read_back_by_its_id() {
         .expect("MCP list tool")
         .0;
     assert_eq!(listed.len(), 1);
+}
+
+fn valider(
+    decision: DecisionEchantillonInput,
+    urls: &[&str],
+    justification: Option<&str>,
+) -> ValiderEchantillonInput {
+    ValiderEchantillonInput {
+        audit_id: AUDIT_ID.into(),
+        decision,
+        urls: urls.iter().map(|u| (*u).to_owned()).collect(),
+        justification: justification.map(str::to_owned),
+        auteur: "Alice".into(),
+    }
+}
+
+#[tokio::test]
+async fn the_sample_decision_is_appended_without_rewriting_the_audit() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let storage = Arc::new(LocalAuditStorage::new(directory.path().join("audits.db")));
+    let server = server(storage.clone());
+    server
+        .audit_url(Parameters(audit_input()))
+        .await
+        .expect("audit");
+    let avant = storage.get_audit(AUDIT_ID).await.unwrap().unwrap();
+
+    // The fixture audit has no proposal: it can only be replaced.
+    assert!(server
+        .valider_echantillon(Parameters(valider(
+            DecisionEchantillonInput::Accepter,
+            &[],
+            None
+        )))
+        .await
+        .is_err());
+    assert!(
+        server
+            .valider_echantillon(Parameters(valider(
+                DecisionEchantillonInput::Remplacer,
+                &["https://example.test/panier"],
+                None
+            )))
+            .await
+            .is_err(),
+        "a replacement needs a justification"
+    );
+
+    let sortie = server
+        .valider_echantillon(Parameters(valider(
+            DecisionEchantillonInput::Remplacer,
+            &["https://example.test/panier"],
+            Some("gabarit panier absent de l'exploration"),
+        )))
+        .await
+        .expect("decision recorded")
+        .0;
+    assert_eq!(
+        sortie.echantillon.etat,
+        rgaa_core::EtatEchantillon::Remplace
+    );
+    assert_eq!(sortie.urls_non_auditees, ["https://example.test/panier"]);
+    assert_eq!(storage.get_audit(AUDIT_ID).await.unwrap().unwrap(), avant);
+    assert_eq!(storage.review_decisions(AUDIT_ID).await.unwrap().len(), 1);
+
+    // A backend without a decision log refuses explicitly.
+    let sans_journal = self::server(Arc::new(NoOpStorageService));
+    assert!(sans_journal
+        .valider_echantillon(Parameters(valider(
+            DecisionEchantillonInput::Remplacer,
+            &["https://example.test/"],
+            Some("m"),
+        )))
+        .await
+        .is_err());
 }
 
 #[tokio::test]

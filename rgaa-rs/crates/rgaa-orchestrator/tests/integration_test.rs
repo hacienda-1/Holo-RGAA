@@ -146,6 +146,7 @@ fn build_audit_result(criteria: Vec<CriterionResult>) -> AuditResult {
         .count();
 
     AuditResult {
+        echantillon_propose: Vec::new(),
         audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
         navigateur_audit: None,
