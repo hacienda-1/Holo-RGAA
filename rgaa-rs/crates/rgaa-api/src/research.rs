@@ -913,6 +913,11 @@ pub async fn create_plan(
     let cout = cout_par_page().map_err(|message| (StatusCode::PRECONDITION_FAILED, message))?;
     let estimation = estimation(demande.pages, cout);
 
+    let mut tx = state
+        .storage
+        .tenant_tx(auth.org_id)
+        .await
+        .map_err(|e| erreur_interne("create_plan", e))?;
     let plan: ResearchPlan = sqlx::query_as::<_, ResearchPlan>(concat!(
         "INSERT INTO research_plans
             (org_id, compte_id, statut, description, marche, langue,
@@ -934,7 +939,7 @@ pub async fn create_plan(
     .bind(i32::try_from(demande.pages).unwrap_or(i32::MAX))
     .bind(i32::try_from(demande.requetes).unwrap_or(i32::MAX))
     .bind(estimation)
-    .fetch_one(state.storage.pool())
+    .fetch_one(&mut *tx)
     .await
     .map_err(|erreur| match erreur {
         sqlx::Error::RowNotFound => (
@@ -943,6 +948,9 @@ pub async fn create_plan(
         ),
         autre => erreur_interne("create_plan", autre),
     })?;
+    tx.commit()
+        .await
+        .map_err(|e| erreur_interne("create_plan", e))?;
 
     Ok((StatusCode::CREATED, Json(plan)))
 }
