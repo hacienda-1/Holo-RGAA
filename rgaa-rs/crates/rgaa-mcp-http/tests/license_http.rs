@@ -159,6 +159,10 @@ async fn legacy_alias_calls_work_and_announce_their_deprecation() {
     assert_eq!(alias.status().as_u16(), 200);
     assert_eq!(header(&alias, "deprecation"), Some("true"));
     assert_eq!(
+        header(&alias, "sunset"),
+        Some("Tue, 23 Mar 2027 00:00:00 GMT")
+    );
+    assert_eq!(
         header(&alias, "x-rgaa-tool-replacement"),
         Some("a11y.lint_static")
     );
@@ -166,6 +170,10 @@ async fn legacy_alias_calls_work_and_announce_their_deprecation() {
     assert_eq!(
         body["result"]["_meta"]["deprecation"]["use"],
         "a11y.lint_static"
+    );
+    assert_eq!(
+        body["result"]["_meta"]["deprecation"]["sunset"],
+        "2027-03-23"
     );
     assert!(body["result"]["structuredContent"].is_object());
 

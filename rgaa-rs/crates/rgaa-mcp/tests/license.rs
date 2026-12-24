@@ -129,7 +129,12 @@ fn every_registered_tool_has_a_licence_class() {
         tool_license("igt"),
         Some(ToolLicense::Metered(Feature::Igt, 1))
     );
-    for name in ["remediate", "source_map", "verify_fix"] {
+    for name in [
+        "remediate",
+        "source_map",
+        "verify_fix",
+        "a11y.verify_replay",
+    ] {
         assert_eq!(
             tool_license(name),
             Some(ToolLicense::Metered(Feature::Remediation, 1))

@@ -11,6 +11,7 @@ pub mod metrics;
 pub mod models;
 pub mod plugins;
 pub mod policy;
+pub mod reaudit;
 pub mod report;
 pub mod review;
 pub mod rgesn;
@@ -53,6 +54,8 @@ pub enum AuditCommand {
     Approve(approve::ApproveArgs),
     /// Verify remediation proposals.
     Verify(verify::VerifyArgs),
+    /// Re-run an earlier audit on the same pages and compare the two.
+    Reaudit(reaudit::ReauditArgs),
     /// Render an audit bundle as a report.
     Report(report::ReportArgs),
     /// Record a human review in a saved audit JSON.
@@ -72,6 +75,7 @@ impl AuditCommand {
             AuditCommand::Igt(args) => &args.common,
             AuditCommand::Approve(args) => &args.common,
             AuditCommand::Verify(args) => &args.common,
+            AuditCommand::Reaudit(args) => &args.common,
             AuditCommand::Report(args) => &args.common,
             AuditCommand::Review(args) => &args.common,
             AuditCommand::Echantillon(args) => &args.common,
@@ -104,6 +108,7 @@ pub async fn dispatch(command: AuditCommand) -> Result<i32, crate::CliError> {
         AuditCommand::Igt(args) => igt::run(args).await,
         AuditCommand::Approve(args) => approve::run(args),
         AuditCommand::Verify(args) => verify::run(args),
+        AuditCommand::Reaudit(args) => reaudit::run(args).await,
         AuditCommand::Report(args) => report::run(args),
         AuditCommand::Review(args) => review::run(args),
         AuditCommand::Echantillon(args) => echantillon::run(args),
