@@ -84,7 +84,7 @@ Les 75 critères traités sont ceux des colonnes Axe, Déterministe et Holo **mo
 
 Les sondes concernent les descriptions d’images, contrastes graphiques, médias, changements de langue, indices visuels, espacement du texte, labels et validation de formulaires, navigation clavier/pointeur, raccourcis, gestes et contenus en mouvement. Elles inventorient des indices ou détectent certains échecs ; elles ne concluent pas automatiquement à la conformité complète. Les quatre critères de portée site comparent les pages du même audit et rétrogradent un échantillon incomplet en `NeedsReview`.
 
-Pour chacun : mécanismes, raison de la limite, ce qui manque et possibilité de passer en « Couvert » : [sondes-partielles.md](sondes-partielles.md).
+Pour chacun : mécanismes, raison de la limite, ce qui manque, possibilité de passer en « Couvert » et état d'exécution réel (plusieurs sondes déclarées ne sont encore routées par aucun test) : [sondes-partielles.md](sondes-partielles.md).
 
 ### 8 manuels par conception
 
