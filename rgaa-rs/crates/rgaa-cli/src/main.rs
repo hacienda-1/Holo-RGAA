@@ -414,9 +414,39 @@ mod tests {
                     assert_eq!(args.audit, PathBuf::from("audit.json"));
                     assert_eq!(args.common.format.as_deref(), Some("csv"));
                 }
+                other => panic!("expected export grille, got {other:?}"),
             },
             other => panic!("expected export grille, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn export_ara_needs_an_instance_and_auditor_details() {
+        let cli = Cli::try_parse_from([
+            "rgaa",
+            "export",
+            "ara",
+            "audit.json",
+            "--instance",
+            "http://localhost:3000",
+            "--procedure",
+            "Procédure",
+            "--auditor-name",
+            "Alice",
+            "--auditor-email",
+            "alice@example.test",
+        ])
+        .expect("rgaa export ara must parse");
+        match cli.command {
+            TopCommand::Export(args) => match args.command {
+                rgaa_cli::commands::ExportCommand::Ara(args) => {
+                    assert_eq!(args.instance, "http://localhost:3000");
+                }
+                other => panic!("expected export ara, got {other:?}"),
+            },
+            other => panic!("expected export ara, got {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["rgaa", "export", "ara", "audit.json"]).is_err());
     }
 
     #[test]

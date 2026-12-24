@@ -1,4 +1,5 @@
 pub mod analyze;
+pub mod batch;
 pub mod compte;
 pub mod connector_context;
 pub mod eaa;
@@ -14,6 +15,7 @@ pub mod source_map;
 pub mod verify_fix;
 
 pub use analyze::*;
+pub use batch::{BatchRefInput, BatchRunInput};
 pub use compte::*;
 pub use connector_context::*;
 pub use eaa::*;

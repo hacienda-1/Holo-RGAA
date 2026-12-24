@@ -494,7 +494,7 @@ fn parse_origins(raw: Option<&str>) -> Vec<HeaderValue> {
     origins
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct JsonRpcRequest {
     #[serde(default)]
     id: Option<Value>,
@@ -734,7 +734,11 @@ async fn jsonrpc(
                 }
             };
             let name = rgaa_mcp::groups::dispatch_name(params.name.as_ref());
-            if matches!(name, "get_audit_result" | "list_audits") && authenticated.is_none() {
+            if matches!(
+                name,
+                "get_audit_result" | "list_audits" | "batch_status" | "batch_result"
+            ) && authenticated.is_none()
+            {
                 return (
                     StatusCode::UNAUTHORIZED,
                     Json(rpc_err(
@@ -777,13 +781,8 @@ async fn jsonrpc(
             }
             // The capability profile narrows what authorization allows; it never
             // replaces it, so it runs after the account check (#1004).
-            if !state.server.allows_tool(params.name.as_ref()) {
-                return Json(rpc_err(
-                    id,
-                    ErrorCode::INVALID_PARAMS.0,
-                    format!("tool is not available in the configured capability profile: {name}"),
-                ))
-                .into_response();
+            if let Err(refus) = state.server.profile_refusal(params.name.as_ref()) {
+                return Json(error_data_to_rpc(id, refus)).into_response();
             }
             let tool_name = params.name.to_string();
             let _ = state.events.send(ProgressEvent {
@@ -890,9 +889,9 @@ fn append_headers(response: &mut Response, pairs: Vec<(&'static str, String)>) {
     }
 }
 
-fn parse_args<T: serde::de::DeserializeOwned>(name: &str, args: Value) -> Result<T, ErrorData> {
-    serde_json::from_value(args)
-        .map_err(|e| ErrorData::invalid_params(format!("invalid arguments for {name}: {e}"), None))
+fn parse_args<T: serde::de::DeserializeOwned>(_name: &str, args: Value) -> Result<T, ErrorData> {
+    let arguments = args.as_object().cloned().unwrap_or_default();
+    rmcp::handler::server::tool::parse_json_object(arguments)
 }
 
 async fn call_tool(
@@ -978,6 +977,21 @@ async fn call_tool(
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize list_audits response: {e}"), None)
             })?
+        }
+        "batch_run" | "audit.batch_run" => {
+            let req: rgaa_mcp::BatchRunInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.audit_batch_run(Parameters(req)).await?;
+            resp
+        }
+        "batch_status" | "audit.batch_status" => {
+            let req: rgaa_mcp::BatchRefInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.audit_batch_status(Parameters(req)).await?;
+            resp
+        }
+        "batch_result" | "audit.batch_result" => {
+            let req: rgaa_mcp::BatchRefInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.audit_batch_result(Parameters(req)).await?;
+            resp
         }
         // A tool is only reachable over HTTP once it has an arm here: this
         // dispatch is hand-written, while `tools/list` comes from the macro
@@ -2216,5 +2230,21 @@ mod rpc_error_tests {
             response["error"]["data"]["code"],
             "UNSUPPORTED_CONFIGURATION"
         );
+    }
+
+    #[test]
+    fn http_argument_parse_errors_match_rmcp() {
+        #[derive(Debug, serde::Deserialize)]
+        #[allow(dead_code)] // only deserialized, to compare the parse error
+        struct Required {
+            value: String,
+        }
+        let arguments = serde_json::json!({"value": null});
+        let http = super::parse_args::<Required>("test", arguments.clone()).unwrap_err();
+        let stdio = rmcp::handler::server::tool::parse_json_object::<Required>(
+            arguments.as_object().unwrap().clone(),
+        )
+        .unwrap_err();
+        assert_eq!(http, stdio);
     }
 }
