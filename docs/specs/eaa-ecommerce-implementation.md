@@ -36,7 +36,7 @@ L'agrégation est déterministe, sans LLM. `finding_observed` décrit un défaut
 
 Les PDF publics liés depuis les pages échantillonnées sont téléchargés passivement et analysés localement. Aucune page connectée, soumission de formulaire ou API externe n'est utilisée sans mandat; les octets des documents ne quittent pas l'instance/poste autorisé.
 
-Pour la remise interne par compte, le ZIP validé peut être stocké et téléchargé via l'API authentifiée sous `(org_id, compte_id)`. Cette API exige une valeur opérateur positive `RGAA_EAA_DOSSIER_RETENTION_DAYS`; sans elle, la création est désactivée. Les archives expirées ne sont plus lisibles et sont purgées périodiquement. Cela ne fixe pas de durée légale ou générale de conservation des preuves : l'opérateur choisit la durée pour son instance.
+Pour la remise interne par compte, le ZIP validé peut être stocké et téléchargé via l'API authentifiée sous `(org_id, compte_id)`. Cette API exige une valeur opérateur positive `RGAA_EAA_DOSSIER_RETENTION_DAYS`; sans elle, la création est désactivée. Les archives expirées ne sont plus lisibles. La durée effective vaut au moins 1826 jours (5 ans, conservation de la documentation technique) : une valeur plus basse est relevée à ce plancher avec un avertissement au démarrage. La suppression relève uniquement de la purge de rétention quotidienne (`purge_retention`), qui garde les dossiers EAA 5 ans au minimum.
 
 ## 4. Garde juridique
 

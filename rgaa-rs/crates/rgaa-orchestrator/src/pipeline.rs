@@ -2024,14 +2024,7 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                                     "sitemap link HEAD"
                                 }
                                 .into(),
-                                state: if matches!(http_status, 404 | 410) {
-                                    "issue"
-                                } else if http_status == 0 || (500..600).contains(&http_status) {
-                                    "needs_review"
-                                } else {
-                                    "observed"
-                                }
-                                .into(),
+                                state: etat_observation_lien(http_status).into(),
                                 detail: detail.clone(),
                                 observed_at: observed_at.clone(),
                                 complete,
@@ -2189,6 +2182,17 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
         }
     }
     observations
+}
+
+/// Only an explicit 404/410 is an `issue`; an error or 5xx stays to be reviewed, never a pass.
+fn etat_observation_lien(http_status: u16) -> &'static str {
+    if matches!(http_status, 404 | 410) {
+        "issue"
+    } else if http_status == 0 || (500..600).contains(&http_status) {
+        "needs_review"
+    } else {
+        "observed"
+    }
 }
 
 fn sitemap_policy_refusal_observation(
@@ -3272,6 +3276,43 @@ mod routing_tests {
         assert!(est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::Seo]));
         assert!(!est_seo_uniquement(&[]));
         assert!(!est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::A11y]));
+    }
+
+    #[test]
+    fn link_status_maps_to_issue_only_when_explicitly_broken() {
+        for (status, state) in [
+            (200, "observed"),
+            (301, "observed"),
+            (404, "issue"),
+            (410, "issue"),
+            (403, "observed"),
+            (500, "needs_review"),
+            (0, "needs_review"),
+        ] {
+            assert_eq!(etat_observation_lien(status), state, "{status}");
+        }
+    }
+
+    #[test]
+    fn seo_only_audit_keeps_rgaa_counters_untouched() {
+        let observation = DomainObservation {
+            domain: AuditDomain::Seo,
+            subject_url: "https://a.test/gone".into(),
+            source: "sitemap link HEAD".into(),
+            state: "issue".into(),
+            detail: serde_json::json!({ "http_status": 404 }),
+            observed_at: "2026-12-23T00:00:00Z".into(),
+            complete: true,
+            evidence_sha256: Some("x".into()),
+        };
+        let audit = seo_only_audit("https://a.test/", vec![observation], AuditType::Complet);
+        assert_eq!(audit.domain_observations.len(), 1);
+        assert!(audit.pages.is_empty() && audit.site_criteria.is_empty());
+        assert_eq!(
+            (audit.total_criteria, audit.passed, audit.failed, audit.na),
+            (0, 0, 0, 0)
+        );
+        assert_eq!(audit.taux_global, 0.0);
     }
 
     #[test]
@@ -4609,5 +4650,47 @@ mod routing_tests {
             &[source, transverse],
             AuditType::Complet
         ));
+    }
+
+    #[test]
+    fn raw_and_rendered_observation_cites_page_and_fields_deterministically() {
+        let page = rgaa_spider::PageSummary {
+            url: "https://example.test/a".into(),
+            html: "<title>T</title><main>texte</main>".into(),
+            links: vec![],
+            status_code: 200,
+            truncated: false,
+            headers: Default::default(),
+            redirected_to: None,
+        };
+        let rendered = serde_json::json!({
+            "title": "T",
+            "headings": [{"level": 1, "text": "Ajout JS"}],
+            "main_text": "texte",
+            "jsonld": [{"text": "{\"@type\":\"Organization\"}", "truncated": false}]
+        });
+        let observe = |truncated: bool| {
+            let mut page = page.clone();
+            page.truncated = truncated;
+            let mut observation = seo_content_observation(&page.url, Some(&rendered));
+            compare_raw_and_rendered(&mut observation, Some(&page));
+            observation
+        };
+        let (a, b) = (observe(false), observe(false));
+        assert_eq!(a.subject_url, "https://example.test/a");
+        assert_eq!(a.detail, b.detail);
+        assert_eq!(a.state, rgaa_core::DomainObservationState::Observed);
+        assert_eq!(
+            a.detail["html_comparison"]["fields"][1]["state"],
+            "rendu_seulement"
+        );
+        assert_eq!(a.detail["json_ld"]["types"][0], "Organization");
+
+        let tronque = observe(true);
+        assert_eq!(
+            tronque.state,
+            rgaa_core::DomainObservationState::NeedsReview
+        );
+        assert!(!tronque.complete);
     }
 }
