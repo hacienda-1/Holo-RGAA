@@ -404,6 +404,14 @@ pub struct Instantane {
 /// dise avec quelle règle ses valeurs ont été figées.
 pub const VERSION_CALCUL_MESURES: u32 = 1;
 
+/// Seuil de k-anonymat des [`MesuresFigees`] : un agrégat n'est figé que s'il porte sur au moins
+/// ce nombre de requêtes distinctes. En dessous, un compteur ou une part suffirait à retrouver
+/// des propriétés d'une requête précise : le contrôle reste « non évalué ».
+pub const SEUIL_K_ANONYMAT: usize = 10;
+
+/// Motif des contrôles laissés non évalués sous [`SEUIL_K_ANONYMAT`].
+pub const MOTIF_ECHANTILLON_TROP_PETIT: &str = "échantillon trop petit pour être anonymisé";
+
 /// Pages évaluées et pages qui respectent le contrôle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Part {
@@ -416,12 +424,14 @@ pub struct Part {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MesuresFigees {
     pub version_calcul: u32,
-    /// O24–O27, O28 (densité sous le seuil) et O29, par identifiant de contrôle.
+    /// O24–O27, O28 (densité sous le seuil) et O29, par identifiant de contrôle. Un contrôle dont
+    /// les requêtes principales sont moins de [`SEUIL_K_ANONYMAT`] est absent.
     pub pages: BTreeMap<String, Part>,
     /// Densité moyenne de la requête principale (O28), en %, sur les pages évaluées.
     #[serde(default)]
     pub densite_moyenne_pct: Option<f64>,
-    /// Requêtes distinctes, dont celles de 6 mots ou plus ou en question (G10)…
+    /// Requêtes distinctes, dont celles de 6 mots ou plus ou en question (G10)… Zéro sous
+    /// [`SEUIL_K_ANONYMAT`] : aucun compteur n'est alors figé.
     pub requetes: usize,
     pub conversationnelles: usize,
     /// … et celles d'intention commerciale (Q10).

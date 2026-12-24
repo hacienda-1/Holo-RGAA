@@ -507,16 +507,33 @@ mod tests {
         (mesures, sortie.to_string())
     }
 
+    /// `n` requêtes distinctes : des mots courts, dont `commerciales` questions d'achat de 6 mots.
+    fn requetes(prefixe: &str, n: usize, commerciales: usize) -> Vec<String> {
+        (0..n)
+            .map(|i| {
+                if i < commerciales {
+                    format!("comment acheter le logiciel {prefixe}{i} pro")
+                } else {
+                    format!("{prefixe}{i}")
+                }
+            })
+            .collect()
+    }
+
+    fn en_refs(v: &[String]) -> Vec<&str> {
+        v.iter().map(String::as_str).collect()
+    }
+
     #[test]
     fn stored_snapshot_evaluates_query_controls_from_frozen_measures() {
-        let (mesures, stocke) =
-            resultats_de_requete(&["crm", "comment acheter un crm pas cher avec devis"]);
+        let q = requetes("crm", 10, 5);
+        let (mesures, stocke) = resultats_de_requete(&en_refs(&q));
         let ids: Vec<&str> = mesures
             .iter()
             .filter_map(|r| r["controle"].as_str())
             .collect();
         assert_eq!(ids, MESURES_DE_REQUETE);
-        // Aucune page dans cet instantané : O24–O29 n'ont rien mesuré à figer.
+        // Aucune page dans cet instantané : O24–O29 n'ont rien d'assez grand à figer.
         assert_eq!(mesures[0]["verdict"], "non_evalue");
         let g10 = mesures
             .iter()
@@ -529,13 +546,29 @@ mod tests {
     }
 
     #[test]
+    fn stored_snapshot_below_k_anonymity_stays_not_evaluated() {
+        let q = requetes("crm", 9, 3);
+        let (mesures, stocke) = resultats_de_requete(&en_refs(&q));
+        assert_eq!(mesures.len(), MESURES_DE_REQUETE.len());
+        for r in &mesures {
+            assert_eq!(r["verdict"], "non_evalue", "{r}");
+            assert_eq!(
+                r["valeurs"]["non_collecte"],
+                "échantillon trop petit pour être anonymisé"
+            );
+        }
+        assert!(!stocke.contains("\"conversationnelles\":3"));
+    }
+
+    #[test]
     fn stored_snapshot_reveals_no_query_text_through_derived_measures() {
-        // Deux jeux de requêtes de forme opposée (texte, ordre) qui donnent les mêmes agrégats.
-        let (a, stocke_a) = resultats_de_requete(&["crm", "comment choisir un crm pour une pme"]);
-        let (b, stocke_b) = resultats_de_requete(&["comment choisir un erp pour une pme", "erp"]);
+        // Deux jeux de requêtes de textes opposés qui donnent les mêmes agrégats.
+        let (qa, qb) = (requetes("zqx", 10, 4), requetes("wvk", 10, 4));
+        let (a, stocke_a) = resultats_de_requete(&en_refs(&qa));
+        let (b, stocke_b) = resultats_de_requete(&en_refs(&qb));
         assert_eq!(a, b);
         for texte in [&stocke_a, &stocke_b] {
-            for fuite in ["\"crm\"", "\"erp\"", "choisir", "pme"] {
+            for fuite in ["zqx", "wvk", "acheter", "logiciel"] {
                 assert!(!texte.contains(fuite), "texte de requête stocké : {fuite}");
             }
         }

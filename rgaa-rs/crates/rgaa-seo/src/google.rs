@@ -6,7 +6,8 @@ use crate::site::{date_w3c, sitemaps_robots};
 use crate::texte::{contient, est_question, mots, occurrences};
 use crate::{
     empreinte_requete as empreinte, est_empreinte_requete, Instantane, LigneGa4, LigneGsc,
-    MesuresFigees, Part, Sortie, VERSION_CALCUL_MESURES,
+    MesuresFigees, Part, Sortie, MOTIF_ECHANTILLON_TROP_PETIT, SEUIL_K_ANONYMAT,
+    VERSION_CALCUL_MESURES,
 };
 use rgaa_robots::RobotsTxt;
 use serde_json::{json, Value};
@@ -231,48 +232,58 @@ pub fn figer_mesures(instantane: &Instantane) -> Option<MesuresFigees> {
         return None;
     }
     let ctx = crate::pages::analyser(instantane);
-    let mut pages: BTreeMap<String, Part> = ["O24", "O25", "O26", "O27", "O28", "O29"]
-        .into_iter()
-        .map(|id| {
-            (
-                id.to_owned(),
-                Part {
-                    evaluees: 0,
-                    respectees: 0,
-                },
-            )
-        })
-        .collect();
-    let mut compter = |id: &str, ok: bool| {
-        if let Some(p) = pages.get_mut(id) {
-            p.evaluees += 1;
-            p.respectees += usize::from(ok);
-        }
+    // Par contrôle : la part et les requêtes principales distinctes qu'elle couvre.
+    let mut pages: BTreeMap<&str, (Part, BTreeSet<&str>)> = BTreeMap::new();
+    let mut compter = |id: &'static str, q, ok: bool| {
+        let (p, qs) = pages.entry(id).or_insert((
+            Part {
+                evaluees: 0,
+                respectees: 0,
+            },
+            BTreeSet::new(),
+        ));
+        p.evaluees += 1;
+        p.respectees += usize::from(ok);
+        qs.insert(q);
     };
     let (mut somme_densite, mut avec_densite) = (0.0, 0_u32);
     for (p, q) in pages_et_requete(g, &ctx) {
         let m = verifier_page(&p.brut, q);
-        compter("O24", m.o24);
-        compter("O25", m.o25);
-        compter("O26", m.o26);
-        compter("O27", m.o27);
+        compter("O24", q, m.o24);
+        compter("O25", q, m.o25);
+        compter("O26", q, m.o26);
+        compter("O27", q, m.o27);
         if let Some(d) = m.densite {
-            compter("O28", d <= instantane.seuils.densite_max);
+            compter("O28", q, d <= instantane.seuils.densite_max);
             somme_densite += d;
             avec_densite += 1;
         }
         if let Some((h2, avec)) = m.h2 {
-            compter("O29", avec * 3 >= h2);
+            compter("O29", q, avec * 3 >= h2);
         }
     }
+    let pages: BTreeMap<String, Part> = pages
+        .into_iter()
+        .filter(|(_, (_, qs))| qs.len() >= SEUIL_K_ANONYMAT)
+        .map(|(id, (p, _))| (id.to_owned(), p))
+        .collect();
+    let assez = requetes.len() >= SEUIL_K_ANONYMAT;
     Some(MesuresFigees {
         version_calcul: VERSION_CALCUL_MESURES,
-        pages,
-        densite_moyenne_pct: (avec_densite > 0)
+        densite_moyenne_pct: (pages.contains_key("O28") && avec_densite > 0)
             .then(|| (somme_densite / f64::from(avec_densite) * 100.0).round() / 100.0),
-        requetes: requetes.len(),
-        conversationnelles: requetes.iter().filter(|q| conversationnelle(q)).count(),
-        commerciales: requetes.iter().filter(|q| commerciale(q)).count(),
+        pages,
+        requetes: if assez { requetes.len() } else { 0 },
+        conversationnelles: if assez {
+            requetes.iter().filter(|q| conversationnelle(q)).count()
+        } else {
+            0
+        },
+        commerciales: if assez {
+            requetes.iter().filter(|q| commerciale(q)).count()
+        } else {
+            0
+        },
     })
 }
 
@@ -285,25 +296,35 @@ fn evaluer_mesures_figees(m: &MesuresFigees, site: &str, s: &mut Sortie) {
         v["version_calcul"] = json!(m.version_calcul);
         v
     };
-    for (id, p) in &m.pages {
+    let trop_petit = |s: &mut Sortie, id: &str| {
+        s.non_evalue(
+            id,
+            site,
+            base(
+                json!({ "non_collecte": MOTIF_ECHANTILLON_TROP_PETIT, "seuil": SEUIL_K_ANONYMAT }),
+            ),
+        );
+    };
+    for id in ["O24", "O25", "O26", "O27", "O28", "O29"] {
         if s.contient(id) {
             continue;
         }
+        let Some(p) = m.pages.get(id) else {
+            trop_petit(s, id);
+            continue;
+        };
         let mut v = json!({ "pages": p.evaluees, "respectees": p.respectees });
         if id == "O28" {
             v["densite_moyenne_pct"] = json!(m.densite_moyenne_pct);
         }
-        if p.evaluees == 0 {
-            s.non_evalue(
-                id,
-                site,
-                base(json!({ "non_collecte": "aucune page évaluée" })),
-            );
-        } else {
-            s.si(id, p.respectees == p.evaluees, site, base(v));
-        }
+        s.si(id, p.respectees == p.evaluees, site, base(v));
     }
-    if m.requetes == 0 {
+    if m.requetes < SEUIL_K_ANONYMAT {
+        for id in ["G10", "Q10"] {
+            if !s.contient(id) {
+                trop_petit(s, id);
+            }
+        }
         return;
     }
     if !s.contient("G10") {
