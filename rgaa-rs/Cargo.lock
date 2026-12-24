@@ -9209,6 +9209,7 @@ dependencies = [
  "rgaa-holo",
  "rgaa-leviers",
  "rgaa-license",
+ "rgaa-local-store",
  "rgaa-mcp",
  "rgaa-mcp-http",
  "rgaa-obscura",
