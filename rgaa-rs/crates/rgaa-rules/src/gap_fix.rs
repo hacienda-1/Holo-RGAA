@@ -388,9 +388,9 @@ impl GapFixRules {
         // viewport it reported overflow for almost every page — a false-failure machine,
         // not a reflow check. Measuring reflow needs a real
         // Emulation.setDeviceMetricsOverride to 320x256 and a re-measure, which belongs
-        // to the browser bridge; until it lands, 10.11's mechanism of record is the
-        // meta-viewport axe rule mapped in #201 (partial coverage, so it can fail the
-        // criterion but never pass it). See
+        // to the browser bridge: that is `probe-10-11-reflow-render` (#802,
+        // `script_hooks::parse_reflow_observation`), alongside the meta-viewport axe
+        // rule mapped in #201. See
         // docs/specs/deterministic-mechanisms-axe-cannot-supply.md, mechanism 3.
 
         // 10.1 (#202 item 4): presentational HTML — elements and attributes that

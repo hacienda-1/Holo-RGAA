@@ -734,6 +734,100 @@ pub fn orientation_results(finding: Option<&RedirectFinding>) -> HashMap<String,
     map
 }
 
+/// 10.11 (#802): reflow. The page is re-rendered at 320×256 CSS px
+/// (`Emulation.setDeviceMetricsOverride`) and horizontal overflow is measured there, not at
+/// the audit viewport (the old snippet compared to a hardcoded 320 without resizing).
+pub const REFLOW_VIEWPORTS: [(u32, u32); 1] = [(320, 256)];
+
+/// Viewport width, document scroll width and the visible elements whose right edge passes
+/// the viewport. `exempt` marks content RGAA allows to scroll in two dimensions.
+pub const REFLOW_READ: &str = r#"
+(() => {
+  const root = document.documentElement;
+  const w = root.clientWidth;
+  const EXEMPT = 'table, pre, code, canvas, video, iframe, svg, map, img[usemap], [role=application]';
+  const offenders = [];
+  for (const e of document.body.querySelectorAll('*')) {
+    if (offenders.length >= 50) break;
+    const r = e.getBoundingClientRect();
+    if (r.right <= w + 1 || r.width === 0 || r.height === 0) continue;
+    if (getComputedStyle(e).visibility === 'hidden') continue;
+    offenders.push({
+      el: e.tagName.toLowerCase() + (e.id ? '#' + e.id : ''),
+      exempt: !!e.closest(EXEMPT)
+    });
+  }
+  return JSON.stringify({ w, sw: root.scrollWidth, offenders });
+})()
+"#;
+
+/// Verdict for 10.11 from the snapshot at `REFLOW_VIEWPORTS`. Horizontal scroll caused by
+/// ordinary content fails; scroll caused only by tables, code, media or maps is review (the
+/// two-dimensional exemption needs a human). Never passes: silence does not prove test 10.11.2
+/// (horizontal-reading pages) nor content loss hidden by `overflow: hidden`.
+/// `None` when the override did not take (width ≠ 320) or nothing overflows.
+#[must_use]
+pub fn parse_reflow_observation(snapshots: &[serde_json::Value]) -> Option<RedirectFinding> {
+    let [snapshot] = snapshots else {
+        return None;
+    };
+    let w = snapshot.get("w").and_then(serde_json::Value::as_u64)?;
+    let sw = snapshot.get("sw").and_then(serde_json::Value::as_u64)?;
+    if w != u64::from(REFLOW_VIEWPORTS[0].0) || sw <= w + 1 {
+        return None;
+    }
+    let offenders = snapshot.get("offenders")?.as_array()?;
+    let (exempt, ordinary): (Vec<_>, Vec<_>) = offenders
+        .iter()
+        .filter_map(|o| {
+            let el = o.get("el")?.as_str()?;
+            let exempt = o.get("exempt")?.as_bool()?;
+            Some((el, exempt))
+        })
+        .partition(|(_, exempt)| *exempt);
+    let sample = |list: &[(&str, bool)]| {
+        list.iter()
+            .take(3)
+            .map(|(el, _)| *el)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    Some(if ordinary.is_empty() {
+        RedirectFinding {
+            status: PartialProbeStatus::NeedsReview,
+            details: format!(
+                "défilement horizontal à 320 px ({sw} px) sans élément ordinaire en cause ; \
+                 contenu possiblement exempté (tableau, code, média) : {}",
+                if exempt.is_empty() {
+                    "non identifié".to_string()
+                } else {
+                    sample(&exempt)
+                }
+            ),
+        }
+    } else {
+        RedirectFinding {
+            status: PartialProbeStatus::Fail,
+            details: format!(
+                "défilement horizontal à 320 px : la page mesure {sw} px de large ; éléments en \
+                 débordement : {}",
+                sample(&ordinary)
+            ),
+        }
+    })
+}
+
+/// The 10.11 result in the shape the pipeline merges.
+#[must_use]
+pub fn reflow_results(finding: Option<&RedirectFinding>) -> HashMap<String, CriterionResult> {
+    let mut map = redirect_results(finding);
+    if let Some(mut result) = map.remove("13.1") {
+        result.criterion_id = "10.11".to_string();
+        map.insert("10.11".to_string(), result);
+    }
+    map
+}
+
 /// 13.8 (issue #267): automatic movement by script. A `MutationObserver` started at
 /// `DOMContentLoaded` counts DOM changes with no interaction; the bridge reads it at load
 /// and again after the observation window, and only the **difference** counts (the page's
@@ -1095,6 +1189,33 @@ mod tests {
             .contains("message de rotation"));
         let same = [view(false, &all, &[]), view(true, &all, &[])];
         assert_eq!(parse_orientation_observation(&same), None);
+    }
+
+    #[test]
+    fn reflow_at_320_fails_ordinary_overflow_and_reviews_exempt_content() {
+        let snap = |w: u64, sw: u64, offenders: serde_json::Value| {
+            [json!({"w": w, "sw": sw, "offenders": offenders})]
+        };
+        let wide = snap(320, 1200, json!([{"el": "main", "exempt": false}]));
+        let finding = parse_reflow_observation(&wide).unwrap();
+        assert_eq!(finding.status, PartialProbeStatus::Fail);
+        assert!(finding.details.contains("main"), "{}", finding.details);
+        assert_eq!(
+            reflow_results(Some(&finding))["10.11"].status,
+            CriterionStatus::Fail
+        );
+        let table = snap(320, 900, json!([{"el": "table", "exempt": true}]));
+        assert_eq!(
+            parse_reflow_observation(&table).unwrap().status,
+            PartialProbeStatus::NeedsReview
+        );
+        // No overflow, or an override that did not take: silent, never a pass.
+        assert_eq!(parse_reflow_observation(&snap(320, 320, json!([]))), None);
+        assert_eq!(
+            parse_reflow_observation(&snap(1280, 1600, json!([{"el": "main", "exempt": false}]))),
+            None
+        );
+        assert!(reflow_results(None).is_empty());
     }
 
     #[test]

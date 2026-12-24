@@ -3246,6 +3246,31 @@ async fn audit_one(
         HashMap::new()
     };
 
+    // 10.11 reflow (#802): re-render at 320x256 and measure horizontal overflow there.
+    let reflow_is_routed =
+        mechanism_is_routed_for_audit(audit_type, "10.11", "probe-10-11-reflow-render");
+    let reflow_results = if reflow_is_routed {
+        match bridge
+            .observe_viewports(
+                &url,
+                "",
+                rgaa_rules::script_hooks::REFLOW_READ,
+                &rgaa_rules::script_hooks::REFLOW_VIEWPORTS,
+            )
+            .await
+        {
+            Ok(snapshots) => rgaa_rules::script_hooks::reflow_results(
+                rgaa_rules::script_hooks::parse_reflow_observation(&snapshots).as_ref(),
+            ),
+            Err(error) => {
+                tracing::warn!(url, error = %error, "Obscura reflow probe failed; 10.11 keeps its fallback");
+                HashMap::new()
+            }
+        }
+    } else {
+        HashMap::new()
+    };
+
     // 13.8 automatic movement by script (#267): DOM mutations without interaction. CSS
     // animations are not detectable on Obscura 0.2.4 and are left to the existing mechanisms.
     let motion_is_routed =
@@ -3309,6 +3334,7 @@ async fn audit_one(
         .chain(popup_results.values())
         .chain(listener_results.values())
         .chain(orientation_results.values())
+        .chain(reflow_results.values())
         .chain(motion_results.values())
         .cloned()
         .collect();
@@ -3347,6 +3373,7 @@ async fn audit_one(
         .chain(popup_results)
         .chain(listener_results)
         .chain(orientation_results)
+        .chain(reflow_results)
         .chain(motion_results)
         .chain(estimate_results);
     let mut result = assemble_page_audit(
