@@ -771,6 +771,13 @@ async fn jsonrpc(
                     return reponse_refus(id, refus);
                 }
             }
+            // The capability profile narrows what authorization allows; it never
+            // replaces it, so it runs after the account check (#1004).
+            if let Err(refus) = state.server.profile_refusal(params.name.as_ref()) {
+                return Json(error_data_to_rpc(id, refus)).into_response();
+            }
+            // After the profile check: a tool the profile refuses is refused the
+            // same way as over stdio, never with a confirmation request (#1084).
             if exige_confirmation_ecriture(name)
                 && !headers
                     .get("x-rgaa-confirm-write")
@@ -778,11 +785,6 @@ async fn jsonrpc(
                     .is_some_and(|value| value.eq_ignore_ascii_case("true"))
             {
                 return reponse_refus(id, RefusAppel::Confirmation);
-            }
-            // The capability profile narrows what authorization allows; it never
-            // replaces it, so it runs after the account check (#1004).
-            if let Err(refus) = state.server.profile_refusal(params.name.as_ref()) {
-                return Json(error_data_to_rpc(id, refus)).into_response();
             }
             let tool_name = params.name.to_string();
             let _ = state.events.send(ProgressEvent {
