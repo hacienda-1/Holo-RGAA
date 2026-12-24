@@ -707,7 +707,9 @@ async fn jsonrpc(
                 }
             };
             let name = rgaa_mcp::groups::dispatch_name(params.name.as_ref());
-            if matches!(name, "get_audit_result" | "list_audits") && authenticated.is_none() {
+            if matches!(name, "get_audit_result" | "list_audits" | "reaudit")
+                && authenticated.is_none()
+            {
                 return (
                     StatusCode::UNAUTHORIZED,
                     Json(rpc_err(
@@ -937,6 +939,13 @@ async fn call_tool(
             let McpJson(resp) = server.list_audits(Parameters(req)).await?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize list_audits response: {e}"), None)
+            })?
+        }
+        "reaudit" => {
+            let req: rgaa_mcp::ReauditInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.reaudit(Parameters(req)).await?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(format!("serialize reaudit response: {e}"), None)
             })?
         }
         // A tool is only reachable over HTTP once it has an arm here: this

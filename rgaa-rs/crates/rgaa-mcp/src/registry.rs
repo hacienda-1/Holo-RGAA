@@ -163,6 +163,7 @@ define_registry! {
     "a11y.audit_url" => "a11y", Gated, ToolLicense::Metered(Feature::FullAudit, 1);
     "a11y.get_audit_result" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "a11y.list_audits" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
+    "a11y.reaudit" => "a11y", Gated, ToolLicense::Metered(Feature::FullAudit, 1);
     "catalog.search" => "a11y", Gated, ToolLicense::Exempt;
     "a11y.lint_static" => "a11y", Gated, ToolLicense::Metered(Feature::StaticLint, 1);
     "depot.source_map" => "depot", Gated, ToolLicense::Metered(Feature::Remediation, 1);
