@@ -103,6 +103,9 @@ pub struct AuditBundle {
     pub domain_observations: Vec<DomainObservation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub controls: Vec<ControlResult>,
+    /// Cross-domain provenance of the observations, kept so every export carries the evidence id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provenance: Vec<crate::ObservationProvenance>,
     pub findings: Vec<Finding>,
     /// Non-conformités, several per criterion and per page (Ara
     /// `NotCompliantItem`). Empty on bundles that predate the field.
@@ -162,6 +165,7 @@ impl AuditBundle {
             site_criteria: Vec::new(),
             domain_observations: Vec::new(),
             controls: Vec::new(),
+            provenance: Vec::new(),
             findings: Vec::new(),
             non_conformities: Vec::new(),
             checkpoints: Vec::new(),
@@ -420,6 +424,10 @@ impl TryFrom<AuditResult> for AuditBundle {
             site_criteria: result.site_criteria,
             domain_observations: result.domain_observations,
             controls: Vec::new(),
+            provenance: result
+                .audit_run
+                .map(|run| run.provenance)
+                .unwrap_or_default(),
             findings,
             non_conformities,
             checkpoints: Vec::new(),

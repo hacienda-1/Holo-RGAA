@@ -925,6 +925,44 @@ mod tests {
     }
 
     #[test]
+    fn provenance_survives_a_restart_unchanged() {
+        let (_directory, path) = temp_db();
+        let mut stored = audit("https://example.com/restart", 55.0);
+        stored.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(
+            &stored,
+            "org-1",
+            "account-1",
+        ));
+        let expected = stored.audit_run.clone().unwrap().provenance;
+        assert_eq!(expected.len(), 1);
+        let id = {
+            let storage = Storage::new(&path).expect("open database");
+            storage.save_audit(&stored).expect("save")
+        };
+        // The first Storage is dropped: reopen the same file as a restarted process would.
+        let reopened = Storage::new(&path).expect("reopen database");
+        let reloaded = reopened.get_audit(&id).expect("get").expect("audit kept");
+        let run = reloaded.audit_run.expect("audit_run kept");
+        assert_eq!(
+            run.provenance, expected,
+            "provenance is read back identically"
+        );
+        assert!(run
+            .validate_binding("org-1", "account-1", &run.asset_id)
+            .is_ok());
+        assert_eq!(
+            run.validate_binding("org-1", "other-account", &run.asset_id),
+            Err(rgaa_core::AuditRunError::ForeignBinding)
+        );
+        let bundle = rgaa_core::AuditBundle::try_from(reopened.get_audit(&id).unwrap().unwrap())
+            .expect("bundle");
+        assert_eq!(
+            bundle.provenance, expected,
+            "exports see the stored provenance"
+        );
+    }
+
+    #[test]
     fn list_honours_the_limit_and_delete_reports_a_miss() {
         let (_directory, path) = temp_db();
         let storage = Storage::new(&path).expect("open database");

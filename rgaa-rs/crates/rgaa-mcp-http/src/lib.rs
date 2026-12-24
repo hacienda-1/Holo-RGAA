@@ -707,9 +707,6 @@ async fn jsonrpc(
                 }
             };
             let name = rgaa_mcp::groups::dispatch_name(params.name.as_ref());
-            if let Err(refus) = state.server.profile_refusal(params.name.as_ref()) {
-                return Json(error_data_to_rpc(id, refus)).into_response();
-            }
             if matches!(name, "get_audit_result" | "list_audits") && authenticated.is_none() {
                 return (
                     StatusCode::UNAUTHORIZED,
@@ -742,6 +739,11 @@ async fn jsonrpc(
                     );
                     return reponse_refus(id, refus);
                 }
+            }
+            // The capability profile narrows what authorization allows; it never
+            // replaces it, so it runs after the account check (#1004).
+            if let Err(refus) = state.server.profile_refusal(params.name.as_ref()) {
+                return Json(error_data_to_rpc(id, refus)).into_response();
             }
             let tool_name = params.name.to_string();
             let _ = state.events.send(ProgressEvent {

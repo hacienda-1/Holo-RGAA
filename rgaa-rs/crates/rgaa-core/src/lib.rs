@@ -17,6 +17,7 @@ pub mod methodologies;
 pub mod na_detection;
 pub mod non_conformity;
 pub mod parcours;
+pub mod provenance;
 pub mod provider;
 pub mod qualified_id;
 pub mod referentiel;
@@ -59,6 +60,10 @@ pub use methodologies::{
 pub use non_conformity::{
     compare_non_conformities, impact_rank, propose_impact_for_criterion, propose_impact_for_kind,
     sort_non_conformities, ImpactReview, NonConformity, ProposedImpactKind, UserImpact,
+};
+pub use provenance::{
+    Confidence, ConnectorAccess, ConnectorConsent, ConnectorProvenance, ObservationProvenance,
+    ObservationStatus, ProvenanceError,
 };
 pub use provider::{
     endpoint_host, is_agent_publisher_endpoint, provider, Inference, LlmCoverage, LlmMode,
