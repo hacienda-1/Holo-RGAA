@@ -199,3 +199,95 @@ fn reaudit_is_registered_like_analyze() {
         "{tool}"
     );
 }
+
+/// History whose first listing triggers three saves, as a concurrent client would.
+struct ShiftingHistory {
+    audits: Vec<AuditResult>,
+    summaries: std::sync::Mutex<Vec<rgaa_local_store::AuditSummary>>,
+}
+
+fn summary(id: &str, url: &str, minutes: i64) -> rgaa_local_store::AuditSummary {
+    rgaa_local_store::AuditSummary {
+        id: id.into(),
+        url: url.into(),
+        taux_global: 0.0,
+        etat_conformite: "non_conforme".into(),
+        created_at: Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap()
+            + chrono::Duration::minutes(minutes),
+    }
+}
+
+impl AuditStorageService for ShiftingHistory {
+    fn save_audit<'a>(
+        &'a self,
+        _audit: &'a AuditResult,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn get_audit(
+        &self,
+        audit_id: &str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Option<AuditResult>, String>> + Send + '_>,
+    > {
+        let found = self
+            .audits
+            .iter()
+            .find(|a| a.audit_id.eq_ignore_ascii_case(audit_id))
+            .cloned();
+        Box::pin(async move { Ok(found) })
+    }
+
+    fn list_audits(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<rgaa_local_store::AuditSummary>, String>>
+                + Send
+                + '_,
+        >,
+    > {
+        let mut summaries = self.summaries.lock().unwrap();
+        let page: Vec<_> = summaries.iter().skip(offset).take(limit).cloned().collect();
+        if offset == 0 {
+            for n in 0..3 {
+                summaries.insert(
+                    0,
+                    summary(&format!("inserted-{n}"), "https://other.test/", 10_000 + n),
+                );
+            }
+        }
+        Box::pin(async move { Ok(page) })
+    }
+}
+
+#[tokio::test]
+async fn previous_audit_lookup_survives_case_and_concurrent_saves() {
+    // Newest first: 197 other-site audits, then `newer` and `current` at the end of
+    // page one, so the three saves push both onto page two ahead of `previous`.
+    let mut summaries: Vec<_> = (0..197)
+        .map(|n| summary(&format!("other-{n}"), "https://other.test/", 5_000 - n))
+        .collect();
+    summaries.push(summary("newer", SITE, 300));
+    summaries.push(summary("audit-current", SITE, 200));
+    summaries.push(summary("other-last", "https://other.test/", 150));
+    summaries.push(summary("previous", SITE, 100));
+    let storage = Arc::new(ShiftingHistory {
+        audits: vec![
+            audit("AUDIT-CURRENT", SITE, &["1.1"]),
+            audit("previous", SITE, &["1.1", "3.2"]),
+            audit("newer", SITE, &[]),
+        ],
+        summaries: std::sync::Mutex::new(summaries),
+    });
+
+    let r = server(storage, LicenseGate::unrestricted())
+        .reaudit(input("AUDIT-CURRENT", None))
+        .await
+        .expect("réaudit")
+        .0;
+    assert_eq!(r.audit_initial, "previous");
+}

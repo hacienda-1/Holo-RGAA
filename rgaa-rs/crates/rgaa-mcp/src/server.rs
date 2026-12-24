@@ -594,15 +594,22 @@ async fn previous_audit_id(
     url: &str,
 ) -> Result<Option<String>, String> {
     const PAGE: usize = 200;
-    let mut seen_current = false;
+    let mut current: Option<(chrono::DateTime<chrono::Utc>, String)> = None;
     let mut offset = 0;
     loop {
         let page = storage.list_audits(PAGE, offset).await?;
         for summary in &page {
-            if summary.id == audit_id {
-                seen_current = true;
-            } else if seen_current && summary.url == url {
-                return Ok(Some(summary.id.clone()));
+            // The Instance API stores the id lowercase while the audit keeps its own case.
+            if summary.id.eq_ignore_ascii_case(audit_id) {
+                current = Some((summary.created_at, summary.id.clone()));
+                continue;
+            }
+            // Compare with the current audit's sort key, not its position: a save between
+            // two pages shifts OFFSET and replays newer rows on the next page.
+            if let Some((at, id)) = &current {
+                if summary.url == url && (summary.created_at, &summary.id) < (*at, id) {
+                    return Ok(Some(summary.id.clone()));
+                }
             }
         }
         if page.len() < PAGE {
