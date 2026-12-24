@@ -26,7 +26,7 @@ rgaa-license = { path = "../rgaa-license", default-features = false }
 clap = { workspace = true }
 tokio = { workspace = true }
 keyring = "3"
-ratatui = "0.28"
+ratatui = "0.30"
 thiserror = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
