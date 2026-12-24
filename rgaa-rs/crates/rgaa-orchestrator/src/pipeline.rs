@@ -3472,6 +3472,7 @@ mod routing_tests {
         etat: rgaa_collecteur_domaine::EtatLlmsTxt,
         statut: Option<u16>,
         corps: &str,
+        url_finale: Option<&str>,
     ) -> rgaa_collecteur_domaine::CollecteLlmsTxt {
         use rgaa_collecteur_domaine::{CollecteLlmsTxt, EtatLlmsTxt, PreuveLlmsTxt};
         let complete = etat == EtatLlmsTxt::Lu;
@@ -3479,7 +3480,7 @@ mod routing_tests {
         CollecteLlmsTxt {
             preuve: PreuveLlmsTxt {
                 url_demandee: "https://exemple.fr/llms.txt".into(),
-                url_finale: Some("https://exemple.fr/ia/llms.txt".into()),
+                url_finale: url_finale.map(str::to_owned),
                 statut_http: statut,
                 content_length: None,
                 taille_decodee_octets: complete.then_some(corps.len() as u64),
@@ -3499,24 +3500,44 @@ mod routing_tests {
     #[test]
     fn llms_txt_expose_statut_url_finale_empreinte_et_ne_conclut_que_si_complet() {
         use rgaa_collecteur_domaine::EtatLlmsTxt::{Echec, Incomplet, Lu};
+        let finale = "https://exemple.fr/ia/llms.txt";
         let cas = [
-            (Lu, Some(200), "# Site", "observed", true),
-            (Lu, Some(204), "x", "observed", true),
-            (Incomplet, Some(200), "x", "needs_review", false),
-            (Incomplet, Some(206), "x", "needs_review", false),
-            (Echec, Some(404), "", "needs_review", false),
-            (Echec, Some(410), "", "needs_review", false),
-            (Echec, Some(500), "", "unknown", false),
-            (Echec, None, "", "unknown", false),
+            (Lu, Some(200), "# Site", "observed", true, Some(finale)),
+            (Lu, Some(204), "x", "observed", true, Some(finale)),
+            (
+                Incomplet,
+                Some(200),
+                "x",
+                "needs_review",
+                false,
+                Some(finale),
+            ),
+            (
+                Incomplet,
+                Some(206),
+                "x",
+                "needs_review",
+                false,
+                Some(finale),
+            ),
+            (Echec, Some(404), "", "needs_review", false, Some(finale)),
+            (Echec, Some(410), "", "needs_review", false, Some(finale)),
+            (Echec, Some(500), "", "unknown", false, Some(finale)),
+            (Echec, None, "", "unknown", false, None),
         ];
-        for (etat, statut, corps, etat_attendu, complete) in cas {
-            let (obs, _) = llms_txt_depuis_collecte(collecte_llms(etat.clone(), statut, corps));
+        for (etat, statut, corps, etat_attendu, complete, url_finale) in cas {
+            let (obs, _) =
+                llms_txt_depuis_collecte(collecte_llms(etat.clone(), statut, corps, url_finale));
             let nom = format!("{etat:?} {statut:?}");
             assert_eq!(obs.domain, AuditDomain::Seo, "{nom}");
             assert_eq!(obs.source, "llms.txt", "{nom}");
             assert_eq!(obs.state, etat_attendu.into(), "{nom}");
             assert_eq!(obs.complete, complete, "{nom}");
-            assert_eq!(obs.subject_url, "https://exemple.fr/ia/llms.txt", "{nom}");
+            assert_eq!(
+                obs.subject_url,
+                url_finale.unwrap_or("https://exemple.fr/llms.txt"),
+                "{nom}"
+            );
             assert_eq!(
                 obs.detail["statut_http"],
                 serde_json::json!(statut),
