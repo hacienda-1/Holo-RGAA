@@ -15,12 +15,10 @@
 | `a11y.audit_url` | `a11y` | `specialized` | `metered:full_audit:1` | `a11y.audit_url` |
 | `a11y.get_audit_result` | `a11y` | `specialized` | `access:full_audit` | `a11y.get_audit_result` |
 | `a11y.list_audits` | `a11y` | `specialized` | `access:full_audit` | `a11y.list_audits` |
-| `a11y.list_criteria` | `a11y` | `specialized` | `exempt` | `a11y.list_criteria` |
+| `catalog.search` | `a11y` | `specialized` | `exempt` | `catalog.search` |
 | `a11y.lint_static` | `a11y` | `specialized` | `metered:static_lint:1` | `a11y.lint_static` |
 | `depot.source_map` | `depot` | `specialized` | `metered:remediation:1` | `depot.source_map` |
 | `a11y.verify_fix` | `a11y` | `specialized` | `metered:remediation:1` | `a11y.verify_fix` |
-| `a11y.get_test_methodology` | `a11y` | `specialized` | `exempt` | `a11y.get_test_methodology` |
-| `a11y.list_analysis_plugins` | `a11y` | `specialized` | `exempt` | `a11y.list_analysis_plugins` |
 | `a11y.run_analysis_plugin` | `a11y` | `specialized` | `exempt` | `a11y.run_analysis_plugin` |
 | `compte.list_comptes_clients` | `compte` | `account` | `exempt` | `compte.list_comptes_clients` |
 | `compte.get_compte_client` | `compte` | `account` | `exempt` | `compte.get_compte_client` |
@@ -54,12 +52,15 @@ Ces alias ne figurent plus dans `tools/list` mais restent appelables jusqu'au **
 | `audit_url` | `a11y.audit_url` |
 | `get_audit_result` | `a11y.get_audit_result` |
 | `list_audits` | `a11y.list_audits` |
-| `list_criteria` | `a11y.list_criteria` |
 | `lint_static` | `a11y.lint_static` |
 | `source_map` | `depot.source_map` |
 | `verify_fix` | `a11y.verify_fix` |
-| `get_test_methodology` | `a11y.get_test_methodology` |
-| `list_analysis_plugins` | `a11y.list_analysis_plugins` |
+| `list_criteria` | `catalog.search` |
+| `get_test_methodology` | `catalog.search` |
+| `list_analysis_plugins` | `catalog.search` |
+| `a11y.list_criteria` | `catalog.search` |
+| `a11y.get_test_methodology` | `catalog.search` |
+| `a11y.list_analysis_plugins` | `catalog.search` |
 | `run_analysis_plugin` | `a11y.run_analysis_plugin` |
 | `compte_list` | `compte.list_comptes_clients` |
 | `compte_get` | `compte.get_compte_client` |
