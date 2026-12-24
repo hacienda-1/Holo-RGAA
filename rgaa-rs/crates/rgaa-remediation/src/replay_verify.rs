@@ -68,6 +68,36 @@ fn strip_secrets(config: &Value, names: &mut Vec<String>) -> Value {
     }
 }
 
+/// Décode `%XX` et `+` d'un nom de paramètre, pour que `%74oken` soit vu comme `token`.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len()
+                && hex(bytes[i + 1]).is_some()
+                && hex(bytes[i + 2]).is_some() =>
+            {
+                out.push(
+                    (hex(bytes[i + 1]).unwrap_or(0) * 16 + hex(bytes[i + 2]).unwrap_or(0)) as u8,
+                );
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// URL qui porte un identifiant (`user:pass@`) ou un paramètre secret.
 fn url_has_secret(text: &str) -> bool {
     let Some((_, rest)) = text.split_once("://") else {
@@ -82,16 +112,21 @@ fn url_has_secret(text: &str) -> bool {
     authority.contains('@')
         || query
             .split('&')
-            .any(|pair| is_secret_name(pair.split('=').next().unwrap_or_default()))
+            .any(|pair| is_secret_name(&percent_decode(pair.split('=').next().unwrap_or_default())))
 }
 
 /// Une action persistée ne doit porter ni valeur saisie, ni clé ou URL secrète.
-fn action_has_secret(value: &Value) -> bool {
+///
+/// Une clé `value` est refusée à toute profondeur, sauf sous `expected`
+/// (l'assertion d'état), où elle décrit l'attendu et non une saisie.
+fn action_has_secret(value: &Value, in_expected: bool) -> bool {
     match value {
-        Value::Object(map) => map
-            .iter()
-            .any(|(key, v)| is_secret_name(key) || action_has_secret(v)),
-        Value::Array(items) => items.iter().any(action_has_secret),
+        Value::Object(map) => map.iter().any(|(key, v)| {
+            is_secret_name(key)
+                || (key == "value" && !in_expected)
+                || action_has_secret(v, in_expected || key == "expected")
+        }),
+        Value::Array(items) => items.iter().any(|v| action_has_secret(v, in_expected)),
         Value::String(text) => url_has_secret(text),
         _ => false,
     }
@@ -164,11 +199,10 @@ impl TryFrom<ReplayReferenceInput> for ReplayReference {
                 "final_url carries credentials; supply them to the replay instead".into(),
             ));
         }
-        // `value` à la racine d'une action est une saisie : l'exploration ne la garde pas.
         if input
             .actions
             .iter()
-            .any(|action| action.get("value").is_some() || action_has_secret(action))
+            .any(|action| action_has_secret(action, false))
         {
             return Err(ReplayReferenceError(
                 "actions must not carry typed values, secret keys or credential URLs".into(),
@@ -781,6 +815,15 @@ mod tests {
         assert!(refused(
             "https://example.test/",
             vec![json!({"kind": "fill_ref", "reference": "@e1", "value": "typed"})]
+        ));
+        assert!(refused("https://example.test/?%74oken=abc", vec![]));
+        assert!(refused(
+            "https://example.test/",
+            vec![json!({"kind": "fill_ref", "args": {"value": "typed"}})]
+        ));
+        assert!(!refused(
+            "https://example.test/",
+            vec![json!({"kind": "assert_state", "expected": {"value": "ok"}})]
         ));
         assert!(!refused(
             "https://example.test/?page=2",
