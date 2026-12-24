@@ -498,6 +498,28 @@ pub fn render_declaration_fr_with_brand(
         )
     );
 
+    let justifiees: Vec<&PageEchantillon> = input
+        .pages
+        .iter()
+        .filter(|p| {
+            p.justification
+                .as_deref()
+                .is_some_and(|j| !j.trim().is_empty())
+        })
+        .collect();
+    if !justifiees.is_empty() {
+        let _ = writeln!(out, "<p>Justification de l'échantillon :</p><ul>");
+        for p in justifiees {
+            let _ = writeln!(
+                out,
+                "<li>{} : {}</li>",
+                echappe(&p.url),
+                echappe(p.justification.as_deref().unwrap_or_default())
+            );
+        }
+        let _ = writeln!(out, "</ul>");
+    }
+
     let _ = writeln!(out, "<h2>5. Retour d'information et contact</h2>");
     let _ = writeln!(out, "<p>Contact : {}.</p>", echappe(destination));
 
@@ -585,6 +607,30 @@ mod tests {
             delai_reponse: None,
         };
         render_declaration_fr(&input(&metrics, &ncs, &contact)).expect("rendu")
+    }
+
+    #[test]
+    fn declaration_rend_la_justification_de_l_echantillon_echappee() {
+        let metrics = metrics_80();
+        let ncs: Vec<NcEntry> = Vec::new();
+        let contact = Contact {
+            canal: "email".into(),
+            email: Some("aide@example.test".into()),
+            telephone: None,
+            formulaire: None,
+            delai_reponse: None,
+        };
+        let pages = vec![PageEchantillon {
+            id: "P01".into(),
+            page_type: "Gabarit G01".into(),
+            url: "https://example.test/produit/1".into(),
+            justification: Some("gabarit /produit/{id}, 412 pages <b>".into()),
+        }];
+        let mut declaration = input(&metrics, &ncs, &contact);
+        declaration.pages = &pages;
+        let html = render_declaration_fr(&declaration).expect("rendu");
+        assert!(html.contains("gabarit /produit/{id}, 412 pages &lt;b&gt;"));
+        assert!(!html.contains("412 pages <b>"));
     }
 
     #[test]
