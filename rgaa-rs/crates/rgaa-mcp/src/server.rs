@@ -530,6 +530,21 @@ pub trait GuidedService: Send + Sync {
                 + '_,
         >,
     >;
+
+    /// Replay a page state and re-run axe-core on it (#514). Services without
+    /// a browser keep the default: the replay is then `unverified`.
+    fn replay(
+        &self,
+        _request: rgaa_obscura::StateReplayRequest,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<rgaa_obscura::StateReplay, McpFailure>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async { Err(McpFailure::execution("state replay is not available")) })
+    }
 }
 
 pub trait AuditOrchestrationService: Send + Sync {
@@ -1086,6 +1101,26 @@ impl GuidedService for ObscuraGuidedService {
             let guard = bridge.ensure_started().await?;
             guard
                 .run_guided_test(&test)
+                .await
+                .map_err(classify_obscura_error)
+        })
+    }
+
+    fn replay(
+        &self,
+        request: rgaa_obscura::StateReplayRequest,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<rgaa_obscura::StateReplay, McpFailure>>
+                + Send
+                + '_,
+        >,
+    > {
+        let bridge = Arc::clone(&self.bridge);
+        Box::pin(async move {
+            let guard = bridge.ensure_started().await?;
+            guard
+                .replay_state(&request)
                 .await
                 .map_err(classify_obscura_error)
         })
@@ -2332,6 +2367,79 @@ macro_rules! tool_router_impl {
                     })?
                     .map_err(McpFailure::into_error_data)?;
                     Ok(rmcp::handler::server::wrapper::Json(response))
+                }
+
+                #[tool(
+                    name = "a11y.verify_replay",
+                    description = "Verify one fix by replaying the reference state with Obscura: same final URL, viewport and typed actions, then axe-core re-run on the reached state. Returns `target` (fixed, persisting, needs_review, or unverified with its reason) and `new_findings` on the same page and state. Anything the replay cannot reproduce (non-empty configuration, secrets, missing fill value, changed selector, timeout) is unverified, never fixed. `fill_values` are used for this replay only."
+                )]
+                pub async fn verify_replay(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<VerifyReplayRequest>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("a11y.verify_replay")?;
+                    let input = request.0;
+                    let invalid = |what: &str, error: serde_json::Error| {
+                        McpFailure::invalid(format!("{what}: {error}")).into_error_data()
+                    };
+                    let reference: rgaa_remediation::ReplayReference =
+                        serde_json::from_value(input.reference)
+                            .map_err(|e| invalid("reference is not a ReplayReference", e))?;
+                    let finding: rgaa_core::Finding = serde_json::from_value(input.reference_finding)
+                        .map_err(|e| invalid("reference_finding is not a Finding", e))?;
+                    let page_findings = input
+                        .reference_findings
+                        .into_iter()
+                        .map(serde_json::from_value)
+                        .collect::<Result<Vec<rgaa_core::Finding>, _>>()
+                        .map_err(|e| invalid("reference_findings must be Findings", e))?;
+                    check_reference_finding(&reference, &finding)
+                        .map_err(|message| McpFailure::invalid(message).into_error_data())?;
+                    for url in navigation_urls(&reference) {
+                        validate_analyze_egress(url)
+                            .await
+                            .map_err(McpFailure::into_error_data)?;
+                    }
+                    let budget = std::time::Duration::from_millis(
+                        input
+                            .timeout_ms
+                            .unwrap_or(DEFAULT_REPLAY_TIMEOUT_MS)
+                            .clamp(1, MAX_REPLAY_TIMEOUT_MS),
+                    );
+                    // The budget is enforced inside the browser session so its tab is
+                    // always closed; this outer bound only backstops connect and close.
+                    let backstop = budget + std::time::Duration::from_secs(60);
+                    let replay = match replay_request(&reference, &input.fill_values, budget) {
+                        Err(message) => Err(message),
+                        Ok(steps) => match tokio::time::timeout(backstop, self.guided_service.replay(steps)).await {
+                            Err(_) => Ok(rgaa_obscura::StateReplay {
+                                run: rgaa_obscura::GuidedRunResult {
+                                    terminated_reason: rgaa_obscura::TerminationReason::Timeout,
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            }),
+                            Ok(Err(failure)) => Err(redact(&failure.message)),
+                            Ok(Ok(replay)) => Ok(replay),
+                        },
+                    };
+                    // A redirect out of the public web voids the replay, like `verify_fix`.
+                    if let Some(url) = replay.as_ref().ok().and_then(|r| r.final_url.as_deref()) {
+                        validate_analyze_egress(url)
+                            .await
+                            .map_err(McpFailure::into_error_data)?;
+                    }
+                    let message = replay.as_ref().err().cloned();
+                    let outcome = replay_outcome(&reference, &finding, replay, input.reviewer_resolved);
+                    let verification =
+                        rgaa_remediation::verify_replay(&reference, &finding, &page_findings, &outcome);
+                    let mut value = serde_json::to_value(verification).map_err(|e| {
+                        McpFailure::execution(format!("serialize verify_replay: {e}")).into_error_data()
+                    })?;
+                    if let Some(message) = message {
+                        value["message"] = serde_json::Value::String(message);
+                    }
+                    Ok(rmcp::handler::server::wrapper::Json(value))
                 }
 
                 #[tool(
