@@ -2144,14 +2144,16 @@ mod rpc_error_tests {
     #[test]
     fn http_argument_parse_errors_match_rmcp() {
         #[derive(Debug, serde::Deserialize)]
+        #[allow(dead_code)] // only deserialized, to compare the parse error
         struct Required {
             value: String,
         }
         let arguments = serde_json::json!({"value": null});
         let http = super::parse_args::<Required>("test", arguments.clone()).unwrap_err();
-        let stdio =
-            rmcp::handler::server::tool::parse_json_object(arguments.as_object().unwrap().clone())
-                .unwrap_err();
+        let stdio = rmcp::handler::server::tool::parse_json_object::<Required>(
+            arguments.as_object().unwrap().clone(),
+        )
+        .unwrap_err();
         assert_eq!(http, stdio);
     }
 }
