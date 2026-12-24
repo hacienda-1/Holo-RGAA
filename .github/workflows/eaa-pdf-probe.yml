@@ -90,9 +90,10 @@ jobs:
           sudo apt-get install --yes poppler-utils protobuf-compiler fonts-dejavu-core
       - name: Rerun the V8 build script if the cache omitted its native archive
         run: |
+          # rust-cache keeps only build/, deps/ and .fingerprint/: gn_out/ (the V8 archive) is dropped
+          # while the build script's cached run survives, so cargo never downloads it again.
           if [ ! -s rgaa-rs/target/debug/gn_out/obj/librusty_v8.a ]; then
-            rm -f rgaa-rs/target/debug/gn_out/obj/librusty_v8.sum
-            rm -f rgaa-rs/target/debug/.fingerprint/v8-*/run-build-script-build-script-build
+            cargo clean --manifest-path rgaa-rs/Cargo.toml -p v8
           fi
       - name: Verify sampled-page PDF capture, local probe and dossier evidence
         run: cargo test --locked --manifest-path rgaa-rs/Cargo.toml -p rgaa-spider -p rgaa-orchestrator -p rgaa-report --features rgaa-report/pdf-native
