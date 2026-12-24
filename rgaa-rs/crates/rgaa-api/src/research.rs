@@ -72,6 +72,8 @@ pub struct OpportuniteGscResponse {
     pub levier_id: String,
     pub pourquoi_maintenant: Option<String>,
     pub preuves: Vec<String>,
+    /// Constats bloquants de la page cible, tirés du bundle de cet audit (F-AR-8).
+    pub blockers: Vec<rgaa_opportunites::Blocker>,
 }
 
 fn offres_distinctes(
@@ -206,13 +208,27 @@ pub async fn cross_check_gsc(
                 .iter()
                 .map(rgaa_research::GapConfirme::constat)
                 .collect::<Vec<_>>();
-            let resultats = rgaa_opportunites::evaluate(
+            let mut resultats = rgaa_opportunites::evaluate(
                 &regles,
                 &catalogue,
                 &leviers,
                 &constats,
                 Utc::now().date_naive(),
             );
+            // Même bundle que l'audit de la page cible (F-CYC-2).
+            let bundle = state
+                .storage
+                .get_bundle_for_org(auth.org_id, &audit_id)
+                .await
+                .map_err(|_| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "lecture du bundle impossible".into(),
+                    )
+                })?;
+            if let Some(bundle) = &bundle {
+                rgaa_opportunites::attacher_blockers(&mut resultats, &regles, bundle);
+            }
             offres = Some(offres_distinctes(&resultats));
             Some(
                 resultats
@@ -224,6 +240,7 @@ pub async fn cross_check_gsc(
                         levier_id: opportunite.levier_id,
                         pourquoi_maintenant: opportunite.pourquoi_maintenant,
                         preuves: opportunite.preuves,
+                        blockers: opportunite.blockers,
                     })
                     .collect::<Vec<_>>(),
             )

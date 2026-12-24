@@ -55,6 +55,23 @@ pub struct Regle {
     pub origine: OrigineConstat,
     #[serde(default)]
     pub pourquoi_maintenant: Option<String>,
+    /// Types de blockers à collecter sur l'actif ciblé (F-AR-8) ; obligatoire
+    /// pour une règle Auto Research.
+    #[serde(default)]
+    pub blockers: Vec<BlockerType>,
+}
+
+/// Préfixes des mécanismes produits par Auto Research (`rgaa-research`).
+const PREFIXES_AUTO_RESEARCH: &[&str] = &["seo:", "contenu:"];
+
+impl Regle {
+    /// Vrai si la règle se déclenche sur un mécanisme Auto Research.
+    #[must_use]
+    pub fn est_auto_research(&self) -> bool {
+        self.mecanismes
+            .iter()
+            .any(|m| PREFIXES_AUTO_RESEARCH.iter().any(|p| m.starts_with(p)))
+    }
 }
 
 /// Erreurs de lecture ou de décodage des règles.
@@ -87,9 +104,20 @@ pub enum Violation {
     IdentifiantVide,
     IdentifiantDuplique(String),
     AucunDeclencheur(String),
-    ControleInvalide { regle: String, controle: String },
-    OffreInexistante { regle: String, offre: String },
-    ControleInexistant { regle: String, controle: String },
+    /// Règle Auto Research sans blockers déclarés pour l'actif (F-AR-8).
+    AucunBlocker(String),
+    ControleInvalide {
+        regle: String,
+        controle: String,
+    },
+    OffreInexistante {
+        regle: String,
+        offre: String,
+    },
+    ControleInexistant {
+        regle: String,
+        controle: String,
+    },
 }
 
 /// Vérifie les identifiants, déclencheurs, critères RGAA ou contrôles métier et offres référencées.
@@ -105,6 +133,9 @@ pub fn validate(regles: &Regles, catalogue: &Catalogue) -> Result<(), Vec<Violat
         }
         if regle.controles_rgaa.is_empty() && regle.mecanismes.is_empty() {
             violations.push(Violation::AucunDeclencheur(regle.id.clone()));
+        }
+        if regle.est_auto_research() && regle.blockers.is_empty() {
+            violations.push(Violation::AucunBlocker(regle.id.clone()));
         }
         for controle in &regle.controles_rgaa {
             if CONTROLES_METIER.contains(&controle.as_str())
@@ -293,9 +324,14 @@ pub fn evaluate(
 /// dans le bundle (F-AR-8, #829).
 ///
 /// Pour chaque opportunité, cherche dans le bundle les constats bloquants (a11y, perf,
-/// contenu, reglementaire, eaa) qui concernent la même page (actif). Les blockers
-/// partagent le même bundle de preuve que l'audit de la page cible (F-CYC-2).
-pub fn attacher_blockers(opportunites: &mut [Opportunite], bundle: &rgaa_core::AuditBundle) {
+/// contenu, reglementaire, eaa) qui concernent la même page (actif), et ne garde que
+/// les types déclarés par sa règle. Les blockers partagent le même bundle de preuve
+/// que l'audit de la page cible (F-CYC-2).
+pub fn attacher_blockers(
+    opportunites: &mut [Opportunite],
+    regles: &Regles,
+    bundle: &rgaa_core::AuditBundle,
+) {
     // Indexer les constats par actif (page URL)
     let mut constats_par_actif: std::collections::HashMap<String, Vec<&Finding>> =
         std::collections::HashMap::new();
@@ -340,6 +376,9 @@ pub fn attacher_blockers(opportunites: &mut [Opportunite], bundle: &rgaa_core::A
         let Some(constats_page) = constats_par_actif.get(&opportunite.actif) else {
             continue;
         };
+        let Some(regle) = regles.regles.iter().find(|r| r.id == opportunite.regle_id) else {
+            continue;
+        };
         let mut blockers = Vec::new();
         for finding in constats_page {
             // Seul un constat en échec bloque : un critère conforme n'est pas un blocker.
@@ -349,7 +388,9 @@ pub fn attacher_blockers(opportunites: &mut [Opportunite], bundle: &rgaa_core::A
             if let Some(criterion_id) = &finding.criterion_id {
                 let criterion_str = criterion_id.finding_wire_id();
                 let criterion_str: &str = criterion_str.as_ref();
-                if let Some(blocker_type) = criterion_to_blocker_type(criterion_str) {
+                if let Some(blocker_type) =
+                    criterion_to_blocker_type(criterion_str).filter(|t| regle.blockers.contains(t))
+                {
                     // Déduire la sévérité du finding
                     let severite = finding
                         .severity
@@ -439,6 +480,7 @@ mod tests {
                 levier_id: "levier-fixture".into(),
                 origine: OrigineConstat::VerdictAutomatique,
                 pourquoi_maintenant: Some("motif fictif".into()),
+                blockers: vec![BlockerType::A11y],
             }],
         }
     }
@@ -584,8 +626,31 @@ mod tests {
             &leviers(true),
             &[constat("actif-fixture", "sha256:fixture", Some(1), None)],
         );
-        attacher_blockers(&mut opportunites, &bundle);
+        attacher_blockers(&mut opportunites, &regles(), &bundle);
         assert_eq!(opportunites[0].blockers.len(), 1);
         assert_eq!(opportunites[0].blockers[0].severite, 3);
+
+        // Un type non déclaré par la règle n'est pas attaché.
+        let mut sans_a11y = regles();
+        sans_a11y.regles[0].blockers = vec![BlockerType::Perf];
+        opportunites[0].blockers.clear();
+        attacher_blockers(&mut opportunites, &sans_a11y, &bundle);
+        assert!(opportunites[0].blockers.is_empty());
+    }
+
+    #[test]
+    fn validate_refuse_une_regle_auto_research_sans_blockers() {
+        let mut regles = regles();
+        regles.regles[0].mecanismes = vec!["seo:gap-couverture".into()];
+        regles.regles[0].blockers.clear();
+        assert!(validate(&regles, &catalogue(true))
+            .unwrap_err()
+            .contains(&Violation::AucunBlocker("regle-fixture".into())));
+        regles.regles[0].blockers = vec![BlockerType::Contenu];
+        assert!(validate(&regles, &catalogue(true)).is_ok());
+        // Une règle hors Auto Research reste valide sans blockers.
+        regles.regles[0].mecanismes = vec!["en-tete-absent".into()];
+        regles.regles[0].blockers.clear();
+        assert!(validate(&regles, &catalogue(true)).is_ok());
     }
 }
