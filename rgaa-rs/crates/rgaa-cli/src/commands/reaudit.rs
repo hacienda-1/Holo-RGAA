@@ -32,7 +32,9 @@ pub async fn run(args: ReauditArgs) -> Result<i32, CliError> {
     // sont pas encore rejoués : seul le jeu de pages l'est.
     let pages: Vec<String> = initial.pages.iter().map(|page| page.url.clone()).collect();
     if pages.is_empty() {
-        return Err(CliError::invalid_input("l'audit initial ne contient aucune page"));
+        return Err(CliError::invalid_input(
+            "l'audit initial ne contient aucune page",
+        ));
     }
     let config = crate::config::Config::load(args.common.config.as_deref())
         .map_err(|error| CliError::invalid_input(error.to_string()))?;
@@ -47,8 +49,8 @@ pub async fn run(args: ReauditArgs) -> Result<i32, CliError> {
         .await
         .map_err(|error| CliError::execution(error.to_string()))?;
     rgaa_local_store::record_audit(&result).await;
-    let courant = AuditBundle::try_from(result)
-        .map_err(|error| CliError::execution(error.to_string()))?;
+    let courant =
+        AuditBundle::try_from(result).map_err(|error| CliError::execution(error.to_string()))?;
 
     let comparaison = rgaa_remediation::reaudit::reaudit(&initial, &courant);
     let rendered = render(&comparaison, &args.rendu)?;
@@ -64,7 +66,9 @@ fn render(
         "markdown" => Ok(rgaa_remediation::reaudit::render_markdown(comparaison)),
         "json" => serde_json::to_string_pretty(comparaison)
             .map_err(|error| CliError::execution(error.to_string())),
-        autre => Err(CliError::invalid_input(format!("rendu non pris en charge : {autre}"))),
+        autre => Err(CliError::invalid_input(format!(
+            "rendu non pris en charge : {autre}"
+        ))),
     }
 }
 
