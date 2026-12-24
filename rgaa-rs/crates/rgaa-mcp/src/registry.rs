@@ -63,6 +63,9 @@ impl CapabilityProfile {
                 entry.name,
                 "a11y.analyze"
                     | "a11y.audit_url"
+                    | "audit.batch_run"
+                    | "audit.batch_status"
+                    | "audit.batch_result"
                     | "a11y.get_audit_result"
                     | "a11y.list_audits"
                     | "catalog.search"
@@ -161,6 +164,9 @@ define_registry! {
     "a11y.remediate" => "a11y", Gated, ToolLicense::Metered(Feature::Remediation, 1);
     "a11y.igt" => "a11y", Gated, ToolLicense::Metered(Feature::Igt, 1);
     "a11y.audit_url" => "a11y", Gated, ToolLicense::Metered(Feature::FullAudit, 1);
+    "audit.batch_run" => "a11y", Gated, ToolLicense::Access(Feature::Batch);
+    "audit.batch_status" => "a11y", Gated, ToolLicense::Access(Feature::Batch);
+    "audit.batch_result" => "a11y", Gated, ToolLicense::Access(Feature::Batch);
     "a11y.get_audit_result" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "a11y.list_audits" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "a11y.reaudit" => "a11y", Gated, ToolLicense::Metered(Feature::FullAudit, 1);

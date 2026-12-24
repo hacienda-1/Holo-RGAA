@@ -164,3 +164,61 @@ async fn batch_state_survives_a_round_trip_through_postgres() {
         .await
         .expect("purge remaining");
 }
+
+#[tokio::test]
+async fn monthly_url_quota_is_consumed_atomically_in_postgres() {
+    use rgaa_api::quota::{month_start, QuotaLimits};
+    let Ok(url) = std::env::var("DATABASE_URL") else {
+        eprintln!("skipping postgres quota test: DATABASE_URL not set");
+        return;
+    };
+    let storage = PostgresStorage::new(&url).await.expect("connect");
+    let org: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO organizations (id, name, plan, quota_urls_mensuel, quota_batches_simultanes) \
+         VALUES (gen_random_uuid(), 'quota-test', 'free', 5, 2) RETURNING id",
+    )
+    .fetch_one(storage.pool())
+    .await
+    .expect("organization");
+    let store = PostgresBatchStore::new(storage.pool().clone());
+    let month = month_start(Utc::now());
+
+    assert_eq!(
+        store.quota_limits(org).await.expect("limits"),
+        QuotaLimits {
+            urls_mensuel: Some(5),
+            batches_simultanes: Some(2)
+        }
+    );
+    // A batch bigger than the whole quota is refused without touching the counter.
+    assert_eq!(
+        store.consume_urls(org, month, 6, Some(5)).await.unwrap(),
+        Err(0)
+    );
+    assert_eq!(
+        store.consume_urls(org, month, 3, Some(5)).await.unwrap(),
+        Ok(())
+    );
+    assert_eq!(
+        store.consume_urls(org, month, 3, Some(5)).await.unwrap(),
+        Err(3)
+    );
+    assert_eq!(
+        store.consume_urls(org, month, 2, Some(5)).await.unwrap(),
+        Ok(())
+    );
+    store.refund_urls(org, month, 2).await.unwrap();
+    assert_eq!(
+        store.consume_urls(org, month, 2, Some(5)).await.unwrap(),
+        Ok(())
+    );
+
+    let usage = store.quota_usage(month).await.expect("usage");
+    assert!(usage.iter().any(|u| u.org_id == org && u.urls_used == 5));
+
+    sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(org)
+        .execute(storage.pool())
+        .await
+        .expect("cleanup");
+}

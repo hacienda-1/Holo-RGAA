@@ -85,11 +85,20 @@ fn capability_profiles_filter_discovery_and_dispatch() {
         vec![
             "a11y.analyze",
             "a11y.audit_url",
+            "audit.batch_run",
+            "audit.batch_status",
+            "audit.batch_result",
             "a11y.get_audit_result",
             "a11y.list_audits",
             "catalog.search"
         ]
     );
+    assert_eq!(names.len(), 8, "target of the MCP surface map");
+    assert!(server(Arc::new(AllGroups))
+        .with_capability_profile(CapabilityProfile::A11y)
+        .available_tool_names()
+        .contains(&"a11y.remediate"));
+    assert!(minimal.get_tool("a11y.remediate").is_none());
     assert!(!names
         .iter()
         .any(|name| name.starts_with("compte.") || name == &"explore"));

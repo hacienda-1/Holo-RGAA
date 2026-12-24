@@ -16,6 +16,9 @@ pub const MAX_REGISTRE_BYTES: usize = 1024 * 1024;
 /// Cette échéance est une politique produit, pas une durée fixée par le droit.
 pub const FRAICHEUR_MAX_REVUE_JOURS: i64 = 365;
 
+/// Délai d'anticipation du rappel au relecteur avant l'expiration d'une revue (#961).
+pub const RAPPEL_EXPIRATION_JOURS: i64 = 30;
+
 /// Registre versionné livré avec le moteur (les leviers restent à revoir par
 /// une personne avant toute utilisation, conformément à R13).
 pub const REGISTRE_TOML: &str = include_str!("../leviers.toml");
@@ -148,6 +151,44 @@ pub fn validate(registre: &Registre) -> Result<(), Vec<Violation>> {
     }
 }
 
+/// Motif pour lequel un levier n'est pas utilisable à une date donnée (#961).
+/// Sert à afficher au consultant la raison précise du blocage, sans rien modifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MotifBlocage {
+    /// Aucune date de revue humaine valide n'est enregistrée.
+    NonRevu,
+    /// La revue est datée dans le futur.
+    RevueFuture,
+    /// La revue est sortie de la fenêtre de fraîcheur.
+    RevueExpiree,
+}
+
+/// Date d'expiration de la revue humaine d'un levier, ou `None` si la date est
+/// absente ou invalide.
+#[must_use]
+pub fn expiration_revue(levier: &Levier) -> Option<NaiveDate> {
+    levier
+        .date_revue_humaine
+        .as_deref()
+        .and_then(parse_date)
+        .map(|date| date + chrono::Days::new(FRAICHEUR_MAX_REVUE_JOURS as u64))
+}
+
+/// Motif de blocage d'un levier à `now`, ou `None` s'il est utilisable.
+#[must_use]
+pub fn motif_blocage(levier: &Levier, now: NaiveDate) -> Option<MotifBlocage> {
+    let Some(date_revue) = levier.date_revue_humaine.as_deref().and_then(parse_date) else {
+        return Some(MotifBlocage::NonRevu);
+    };
+    if date_revue > now {
+        return Some(MotifBlocage::RevueFuture);
+    }
+    if now - chrono::Days::new(FRAICHEUR_MAX_REVUE_JOURS as u64) > date_revue {
+        return Some(MotifBlocage::RevueExpiree);
+    }
+    None
+}
+
 /// Retourne les leviers relus par un humain dans la fenêtre de fraîcheur
 /// opérationnelle à la date demandée.
 pub fn usable_levers(registre: &Registre, now: NaiveDate) -> impl Iterator<Item = &Levier> {
@@ -158,6 +199,16 @@ pub fn usable_levers(registre: &Registre, now: NaiveDate) -> impl Iterator<Item 
             .as_deref()
             .and_then(parse_date)
             .is_some_and(|date| date <= now && date >= seuil_fraicheur)
+    })
+}
+
+/// Leviers encore utilisables à `now` dont la revue expire dans les
+/// [`RAPPEL_EXPIRATION_JOURS`] jours à venir : rappel au relecteur (#961).
+pub fn leviers_a_rappeler(registre: &Registre, now: NaiveDate) -> impl Iterator<Item = &Levier> {
+    let rappel_limite = now + chrono::Days::new(RAPPEL_EXPIRATION_JOURS as u64);
+    usable_levers(registre, now).filter(move |levier| {
+        expiration_revue(levier)
+            .is_some_and(|expiration| expiration > now && expiration <= rappel_limite)
     })
 }
 
@@ -298,5 +349,79 @@ date_revue_humaine = "2026-01-02"
         assert!(usable_levers(&registre, Utc::now().date_naive())
             .all(|levier| levier.id.starts_with("seo-")));
         assert!(validate(&registre).is_ok());
+    }
+
+    #[test]
+    fn expiration_revue_suit_la_fenetre_de_fraicheur() {
+        let now = NaiveDate::from_ymd_opt(2026, 12, 31).expect("date fixture valide");
+        let mut levier = levier("levier-test-expiration");
+        levier.date_revue_humaine =
+            Some((now - chrono::Days::new(FRAICHEUR_MAX_REVUE_JOURS as u64)).to_string());
+        assert_eq!(expiration_revue(&levier), Some(now));
+        levier.date_revue_humaine = None;
+        assert_eq!(expiration_revue(&levier), None);
+        levier.date_revue_humaine = Some("date-invalide".into());
+        assert_eq!(expiration_revue(&levier), None);
+    }
+
+    #[test]
+    fn rappel_trente_jours_avant_expiration_sans_inclure_les_expires() {
+        let now = NaiveDate::from_ymd_opt(2026, 12, 31).expect("date fixture valide");
+        let date = |jours_apres_maintenant: i64| {
+            (now + chrono::Duration::days(jours_apres_maintenant)).to_string()
+        };
+        // Date de revue whose expiration falls `jours_avant_expiration` after `now`.
+        let revue =
+            |jours_avant_expiration: i64| date(jours_avant_expiration - FRAICHEUR_MAX_REVUE_JOURS);
+        let mut expire = levier("levier-test-expire");
+        expire.date_revue_humaine = Some(revue(-1));
+        let mut dans_trente_jours = levier("levier-test-j30");
+        dans_trente_jours.date_revue_humaine = Some(revue(RAPPEL_EXPIRATION_JOURS));
+        let mut dans_dix_jours = levier("levier-test-j10");
+        dans_dix_jours.date_revue_humaine = Some(revue(10));
+        let mut trop_tot = levier("levier-test-j31");
+        trop_tot.date_revue_humaine = Some(revue(RAPPEL_EXPIRATION_JOURS + 1));
+        let mut non_revu = levier("levier-test-non-revu");
+        non_revu.date_revue_humaine = None;
+        let registre = registre(vec![
+            expire,
+            dans_trente_jours,
+            dans_dix_jours,
+            trop_tot,
+            non_revu,
+        ]);
+
+        let a_rappeler: Vec<_> = leviers_a_rappeler(&registre, now)
+            .map(|levier| levier.id.as_str())
+            .collect();
+        assert_eq!(
+            a_rappeler,
+            ["levier-test-j30", "levier-test-j10"],
+            "seuls les leviers encore valides et expirant dans les 30 jours sont rappelés"
+        );
+    }
+
+    #[test]
+    fn motif_de_blocage_distingue_non_revu_futur_et_expire() {
+        let now = NaiveDate::from_ymd_opt(2026, 12, 31).expect("date fixture valide");
+        let valide = levier("levier-test-valide");
+        let mut non_revu = levier("levier-test-non-revu");
+        non_revu.date_revue_humaine = None;
+        let mut revue_future = levier("levier-test-futur");
+        revue_future.date_revue_humaine = Some((now + chrono::Days::new(1)).to_string());
+        let mut expire = levier("levier-test-expire");
+        expire.date_revue_humaine =
+            Some((now - chrono::Days::new(FRAICHEUR_MAX_REVUE_JOURS as u64 + 1)).to_string());
+
+        assert_eq!(motif_blocage(&valide, now), None);
+        assert_eq!(motif_blocage(&non_revu, now), Some(MotifBlocage::NonRevu));
+        assert_eq!(
+            motif_blocage(&revue_future, now),
+            Some(MotifBlocage::RevueFuture)
+        );
+        assert_eq!(
+            motif_blocage(&expire, now),
+            Some(MotifBlocage::RevueExpiree)
+        );
     }
 }
