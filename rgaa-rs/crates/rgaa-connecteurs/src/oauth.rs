@@ -100,7 +100,64 @@ pub struct Connecteurs {
     http: reqwest::Client,
 }
 
+/// Cache du dernier export complet pour un compte, à recréer à chaque passage.
+pub struct PassageRecherche<'a> {
+    connecteurs: &'a Connecteurs,
+    compte: Uuid,
+    dernier: Option<(
+        DemandeRecherche,
+        [u8; 32],
+        Observation<RapportRechercheComplet>,
+    )>,
+}
+
+impl PassageRecherche<'_> {
+    /// Réutilise la collecte uniquement si la demande et le mandat restent identiques.
+    ///
+    /// # Errors
+    /// Propage les erreurs de mandat, de collecte et de validation de l'export.
+    pub async fn importer_recherche(
+        &mut self,
+        demande: &DemandeRecherche,
+        identifiant_externe: &str,
+        periode: &str,
+    ) -> Result<&Observation<RapportRechercheComplet>, Erreur> {
+        let accord = self.connecteurs.accord(self.compte, SearchConsole::ID)?;
+        let mandat: [u8; 32] =
+            Sha256::digest(serde_json::to_vec(&accord).map_err(|_| Erreur::Reponse)?).into();
+        if self
+            .dernier
+            .as_ref()
+            .is_none_or(|(precedente, signature, export)| {
+                precedente != demande
+                    || signature != &mandat
+                    || export.donnees.tronque
+                    || export.identifiant_externe != identifiant_externe
+                    || export.periode != periode
+            })
+        {
+            self.dernier = None;
+            let export = self
+                .connecteurs
+                .importer_recherche(self.compte, demande, identifiant_externe, periode)
+                .await?;
+            self.dernier = Some((demande.clone(), mandat, export));
+        }
+        Ok(&self.dernier.as_ref().expect("export chargé").2)
+    }
+}
+
 impl Connecteurs {
+    /// Démarre un passage Search Console sans réutiliser les collectes précédentes.
+    #[must_use]
+    pub fn passage_recherche(&self, compte: Uuid) -> PassageRecherche<'_> {
+        PassageRecherche {
+            connecteurs: self,
+            compte,
+            dernier: None,
+        }
+    }
+
     /// # Errors
     /// Client HTTP impossible à construire.
     pub fn new(
