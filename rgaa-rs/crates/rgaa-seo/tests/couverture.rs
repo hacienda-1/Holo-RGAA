@@ -358,6 +358,29 @@ fn referentiel_coherent() {
     assert_eq!(ids.len(), c.controles.len(), "IDs en double");
 }
 
+/// #933 : le catalogue ne doit pas contredire le code des contrôles « existant ».
+/// Q01 (striking distance) est porté par `rgaa-research::Seuils::default()` qui
+/// applique la décision D10 (#751) : positions 5 à 20 et ≥ 100 impressions.
+/// L'intitulé du référentiel doit décrire cette même plage, pas une autre.
+#[test]
+fn q01_intitule_aligne_sur_la_decision_d10() {
+    let q01 = referentiel()
+        .controles
+        .iter()
+        .find(|c| c.id == "Q01")
+        .expect("Q01 au référentiel");
+    assert!(
+        q01.intitule.contains("5 à 20"),
+        "Q01 doit décrire la plage D10 (positions 5 à 20), trouvé : {:?}",
+        q01.intitule
+    );
+    assert!(
+        q01.intitule.contains("impressions"),
+        "Q01 doit mentionner le seuil d'impressions, trouvé : {:?}",
+        q01.intitule
+    );
+}
+
 #[test]
 fn une_mesure_vide_ou_en_erreur_ne_vaut_pas_couverture() {
     let i = rgaa_seo::lire(
