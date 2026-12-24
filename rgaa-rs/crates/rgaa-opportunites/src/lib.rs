@@ -210,6 +210,28 @@ pub enum BlockerType {
     Eaa,
 }
 
+impl BlockerType {
+    /// Les cinq types, déclarés par défaut sur les règles Auto Research.
+    pub const TOUS: [BlockerType; 5] = [
+        BlockerType::A11y,
+        BlockerType::Perf,
+        BlockerType::Contenu,
+        BlockerType::Reglementaire,
+        BlockerType::Eaa,
+    ];
+}
+
+/// Clé de page comparable : hôte en minuscules, port par défaut et fragment retirés.
+fn cle_page(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(mut parsed) => {
+            parsed.set_fragment(None);
+            parsed.into()
+        }
+        Err(_) => url.to_owned(),
+    }
+}
+
 /// Blocker attaché à une opportunité : un constat bloquant sur la page cible.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Blocker {
@@ -337,7 +359,7 @@ pub fn attacher_blockers(
         std::collections::HashMap::new();
     for finding in &bundle.findings {
         constats_par_actif
-            .entry(finding.url.clone())
+            .entry(cle_page(&finding.url))
             .or_default()
             .push(finding);
     }
@@ -365,7 +387,7 @@ pub fn attacher_blockers(
             Some(BlockerType::Contenu)
         } else if criterion_id.starts_with("secu.") || criterion_id.starts_with("deliv.") {
             Some(BlockerType::Reglementaire)
-        } else if criterion_id.starts_with("eaa.") {
+        } else if criterion_id.starts_with("eaa.") || criterion_id.starts_with("eaa:") {
             Some(BlockerType::Eaa)
         } else {
             None
@@ -373,7 +395,7 @@ pub fn attacher_blockers(
     };
 
     for opportunite in opportunites {
-        let Some(constats_page) = constats_par_actif.get(&opportunite.actif) else {
+        let Some(constats_page) = constats_par_actif.get(&cle_page(&opportunite.actif)) else {
             continue;
         };
         let Some(regle) = regles.regles.iter().find(|r| r.id == opportunite.regle_id) else {
@@ -395,11 +417,11 @@ pub fn attacher_blockers(
                     let severite = finding
                         .severity
                         .as_deref()
-                        .map(|s| match s {
-                            "Critical" => 4,
-                            "High" => 3,
-                            "Medium" => 2,
-                            "Low" => 1,
+                        // Libellés internes et libellés d'impact axe (minuscules).
+                        .map(|s| match s.to_ascii_lowercase().as_str() {
+                            "critical" => 4,
+                            "high" | "serious" => 3,
+                            "medium" | "moderate" => 2,
                             _ => 1,
                         })
                         .unwrap_or(1);
@@ -412,9 +434,7 @@ pub fn attacher_blockers(
                 }
             }
         }
-        if !blockers.is_empty() {
-            opportunite.blockers = blockers;
-        }
+        opportunite.blockers = blockers;
     }
 }
 
@@ -633,9 +653,39 @@ mod tests {
         // Un type non déclaré par la règle n'est pas attaché.
         let mut sans_a11y = regles();
         sans_a11y.regles[0].blockers = vec![BlockerType::Perf];
-        opportunites[0].blockers.clear();
         attacher_blockers(&mut opportunites, &sans_a11y, &bundle);
         assert!(opportunites[0].blockers.is_empty());
+    }
+
+    #[test]
+    fn attacher_blockers_normalise_les_urls_et_les_impacts_axe() {
+        let mut finding: rgaa_core::Finding = serde_json::from_value(serde_json::json!({
+            "id": "ko", "rule": "r", "criterion_id": "1.1",
+            "url": "https://Example.test:443/page#ancre",
+            "target": "ko", "component_path": null, "evidence": [], "status": "fail",
+            "severity": "serious", "description": null, "remediation": null,
+        }))
+        .unwrap();
+        let mut bundle =
+            rgaa_core::AuditBundle::new("a", "https://example.test", Default::default());
+        bundle.findings = vec![finding.clone()];
+        let mut opportunites = eval(
+            &catalogue(true),
+            &leviers(true),
+            &[constat(
+                "https://example.test/page",
+                "sha256:fixture",
+                Some(1),
+                None,
+            )],
+        );
+        attacher_blockers(&mut opportunites, &regles(), &bundle);
+        assert_eq!(opportunites[0].blockers.len(), 1);
+        assert_eq!(opportunites[0].blockers[0].severite, 3);
+        finding.severity = Some("critical".into());
+        bundle.findings = vec![finding];
+        attacher_blockers(&mut opportunites, &regles(), &bundle);
+        assert_eq!(opportunites[0].blockers[0].severite, 4);
     }
 
     #[test]
