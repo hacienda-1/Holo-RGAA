@@ -799,12 +799,12 @@ fixtures  = ["10.4-text-resize-pass", "10.4-text-resize-fail"]
 legacy    = false
 
 [[mechanism]]
-id        = "probe-10-11"
+id        = "gapfix-10-11"
 criterion = "10.11"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1"]
 outcomes  = ["review"]
 fixtures  = ["10.11-reflow-pass", "10.11-reflow-fail"]
 legacy    = false

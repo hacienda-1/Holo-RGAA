@@ -1354,7 +1354,7 @@
   {
     "criterion_id": "10.11",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": ["gapfix-10-11"],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },

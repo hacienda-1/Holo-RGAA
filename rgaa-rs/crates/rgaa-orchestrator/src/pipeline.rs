@@ -3086,7 +3086,21 @@ async fn audit_one(
         1,
     )
     .await?;
-    let gap_js_results = gap_by_url.remove(url.as_str()).unwrap_or_default();
+    let mut gap_js_results = gap_by_url.remove(url.as_str()).unwrap_or_default();
+    // Keep the original inventory if the dedicated 10.11.1 viewport is unavailable.
+    if let Some(reflow) = gap_snippets.get("10.11") {
+        match bridge
+            .observe_viewports(&url, "", reflow, &[(320, 256)])
+            .await
+        {
+            Ok(mut snapshots) => {
+                if let Some(snapshot) = snapshots.pop() {
+                    gap_js_results.insert("10.11".into(), snapshot);
+                }
+            }
+            Err(error) => tracing::warn!(%error, "Obscura reflow probe failed"),
+        }
+    }
     let mut gap_results: HashMap<_, _> =
         admit_routed_results(GapFixRules::parse_results(&gap_js_results), "gapfix")
             .into_iter()
@@ -4213,6 +4227,7 @@ mod routing_tests {
         for (criterion, test, ids) in [
             ("10.4", "1", &["gapfix-10-4"][..]),
             ("10.4", "2", &["axe-10-4", "gapfix-10-4"][..]),
+            ("10.11", "1", &["gapfix-10-11"][..]),
             ("10.12", "1", &["axe-10-12", "gapfix-10-12"][..]),
         ] {
             let route = EnginePlan::route_test(criterion, test).expect("route exists");
@@ -4224,7 +4239,7 @@ mod routing_tests {
             }
             assert_eq!(route.coverage, CoverageLevel::Partial, "{criterion}/{test}");
         }
-        for criterion in ["10.4", "10.12"] {
+        for criterion in ["10.4", "10.11", "10.12"] {
             assert!(criterion_has_routed_mechanism(
                 criterion,
                 &mechanism_id("gapfix", criterion)

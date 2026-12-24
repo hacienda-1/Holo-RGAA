@@ -104,10 +104,11 @@ conformité. Les faux positifs sont limités aux signaux explicites (par exemple
 absence de doctype) ; les citations, la direction, l'équivalence en orientation, le comportement clavier, les
 limites de temps et l'analyse temporelle des animations nécessitent encore une vérification contextuelle.
 
-Les critères **10.11** et **13.9** requièrent en particulier plusieurs états du navigateur (reflow à 320 CSS px,
-portrait et paysage). Les contrôles actuels signalent la taille/les règles visibles dans l'état audité, sans
-prétendre avoir émuler ces états. Les critères **13.7** et **13.8** sont inventoriés (CSS, images et médias), mais
-la fréquence des flashes, la durée du mouvement et le fonctionnement de commandes de pause restent à vérifier.
+Dans le pipeline Obscura, **10.11.1** mesure le débordement horizontal après redimensionnement à 320 × 256 px CSS.
+La preuve cite la largeur réellement observée. En cas d’échec de la sonde, le pipeline conserve l’inventaire initial
+s’il est disponible. Les exceptions, la disponibilité du contenu et le défilement vertical de **10.11.2** restent à vérifier.
+**13.9** compare les contenus visibles en portrait et en paysage. Pour **13.7** et **13.8**, le plugin motion
+mesure les flashs et les mouvements sur les captures disponibles. Le fonctionnement des commandes de pause reste à vérifier.
 
 Les critères **12.9** et **4.12** disposent également d’un balayage des événements `keydown` annulables. Cette sonde peut signaler un piège explicite, sans établir de conformité ; les pièges par refocus asynchrone restent une limite connue.
 

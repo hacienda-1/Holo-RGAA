@@ -144,7 +144,10 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
         (() => {
             const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth;
             const wide = [...document.querySelectorAll('table, video, canvas, pre, iframe')].filter(el => el.getBoundingClientRect().width > document.documentElement.clientWidth).length;
-            return JSON.stringify({ outcome: 'review', reason: 'the page was not resized to 320 CSS px and two-dimensional content exemptions need review', details: `current viewport ${document.documentElement.clientWidth}px; horizontal overflow ${overflow ? 'present' : 'not observed'}; ${wide} potentially wide table/media/code/frame element(s)`, nodes: (overflow ? 1 : 0) + wide });
+            const reason = document.documentElement.clientWidth === 320
+                ? 'content availability and two-dimensional content exemptions need review'
+                : 'the page was not resized to 320 CSS px and two-dimensional content exemptions need review';
+            return JSON.stringify({ outcome: 'review', reason, details: `current viewport ${document.documentElement.clientWidth}px; horizontal overflow ${overflow ? 'present' : 'not observed'}; ${wide} potentially wide table/media/code/frame element(s)`, nodes: (overflow ? 1 : 0) + wide });
         })()
     "#,
     ),

@@ -383,16 +383,6 @@ impl GapFixRules {
             })()
         "#);
 
-        // 10.11 (reflow) deliberately has no snippet. The one removed here compared
-        // scrollWidth to a hardcoded 320 *at the unchanged viewport*, so on any desktop
-        // viewport it reported overflow for almost every page — a false-failure machine,
-        // not a reflow check. Measuring reflow needs a real
-        // Emulation.setDeviceMetricsOverride to 320x256 and a re-measure, which belongs
-        // to the browser bridge; until it lands, 10.11's mechanism of record is the
-        // meta-viewport axe rule mapped in #201 (partial coverage, so it can fail the
-        // criterion but never pass it). See
-        // docs/specs/deterministic-mechanisms-axe-cannot-supply.md, mechanism 3.
-
         // 10.1 (#202 item 4): presentational HTML — elements and attributes that
         // carry formatting instead of structure, plus layout spacer images. 5 of the
         // criterion's 6 tests are automatable; this covers the markup ones.

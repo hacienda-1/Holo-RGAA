@@ -43,6 +43,16 @@ for (const [directive, expected] of [
   });
 }
 for (const overflow of [false, true]) {
+  check(`reflow at 320 CSS px with overflow=${overflow} remains review`, () => {
+    const result = run('10.11', {
+      documentElement: { scrollWidth: overflow ? 420 : 320, clientWidth: 320 },
+      querySelectorAll: () => [{ getBoundingClientRect: () => ({ width: overflow ? 420 : 320 }) }],
+    });
+    assert.equal(result.outcome, 'review');
+    assert.equal(result.nodes, overflow ? 2 : 0);
+    assert.match(result.details, /current viewport 320px/);
+    assert.doesNotMatch(result.reason, /not resized/);
+  });
   check(`reflow snapshot with overflow=${overflow} remains review`, () => {
     const result = run('10.11', {
       documentElement: { scrollWidth: overflow ? 1400 : 1200, clientWidth: 1200 },
