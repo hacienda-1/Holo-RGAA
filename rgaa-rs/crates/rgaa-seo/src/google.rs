@@ -4,7 +4,11 @@ use crate::pages::{cle, somme_par, Contexte};
 use crate::schema::noeuds_page;
 use crate::site::{date_w3c, sitemaps_robots};
 use crate::texte::{contient, est_question, mots, occurrences};
-use crate::{empreinte_requete as empreinte, Instantane, LigneGa4, LigneGsc, Sortie};
+use crate::{
+    empreinte_requete as empreinte, est_empreinte_requete, Instantane, LigneGa4, LigneGsc,
+    MesuresFigees, Part, Sortie, MOTIF_ECHANTILLON_TROP_PETIT, SEUIL_K_ANONYMAT,
+    VERSION_CALCUL_MESURES,
+};
 use rgaa_robots::RobotsTxt;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -111,6 +115,236 @@ fn est_organique(l: &LigneGa4) -> bool {
     l.canal.eq_ignore_ascii_case("Organic Search")
 }
 
+/// Contrôles qui lisent le texte des requêtes.
+const CONTROLES_DE_REQUETE: [&str; 8] = ["O24", "O25", "O26", "O27", "O28", "O29", "G10", "Q10"];
+
+/// Marque posée sur chaque résultat lu des mesures figées.
+const MESURE_FIGEE: &str = "mesure figée à la collecte";
+
+fn requetes_en_clair(g: &crate::Gsc) -> impl Iterator<Item = &str> {
+    g.courant
+        .iter()
+        .filter_map(|l| l.requete.as_deref())
+        .filter(|q| !est_empreinte_requete(q))
+}
+
+fn conversationnelle(q: &str) -> bool {
+    mots(q).len() >= 6 || est_question(q)
+}
+
+fn commerciale(q: &str) -> bool {
+    COMMERCIAL.iter().any(|t| contient(q, t))
+}
+
+fn part(n: usize, sur: usize) -> f64 {
+    (n as f64 / sur as f64 * 1000.0).round() / 1000.0
+}
+
+/// Les pages capturées avec leur requête principale (la plus cliquée), requêtes en clair seules.
+fn pages_et_requete<'a>(
+    g: &'a crate::Gsc,
+    ctx: &'a Contexte<'a>,
+) -> Vec<(&'a crate::pages::PageAnalysee<'a>, &'a str)> {
+    let site = ctx.site.as_ref();
+    let mut top: BTreeMap<String, (&str, f64)> = BTreeMap::new();
+    for l in g.courant.iter().filter(|l| l.requete.is_some()) {
+        let (Some(q), Some(p)) = (&l.requete, &l.page) else {
+            continue;
+        };
+        if est_empreinte_requete(q) {
+            continue;
+        }
+        let Some(k) = page_cle(site, p) else { continue };
+        let e = top.entry(k).or_insert((q.as_str(), -1.0));
+        if l.clics > e.1 || (l.clics == e.1 && q.as_str() < e.0) {
+            *e = (q.as_str(), l.clics);
+        }
+    }
+    ctx.pages
+        .iter()
+        .filter(|p| p.ok())
+        .filter_map(|p| {
+            let k = p.url.as_ref().and_then(|u| cle(u.as_str()))?;
+            Some((p, top.get(&k)?.0))
+        })
+        .collect()
+}
+
+/// O24–O29 pour une page et sa requête principale.
+struct VerifsPage {
+    o24: bool,
+    o25: bool,
+    o26: bool,
+    o27: bool,
+    /// Densité de la requête en % du contenu principal, si ce contenu a des mots.
+    densite: Option<f64>,
+    /// `(h2, h2 avec un terme de la requête)`, s'il y a des h2.
+    h2: Option<(usize, usize)>,
+}
+
+fn verifier_page(a: &crate::html::Analyse, q: &str) -> VerifsPage {
+    let principal = a.texte_principal.clone().unwrap_or_default();
+    let debut = mots(&principal)
+        .into_iter()
+        .take(100)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let total = mots(&principal).len();
+    let densite = (total > 0).then(|| {
+        let d = occurrences(&principal, q) as f64 * mots(q).len() as f64 / total as f64 * 100.0;
+        (d * 100.0).round() / 100.0
+    });
+    let h2: Vec<&String> = a
+        .titres
+        .iter()
+        .filter(|(n, _)| *n == 2)
+        .map(|(_, t)| t)
+        .collect();
+    let h2 = (!h2.is_empty()).then(|| {
+        let termes: Vec<String> = mots(q)
+            .into_iter()
+            .filter(|m| m.chars().count() > 3)
+            .collect();
+        let avec = h2
+            .iter()
+            .filter(|t| termes.iter().any(|m| mots(t).contains(m)))
+            .count();
+        (h2.len(), avec)
+    });
+    VerifsPage {
+        o24: a.titles.iter().any(|t| contient(t, q)),
+        o25: a.titres.iter().any(|(n, t)| *n == 1 && contient(t, q)),
+        o26: contient(&debut, q),
+        o27: a.descriptions.iter().any(|d| contient(d, q)),
+        densite,
+        h2,
+    }
+}
+
+/// Calcule, sur un instantané dont les requêtes sont encore en clair, les agrégats des contrôles
+/// O24–O29, G10 et Q10 : à figer dans l'instantané avant de hacher les requêtes. `None` sans
+/// requête en clair (rien à figer).
+#[must_use]
+pub fn figer_mesures(instantane: &Instantane) -> Option<MesuresFigees> {
+    let g = instantane.gsc.as_ref()?;
+    let requetes: BTreeSet<&str> = requetes_en_clair(g).collect();
+    if requetes.is_empty() {
+        return None;
+    }
+    let ctx = crate::pages::analyser(instantane);
+    // Par contrôle : la part et les requêtes principales distinctes qu'elle couvre.
+    let mut pages: BTreeMap<&str, (Part, BTreeSet<&str>)> = BTreeMap::new();
+    let mut compter = |id: &'static str, q, ok: bool| {
+        let (p, qs) = pages.entry(id).or_insert((
+            Part {
+                evaluees: 0,
+                respectees: 0,
+            },
+            BTreeSet::new(),
+        ));
+        p.evaluees += 1;
+        p.respectees += usize::from(ok);
+        qs.insert(q);
+    };
+    let (mut somme_densite, mut avec_densite) = (0.0, 0_u32);
+    for (p, q) in pages_et_requete(g, &ctx) {
+        let m = verifier_page(&p.brut, q);
+        compter("O24", q, m.o24);
+        compter("O25", q, m.o25);
+        compter("O26", q, m.o26);
+        compter("O27", q, m.o27);
+        if let Some(d) = m.densite {
+            compter("O28", q, d <= instantane.seuils.densite_max);
+            somme_densite += d;
+            avec_densite += 1;
+        }
+        if let Some((h2, avec)) = m.h2 {
+            compter("O29", q, avec * 3 >= h2);
+        }
+    }
+    let pages: BTreeMap<String, Part> = pages
+        .into_iter()
+        .filter(|(_, (_, qs))| qs.len() >= SEUIL_K_ANONYMAT)
+        .map(|(id, (p, _))| (id.to_owned(), p))
+        .collect();
+    let assez = requetes.len() >= SEUIL_K_ANONYMAT;
+    Some(MesuresFigees {
+        version_calcul: VERSION_CALCUL_MESURES,
+        densite_moyenne_pct: (pages.contains_key("O28") && avec_densite > 0)
+            .then(|| (somme_densite / f64::from(avec_densite) * 100.0).round() / 100.0),
+        pages,
+        requetes: if assez { requetes.len() } else { 0 },
+        conversationnelles: if assez {
+            requetes.iter().filter(|q| conversationnelle(q)).count()
+        } else {
+            0
+        },
+        commerciales: if assez {
+            requetes.iter().filter(|q| commerciale(q)).count()
+        } else {
+            0
+        },
+    })
+}
+
+/// Les résultats O24–O29, G10 et Q10 d'un instantané anonymisé, lus des mesures figées : un seul
+/// résultat par contrôle, sur le site, marqué « mesure figée à la collecte ».
+fn evaluer_mesures_figees(m: &MesuresFigees, site: &str, s: &mut Sortie) {
+    let base = |v: Value| {
+        let mut v = v;
+        v["mesure"] = json!(MESURE_FIGEE);
+        v["version_calcul"] = json!(m.version_calcul);
+        v
+    };
+    let trop_petit = |s: &mut Sortie, id: &str| {
+        s.non_evalue(
+            id,
+            site,
+            base(
+                json!({ "non_collecte": MOTIF_ECHANTILLON_TROP_PETIT, "seuil": SEUIL_K_ANONYMAT }),
+            ),
+        );
+    };
+    for id in ["O24", "O25", "O26", "O27", "O28", "O29"] {
+        if s.contient(id) {
+            continue;
+        }
+        let Some(p) = m.pages.get(id) else {
+            trop_petit(s, id);
+            continue;
+        };
+        let mut v = json!({ "pages": p.evaluees, "respectees": p.respectees });
+        if id == "O28" {
+            v["densite_moyenne_pct"] = json!(m.densite_moyenne_pct);
+        }
+        s.si(id, p.respectees == p.evaluees, site, base(v));
+    }
+    if m.requetes < SEUIL_K_ANONYMAT {
+        for id in ["G10", "Q10"] {
+            if !s.contient(id) {
+                trop_petit(s, id);
+            }
+        }
+        return;
+    }
+    if !s.contient("G10") {
+        s.si(
+            "G10",
+            true,
+            site,
+            base(json!({ "requetes": m.requetes, "conversationnelles": m.conversationnelles, "part": part(m.conversationnelles, m.requetes) })),
+        );
+    }
+    if !s.contient("Q10") {
+        s.si(
+            "Q10",
+            true,
+            site,
+            base(json!({ "requetes": m.requetes, "commerciales": m.commerciales, "informationnelles": m.requetes.saturating_sub(m.commerciales) })),
+        );
+    }
+}
+
 pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sortie) {
     let seuils = &instantane.seuils;
     let site = ctx.site.as_ref();
@@ -119,59 +353,15 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
     if let Some(g) = &instantane.gsc {
         let avec_requete = |l: &&LigneGsc| l.requete.is_some();
         // O24–O29 : requête principale de chaque page.
-        let mut top: BTreeMap<String, (&str, f64)> = BTreeMap::new();
-        for l in g.courant.iter().filter(avec_requete) {
-            let (Some(q), Some(p)) = (&l.requete, &l.page) else {
-                continue;
-            };
-            let Some(k) = page_cle(site, p) else { continue };
-            let e = top.entry(k).or_insert((q.as_str(), -1.0));
-            if l.clics > e.1 || (l.clics == e.1 && q.as_str() < e.0) {
-                *e = (q.as_str(), l.clics);
-            }
-        }
-        for p in ctx.pages.iter().filter(|p| p.ok()) {
-            let Some((q, _)) = p
-                .url
-                .as_ref()
-                .and_then(|u| cle(u.as_str()))
-                .and_then(|k| top.get(&k))
-            else {
-                continue;
-            };
-            let a = &p.brut;
+        for (p, q) in pages_et_requete(g, ctx) {
             let sujet = p.page.url.as_str();
+            let m = verifier_page(&p.brut, q);
             let v = json!({ "requete": empreinte(q) });
-            s.si(
-                "O24",
-                a.titles.iter().any(|t| contient(t, q)),
-                sujet,
-                v.clone(),
-            );
-            s.si(
-                "O25",
-                a.titres.iter().any(|(n, t)| *n == 1 && contient(t, q)),
-                sujet,
-                v.clone(),
-            );
-            let principal = a.texte_principal.clone().unwrap_or_default();
-            let debut = mots(&principal)
-                .into_iter()
-                .take(100)
-                .collect::<Vec<_>>()
-                .join(" ");
-            s.si("O26", contient(&debut, q), sujet, v.clone());
-            s.si(
-                "O27",
-                a.descriptions.iter().any(|d| contient(d, q)),
-                sujet,
-                v.clone(),
-            );
-            let total = mots(&principal).len();
-            if total > 0 {
-                let densite =
-                    occurrences(&principal, q) as f64 * mots(q).len() as f64 / total as f64 * 100.0;
-                let densite = (densite * 100.0).round() / 100.0;
+            s.si("O24", m.o24, sujet, v.clone());
+            s.si("O25", m.o25, sujet, v.clone());
+            s.si("O26", m.o26, sujet, v.clone());
+            s.si("O27", m.o27, sujet, v.clone());
+            if let Some(densite) = m.densite {
                 s.si(
                     "O28",
                     densite <= seuils.densite_max,
@@ -179,51 +369,51 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                     json!({ "requete": empreinte(q), "densite_pct": densite }),
                 );
             }
-            let h2: Vec<&String> = a
-                .titres
-                .iter()
-                .filter(|(n, _)| *n == 2)
-                .map(|(_, t)| t)
-                .collect();
-            if !h2.is_empty() {
-                let termes: Vec<String> = mots(q)
-                    .into_iter()
-                    .filter(|m| m.chars().count() > 3)
-                    .collect();
-                let avec = h2
-                    .iter()
-                    .filter(|t| termes.iter().any(|m| mots(t).contains(m)))
-                    .count();
+            if let Some((h2, avec)) = m.h2 {
                 s.si(
                     "O29",
-                    avec * 3 >= h2.len(),
+                    avec * 3 >= h2,
                     sujet,
-                    json!({ "h2": h2.len(), "avec_terme": avec }),
+                    json!({ "h2": h2, "avec_terme": avec }),
                 );
             }
         }
 
         // G10, Q10 : forme et intention des requêtes, mesurées avant hachage.
-        let requetes: BTreeSet<&str> = g
-            .courant
-            .iter()
-            .filter_map(|l| l.requete.as_deref())
-            .collect();
+        let requetes: BTreeSet<&str> = requetes_en_clair(g).collect();
         if !requetes.is_empty() {
-            let longues = requetes
-                .iter()
-                .filter(|q| mots(q).len() >= 6 || est_question(q))
-                .count();
-            let part = (longues as f64 / requetes.len() as f64 * 1000.0).round() / 1000.0;
+            let longues = requetes.iter().filter(|q| conversationnelle(q)).count();
             s.si(
                 "G10",
                 true,
                 site_txt,
-                json!({ "requetes": requetes.len(), "conversationnelles": longues, "part": part }),
+                json!({ "requetes": requetes.len(), "conversationnelles": longues, "part": part(longues, requetes.len()) }),
             );
             for q in &requetes {
-                let commerciale = COMMERCIAL.iter().any(|t| contient(q, t));
-                s.si("Q10", true, &empreinte(q), json!({ "intention": if commerciale { "commerciale" } else { "informationnelle" } }));
+                s.si("Q10", true, &empreinte(q), json!({ "intention": if commerciale(q) { "commerciale" } else { "informationnelle" } }));
+            }
+        }
+
+        // Un instantané stocké ne garde que l'empreinte des requêtes : ces contrôles lisent leur
+        // texte, les mesurer sur l'empreinte donnerait des verdicts faux. Ils lisent les mesures
+        // figées à la collecte, ou sont non évalués si l'instantané n'en porte pas.
+        if g.courant
+            .iter()
+            .any(|l| l.requete.as_deref().is_some_and(est_empreinte_requete))
+        {
+            match &instantane.mesures_figees {
+                Some(m) => evaluer_mesures_figees(m, site_txt, s),
+                None => {
+                    for id in CONTROLES_DE_REQUETE {
+                        if !s.contient(id) {
+                            s.non_evalue(
+                                id,
+                                site_txt,
+                                json!({ "non_collecte": "requêtes anonymisées" }),
+                            );
+                        }
+                    }
+                }
             }
         }
 

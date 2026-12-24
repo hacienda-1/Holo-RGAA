@@ -19,12 +19,17 @@ use axum::{
     Json, Router,
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use rgaa_storage::begin_tenant;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
 
+use crate::campaign::{
+    aggregate, CampaignAggregate, CampaignConfig, ExcludedPage, SamplingDeclaration, UrlDigest,
+    CAMPAIGN_CONTRACT_VERSION,
+};
 use rgaa_core::{AuditResult, AuditType, CrawlConfig};
 use rgaa_license::{Feature, LicenseGate};
 use rgaa_orchestrator::Orchestrator;
@@ -62,6 +67,9 @@ pub enum UrlState {
     Pending,
     Completed,
     Failed,
+    /// Declared out of scope at creation (with a reason). Never run, and left
+    /// out of the denominator of coverage and of the completeness gate.
+    Excluded,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +99,9 @@ pub struct UrlProgress {
     pub taux_global: Option<f64>,
     pub etat_conformite: Option<String>,
     pub error: Option<String>,
+    /// Declared reason, set only on `Excluded` slots.
+    #[serde(default)]
+    pub exclusion_reason: Option<String>,
 }
 
 /// The whole persisted state of a batch. Deliberately one self-contained
@@ -120,6 +131,37 @@ pub struct BatchRecord {
     /// Refreshed while a runner is alive so a rolling restart preserves it.
     #[serde(default)]
     pub runner_lease_until: Option<DateTime<Utc>>,
+    /// Versioned campaign contract (#1042); the campaign id is `batch_id`.
+    #[serde(default)]
+    pub campaign: CampaignConfig,
+    /// What each successful audit contributes to the campaign aggregate.
+    /// Kept apart from `urls` so status polling stays light.
+    #[serde(default)]
+    pub digests: Vec<UrlDigest>,
+    /// Bumped each time a stale lease is reclaimed. A runner only writes
+    /// while the record still carries the generation it was started with, so
+    /// a former runner cannot renew, checkpoint or settle after a takeover.
+    #[serde(default)]
+    pub runner_generation: u64,
+}
+
+/// What the batch keeps of one successful audit.
+struct Summary {
+    audit_id: String,
+    taux_global: f64,
+    etat_conformite: String,
+    digest: UrlDigest,
+}
+
+impl Summary {
+    fn of(audit: &AuditResult) -> Self {
+        Self {
+            audit_id: audit.audit_id.clone(),
+            taux_global: audit.taux_global,
+            etat_conformite: audit.etat_conformite.clone(),
+            digest: UrlDigest::of(audit),
+        }
+    }
 }
 
 impl BatchRecord {
@@ -152,11 +194,32 @@ impl BatchRecord {
                     taux_global: None,
                     etat_conformite: None,
                     error: None,
+                    exclusion_reason: None,
                 })
                 .collect(),
             error: None,
             runner_lease_until: None,
+            campaign: CampaignConfig::default(),
+            digests: Vec::new(),
+            runner_generation: 0,
         }
+    }
+
+    /// Appends pages declared out of scope. They get item ids after the run
+    /// slots and are never submitted to the runner.
+    pub fn exclude(&mut self, pages: Vec<ExcludedPage>) {
+        let first = self.urls.len();
+        self.urls
+            .extend(pages.into_iter().enumerate().map(|(i, page)| UrlProgress {
+                item_id: first + i,
+                url: page.url,
+                state: UrlState::Excluded,
+                audit_id: None,
+                taux_global: None,
+                etat_conformite: None,
+                error: None,
+                exclusion_reason: Some(page.reason),
+            }));
     }
 
     #[must_use]
@@ -170,26 +233,28 @@ impl BatchRecord {
     /// a runner that normalises a URL still updates the right slot. Batch
     /// settlement happens only after the runner returns.
     pub fn record_outcome(&mut self, item_id: usize, outcome: Result<&AuditResult, &str>) {
-        self.record_summary(
-            item_id,
-            outcome.map(|audit| {
-                (
-                    audit.audit_id.as_str(),
-                    audit.taux_global,
-                    audit.etat_conformite.as_str(),
-                )
-            }),
-        );
+        let outcome = outcome.map(Summary::of);
+        self.record_summary(item_id, outcome.as_ref().map_err(|e| *e));
     }
 
-    fn record_summary(&mut self, item_id: usize, outcome: Result<(&str, f64, &str), &str>) {
-        if let Some(slot) = self.urls.iter_mut().find(|u| u.item_id == item_id) {
+    fn record_summary(&mut self, item_id: usize, outcome: Result<&Summary, &str>) {
+        if let Some(slot) = self
+            .urls
+            .iter_mut()
+            .find(|u| u.item_id == item_id && u.state != UrlState::Excluded)
+        {
             match outcome {
-                Ok((audit_id, taux_global, etat_conformite)) => {
+                Ok(summary) => {
                     slot.state = UrlState::Completed;
-                    slot.audit_id = Some(audit_id.to_owned());
-                    slot.taux_global = Some(taux_global);
-                    slot.etat_conformite = Some(etat_conformite.to_owned());
+                    slot.audit_id = Some(summary.audit_id.clone());
+                    slot.taux_global = Some(summary.taux_global);
+                    slot.etat_conformite = Some(summary.etat_conformite.clone());
+                    // A re-recorded item replaces its digest, never doubles it.
+                    self.digests.retain(|d| d.item_id != item_id);
+                    self.digests.push(UrlDigest {
+                        item_id,
+                        ..summary.digest.clone()
+                    });
                 }
                 Err(e) => {
                     slot.state = UrlState::Failed;
@@ -228,8 +293,41 @@ impl BatchRecord {
             return false;
         }
         self.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
+        self.runner_generation += 1;
         true
     }
+
+    /// Applies `write` only if `generation` is still the current runner's.
+    /// Returns whether it was applied; `false` means the runner was fenced.
+    fn write_as_runner(&mut self, generation: u64, write: impl FnOnce(&mut Self)) -> bool {
+        if self.runner_generation != generation {
+            return false;
+        }
+        write(self);
+        true
+    }
+}
+
+/// [`BatchStore::update`] restricted to runner `generation`: the mutation is
+/// applied inside the store's own atomic update only if the record still
+/// carries that generation. `Ok(false)` means the runner was fenced off.
+async fn update_as_runner(
+    store: &dyn BatchStore,
+    org_id: Uuid,
+    batch_id: &str,
+    generation: u64,
+    write: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
+) -> Result<bool, BatchStoreError> {
+    let applied = std::sync::atomic::AtomicBool::new(false);
+    store
+        .update(org_id, batch_id, &|record| {
+            applied.store(
+                record.write_as_runner(generation, write),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        })
+        .await?;
+    Ok(applied.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 #[derive(Debug)]
@@ -267,9 +365,17 @@ pub trait BatchStore: Send + Sync {
         Ok(true)
     }
     async fn insert(&self, record: &BatchRecord) -> Result<(), BatchStoreError>;
-    async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError>;
+    /// `org_id` is the tenant the batch belongs to: Postgres row-level security
+    /// hides every other organization's batches, so it cannot be looked up
+    /// by `batch_id` alone.
+    async fn load(
+        &self,
+        org_id: Uuid,
+        batch_id: &str,
+    ) -> Result<Option<BatchRecord>, BatchStoreError>;
     async fn update(
         &self,
+        org_id: Uuid,
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError>;
@@ -311,12 +417,17 @@ impl BatchStore for InMemoryBatchStore {
         Ok(())
     }
 
-    async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError> {
+    async fn load(
+        &self,
+        _org_id: Uuid,
+        batch_id: &str,
+    ) -> Result<Option<BatchRecord>, BatchStoreError> {
         Ok(self.lock().get(batch_id).cloned())
     }
 
     async fn update(
         &self,
+        _org_id: Uuid,
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError> {
@@ -362,6 +473,16 @@ impl PostgresBatchStore {
     }
 }
 
+impl PostgresBatchStore {
+    /// `organizations` is not under row-level security.
+    async fn org_ids(&self) -> Result<Vec<Uuid>, BatchStoreError> {
+        sqlx::query_scalar("SELECT id FROM organizations")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(store_err)
+    }
+}
+
 fn store_err(e: impl std::fmt::Display) -> BatchStoreError {
     BatchStoreError(e.to_string())
 }
@@ -373,18 +494,22 @@ impl BatchStore for PostgresBatchStore {
         org_id: Uuid,
         compte_id: Uuid,
     ) -> Result<bool, BatchStoreError> {
+        let mut tx = begin_tenant(&self.pool, org_id).await.map_err(store_err)?;
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM comptes_clients WHERE org_id = $1 AND id = $2)",
         )
         .bind(org_id)
         .bind(compte_id)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(store_err)
     }
 
     async fn insert(&self, record: &BatchRecord) -> Result<(), BatchStoreError> {
         let json = serde_json::to_value(record).map_err(store_err)?;
+        let mut tx = begin_tenant(&self.pool, record.org_id)
+            .await
+            .map_err(store_err)?;
         sqlx::query(
             "INSERT INTO audit_batches (batch_id, record, org_id, compte_id, created_at, expires_at) \
              VALUES ($1, $2, $3, $4, $5, $6)",
@@ -395,17 +520,23 @@ impl BatchStore for PostgresBatchStore {
         .bind(record.compte_id)
         .bind(record.created_at)
         .bind(record.expires_at)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(store_err)?;
+        tx.commit().await.map_err(store_err)?;
         Ok(())
     }
 
-    async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError> {
+    async fn load(
+        &self,
+        org_id: Uuid,
+        batch_id: &str,
+    ) -> Result<Option<BatchRecord>, BatchStoreError> {
+        let mut tx = begin_tenant(&self.pool, org_id).await.map_err(store_err)?;
         let row: Option<(sqlx::types::Json<BatchRecord>,)> =
             sqlx::query_as("SELECT record FROM audit_batches WHERE batch_id = $1")
                 .bind(batch_id)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *tx)
                 .await
                 .map_err(store_err)?;
         Ok(row.map(|(r,)| r.0))
@@ -413,13 +544,14 @@ impl BatchStore for PostgresBatchStore {
 
     async fn update(
         &self,
+        org_id: Uuid,
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError> {
         // `FOR UPDATE` inside the transaction: two URLs of the same batch
         // finishing concurrently would otherwise both read the pre-update
         // document and the second write would erase the first's progress.
-        let mut tx = self.pool.begin().await.map_err(store_err)?;
+        let mut tx = begin_tenant(&self.pool, org_id).await.map_err(store_err)?;
         let row: Option<(sqlx::types::Json<BatchRecord>,)> =
             sqlx::query_as("SELECT record FROM audit_batches WHERE batch_id = $1 FOR UPDATE")
                 .bind(batch_id)
@@ -446,21 +578,35 @@ impl BatchStore for PostgresBatchStore {
         // Query the JSONB document, not a gossip column: `state` lives only
         // inside `record`, and adding a synchronised column would need a
         // migration every time the record shape changed.
-        let rows: Vec<(sqlx::types::Json<BatchRecord>,)> =
-            sqlx::query_as("SELECT record FROM audit_batches WHERE record->>'state' = 'running'")
-                .fetch_all(&self.pool)
-                .await
-                .map_err(store_err)?;
-        Ok(rows.into_iter().map(|(r,)| r.0).collect())
+        // Cross-organization maintenance: row-level security shows one
+        // organization per transaction, so visit each in turn.
+        let mut active = Vec::new();
+        for org_id in self.org_ids().await? {
+            let mut tx = begin_tenant(&self.pool, org_id).await.map_err(store_err)?;
+            let rows: Vec<(sqlx::types::Json<BatchRecord>,)> = sqlx::query_as(
+                "SELECT record FROM audit_batches WHERE record->>'state' = 'running'",
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(store_err)?;
+            active.extend(rows.into_iter().map(|(r,)| r.0));
+        }
+        Ok(active)
     }
 
     async fn purge_expired(&self, now: DateTime<Utc>) -> Result<u64, BatchStoreError> {
-        let result = sqlx::query("DELETE FROM audit_batches WHERE expires_at <= $1")
-            .bind(now)
-            .execute(&self.pool)
-            .await
-            .map_err(store_err)?;
-        Ok(result.rows_affected())
+        let mut purged = 0;
+        for org_id in self.org_ids().await? {
+            let mut tx = begin_tenant(&self.pool, org_id).await.map_err(store_err)?;
+            purged += sqlx::query("DELETE FROM audit_batches WHERE expires_at <= $1")
+                .bind(now)
+                .execute(&mut *tx)
+                .await
+                .map_err(store_err)?
+                .rows_affected();
+            tx.commit().await.map_err(store_err)?;
+        }
+        Ok(purged)
     }
 }
 
@@ -477,6 +623,23 @@ pub trait BatchRunner: Send + Sync {
         config: CrawlConfig,
         on_url: rgaa_orchestrator::BatchObserver,
     ) -> Result<(), String>;
+
+    /// [`BatchRunner::run`] for a persisted batch. A runner that stores
+    /// audits should key each one on `batch_id` and URL, so a replay after a
+    /// crash between the audit commit and the batch checkpoint keeps one
+    /// audit per item. Runners that store nothing need not override it.
+    async fn run_batch(
+        &self,
+        batch_id: &str,
+        org_id: Uuid,
+        compte_id: Option<Uuid>,
+        urls: Vec<String>,
+        config: CrawlConfig,
+        on_url: rgaa_orchestrator::BatchObserver,
+    ) -> Result<(), String> {
+        let _ = batch_id;
+        self.run(org_id, compte_id, urls, config, on_url).await
+    }
 }
 
 /// Production runner: delegates straight to the existing batch pipeline and
@@ -506,6 +669,20 @@ impl BatchRunner for OrchestratorRunner {
             .run_batch_observed_for_org_and_compte(org_id, compte_id, &urls, &config, on_url)
             .await
             .map(|_| ())
+    }
+
+    async fn run_batch(
+        &self,
+        batch_id: &str,
+        org_id: Uuid,
+        compte_id: Option<Uuid>,
+        urls: Vec<String>,
+        config: CrawlConfig,
+        on_url: rgaa_orchestrator::BatchObserver,
+    ) -> Result<(), String> {
+        self.orchestrator
+            .run_batch_observed_for_batch(batch_id, org_id, compte_id, &urls, &config, on_url)
+            .await
     }
 }
 
@@ -606,7 +783,7 @@ impl BatchService {
     ) -> Result<BatchRecord, StatusCode> {
         let record = self
             .store
-            .load(batch_id)
+            .load(org_id, batch_id)
             .await
             .map_err(|e| {
                 tracing::error!(batch_id, error = %e, "batch store read failed");
@@ -653,23 +830,28 @@ impl BatchService {
                 continue;
             }
             let batch_id = record.batch_id.clone();
-            let did_reconcile = std::sync::atomic::AtomicBool::new(false);
+            // 0 = not claimed: a claimed generation is always at least 1.
+            let claimed = std::sync::atomic::AtomicU64::new(0);
             match self
                 .store
-                .update(&batch_id, &|r| {
-                    did_reconcile.store(
-                        r.claim_after_restart(now),
-                        std::sync::atomic::Ordering::Relaxed,
-                    );
+                .update(record.org_id, &batch_id, &|r| {
+                    if r.claim_after_restart(now) {
+                        claimed.store(r.runner_generation, std::sync::atomic::Ordering::Relaxed);
+                    }
                 })
                 .await
             {
                 Ok(()) => {
-                    if did_reconcile.load(std::sync::atomic::Ordering::Relaxed) {
-                        if let Some(resumed) = self.store.load(&batch_id).await? {
-                            if resumed.state == BatchState::Running {
+                    let generation = claimed.load(std::sync::atomic::Ordering::Relaxed);
+                    if generation != 0 {
+                        if let Some(resumed) = self.store.load(record.org_id, &batch_id).await? {
+                            // Another instance may have reclaimed it again since:
+                            // only the runner of the latest claim may start.
+                            if resumed.state == BatchState::Running
+                                && resumed.runner_generation == generation
+                            {
                                 reconciled += 1;
-                                spawn_batch(self.clone(), resumed);
+                                spawn_batch(self.clone(), resumed, generation);
                             }
                         }
                     }
@@ -703,10 +885,17 @@ pub struct CreateBatchRequest {
     pub audit_type: Option<AuditType>,
     #[serde(default)]
     pub config: Option<CrawlConfig>,
+    /// How the pages were chosen; echoed on the results, never inferred.
+    #[serde(default)]
+    pub sampling: Option<SamplingDeclaration>,
+    /// Pages left out on purpose, each with its reason. Never audited.
+    #[serde(default)]
+    pub excluded_pages: Vec<ExcludedPage>,
 }
 
 #[derive(Serialize)]
 pub struct CreateBatchResponse {
+    pub execution_mode: &'static str,
     pub batch_id: String,
     pub state: BatchState,
     pub url_count: usize,
@@ -715,6 +904,7 @@ pub struct CreateBatchResponse {
 
 #[derive(Serialize)]
 pub struct BatchStatusResponse {
+    pub execution_mode: &'static str,
     pub batch_id: String,
     pub compte_id: Option<Uuid>,
     pub state: BatchState,
@@ -724,6 +914,7 @@ pub struct BatchStatusResponse {
     pub completed: usize,
     pub failed: usize,
     pub pending: usize,
+    pub excluded: usize,
     /// Present when the batch infrastructure failed (store write, saturated
     /// queue, restart reconciliation), as opposed to individual audit errors.
     pub error: Option<String>,
@@ -732,17 +923,45 @@ pub struct BatchStatusResponse {
 
 #[derive(Serialize)]
 pub struct BatchResultsResponse {
+    pub execution_mode: &'static str,
     pub batch_id: String,
     pub compte_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     pub audited: usize,
+    /// Denominator used by `taux_global_moyen` (the successfully audited URLs).
+    pub taux_global_moyen_denominator: usize,
     pub failed: usize,
+    /// A batch with any failed or pending URL is never reported complete.
+    pub completion_status: BatchCompletionStatus,
+    /// False unless `completion_status` is `complete`: an incomplete sample
+    /// never supports a conformity declaration.
+    pub declaration_allowed: bool,
+    /// Audited share of the URLs actually in scope (excluded pages are not
+    /// in the denominator).
+    pub coverage_percent: f64,
+    pub pending: usize,
+    pub excluded: usize,
+    pub excluded_pages: Vec<ExcludedPage>,
+    /// Campaign id: same as `batch_id`.
+    pub campaign_id: String,
+    pub contract_version: u32,
+    pub sampling: Option<SamplingDeclaration>,
+    #[serde(flatten)]
+    pub campaign: CampaignAggregate,
+    pub untested_urls: Vec<String>,
     /// Mean `taux_global` over the URLs that produced a result. `None` when
     /// every URL failed — an average of nothing is not zero conformity.
     pub taux_global_moyen: Option<f64>,
     pub error: Option<String>,
     pub urls: Vec<UrlProgress>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BatchCompletionStatus {
+    Complete,
+    Incomplete,
 }
 
 /// Public because it appears in a public handler's return type; clients
@@ -865,7 +1084,31 @@ pub async fn create_batch(
     if payload.urls.len() > MAX_BATCH_URLS {
         return bad_request(&format!("at most {MAX_BATCH_URLS} urls per batch")).into_response();
     }
-    if let Some(duplicate) = first_duplicate(&payload.urls) {
+    if payload.excluded_pages.len() > MAX_BATCH_URLS {
+        return bad_request(&format!("at most {MAX_BATCH_URLS} excluded pages")).into_response();
+    }
+    if payload
+        .excluded_pages
+        .iter()
+        .any(|page| page.reason.trim().is_empty())
+    {
+        return bad_request("an excluded page needs a reason").into_response();
+    }
+    if payload
+        .sampling
+        .as_ref()
+        .is_some_and(|s| s.method.trim().is_empty())
+    {
+        return bad_request("a sampling declaration needs a method").into_response();
+    }
+    // An excluded page may not also be audited, nor listed twice.
+    let declared: Vec<String> = payload
+        .urls
+        .iter()
+        .cloned()
+        .chain(payload.excluded_pages.iter().map(|p| p.url.clone()))
+        .collect();
+    if let Some(duplicate) = first_duplicate(&declared) {
         return bad_request(&format!("duplicate url: {duplicate}")).into_response();
     }
     if auth.is_some() && !all_urls_allowed(&payload.urls).await {
@@ -895,7 +1138,7 @@ pub async fn create_batch(
         }
     }
     if let Some(batch_id) = payload.batch_id.as_deref() {
-        match service.store.load(batch_id).await {
+        match service.store.load(batch_org(&auth), batch_id).await {
             Ok(Some(existing))
                 if existing.org_id == batch_org(&auth)
                     && existing.compte_id == payload.compte_id =>
@@ -903,6 +1146,7 @@ pub async fn create_batch(
                 return (
                     StatusCode::ACCEPTED,
                     Json(CreateBatchResponse {
+                        execution_mode: "fan_out",
                         batch_id: existing.batch_id,
                         state: existing.state,
                         url_count: existing.urls.len(),
@@ -972,17 +1216,23 @@ pub async fn create_batch(
     record.org_id = batch_org(&auth);
     record.compte_id = payload.compte_id;
     record.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
+    record.campaign = CampaignConfig {
+        contract_version: CAMPAIGN_CONTRACT_VERSION,
+        sampling: payload.sampling,
+    };
+    record.exclude(payload.excluded_pages);
 
     // Units admitted above stay consumed if the insert fails (documented in
     // docs/plugin-integration.md): usage is never refunded, so a reported
     // event never has to be withdrawn.
     if let Err(e) = service.store.insert(&record).await {
         if idempotent {
-            if let Ok(Some(existing)) = service.store.load(&record.batch_id).await {
+            if let Ok(Some(existing)) = service.store.load(record.org_id, &record.batch_id).await {
                 if existing.org_id == record.org_id && existing.compte_id == record.compte_id {
                     return (
                         StatusCode::ACCEPTED,
                         Json(CreateBatchResponse {
+                            execution_mode: "fan_out",
                             batch_id: existing.batch_id,
                             state: existing.state,
                             url_count: existing.urls.len(),
@@ -1007,13 +1257,15 @@ pub async fn create_batch(
     }
 
     let response = CreateBatchResponse {
+        execution_mode: "fan_out",
         batch_id: record.batch_id.clone(),
         state: record.state,
         url_count: record.urls.len(),
         expires_at: record.expires_at,
     };
 
-    spawn_batch(service.clone(), record);
+    let generation = record.runner_generation;
+    spawn_batch(service.clone(), record, generation);
 
     // 202: the batch is recorded and will run, but nothing has been audited
     // yet — a 201 would imply the results resource is already readable.
@@ -1025,7 +1277,11 @@ pub async fn create_batch(
 /// Detaches the audit work from the creating request. The task owns only
 /// `Arc`s, so it keeps running (and keeps reporting progress into the
 /// store) after the HTTP response has been sent.
-fn spawn_batch(service: BatchService, record: BatchRecord) {
+///
+/// `generation` is the runner generation this task owns; every store write it
+/// makes goes through [`update_as_runner`], so once the batch is reclaimed the
+/// task can no longer renew the lease, checkpoint an item or settle the batch.
+fn spawn_batch(service: BatchService, record: BatchRecord, generation: u64) {
     let pending: Vec<_> = record
         .urls
         .iter()
@@ -1060,13 +1316,30 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
             );
             loop {
                 interval.tick().await;
-                if let Err(error) = lease_store
-                    .update(&lease_batch_id, &|record| {
-                        record.runner_lease_until = Some(lease_clock() + BATCH_RUNNER_LEASE);
-                    })
-                    .await
+                let now = lease_clock();
+                match update_as_runner(
+                    &*lease_store,
+                    org_id,
+                    &lease_batch_id,
+                    generation,
+                    &|record| {
+                        record.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
+                    },
+                )
+                .await
                 {
-                    tracing::warn!(batch_id = lease_batch_id, error = %error, "failed to renew batch runner lease");
+                    Ok(true) => {}
+                    Ok(false) => {
+                        tracing::warn!(
+                            batch_id = lease_batch_id,
+                            generation,
+                            "batch reclaimed by a newer runner; heartbeat stops"
+                        );
+                        break;
+                    }
+                    Err(error) => {
+                        tracing::warn!(batch_id = lease_batch_id, error = %error, "failed to renew batch runner lease");
+                    }
                 }
             }
         });
@@ -1083,27 +1356,35 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
         // of a detached write per outcome: a detached write could still be
         // in flight when the run returns. Queue only the fields used by batch
         // progress, rather than cloning a full audit for each URL.
-        type Outcome = (usize, Result<(String, f64, String), String>);
+        type Outcome = (usize, Result<Summary, String>);
         let channel_capacity = urls.len().clamp(1, BATCH_RESULT_CHANNEL_CAPACITY);
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Outcome>(channel_capacity);
         let infrastructure_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
         let writer_store = Arc::clone(&service.store);
         let writer_batch_id = batch_id.clone();
+        let writer_org_id = org_id;
         let writer_error = Arc::clone(&infrastructure_error);
         let writer = tokio::spawn(async move {
             while let Some((item_id, outcome)) = rx.recv().await {
-                let update = writer_store
-                    .update(&writer_batch_id, &move |record: &mut BatchRecord| {
-                        record.record_summary(
-                            item_id,
-                            outcome
-                                .as_ref()
-                                .map(|(id, rate, state)| (id.as_str(), *rate, state.as_str()))
-                                .map_err(String::as_str),
-                        );
-                    })
-                    .await;
+                let update = update_as_runner(
+                    &*writer_store,
+                    writer_org_id,
+                    &writer_batch_id,
+                    generation,
+                    &move |record: &mut BatchRecord| {
+                        record.record_summary(item_id, outcome.as_ref().map_err(String::as_str));
+                    },
+                )
+                .await;
+                if matches!(update, Ok(false)) {
+                    tracing::warn!(
+                        batch_id = writer_batch_id,
+                        generation,
+                        "batch reclaimed by a newer runner; checkpoints stop"
+                    );
+                    break;
+                }
                 if let Err(e) = update {
                     tracing::error!(batch_id = writer_batch_id, error = %e, "failed to record batch progress");
                     let mut guard = writer_error.lock().unwrap_or_else(|e| e.into_inner());
@@ -1127,18 +1408,7 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
                     }
                     return;
                 };
-                let item = (
-                    item_id,
-                    outcome
-                        .map(|audit| {
-                            (
-                                audit.audit_id.clone(),
-                                audit.taux_global,
-                                audit.etat_conformite.clone(),
-                            )
-                        })
-                        .map_err(str::to_string),
-                );
+                let item = (item_id, outcome.map(Summary::of).map_err(str::to_string));
                 match observer_tx.try_send(item) {
                     Ok(()) => {}
                     Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
@@ -1162,7 +1432,7 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
 
         let run = service
             .runner
-            .run(org_id, compte_id, urls, config, observer)
+            .run_batch(&batch_id, org_id, compte_id, urls, config, observer)
             .await;
 
         drop(tx);
@@ -1202,20 +1472,26 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
         };
         heartbeat.abort();
         for attempt in 0..3 {
-            match service
-                .store
-                .update(&batch_id, &|record: &mut BatchRecord| {
-                    if force || record.state != BatchState::Completed {
-                        record.fail_pending_as(&reason, state);
-                        if !force {
-                            record.error = None;
-                        }
+            match update_as_runner(&*service.store, org_id, &batch_id, generation, &|record| {
+                if force || record.state != BatchState::Completed {
+                    record.fail_pending_as(&reason, state);
+                    if !force {
+                        record.error = None;
                     }
-                    record.runner_lease_until = None;
-                })
-                .await
+                }
+                record.runner_lease_until = None;
+            })
+            .await
             {
-                Ok(()) => break,
+                Ok(true) => break,
+                Ok(false) => {
+                    tracing::warn!(
+                        batch_id,
+                        generation,
+                        "batch reclaimed by a newer runner; settlement skipped"
+                    );
+                    break;
+                }
                 Err(error) => {
                     tracing::warn!(batch_id, attempt = attempt + 1, error = %error, "failed to settle batch");
                     if attempt < 2 {
@@ -1248,6 +1524,7 @@ pub async fn get_batch_status(
     let pending = count_state(&record, UrlState::Pending);
 
     Ok(Json(BatchStatusResponse {
+        execution_mode: "fan_out",
         batch_id: record.batch_id.clone(),
         compte_id: record.compte_id,
         state: record.state,
@@ -1257,6 +1534,7 @@ pub async fn get_batch_status(
         completed,
         failed,
         pending,
+        excluded: count_state(&record, UrlState::Excluded),
         error: record.error,
         urls: record.urls,
     }))
@@ -1292,13 +1570,61 @@ pub async fn get_batch_results(
         Some(scores.iter().sum::<f64>() / scores.len() as f64)
     };
 
+    let audited = count_state(&record, UrlState::Completed);
+    let failed = count_state(&record, UrlState::Failed);
+    let pending = count_state(&record, UrlState::Pending);
+    let excluded = count_state(&record, UrlState::Excluded);
+    // Coverage and the gate are measured on the perimeter actually in scope.
+    let in_scope = record.urls.len() - excluded;
+    let audited_urls: Vec<(usize, &str)> = record
+        .urls
+        .iter()
+        .filter(|u| u.state == UrlState::Completed)
+        .map(|u| (u.item_id, u.url.as_str()))
+        .collect();
+    let campaign = aggregate(&audited_urls, &record.digests, record.compte_id);
+    let complete = failed == 0 && pending == 0 && in_scope > 0 && audited == in_scope;
     Ok(Json(BatchResultsResponse {
+        execution_mode: "fan_out",
         batch_id: record.batch_id.clone(),
         compte_id: record.compte_id,
         created_at: record.created_at,
         expires_at: record.expires_at,
-        audited: count_state(&record, UrlState::Completed),
-        failed: count_state(&record, UrlState::Failed),
+        audited,
+        taux_global_moyen_denominator: audited,
+        failed,
+        completion_status: if complete {
+            BatchCompletionStatus::Complete
+        } else {
+            BatchCompletionStatus::Incomplete
+        },
+        declaration_allowed: complete,
+        coverage_percent: if in_scope == 0 {
+            0.0
+        } else {
+            audited as f64 * 100.0 / in_scope as f64
+        },
+        pending,
+        excluded,
+        excluded_pages: record
+            .urls
+            .iter()
+            .filter(|u| u.state == UrlState::Excluded)
+            .map(|u| ExcludedPage {
+                url: u.url.clone(),
+                reason: u.exclusion_reason.clone().unwrap_or_default(),
+            })
+            .collect(),
+        campaign_id: record.batch_id.clone(),
+        contract_version: record.campaign.contract_version,
+        sampling: record.campaign.sampling.clone(),
+        campaign,
+        untested_urls: record
+            .urls
+            .iter()
+            .filter(|u| u.state == UrlState::Pending)
+            .map(|u| u.url.clone())
+            .collect(),
         taux_global_moyen,
         error: record.error,
         urls: record.urls,
@@ -1325,6 +1651,80 @@ pub fn batch_router(service: BatchService) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tenant `BatchRecord::new` assigns.
+    fn org() -> Uuid {
+        rgaa_storage::legacy_org_id()
+    }
+
+    async fn reclaimed_store() -> (InMemoryBatchStore, u64, u64) {
+        let now = Utc::now();
+        let store = InMemoryBatchStore::new();
+        store
+            .insert(&BatchRecord::new(
+                "b".into(),
+                vec!["https://a.test".into()],
+                CrawlConfig::default(),
+                now,
+            ))
+            .await
+            .unwrap();
+        // Lease expired: two successive claims, as after two restarts.
+        let mut generations = Vec::new();
+        for step in 1..=2 {
+            let at = now + ChronoDuration::seconds(1000 * step);
+            let g = std::sync::atomic::AtomicU64::new(0);
+            store
+                .update(org(), "b", &|r| {
+                    r.claim_after_restart(at);
+                    g.store(r.runner_generation, std::sync::atomic::Ordering::Relaxed);
+                })
+                .await
+                .unwrap();
+            generations.push(g.into_inner());
+        }
+        (store, generations[0], generations[1])
+    }
+
+    #[tokio::test]
+    async fn a_former_runner_cannot_heartbeat_checkpoint_or_settle() {
+        let (store, former, current) = reclaimed_store().await;
+        assert_eq!((former, current), (1, 2));
+        let before = store.load(org(), "b").await.unwrap().unwrap();
+
+        let heartbeat = update_as_runner(&store, org(), "b", former, &|r| {
+            r.runner_lease_until = Some(Utc::now() + BATCH_RUNNER_LEASE);
+        });
+        let checkpoint = update_as_runner(&store, org(), "b", former, &|r| {
+            r.record_summary(0, Err("late"));
+        });
+        let settlement = update_as_runner(&store, org(), "b", former, &|r| {
+            r.fail_pending_as("late", BatchState::Failed);
+        });
+        assert!(!heartbeat.await.unwrap());
+        assert!(!checkpoint.await.unwrap());
+        assert!(!settlement.await.unwrap());
+
+        let after = store.load(org(), "b").await.unwrap().unwrap();
+        assert_eq!(after.state, BatchState::Running);
+        assert_eq!(after.runner_lease_until, before.runner_lease_until);
+        assert_eq!(after.urls[0].state, UrlState::Pending);
+        assert!(after.error.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_current_runner_still_writes() {
+        let (store, _, current) = reclaimed_store().await;
+        assert!(update_as_runner(&store, org(), "b", current, &|r| {
+            r.record_summary(0, Err("ok"));
+        })
+        .await
+        .unwrap());
+        assert_eq!(
+            store.load(org(), "b").await.unwrap().unwrap().urls[0].state,
+            UrlState::Failed
+        );
+    }
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
@@ -1467,7 +1867,13 @@ mod tests {
         let now = Utc::now();
         let mut record = record_at(now);
         record.runner_lease_until = Some(now - ChronoDuration::seconds(1));
-        record.record_summary(0, Ok(("audit-1", 95.0, "conforme")));
+        let summary = Summary {
+            audit_id: "audit-1".into(),
+            taux_global: 95.0,
+            etat_conformite: "conforme".into(),
+            digest: UrlDigest::default(),
+        };
+        record.record_summary(0, Ok(&summary));
         assert!(record.claim_after_restart(now));
         assert_eq!(record.state, BatchState::Running);
         assert_eq!(record.urls[0].audit_id.as_deref(), Some("audit-1"));

@@ -27,6 +27,54 @@ pub enum Availability {
     Always,
 }
 
+/// Capability profile used to filter discovery and dispatch independently of licensing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CapabilityProfile {
+    /// Core audit and catalogue tools.
+    Minimal,
+    /// Accessibility and EAA tools.
+    A11y,
+    /// SEO tools.
+    Seo,
+    /// Account and connector tools.
+    Account,
+    /// Every registered tool, including `explore` when compiled in.
+    #[default]
+    Developer,
+}
+
+impl CapabilityProfile {
+    /// Parse a configured profile name.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "minimal" => Some(Self::Minimal),
+            "a11y" => Some(Self::A11y),
+            "seo" => Some(Self::Seo),
+            "account" => Some(Self::Account),
+            "developer" => Some(Self::Developer),
+            _ => None,
+        }
+    }
+
+    /// Whether the profile includes a canonical registry entry.
+    pub fn includes(self, entry: &ToolEntry) -> bool {
+        match self {
+            Self::Minimal => matches!(
+                entry.name,
+                "a11y.analyze"
+                    | "a11y.audit_url"
+                    | "a11y.get_audit_result"
+                    | "a11y.list_audits"
+                    | "catalog.search"
+            ),
+            Self::A11y => matches!(entry.group, "a11y" | "depot" | "eaa"),
+            Self::Seo => matches!(entry.group, "seo"),
+            Self::Account => matches!(entry.group, "compte"),
+            Self::Developer => true,
+        }
+    }
+}
+
 /// Contract of one canonical MCP tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolEntry {
@@ -115,12 +163,10 @@ define_registry! {
     "a11y.audit_url" => "a11y", Gated, ToolLicense::Metered(Feature::FullAudit, 1);
     "a11y.get_audit_result" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "a11y.list_audits" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
-    "a11y.list_criteria" => "a11y", Gated, ToolLicense::Exempt;
+    "catalog.search" => "a11y", Gated, ToolLicense::Exempt;
     "a11y.lint_static" => "a11y", Gated, ToolLicense::Metered(Feature::StaticLint, 1);
     "depot.source_map" => "depot", Gated, ToolLicense::Metered(Feature::Remediation, 1);
     "a11y.verify_fix" => "a11y", Gated, ToolLicense::Metered(Feature::Remediation, 1);
-    "a11y.get_test_methodology" => "a11y", Gated, ToolLicense::Exempt;
-    "a11y.list_analysis_plugins" => "a11y", Gated, ToolLicense::Exempt;
     "a11y.run_analysis_plugin" => "a11y", Gated, ToolLicense::Exempt;
     "compte.list_comptes_clients" => "compte", Gated, ToolLicense::Exempt;
     "compte.get_compte_client" => "compte", Gated, ToolLicense::Exempt;
@@ -156,12 +202,15 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("audit_url", "a11y.audit_url"),
     ("get_audit_result", "a11y.get_audit_result"),
     ("list_audits", "a11y.list_audits"),
-    ("list_criteria", "a11y.list_criteria"),
     ("lint_static", "a11y.lint_static"),
     ("source_map", "depot.source_map"),
     ("verify_fix", "a11y.verify_fix"),
-    ("get_test_methodology", "a11y.get_test_methodology"),
-    ("list_analysis_plugins", "a11y.list_analysis_plugins"),
+    ("list_criteria", "catalog.search"),
+    ("get_test_methodology", "catalog.search"),
+    ("list_analysis_plugins", "catalog.search"),
+    ("a11y.list_criteria", "catalog.search"),
+    ("a11y.get_test_methodology", "catalog.search"),
+    ("a11y.list_analysis_plugins", "catalog.search"),
     ("run_analysis_plugin", "a11y.run_analysis_plugin"),
     ("compte_list", "compte.list_comptes_clients"),
     ("compte_get", "compte.get_compte_client"),

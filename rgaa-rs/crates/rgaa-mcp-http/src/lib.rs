@@ -740,6 +740,16 @@ async fn jsonrpc(
                     return reponse_refus(id, refus);
                 }
             }
+            // The capability profile narrows what authorization allows; it never
+            // replaces it, so it runs after the account check (#1004).
+            if !state.server.allows_tool(params.name.as_ref()) {
+                return Json(rpc_err(
+                    id,
+                    ErrorCode::INVALID_PARAMS.0,
+                    format!("tool is not available in the configured capability profile: {name}"),
+                ))
+                .into_response();
+            }
             let tool_name = params.name.to_string();
             let _ = state.events.send(ProgressEvent {
                 event: "tool_started",
@@ -950,6 +960,13 @@ async fn call_tool(
             let McpJson(resp) = server.list_criteria()?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize list_criteria response: {e}"), None)
+            })?
+        }
+        "search" | "catalog.search" => {
+            let req: rgaa_mcp::CatalogSearchInput = parse_args(name, arguments)?;
+            let McpJson(result) = server.catalog_search_tool(Parameters(req))?;
+            serde_json::to_value(result).map_err(|e| {
+                ErrorData::internal_error(format!("serialize catalog.search response: {e}"), None)
             })?
         }
         "lint_static" | "a11y.lint_static" => {

@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::{
     autorisation::{ensure_compte_autorise, filtre_liste_comptes},
-    compte::{internal_error, owned_account, sql_error_status},
+    compte::{internal_error, owned_account, sql_error_status, tenant_tx},
     routes::AuthContext,
     AppState,
 };
@@ -136,11 +136,12 @@ pub async fn create(
         return Err(StatusCode::BAD_REQUEST);
     }
     owned_account(&state, auth.org_id, compte_id).await?;
+    let mut tx = tenant_tx(&state, auth.org_id).await?;
     sqlx::query("SELECT 1 FROM actifs WHERE org_id = $1 AND compte_id = $2 AND valeur = $3")
         .bind(auth.org_id)
         .bind(compte_id)
         .bind(&input.actif)
-        .fetch_optional(state.storage.pool())
+        .fetch_optional(&mut *tx)
         .await
         .map_err(|error| internal_error("check opportunity asset", error))?
         .ok_or(StatusCode::BAD_REQUEST)?;
@@ -150,9 +151,10 @@ pub async fn create(
     .bind(&input.audit_id)
     .bind(auth.org_id)
     .bind(compte_id)
-    .fetch_optional(state.storage.pool())
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|error| internal_error("verify opportunity evidence bundle", error))?;
+    drop(tx);
     let (data,) = bundle.ok_or(StatusCode::BAD_REQUEST)?;
     let bundle = serde_json::from_value::<rgaa_core::AuditBundle>(data)
         .map_err(|error| internal_error("decode opportunity evidence bundle", error))?;

@@ -544,18 +544,31 @@ async fn eaa_dossiers_are_account_scoped_expire_and_cascade_on_account_delete() 
         )
         .await
         .expect("save expired dossier");
+    // An `expires_at` shorter than the 5-year floor does not hide the dossier.
+    assert!(storage
+        .get_eaa_dossier(org.id, other_account, expired_id)
+        .await
+        .expect("floored read")
+        .is_some());
+    // Past the effective retention it is hidden.
+    sqlx::query("UPDATE eaa_dossiers SET created_at = NOW() - interval '6 years' WHERE id = $1")
+        .bind(expired_id)
+        .execute(storage.pool())
+        .await
+        .expect("age dossier");
     assert!(storage
         .get_eaa_dossier(org.id, other_account, expired_id)
         .await
         .expect("expired read")
         .is_none());
-    assert!(
-        storage
-            .purge_expired_eaa_dossiers(chrono::Utc::now())
-            .await
-            .expect("purge expired dossier")
-            >= 1
-    );
+    // Reading hides an expired dossier but nothing deletes it before the
+    // 5-year retention purge (`purge_retention`, see `rls_retention.rs`).
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM eaa_dossiers WHERE id = $1")
+        .bind(expired_id)
+        .fetch_one(storage.pool())
+        .await
+        .expect("count expired dossier");
+    assert_eq!(kept, 1);
 
     sqlx::query("DELETE FROM comptes_clients WHERE org_id = $1 AND id = $2")
         .bind(org.id)
@@ -709,4 +722,58 @@ async fn account_purge_cascades_capture_dom_bundle_and_derivatives() {
         .execute(storage.pool())
         .await
         .expect("cleanup organization");
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing at a disposable PostgreSQL database"]
+async fn batch_item_replay_keeps_one_audit_and_distinct_items_stay_independent() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    let storage = PostgresStorage::new(&url)
+        .await
+        .expect("connect and provision schema");
+    let repo = Repository::new(storage.pool());
+    let org = repo
+        .create_organization(&format!("batch-replay-{}", uuid::Uuid::new_v4()), "free")
+        .await
+        .expect("org");
+    let key = |batch: &str, url: &str| rgaa_storage::batch_item_audit_id(org.id, None, batch, url);
+
+    // First run commits the audit, then "crashes" before the checkpoint.
+    let mut first = audit(&key("b1", "https://a.test"));
+    first.taux_global = 10.0;
+    let stored = storage
+        .save_audit_once_for_org_and_compte(org.id, None, &first)
+        .await
+        .unwrap();
+    assert_eq!(stored.taux_global, 10.0);
+
+    // Replay re-audits the item (different content, same key): the first
+    // observation is returned and no second row appears.
+    let mut replay = audit(&key("b1", "https://a.test"));
+    replay.taux_global = 99.0;
+    let stored = storage
+        .save_audit_once_for_org_and_compte(org.id, None, &replay)
+        .await
+        .unwrap();
+    assert_eq!(stored.taux_global, 10.0);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM audits WHERE org_id = $1")
+        .bind(org.id)
+        .fetch_one(storage.pool())
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+
+    // Another URL, and the same URL in another scheduled batch, are new rows.
+    for (batch, url) in [("b1", "https://b.test"), ("b2", "https://a.test")] {
+        storage
+            .save_audit_once_for_org_and_compte(org.id, None, &audit(&key(batch, url)))
+            .await
+            .unwrap();
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM audits WHERE org_id = $1")
+        .bind(org.id)
+        .fetch_one(storage.pool())
+        .await
+        .unwrap();
+    assert_eq!(count, 3);
 }

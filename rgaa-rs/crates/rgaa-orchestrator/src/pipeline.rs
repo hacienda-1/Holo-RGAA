@@ -1142,7 +1142,7 @@ impl Orchestrator {
         observer: BatchObserver,
     ) -> Result<HashMap<String, AuditResult>, String> {
         let (results, failures, _) = self
-            .run_batch_observed_scoped(urls, config, observer, true, None, Arc::default())
+            .run_batch_observed_scoped(urls, config, observer, true, None, None, Arc::default())
             .await?;
         if !failures.is_empty() {
             return Err(format_persistence_failures(&failures));
@@ -1180,6 +1180,7 @@ impl Orchestrator {
                 observer,
                 true,
                 Some((org_id, compte_id)),
+                None,
                 Arc::default(),
             )
             .await?;
@@ -1190,6 +1191,45 @@ impl Orchestrator {
         }
     }
 
+    /// [`Self::run_batch_observed_for_org_and_compte`] for a persisted batch.
+    ///
+    /// Each audit is stored under an id derived from the batch and its URL
+    /// ([`rgaa_storage::batch_item_audit_id`]), so replaying an item after a
+    /// crash between the audit commit and the batch checkpoint reuses the
+    /// stored audit instead of auditing and storing it a second time.
+    pub async fn run_batch_observed_for_batch(
+        &self,
+        batch_id: &str,
+        org_id: uuid::Uuid,
+        compte_id: Option<uuid::Uuid>,
+        urls: &[String],
+        config: &CrawlConfig,
+        observer: BatchObserver,
+    ) -> Result<(), String> {
+        if self.storage.is_none() {
+            return Err("tenant-scoped batch requires storage".to_string());
+        }
+        let (_, failures, _) = self
+            .run_batch_observed_scoped(
+                urls,
+                config,
+                observer,
+                true,
+                Some((org_id, compte_id)),
+                Some(batch_id),
+                Arc::default(),
+            )
+            .await?;
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(format_persistence_failures(&failures))
+        }
+    }
+
+    // Private: the batch id (#1032) and transverse exclusions (#429) are
+    // independent knobs every caller sets explicitly.
+    #[allow(clippy::too_many_arguments)]
     async fn run_batch_observed_scoped(
         &self,
         urls: &[String],
@@ -1197,6 +1237,7 @@ impl Orchestrator {
         observer: BatchObserver,
         collect_full_seo: bool,
         org_id: Option<(uuid::Uuid, Option<uuid::Uuid>)>,
+        batch_id: Option<&str>,
         transverse_exclusions: Arc<HashMap<String, Vec<String>>>,
     ) -> Result<
         (
@@ -1240,6 +1281,10 @@ impl Orchestrator {
                 let observer = Arc::clone(&observer);
                 let navigateur_audit = navigateur_audit.clone();
                 let excluded = transverse_exclusions.get(&url).cloned().unwrap_or_default();
+                // Some only for a persisted batch: the item's idempotency key.
+                let item_audit_id = batch_id.zip(org_id).map(|(batch_id, (org, compte))| {
+                    rgaa_storage::batch_item_audit_id(org, compte, batch_id, &url)
+                });
                 async move {
                     let _permit = semaphore
                         .acquire()
@@ -1247,40 +1292,66 @@ impl Orchestrator {
                         .expect("semaphore is never closed");
 
                     let include_rgaa_run = !est_seo_uniquement(&config.domains);
-                    let audit_outcome = audit_one(
-                        agent,
-                        tool_ctx,
-                        url.clone(),
-                        config,
-                        Arc::new(|_| {}),
-                        collect_full_seo,
-                        excluded,
-                    )
-                    .await
-                    .map(|mut audit| {
-                        audit.navigateur_audit = navigateur_audit;
-                        if include_rgaa_run {
-                            if let Some((organization_id, Some(account_id))) = org_id {
-                                audit.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(
-                                    &audit,
-                                    organization_id.to_string(),
-                                    account_id.to_string(),
-                                ));
-                            }
+                    // Replay after a crash: the audit committed but its
+                    // checkpoint did not. Reuse it rather than audit again.
+                    let stored = match (&storage, org_id, &item_audit_id) {
+                        (Some(storage), Some((org, _)), Some(id)) => {
+                            storage.get_audit_for_org(org, id).await.ok().flatten()
                         }
-                        audit
-                    });
+                        _ => None,
+                    };
+                    let replayed = stored.is_some();
+                    let mut audit_outcome = match stored {
+                        Some(audit) => Ok(audit),
+                        None => audit_one(
+                            agent,
+                            tool_ctx,
+                            url.clone(),
+                            config,
+                            Arc::new(|_| {}),
+                            collect_full_seo,
+                            excluded,
+                        )
+                        .await
+                        .map(|mut audit| {
+                            audit.navigateur_audit = navigateur_audit;
+                            if let Some(id) = &item_audit_id {
+                                audit.audit_id = id.clone();
+                            }
+                            if include_rgaa_run {
+                                if let Some((organization_id, Some(account_id))) = org_id {
+                                    audit.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(
+                                        &audit,
+                                        organization_id.to_string(),
+                                        account_id.to_string(),
+                                    ));
+                                }
+                            }
+                            audit
+                        }),
+                    };
 
+                    let mut kept = None;
                     let save = match (&audit_outcome, &storage) {
-                        (Ok(audit), Some(storage)) => Some(match org_id {
-                            Some((org_id, compte_id)) => storage
+                        _ if replayed => None,
+                        (Ok(audit), Some(storage)) => Some(match (org_id, &item_audit_id) {
+                            // First writer wins: a former runner that raced
+                            // this one has already stored its observation.
+                            (Some((org_id, compte_id)), Some(_)) => storage
+                                .save_audit_once_for_org_and_compte(org_id, compte_id, audit)
+                                .await
+                                .map(|stored| kept = Some(stored)),
+                            (Some((org_id, compte_id)), None) => storage
                                 .save_audit_for_org_and_compte(org_id, compte_id, audit)
                                 .await
                                 .map(|_| ()),
-                            None => storage.save_audit(audit).await.map(|_| ()),
+                            (None, _) => storage.save_audit(audit).await.map(|_| ()),
                         }),
                         _ => None,
                     };
+                    if let Some(stored) = kept {
+                        audit_outcome = Ok(stored);
+                    }
                     let persist_failed = matches!(save, Some(Err(_)));
                     let partial = if persist_failed && org_id.is_none() {
                         audit_outcome.as_ref().ok().cloned()
@@ -1540,6 +1611,7 @@ async fn audit_discovered_urls(
             config,
             observer,
             false,
+            None,
             None,
             Arc::clone(&transverse_exclusions),
         )
@@ -2080,14 +2152,7 @@ async fn seo_robots_collecte(
                                     "sitemap link HEAD"
                                 }
                                 .into(),
-                                state: if matches!(http_status, 404 | 410) {
-                                    "issue"
-                                } else if http_status == 0 || (500..600).contains(&http_status) {
-                                    "needs_review"
-                                } else {
-                                    "observed"
-                                }
-                                .into(),
+                                state: etat_observation_lien(http_status).into(),
                                 detail: detail.clone(),
                                 observed_at: observed_at.clone(),
                                 complete,
@@ -2245,6 +2310,17 @@ async fn seo_robots_collecte(
         }
     }
     (observations, fichiers)
+}
+
+/// Only an explicit 404/410 is an `issue`; an error or 5xx stays to be reviewed, never a pass.
+fn etat_observation_lien(http_status: u16) -> &'static str {
+    if matches!(http_status, 404 | 410) {
+        "issue"
+    } else if http_status == 0 || (500..600).contains(&http_status) {
+        "needs_review"
+    } else {
+        "observed"
+    }
 }
 
 fn sitemap_policy_refusal_observation(
@@ -3490,6 +3566,43 @@ mod routing_tests {
         assert!(est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::Seo]));
         assert!(!est_seo_uniquement(&[]));
         assert!(!est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::A11y]));
+    }
+
+    #[test]
+    fn link_status_maps_to_issue_only_when_explicitly_broken() {
+        for (status, state) in [
+            (200, "observed"),
+            (301, "observed"),
+            (404, "issue"),
+            (410, "issue"),
+            (403, "observed"),
+            (500, "needs_review"),
+            (0, "needs_review"),
+        ] {
+            assert_eq!(etat_observation_lien(status), state, "{status}");
+        }
+    }
+
+    #[test]
+    fn seo_only_audit_keeps_rgaa_counters_untouched() {
+        let observation = DomainObservation {
+            domain: AuditDomain::Seo,
+            subject_url: "https://a.test/gone".into(),
+            source: "sitemap link HEAD".into(),
+            state: "issue".into(),
+            detail: serde_json::json!({ "http_status": 404 }),
+            observed_at: "2026-12-23T00:00:00Z".into(),
+            complete: true,
+            evidence_sha256: Some("x".into()),
+        };
+        let audit = seo_only_audit("https://a.test/", vec![observation], AuditType::Complet);
+        assert_eq!(audit.domain_observations.len(), 1);
+        assert!(audit.pages.is_empty() && audit.site_criteria.is_empty());
+        assert_eq!(
+            (audit.total_criteria, audit.passed, audit.failed, audit.na),
+            (0, 0, 0, 0)
+        );
+        assert_eq!(audit.taux_global, 0.0);
     }
 
     #[test]
@@ -4850,5 +4963,47 @@ mod routing_tests {
                 ),
             ])
         ));
+    }
+
+    #[test]
+    fn raw_and_rendered_observation_cites_page_and_fields_deterministically() {
+        let page = rgaa_spider::PageSummary {
+            url: "https://example.test/a".into(),
+            html: "<title>T</title><main>texte</main>".into(),
+            links: vec![],
+            status_code: 200,
+            truncated: false,
+            headers: Default::default(),
+            redirected_to: None,
+        };
+        let rendered = serde_json::json!({
+            "title": "T",
+            "headings": [{"level": 1, "text": "Ajout JS"}],
+            "main_text": "texte",
+            "jsonld": [{"text": "{\"@type\":\"Organization\"}", "truncated": false}]
+        });
+        let observe = |truncated: bool| {
+            let mut page = page.clone();
+            page.truncated = truncated;
+            let mut observation = seo_content_observation(&page.url, Some(&rendered));
+            compare_raw_and_rendered(&mut observation, Some(&page));
+            observation
+        };
+        let (a, b) = (observe(false), observe(false));
+        assert_eq!(a.subject_url, "https://example.test/a");
+        assert_eq!(a.detail, b.detail);
+        assert_eq!(a.state, rgaa_core::DomainObservationState::Observed);
+        assert_eq!(
+            a.detail["html_comparison"]["fields"][1]["state"],
+            "rendu_seulement"
+        );
+        assert_eq!(a.detail["json_ld"]["types"][0], "Organization");
+
+        let tronque = observe(true);
+        assert_eq!(
+            tronque.state,
+            rgaa_core::DomainObservationState::NeedsReview
+        );
+        assert!(!tronque.complete);
     }
 }

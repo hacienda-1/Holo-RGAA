@@ -5,12 +5,14 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use rgaa_mcp::groups::{gating_group, group_of_tool, AllGroups, GroupGate, GROUPS};
-use rgaa_mcp::registry::{entry, Availability, ToolEntry, ALIASES, CANONICAL_NAMES, TOOLS};
+use rgaa_mcp::registry::{
+    entry, Availability, CapabilityProfile, ToolEntry, ALIASES, CANONICAL_NAMES, TOOLS,
+};
 use rgaa_mcp::{
     tool_license, AnalyzeService, GuidedService, McpFailure, NoOpStorageService,
     OrchestrationService, RemediationServiceImpl, ToolServer,
 };
-use rmcp::ServiceExt;
+use rmcp::{ServerHandler, ServiceExt};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -72,6 +74,79 @@ fn canonical_names_are_unique() {
     for (_, canonical) in ALIASES {
         assert!(names.contains(canonical), "unknown canonical for alias");
     }
+}
+
+#[test]
+fn capability_profiles_filter_discovery_and_dispatch() {
+    let minimal = server(Arc::new(AllGroups)).with_capability_profile(CapabilityProfile::Minimal);
+    let names = minimal.available_tool_names();
+    assert_eq!(
+        names,
+        vec![
+            "a11y.analyze",
+            "a11y.audit_url",
+            "a11y.get_audit_result",
+            "a11y.list_audits",
+            "catalog.search"
+        ]
+    );
+    assert!(!names
+        .iter()
+        .any(|name| name.starts_with("compte.") || name == &"explore"));
+    assert!(minimal.get_tool("compte.creer_compte_client").is_none());
+    assert!(minimal.get_tool("explore").is_none());
+
+    let a11y = server(Arc::new(AllGroups)).with_capability_profile(CapabilityProfile::A11y);
+    assert!(a11y.available_tool_names().contains(&"a11y.analyze"));
+    assert!(!a11y.available_tool_names().contains(&"seo.evaluate"));
+    assert!(a11y.get_tool("seo.evaluate").is_none());
+
+    let developer =
+        server(Arc::new(AllGroups)).with_capability_profile(CapabilityProfile::Developer);
+    assert_eq!(developer.available_tool_names(), ToolServer::tool_names());
+    for (name, expected) in [
+        ("minimal", Some(CapabilityProfile::Minimal)),
+        ("a11y", Some(CapabilityProfile::A11y)),
+        ("seo", Some(CapabilityProfile::Seo)),
+        ("account", Some(CapabilityProfile::Account)),
+        ("developer", Some(CapabilityProfile::Developer)),
+        ("unknown", None),
+    ] {
+        assert_eq!(CapabilityProfile::parse(name), expected);
+    }
+}
+
+#[test]
+fn catalog_search_is_versioned_filtered_and_paginated() {
+    let server = server(Arc::new(AllGroups));
+    let page = server
+        .catalog_search(rgaa_mcp::CatalogSearchInput {
+            referentiel: "rgaa".into(),
+            type_resultat: "criteres".into(),
+            critere: None,
+            moteur: Some("AxeCore".into()),
+            version: Some("4.1.2".into()),
+            limit: Some(1),
+            offset: Some(0),
+        })
+        .expect("catalog page");
+    assert_eq!(page["version"], "4.1.2");
+    assert_eq!(page["total"], 3);
+    assert_eq!(page["items"].as_array().expect("items").len(), 1);
+    assert_eq!(page["items"][0]["moteur"], "AxeCore");
+
+    let next = server
+        .catalog_search(rgaa_mcp::CatalogSearchInput {
+            referentiel: "rgaa".into(),
+            type_resultat: "criteres".into(),
+            critere: None,
+            moteur: Some("AxeCore".into()),
+            version: None,
+            limit: Some(1),
+            offset: Some(1),
+        })
+        .expect("next page");
+    assert_ne!(page["items"][0]["id"], next["items"][0]["id"]);
 }
 
 /// Acceptance criteria 2 and 3, plus the guard that a newly added `#[tool]`
