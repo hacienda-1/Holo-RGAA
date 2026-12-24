@@ -116,8 +116,10 @@ fn memes_agregats_meme_resultat_et_aucun_texte_stocke() {
     let c = anonymise(instantane(&commerciales), true);
     assert_ne!(controles(&a), controles(&c));
     // Ce que l'instantané stocké dit des requêtes : leurs empreintes, jamais leur texte.
+    // Les contrôles de page (O01…) citent le title de la page, qui reprend ici
+    // le mot de la requête : c'est du contenu public, pas une requête stockée.
     for (i, req) in [(&a, simples(10)), (&c, commerciales)] {
-        let stocke = serde_json::to_string(&(&i.mesures_figees, &i.gsc, evaluer(i))).unwrap();
+        let stocke = serde_json::to_string(&(&i.mesures_figees, &i.gsc, controles(i))).unwrap();
         for q in &req {
             assert!(
                 !stocke.contains(q.as_str()),
