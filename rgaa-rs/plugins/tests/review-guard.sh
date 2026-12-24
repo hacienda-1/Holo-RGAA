@@ -64,12 +64,22 @@ expect 2 Write '{"file_path":"/home/moi/.config/rgaa/approval.key","content":"x"
 # Without jq the guard still refuses (raw payload), and without grep it refuses everything.
 nojq="$(mktemp -d)"
 trap 'rm -rf "$nojq"' EXIT
-for t in cat grep; do ln -s "$(command -v "$t")" "$nojq/$t"; done
+for t in cat grep sed tr; do ln -s "$(command -v "$t")" "$nojq/$t"; done
 raw() { PATH="$nojq" "$BASH" "$GUARD" <<<"$1" 2>/dev/null; echo $?; }
-[[ "$(raw '{"tool_name":"Bash","tool_input":{"command":"rgaa audit approve"}}')" == 2 ]] \
-  || { echo "without jq: approval not refused" >&2; failed=1; }
+for denied in \
+  'rgaa audit approve' \
+  '"rgaa" leviers approve lev-1' \
+  "'rgaa' audit approve" \
+  $'rgaa audit\treview out/audit.json' \
+  $'rgaa audit \\\napprove --proposal p1' \
+  'cargo run -p "rgaa-cli" -- audit approve'; do
+  [[ "$(raw "$(jq -cn --arg c "$denied" '{tool_name:"Bash",tool_input:{command:$c}}')")" == 2 ]] \
+    || { echo "without jq: not refused: $denied" >&2; failed=1; }
+done
 [[ "$(raw '{"tool_name":"Bash","tool_input":{"command":"rgaa audit run x"}}')" == 0 ]] \
   || { echo "without jq: audit run refused" >&2; failed=1; }
+[[ "$(raw '{"tool_name":"Read","tool_input":{"file_path":"/home/moi/.config/rgaa/approval.key"}}')" == 2 ]] \
+  || { echo "without jq: key read not refused" >&2; failed=1; }
 rm "$nojq/grep"
 [[ "$(raw '{"tool_name":"Bash","tool_input":{"command":"ls"}}')" == 2 ]] \
   || { echo "without grep: call let through" >&2; failed=1; }

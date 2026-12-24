@@ -32,8 +32,11 @@ cargo="rgaa-cli.*[[:space:]]--[[:space:]]+$step"
 secret='RGAA_APPROVAL_KEY_FILE|RGAA_REVIEW_SIGNING_KEY|approval\.key|/review/decisions'
 
 if ! command -v jq >/dev/null 2>&1; then
-  # Without jq, match the raw payload: stricter (file contents too), never a no-op.
-  hits "$cli|$cargo|$secret" "$payload" && deny
+  # Without jq, match the raw payload once the escapes that matter are undone
+  # (continuation, tab, newline, quotes). Stricter than with jq on purpose:
+  # without a parser, written file contents cannot be told from a command.
+  raw="$(sed -e 's/\\\\\\n//g' -e 's/\\[tnr]/ /g' -e 's/\\"//g' <<<"$payload" | tr -d "\"'")" || deny
+  hits "$cli|$cargo|$secret" "$raw" && deny
   exit 0
 fi
 
