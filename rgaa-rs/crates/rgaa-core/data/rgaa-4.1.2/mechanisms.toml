@@ -938,6 +938,21 @@ fixtures  = ["13.7-flashes-pass", "13.7-flashes-fail"]
 legacy    = false
 
 [[mechanism]]
+id        = "media-13-7-flash"
+criterion = "13.7"
+kind      = "media-analysis"
+engine    = "obscura"
+coverage  = "partial"
+# GIF/APNG fetched inside Obscura and decoded offline: more than 3 flashes per second on at
+# least 21 824 px is the fail (#273). CSS (@keyframes, animation-*) or script (Element.animate)
+# animation is only detected: review "animation détectée", never fail. Video is not decoded
+# (ffmpeg would be a new system dependency). Never pass.
+tests     = ["1", "2", "3"]
+outcomes  = ["fail", "review"]
+fixtures  = ["13.7-media-flash-fail", "13.7-media-flash-apng-fail", "13.7-media-flash-pass", "13.7-media-flash-static-pass", "13.7-media-flash-css-review", "13.7-flashes-pass"]
+legacy    = false
+
+[[mechanism]]
 id        = "probe-13-8"
 criterion = "13.8"
 kind      = "js-static"
