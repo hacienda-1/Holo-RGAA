@@ -190,6 +190,30 @@ async fn free_tier_refusal_is_the_denials_jsonrpc_error() {
     assert!(server.list_criteria().is_ok());
 }
 
+/// #627: a `seo` domain the licence does not open refuses the whole call,
+/// before the tool's own check and the crawl, rather than being dropped.
+#[tokio::test]
+async fn audit_url_refuses_a_seo_domain_the_licence_does_not_open() {
+    let server = server(free_gate(false));
+    let input: rgaa_mcp::AuditUrlInput = serde_json::from_value(json!({
+        "url": "https://example.test/",
+        "config": { "domains": ["a11y", "seo"] }
+    }))
+    .unwrap();
+    let error = server
+        .audit_url(Parameters(input))
+        .await
+        .err()
+        .expect("a seo domain must be refused without Feature::Seo");
+
+    assert!(
+        error.message.contains("a11y.audit_url"),
+        "{}",
+        error.message
+    );
+    assert_eq!(error.data.as_ref().unwrap()["feature"], "seo");
+}
+
 #[tokio::test]
 async fn source_map_license_refusal_names_the_tool_and_feature() {
     let server = server(free_gate(false));
