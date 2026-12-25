@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
 use rgaa_license::{
-    Denial, Feature, GateConfig, LicenseGate, LicenseVerifier, ManualClock, Tier, UsageCounter,
+    Denial, Feature, GateConfig, LicenseClaims, LicenseFile, LicenseGate, LicenseIssuer,
+    LicenseVerifier, ManualClock, Tier, UsageCounter,
 };
 use rgaa_mcp::{
     tool_license, AnalyzeRequest, AnalyzeService, GuidedService, McpFailure, NoOpStorageService,
@@ -160,6 +161,78 @@ fn eaa_catalogue_tools_require_the_eaa_dossier_feature_without_metering() {
 fn free_tier_cannot_read_the_eaa_profile() {
     let server = server(free_gate(false));
     assert!(server.eaa_get_profile().is_err());
+}
+
+/// A gate holding a signed licence of `tier`, valid at the injected clock.
+fn licensed_gate(tier: Tier) -> Arc<LicenseGate> {
+    let now = Utc.with_ymd_and_hms(2026, 11, 19, 12, 0, 0).unwrap();
+    let issuer = LicenseIssuer::generate().expect("issuer");
+    let gate = Arc::new(LicenseGate::new(
+        issuer.verifier(),
+        Arc::new(UsageCounter::in_memory()),
+        Arc::new(ManualClock::new(now)),
+        GateConfig::default(),
+    ));
+    let token = issuer
+        .sign(&LicenseClaims {
+            sub: "org-1".into(),
+            tier,
+            iat: now - chrono::Duration::days(1),
+            exp: now + chrono::Duration::days(365),
+            nbf: None,
+            quota: None,
+        })
+        .expect("sign");
+    gate.install(Some(&LicenseFile {
+        token,
+        last_validated: now,
+    }));
+    gate
+}
+
+/// #820: the `eaa` group follows the real licence end to end, and what it
+/// lists can only be read: no tool takes more than a requirement identifier.
+#[test]
+fn eaa_group_is_listed_only_with_the_eaa_dossier_feature_and_is_read_only() {
+    let eaa = |server: &ToolServer| -> Vec<rmcp::model::Tool> {
+        server
+            .available_tools()
+            .into_iter()
+            .filter(|tool| rgaa_mcp::groups::group_of_tool(&tool.name) == Some("eaa"))
+            .collect()
+    };
+
+    let free = server(free_gate(false));
+    assert!(eaa(&free).is_empty(), "Free must list no eaa tool");
+    assert!(!free
+        .available_tool_names()
+        .iter()
+        .any(|name| name.starts_with("eaa.")));
+
+    let professional = server(licensed_gate(Tier::Professional));
+    let tools = eaa(&professional);
+    let mut names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["eaa.get_profile", "eaa.get_requirement"]);
+    for tool in &tools {
+        assert!(
+            tool.name.starts_with("eaa.get_"),
+            "{} is not a read",
+            tool.name
+        );
+        let inputs: Vec<&String> = tool
+            .input_schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .map(|properties| properties.keys().collect())
+            .unwrap_or_default();
+        assert!(
+            inputs.iter().all(|key| key.as_str() == "requirement_id"),
+            "{} accepts more than an identifier: {inputs:?}",
+            tool.name
+        );
+    }
+    assert!(professional.eaa_get_profile().is_ok());
 }
 
 #[tokio::test]
