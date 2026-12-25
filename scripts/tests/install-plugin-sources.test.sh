@@ -91,3 +91,19 @@ if run_installer --local-plugins "$tmp"; then
     echo 'Invalid local checkout was accepted' >&2
     exit 1
 fi
+
+# Without RGAA_VERSION, download mode pins the latest stable release, not master.
+resolve() (
+    unset RGAA_VERSION
+    source <(sed '$d' "$repo/install.sh")
+    curl() { [[ "${FAIL_API:-0}" = 0 ]] && printf '{\n  "tag_name": "v0.3",\n  "prerelease": false\n}\n'; }
+    RELEASE_TAG=$(resolve_stable_tag) || exit 1
+    set_plugin_ref
+    echo "$RELEASE_TAG $PLUGIN_REF $ENV_TEMPLATE_URL"
+)
+[[ "$(resolve)" == 'v0.3 v0.3 https://raw.githubusercontent.com/jamon8888/Holo-RGAA/v0.3/.env.example' ]]
+if FAIL_API=1 resolve 2>/dev/null; then
+    echo 'Unresolvable stable release did not stop the installer' >&2
+    exit 1
+fi
+[[ "$(RGAA_VERSION=latest bash -c 'source <(sed "\$d" "$1"); echo "$RELEASE_TAG $PLUGIN_REF"' _ "$repo/install.sh")" == 'latest master' ]]

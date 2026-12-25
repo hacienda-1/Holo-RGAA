@@ -1226,9 +1226,11 @@ async fn retrying_scheduled_batch_id_does_not_start_duplicate_work() {
 
 /// First call is the former runner: it holds until released, then reports a
 /// failure and itself fails. Every later call is the current runner and
-/// completes the item at once.
+/// completes the item at once. `former_started` tells the test the first call
+/// has happened: until then, "first call" could be the reclaiming runner.
 struct TakeoverRunner {
     calls: AtomicUsize,
+    former_started: tokio::sync::Notify,
     release_former: tokio::sync::Notify,
     former_done: tokio::sync::Notify,
 }
@@ -1244,6 +1246,7 @@ impl BatchRunner for TakeoverRunner {
         on_url: rgaa_orchestrator::BatchObserver,
     ) -> Result<(), String> {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            self.former_started.notify_one();
             self.release_former.notified().await;
             on_url(&urls[0], Err("former runner result"));
             self.former_done.notify_one();
@@ -1269,6 +1272,7 @@ async fn a_reclaimed_batch_rejects_the_former_runner_checkpoint_and_settlement()
     store.insert(&record).await.unwrap();
     let runner = Arc::new(TakeoverRunner {
         calls: AtomicUsize::new(0),
+        former_started: tokio::sync::Notify::new(),
         release_former: tokio::sync::Notify::new(),
         former_done: tokio::sync::Notify::new(),
     });
@@ -1291,6 +1295,11 @@ async fn a_reclaimed_batch_rejects_the_former_runner_checkpoint_and_settlement()
             .runner_generation,
         1
     );
+    // `reconcile_stale` only spawns the runner. Reclaiming before it reaches
+    // `run` let the reclaiming runner make the first call and stall as the
+    // "former" one, while the real former completed under a stale generation:
+    // nothing could ever settle (the CI failure of #1110 and master).
+    runner.former_started.notified().await;
     clock.advance(ChronoDuration::seconds(300));
     // A second instance reclaims it; its runner completes the batch.
     assert_eq!(service.reconcile_stale().await.unwrap(), 1);
