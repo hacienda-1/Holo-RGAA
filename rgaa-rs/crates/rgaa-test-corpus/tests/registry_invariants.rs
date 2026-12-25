@@ -503,3 +503,31 @@ fn declared_tests_of_mechanisms_route_them() {
         "expected at least 30 routed (mechanism, test) pairs, saw {checked}"
     );
 }
+
+/// #502 : les trois écarts de #371 ont un statut explicite, et chaque preuve citée est
+/// un test E2E qui existe dans `rgaa-obscura/tests`.
+#[test]
+fn the_three_obscura_gaps_of_371_have_an_explicit_tested_status() {
+    let registry = MechanismRegistry::builtin();
+    let mut ids: Vec<&str> = registry
+        .obscura_gaps()
+        .iter()
+        .map(|g| g.id.as_str())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        ["canvas-text", "cssom-background-initial", "table-dom"]
+    );
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rgaa-obscura/tests");
+    for gap in registry.obscura_gaps() {
+        assert_eq!(gap.issue, 371, "{}", gap.id);
+        for test in &gap.evidence {
+            assert!(
+                tests.join(format!("{test}.rs")).is_file(),
+                "{}: preuve {test} introuvable dans rgaa-obscura/tests",
+                gap.id
+            );
+        }
+    }
+}
