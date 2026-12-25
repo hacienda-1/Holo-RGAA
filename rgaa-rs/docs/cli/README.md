@@ -161,6 +161,29 @@ rgaa audit policy --input audit-bundle.json
 
 ---
 
+### `rgaa audit migrate`
+
+Copy every audit of the Local store (`~/.rgaa/audits.db`) to the configured Instance (ADR 0009, slice 4). The migration is explicit and never automatic.
+
+```bash
+RGAA_INSTANCE_URL=https://instance.example RGAA_INSTANCE_API_KEY=… rgaa audit migrate [--output <FILE>]
+```
+
+- Each audit keeps its own ID. The Local store is read, never modified or deleted.
+- An audit already present with the same content counts as migrated, so the command can be run again after an interruption.
+- An audit whose ID exists on the Instance with different content is reported `conflit` and is not overwritten.
+- Each sent audit is read back from the Instance and compared with the Local copy before it is reported `migre`.
+- **Quota:** each migrated audit is a `POST /v1/audits` and counts as one FullAudit against the Instance quota.
+
+The report is a JSON array with one line per audit: `audit_id`, `issue` (`migre`, `conflit` or `echec`) and, when not migrated, `cause`.
+
+**Exit Codes:**
+
+- `0`: Every audit migrated
+- `1`: At least one audit in conflict or failed
+
+---
+
 ## Configuration File
 
 `.rgaa/config.yaml`:

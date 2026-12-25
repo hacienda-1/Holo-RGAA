@@ -7,6 +7,7 @@ pub mod export;
 pub mod igt;
 pub mod leviers;
 pub mod metrics;
+pub mod migrate;
 pub mod models;
 pub mod plugins;
 pub mod policy;
@@ -61,6 +62,9 @@ pub enum AuditCommand {
     Review(review::ReviewArgs),
     /// Check compliance against the configured policy.
     Policy(policy::PolicyArgs),
+    /// Copy the Local audits to the configured Instance (ADR 0009, slice 4). Each migrated
+    /// audit counts as one FullAudit against the Instance quota.
+    Migrate(migrate::MigrateArgs),
 }
 
 impl AuditCommand {
@@ -76,6 +80,7 @@ impl AuditCommand {
             AuditCommand::Report(args) => &args.common,
             AuditCommand::Review(args) => &args.common,
             AuditCommand::Policy(args) => &args.common,
+            AuditCommand::Migrate(args) => &args.common,
         }
     }
 }
@@ -108,6 +113,7 @@ pub async fn dispatch(command: AuditCommand) -> Result<i32, crate::CliError> {
         AuditCommand::Report(args) => report::run(args),
         AuditCommand::Review(args) => review::run(args),
         AuditCommand::Policy(args) => policy::run(args),
+        AuditCommand::Migrate(args) => migrate::run(args).await,
     }
 }
 
