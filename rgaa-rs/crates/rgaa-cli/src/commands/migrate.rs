@@ -48,6 +48,20 @@ pub async fn run(args: MigrateArgs) -> Result<i32, CliError> {
     let complet = lignes.iter().all(|l| l.issue == Issue::Migre);
     let rapport = serde_json::to_string_pretty(&lignes)
         .map_err(|e| CliError::execution(format!("rapport de migration : {e}")))?;
+    if let (Some(output), Ok(source)) = (
+        args.common.output.as_ref(),
+        rgaa_local_store::default_db_path(),
+    ) {
+        let output = std::fs::canonicalize(output).unwrap_or_else(|_| output.clone());
+        let source = std::fs::canonicalize(source).map_err(|e| {
+            CliError::execution(format!("lecture du chemin de la base locale : {e}"))
+        })?;
+        if output == source {
+            return Err(CliError::invalid_input(
+                "le rapport ne peut pas remplacer la base locale",
+            ));
+        }
+    }
     write_output(&args.common.output, &rapport)?;
     Ok(if complet { 0 } else { 1 })
 }
@@ -178,6 +192,7 @@ mod tests {
 
     fn audit(id: &str, url: &str) -> rgaa_core::AuditResult {
         rgaa_core::AuditResult {
+            cost: None,
             audit_run: None,
             audit_id: id.to_owned(),
             navigateur_audit: None,
