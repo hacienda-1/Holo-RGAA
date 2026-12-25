@@ -3399,23 +3399,16 @@ async fn audit_one(
         .chain(motion_results.values())
         .cloned()
         .collect();
-    let estimate_results = if !agent.allows_model_calls() {
-        info!(url, "LLM mode is off: skip model estimates");
-        HashMap::new()
-    } else {
-        let coverage = LlmCoverage::from_env();
-        let holo_criteria = select_holo_candidates(audit_type, &prior_results, coverage);
-        info!(
-            criteria = holo_criteria.len(),
-            coverage = coverage.as_str(),
-            "Queueing Holo automatic estimates"
-        );
-        // Keep model cost events attributable without logging the audited URL (#797).
-        agent
-            .run_automatic_estimates(&holo_criteria, &page_context, &prior_results)
-            .instrument(tracing::info_span!("page_estimates", audit_id, page_id))
-            .await
-    };
+    let estimate_results = request_holo_estimates(
+        agent.as_ref(),
+        &url,
+        audit_type,
+        &page_context,
+        &prior_results,
+        LlmCoverage::from_env(),
+    )
+    .instrument(tracing::info_span!("page_estimates", audit_id, page_id))
+    .await;
 
     // Retain the progress event for consumers expecting six ordered phases;
     // this is bookkeeping only and intentionally issues no second Holo call.
@@ -3503,6 +3496,55 @@ fn transverse_contexts_complete(
             serde_json::from_value::<transverse::PageTransverseContext>(context.clone()).is_ok()
         })
     })
+}
+
+/// The two agent calls the estimate step makes; a seam so a test can count them.
+trait EstimateAgent {
+    fn allows_model_calls(&self) -> bool;
+    async fn run_automatic_estimates(
+        &self,
+        criteria: &[Criterion],
+        page_context: &PageContext,
+        prior_results: &[CriterionResult],
+    ) -> HashMap<String, CriterionResult>;
+}
+
+impl EstimateAgent for RgaaAgent {
+    fn allows_model_calls(&self) -> bool {
+        RgaaAgent::allows_model_calls(self)
+    }
+    async fn run_automatic_estimates(
+        &self,
+        criteria: &[Criterion],
+        page_context: &PageContext,
+        prior_results: &[CriterionResult],
+    ) -> HashMap<String, CriterionResult> {
+        RgaaAgent::run_automatic_estimates(self, criteria, page_context, prior_results).await
+    }
+}
+
+/// Step 4 of a page audit: ask the agent for estimates on Holo's unresolved routes only.
+async fn request_holo_estimates(
+    agent: &impl EstimateAgent,
+    url: &str,
+    audit_type: AuditType,
+    page_context: &PageContext,
+    prior_results: &[CriterionResult],
+    coverage: LlmCoverage,
+) -> HashMap<String, CriterionResult> {
+    if !agent.allows_model_calls() {
+        info!(url, "LLM mode is off: skip model estimates");
+        return HashMap::new();
+    }
+    let holo_criteria = select_holo_candidates(audit_type, prior_results, coverage);
+    info!(
+        criteria = holo_criteria.len(),
+        coverage = coverage.as_str(),
+        "Queueing Holo automatic estimates"
+    );
+    agent
+        .run_automatic_estimates(&holo_criteria, page_context, prior_results)
+        .await
 }
 
 /// Holo may estimate only its own unresolved criterion routes.
@@ -4297,6 +4339,122 @@ mod routing_tests {
         assert!(!ids.contains("1.2"));
         assert!(ids.contains("3.1"));
         assert!(!ids.contains("4.2"));
+    }
+
+    /// Records every criterion list the estimate step sends to the model.
+    struct FakeAgent {
+        model_calls: bool,
+        sent: std::sync::Mutex<Vec<Vec<String>>>,
+    }
+
+    impl FakeAgent {
+        fn new(model_calls: bool) -> Self {
+            Self {
+                model_calls,
+                sent: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+        fn sent(&self) -> Vec<Vec<String>> {
+            self.sent.lock().expect("fake agent lock").clone()
+        }
+    }
+
+    impl EstimateAgent for FakeAgent {
+        fn allows_model_calls(&self) -> bool {
+            self.model_calls
+        }
+        async fn run_automatic_estimates(
+            &self,
+            criteria: &[Criterion],
+            _page_context: &PageContext,
+            _prior_results: &[CriterionResult],
+        ) -> HashMap<String, CriterionResult> {
+            self.sent
+                .lock()
+                .expect("fake agent lock")
+                .push(criteria.iter().map(|c| c.id.to_string()).collect());
+            HashMap::new()
+        }
+    }
+
+    fn empty_page_context() -> PageContext {
+        PageContext {
+            title: None,
+            lang: None,
+            headings: Vec::new(),
+            images: Vec::new(),
+            iframes: Vec::new(),
+            links: Vec::new(),
+            forms: Vec::new(),
+            media: Vec::new(),
+            navigation: Vec::new(),
+            tables: Vec::new(),
+        }
+    }
+
+    fn holo_ids_in_catalogue_order() -> Vec<String> {
+        RgaaCriteria::all()
+            .iter()
+            .filter(|c| EnginePlan::primary(c.id) == Some(PlanEngine::Holo))
+            .map(|c| c.id.to_string())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn fake_agent_receives_exactly_the_unresolved_holo_routes_in_catalogue_order() {
+        let agent = FakeAgent::new(true);
+        let all_holo = holo_ids_in_catalogue_order();
+        assert_eq!(all_holo.len(), 32);
+
+        request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &[],
+            LlmCoverage::Owned,
+        )
+        .await;
+        assert_eq!(agent.sent(), vec![all_holo.clone()]);
+
+        // A definitive deterministic verdict removes its route; a non-Holo verdict changes nothing.
+        let agent = FakeAgent::new(true);
+        let settled = [
+            deterministic_result("1.2", CriterionStatus::Fail, "axe-core"),
+            deterministic_result("1.1", CriterionStatus::Pass, "axe-core"),
+        ];
+        request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &settled,
+            LlmCoverage::Owned,
+        )
+        .await;
+        let expected: Vec<String> = all_holo.into_iter().filter(|id| id != "1.2").collect();
+        assert_eq!(agent.sent(), vec![expected]);
+        assert!(agent.sent()[0]
+            .iter()
+            .all(|id| EnginePlan::primary(id) == Some(PlanEngine::Holo)));
+    }
+
+    #[tokio::test]
+    async fn llm_mode_off_never_calls_the_fake_agent() {
+        let agent = FakeAgent::new(false);
+
+        let results = request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &[],
+            LlmCoverage::Exhaustive,
+        )
+        .await;
+
+        assert!(results.is_empty());
+        assert!(agent.sent().is_empty());
     }
 
     #[test]
