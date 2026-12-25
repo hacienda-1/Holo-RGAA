@@ -759,23 +759,39 @@ pub const REFLOW_READ: &str = r#"
   // is unscrollable (an LTR skip link at left:-9999px causes no scroll).
   const rtl = getComputedStyle(root).direction === 'rtl';
   const inside = r => rtl ? r.left >= -1 : r.right <= w + 1;
-  function overflowsPage(e) {
-    const r = e.getBoundingClientRect();
-    if (inside(r) || r.width === 0 || r.height === 0) return false;
-    if (getComputedStyle(e).visibility !== 'visible') return false;
+  // The rectangle that overflows the page: the element's box, or else one of its own text
+  // runs (a long unbroken word or a nowrap line overflows a block that itself fits).
+  // Obscura 0.2.4 does not overflow text runs, so this path is checked on headless Chromium.
+  function overflowRect(e) {
+    const style = getComputedStyle(e);
+    if (style.visibility !== 'visible') return null;
+    let r = e.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return null;
+    if (inside(r)) {
+      if (style.overflowX !== 'visible') return null;
+      r = null;
+      for (const n of e.childNodes) {
+        if (n.nodeType !== 3 || !n.data.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        const t = range.getBoundingClientRect();
+        if (t.width > 0 && !inside(t)) { r = t; break; }
+      }
+      if (!r) return null;
+    }
     for (let ancestor = e.parentElement; ancestor && ancestor !== root; ancestor = ancestor.parentElement) {
       if (ancestor === document.body && viewportBody) break;
       if (getComputedStyle(ancestor).overflowX !== 'visible' &&
-          inside(ancestor.getBoundingClientRect())) return false;
+          inside(ancestor.getBoundingClientRect())) return null;
     }
-    return true;
+    return r;
   }
   const exemptAncestors = new WeakSet();
   for (const e of document.body.querySelectorAll(EXEMPT)) {
-    if (!overflowsPage(e)) continue;
+    let edge = overflowRect(e);
+    if (!edge) continue;
     exemptAncestors.add(e);
     // Only wrappers sized by the exempt content inherit it: a wider ancestor overflows on its own.
-    let edge = e.getBoundingClientRect();
     for (let ancestor = e.parentElement; ancestor; ancestor = ancestor.parentElement) {
       const s = getComputedStyle(ancestor);
       const r = ancestor.getBoundingClientRect();
@@ -789,8 +805,9 @@ pub const REFLOW_READ: &str = r#"
   let ordinaryCount = 0;
   let minLeft = 0;
   for (const e of document.body.querySelectorAll('*')) {
-    if (!overflowsPage(e)) continue;
-    minLeft = Math.min(minLeft, e.getBoundingClientRect().left);
+    const r = overflowRect(e);
+    if (!r) continue;
+    minLeft = Math.min(minLeft, r.left);
     const exempt = !!e.closest(EXEMPT) || exemptAncestors.has(e);
     if (exempt ? exemptCount >= 50 : ordinaryCount >= 50) continue;
     offenders.push({
