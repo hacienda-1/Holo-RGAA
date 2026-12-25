@@ -838,7 +838,7 @@ pub fn reflow_results(finding: Option<&RedirectFinding>) -> HashMap<String, Crit
     let Some(finding) = finding else {
         return HashMap::new();
     };
-    let mut map = redirect_results(finding);
+    let mut map = redirect_results(Some(finding));
     if let Some(mut result) = map.remove("13.1") {
         result.criterion_id = "10.11".to_string();
         result.source = "automated".to_string();
