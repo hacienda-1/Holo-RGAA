@@ -940,7 +940,9 @@ legacy    = false
 [[mechanism]]
 id        = "media-13-7-flash"
 criterion = "13.7"
-kind      = "media-analysis"
+# A page hook (like 13.1/13.8), not a gap-fix snippet: its fixtures are classified under
+# Obscura by rgaa-obscura/tests/criterion_13_7_flash_coverage.rs, not fixture_classification.
+kind      = "js-behavioural"
 engine    = "obscura"
 coverage  = "partial"
 # GIF/APNG fetched inside Obscura and decoded offline: more than 3 flashes per second on at
