@@ -520,6 +520,20 @@ fn the_three_obscura_gaps_of_371_have_an_explicit_tested_status() {
         ["canvas-text", "cssom-background-initial", "table-dom"]
     );
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rgaa-obscura/tests");
+    // Un mécanisme Chrome cite un test de divergence qui doit exister, lui aussi.
+    for proof in registry
+        .mechanisms()
+        .iter()
+        .filter_map(|m| m.chrome_proof.as_ref())
+    {
+        assert!(
+            tests
+                .join(format!("{}.rs", proof.divergence_test))
+                .is_file(),
+            "test de divergence {} introuvable dans rgaa-obscura/tests",
+            proof.divergence_test
+        );
+    }
     for gap in registry.obscura_gaps() {
         assert_eq!(gap.issue, 371, "{}", gap.id);
         for test in &gap.evidence {
