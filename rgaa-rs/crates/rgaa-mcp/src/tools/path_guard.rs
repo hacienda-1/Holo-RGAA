@@ -29,22 +29,7 @@ pub(crate) fn validate_inline_document(
 
 /// Reads a source document beneath the import roots. Returns its resolved path and text.
 pub(crate) fn read_document(path: &str) -> Result<(PathBuf, String), crate::server::McpFailure> {
-    let allowed = match std::env::var_os(super::source_map::ALLOWED_ROOTS_ENV) {
-        Some(raw) => std::env::split_paths(&raw)
-            .filter_map(|root| root.canonicalize().ok())
-            .collect::<Vec<_>>(),
-        None => std::env::current_dir()
-            .ok()
-            .and_then(|root| root.canonicalize().ok())
-            .into_iter()
-            .collect(),
-    };
-    if allowed.is_empty() {
-        return Err(crate::server::McpFailure::invalid(
-            "no import directory is allowed",
-        ));
-    }
-    read_document_within(path, &allowed)
+    read_document_within(path, &allowed_roots(super::source_map::ALLOWED_ROOTS_ENV))
 }
 
 fn read_document_within(
@@ -305,21 +290,17 @@ fn read_within(
     between: impl FnOnce(),
 ) -> Result<(PathBuf, String), crate::server::McpFailure> {
     use std::io::Read;
-    let roots = allowed
-        .iter()
-        .map(|root| {
-            cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority())
-                .map(|dir| (root, dir))
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| crate::server::McpFailure::invalid(format!("import directory: {e}")))?;
     let resolved = file_path_within(path, allowed)?;
-    let (root, dir) = roots
+    // Only the root that holds the file is opened: a stray entry elsewhere in the list (a file,
+    // an unreadable directory) must not refuse reads under the other roots.
+    let root = allowed
         .iter()
-        .find(|(root, _)| resolved.starts_with(root))
+        .find(|root| resolved.starts_with(root))
         .ok_or_else(|| {
             crate::server::McpFailure::invalid("file is outside the import directory")
         })?;
+    let dir = cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority())
+        .map_err(|e| crate::server::McpFailure::invalid(format!("import directory: {e}")))?;
     let relative = resolved
         .strip_prefix(root)
         .map_err(|_| crate::server::McpFailure::invalid("file is outside the import directory"))?;
@@ -485,6 +466,29 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(outside);
+    }
+
+    /// #603: the confined read returns the file's text, and only the root holding the file is
+    /// opened, so a non-directory entry elsewhere in the allowed list does not refuse the read.
+    #[test]
+    fn reads_through_the_root_that_holds_the_file() {
+        let base = std::env::temp_dir().join(format!("rgaa-confined-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("page.html"), "<p>inside</p>").unwrap();
+        std::fs::write(base.join("stray"), "not a directory").unwrap();
+        let allowed = vec![
+            base.join("stray").canonicalize().unwrap(),
+            root.canonicalize().unwrap(),
+        ];
+
+        let read = read_document_within(&root.join("page.html").to_string_lossy(), &allowed);
+
+        let _ = std::fs::remove_dir_all(&base);
+        let (resolved, text) = read.expect("the file under the second root is read");
+        assert_eq!(text, "<p>inside</p>");
+        assert!(resolved.ends_with("root/page.html"));
     }
 
     /// #603: a component swapped for a symlink between the check and the read must not let
