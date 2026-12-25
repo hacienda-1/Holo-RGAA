@@ -1,0 +1,4 @@
+{
+  "seeds": ["livre audio", "podcast français", "plateforme d'abonnement"],
+  "axes": ["comparatif", "guide d'achat", "qualité sonore"]
+}

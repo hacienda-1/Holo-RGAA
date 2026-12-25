@@ -10,6 +10,7 @@ mod cluster;
 mod contenu;
 mod gsc;
 mod plan;
+pub mod propositions;
 mod regles;
 
 pub use cluster::{clusteriser, Cible, Cluster, Observation, ReglesClustering};

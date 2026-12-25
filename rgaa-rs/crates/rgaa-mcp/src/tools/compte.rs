@@ -433,10 +433,129 @@ pub struct CompteProposerRechercheResponse {
     pub estimation: Estimation,
     pub periode_debut: String,
     pub periode_fin: String,
+    /// Seeds et axes proposés par le modèle, issus d'une cassette déterministe (#830).
+    pub propositions: rgaa_research::propositions::PropositionsRecherche,
     /// Toujours `false` ici : la persistance arrive avec le contrat #622.
     pub stored: bool,
     /// Pourquoi l'identifiant n'est pas encore relisible (NF-U3).
     pub raison: String,
+}
+
+/// Seam de propositions structurées `seeds`/`axes` par le modèle (F-AR-1, #830).
+/// Le prompt est construit depuis la description du compte ; le résultat doit
+/// être un JSON strict sans prix, statut ni validation.
+pub trait PropositionneurRecherche: Send + Sync {
+    fn proposer<'a>(
+        &'a self,
+        prompt: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send + 'a>>;
+}
+
+/// Propositionneur Holo réel (BYOK, DC-11) : appelle le modèle configuré.
+pub struct HoloPropositionneur {
+    api_key: String,
+}
+
+impl HoloPropositionneur {
+    /// Lit la clé du modèle depuis l'environnement de l'instance.
+    ///
+    /// # Errors
+    ///
+    /// [`McpFailure::Unsupported`] si aucune clé BYOK n'est configurée.
+    pub fn from_env() -> Result<Self, McpFailure> {
+        let api_key = ["RGAA_LLM_API_KEY", "MYIA_API_KEY", "HOLO3_API_KEY"]
+            .iter()
+            .find_map(|name| {
+                std::env::var(name)
+                    .ok()
+                    .filter(|valeur| !valeur.trim().is_empty())
+            })
+            .ok_or_else(|| {
+                McpFailure::unsupported(
+                    "research LLM key is not configured; set RGAA_LLM_API_KEY (BYOK)",
+                )
+            })?;
+        Ok(Self { api_key })
+    }
+}
+
+impl PropositionneurRecherche for HoloPropositionneur {
+    fn proposer<'a>(
+        &'a self,
+        prompt: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            let client = rgaa_holo::HoloClient::new(self.api_key.clone())
+                .map_err(|error| error.to_string())?;
+            let reponse = client
+                .evaluate(prompt)
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(reponse.verdict)
+        })
+    }
+}
+
+/// Propositionneur déterministe par cassette (`rgaa-test-corpus`) : aucune
+/// horloge, aucun réseau, rejouable en tests et en démonstration hors ligne.
+#[derive(Debug)]
+pub struct CassettePropositionneur {
+    json: String,
+}
+
+impl CassettePropositionneur {
+    /// Cassette livrée dans `rgaa-test-corpus/research/propositions.json`.
+    #[must_use]
+    pub fn livree() -> Self {
+        Self {
+            json: rgaa_research::propositions::CASSETTE_PROPOSITIONS.to_owned(),
+        }
+    }
+
+    /// Charge une cassette locale bornée.
+    ///
+    /// # Errors
+    ///
+    /// [`McpFailure::Unsupported`] si le fichier est illisible,
+    /// [`McpFailure::InvalidInput`] si son contenu viole le contrat structuré.
+    pub async fn depuis_cassette(chemin: &Path) -> Result<Self, McpFailure> {
+        use rgaa_research::propositions::{depuis_cassette, ErreurPropositions};
+        let propositions = depuis_cassette(chemin).await.map_err(|error| match error {
+            ErreurPropositions::Lecture(source) => McpFailure::unsupported(format!(
+                "research propositions cassette is not readable: {source}"
+            )),
+            other => McpFailure::invalid(format!(
+                "invalid structured research propositions cassette: {other}"
+            )),
+        })?;
+        let json = serde_json::to_string(&propositions)
+            .map_err(|error| McpFailure::execution(error.to_string()))?;
+        Ok(Self { json })
+    }
+}
+
+impl PropositionneurRecherche for CassettePropositionneur {
+    fn proposer<'a>(
+        &'a self,
+        _prompt: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send + 'a>>
+    {
+        Box::pin(async move { Ok(self.json.clone()) })
+    }
+}
+
+fn prompt_propositions(input: &CompteProposerRechercheInput) -> String {
+    format!(
+        "Propose des requêtes-amorces (seeds) et des axes éditoriaux pour un site.\n\
+         Description : {}\nMarché : {}\nLangue : {}\nConcurrents : {}\n\
+         Réponds uniquement avec un objet JSON strict {{\"seeds\":[...],\"axes\":[...]}} ; \
+         aucun prix, statut ni validation ne doit apparaître.",
+        input.description,
+        input.marche,
+        input.langue,
+        input.concurrents.join(", ")
+    )
 }
 
 pub(crate) async fn compte_proposer_recherche(
@@ -452,12 +571,20 @@ pub(crate) async fn compte_proposer_recherche(
         })?
         .parse::<f64>()
         .map_err(|_| McpFailure::invalid("invalid research cost per page"))?;
-    proposer_recherche(input, cout_par_page)
+    let propositionneur: Box<dyn PropositionneurRecherche + '_> =
+        match std::env::var("RGAA_RESEARCH_PROPOSITIONS_CASSETTE") {
+            Ok(chemin) if !chemin.trim().is_empty() => {
+                Box::new(CassettePropositionneur::depuis_cassette(Path::new(chemin.trim())).await?)
+            }
+            _ => Box::new(HoloPropositionneur::from_env()?),
+        };
+    proposer_recherche_avec(input, cout_par_page, &*propositionneur).await
 }
 
-fn proposer_recherche(
+async fn proposer_recherche_avec(
     input: CompteProposerRechercheInput,
     cout_par_page: f64,
+    propositionneur: &dyn PropositionneurRecherche,
 ) -> Result<CompteProposerRechercheResponse, McpFailure> {
     let invalide = |message: &str| McpFailure::invalid(message);
     if input.compte_id.trim().is_empty() || input.compte_id.chars().count() > 128 {
@@ -479,6 +606,29 @@ fn proposer_recherche(
         return Err(invalide("invalid research cost per page"));
     }
 
+    let brut_modele = propositionneur
+        .proposer(&prompt_propositions(&input))
+        .await
+        .map_err(|error| {
+            McpFailure::execution(format!("research proposition model call failed: {error}"))
+        })?;
+    let propositions =
+        rgaa_research::propositions::extraire_propositions(&brut_modele).map_err(|error| {
+            McpFailure::invalid(format!(
+                "invalid structured research propositions from model: {error}"
+            ))
+        })?;
+    let mut seeds = propositions.seeds.clone();
+    for seed in &input.seeds {
+        let valeur = seed.trim();
+        if !valeur.is_empty()
+            && !seeds.iter().any(|deja| deja == valeur)
+            && seeds.len() < rgaa_research::propositions::MAX_SEEDS
+        {
+            seeds.push(valeur.to_owned());
+        }
+    }
+
     let periode = Periode::courante(Utc::now().date_naive());
     let plan = PlanRecherche {
         id: format!(
@@ -490,7 +640,8 @@ fn proposer_recherche(
         marche: input.marche,
         langue: input.langue,
         concurrents: input.concurrents,
-        seeds: input.seeds,
+        seeds,
+        axes: propositions.axes.clone(),
         etat: EtatPlan::Estimated,
     };
     let estimation = estimer(
@@ -504,6 +655,7 @@ fn proposer_recherche(
         plan_id: plan.id,
         etat: plan.etat,
         estimation,
+        propositions,
         periode_debut: periode.debut.to_string(),
         periode_fin: periode.fin.to_string(),
         stored: false,
@@ -1193,6 +1345,89 @@ mod tests {
         .unwrap()
     }
 
+    #[tokio::test]
+    async fn cassette_de_propositions_configuree_est_rejouable_sans_reseau() {
+        let dir = tempfile::tempdir().expect("répertoire temporaire");
+        let cassette = dir.path().join("propositions.json");
+        std::fs::write(
+            &cassette,
+            r#"{"seeds":["cassette seed"],"axes":["cassette axe"]}"#,
+        )
+        .expect("écriture cassette");
+        let propositionneur = CassettePropositionneur::depuis_cassette(&cassette)
+            .await
+            .expect("cassette lue");
+        let reponse = proposer_recherche_avec(recherche_input(), 0.13, &propositionneur).await;
+        let reponse = reponse.expect("plan");
+        assert_eq!(reponse.propositions.seeds, ["cassette seed"]);
+        assert_eq!(reponse.propositions.axes, ["cassette axe"]);
+
+        std::fs::write(&cassette, r#"{"seeds":["a"],"axes":["b"],"prix":1}"#)
+            .expect("écriture cassette invalide");
+        let erreur = CassettePropositionneur::depuis_cassette(&cassette)
+            .await
+            .expect_err("cassette avec prix fabriqué refusée");
+        assert_eq!(
+            erreur.into_error_data().data.unwrap()["code"],
+            "INVALID_INPUT"
+        );
+    }
+
+    #[tokio::test]
+    async fn prompt_de_propositions_part_de_la_description_du_compte() {
+        struct Enregistreur(std::sync::Mutex<String>);
+        impl PropositionneurRecherche for Enregistreur {
+            fn proposer<'a>(
+                &'a self,
+                prompt: &'a str,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<String, String>> + Send + 'a>,
+            > {
+                *self.0.lock().expect("verrou") = prompt.to_owned();
+                Box::pin(async { Ok(r#"{"seeds":["livre audio"],"axes":["comparatif"]}"#.into()) })
+            }
+        }
+        let enregistreur = Enregistreur(std::sync::Mutex::new(String::new()));
+        let _ = proposer_recherche_avec(recherche_input(), 0.13, &enregistreur)
+            .await
+            .expect("plan");
+        let prompt = enregistreur.0.lock().expect("verrou");
+        assert!(prompt.contains("Boutique de livres audio"), "{prompt}");
+        assert!(prompt.contains("FR"), "{prompt}");
+        assert!(prompt.contains("https://concurrent.example/"), "{prompt}");
+        assert!(prompt.contains("prix"), "{prompt}");
+    }
+
+    #[tokio::test]
+    async fn reponse_du_modele_avec_prix_ou_statut_est_refusee() {
+        struct ReponseBrute(String);
+        impl PropositionneurRecherche for ReponseBrute {
+            fn proposer<'a>(
+                &'a self,
+                _prompt: &'a str,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<String, String>> + Send + 'a>,
+            > {
+                let texte = self.0.clone();
+                Box::pin(async move { Ok(texte) })
+            }
+        }
+        for brut in [
+            r#"{"seeds":["a"],"axes":["b"],"prix":1}"#,
+            r#"{"seeds":["a"],"axes":["b"],"statut":"approved"}"#,
+            r#"{"seeds":["a"],"axes":["b"],"validation":true}"#,
+        ] {
+            let erreur =
+                proposer_recherche_avec(recherche_input(), 0.13, &ReponseBrute(brut.into()))
+                    .await
+                    .expect_err("réponse du modèle non conforme");
+            assert_eq!(
+                erreur.into_error_data().data.unwrap()["code"],
+                "INVALID_INPUT"
+            );
+        }
+    }
+
     #[test]
     fn proposition_recherche_refuse_prix_statut_et_validation() {
         for champ in ["prix", "cout_par_page", "statut", "validation", "approuve"] {
@@ -1208,19 +1443,32 @@ mod tests {
         }
     }
 
-    #[test]
-    fn proposition_recherche_est_estimee_non_persistee_et_sans_approbation() {
-        let reponse = proposer_recherche(recherche_input(), 0.13).unwrap();
+    #[tokio::test]
+    async fn proposition_recherche_est_estimee_non_persistee_et_sans_approbation() {
+        let cassette = CassettePropositionneur::livree();
+        let reponse = proposer_recherche_avec(recherche_input(), 0.13, &cassette)
+            .await
+            .unwrap();
         assert!(reponse.plan_id.starts_with("plan-"));
         assert_eq!(reponse.etat, EtatPlan::Estimated);
         assert_eq!(reponse.estimation.cout_estime, 1.3);
         assert_eq!(reponse.estimation.appels_gsc, 3);
         assert!(!reponse.stored);
         assert!(reponse.raison.contains("#622"));
+        assert!(
+            !reponse.propositions.seeds.is_empty(),
+            "le plan doit exposer des seeds proposés par le modèle"
+        );
+        assert!(
+            !reponse.propositions.axes.is_empty(),
+            "le plan doit exposer des axes proposés par le modèle"
+        );
         let fin = chrono::NaiveDate::parse_from_str(&reponse.periode_fin, "%Y-%m-%d").unwrap();
         assert_eq!(fin, Utc::now().date_naive() - chrono::Duration::days(3));
         assert!(reponse.etat.avancer(EtatPlan::Approved).is_err());
-        assert!(proposer_recherche(recherche_input(), -1.0).is_err());
+        assert!(proposer_recherche_avec(recherche_input(), -1.0, &cassette)
+            .await
+            .is_err());
     }
 
     // Comparer les valeurs ne suffit pas : 0x20000 est juste sur x86_64 (la CI) et faux
