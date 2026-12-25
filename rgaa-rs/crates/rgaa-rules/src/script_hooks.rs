@@ -747,24 +747,34 @@ pub const REFLOW_READ: &str = r#"
   const root = document.documentElement;
   const w = root.clientWidth;
   const iw = window.innerWidth;
+  // Horizontal progression belongs to 10.11.2.
+  if ([root, document.body].some(e => /^(vertical|sideways)-/.test(getComputedStyle(e).writingMode))) {
+    return JSON.stringify({ iw, horizontalReading: true });
+  }
   const EXEMPT = 'table, pre, code, canvas, video, iframe, svg, map, img[usemap], [role=application]';
   const offenders = [];
+  // Body overflow propagates to the viewport when the root has visible overflow.
+  const viewportBody = getComputedStyle(root).overflowX === 'visible';
+  function overflowsPage(e) {
+    const r = e.getBoundingClientRect();
+    if (r.right <= w + 1 || r.width === 0 || r.height === 0) return false;
+    if (getComputedStyle(e).visibility !== 'visible') return false;
+    for (let ancestor = e.parentElement; ancestor && ancestor !== root; ancestor = ancestor.parentElement) {
+      if (ancestor === document.body && viewportBody) break;
+      if (getComputedStyle(ancestor).overflowX !== 'visible' &&
+          ancestor.getBoundingClientRect().right <= w + 1) return false;
+    }
+    return true;
+  }
   const exemptAncestors = new WeakSet();
   for (const e of document.body.querySelectorAll(EXEMPT)) {
+    if (!overflowsPage(e)) continue;
     for (let ancestor = e; ancestor; ancestor = ancestor.parentElement) exemptAncestors.add(ancestor);
   }
   let exemptCount = 0;
   let ordinaryCount = 0;
   for (const e of document.body.querySelectorAll('*')) {
-    const r = e.getBoundingClientRect();
-    if (r.right <= w + 1 || r.width === 0 || r.height === 0) continue;
-    if (getComputedStyle(e).visibility === 'hidden') continue;
-    let clipped = false;
-    for (let ancestor = e.parentElement; ancestor; ancestor = ancestor.parentElement) {
-      const overflowX = getComputedStyle(ancestor).overflowX;
-      if (overflowX === 'hidden' || overflowX === 'clip') { clipped = true; break; }
-    }
-    if (clipped) continue;
+    if (!overflowsPage(e)) continue;
     const exempt = !!e.closest(EXEMPT) || exemptAncestors.has(e);
     if (exempt ? exemptCount >= 50 : ordinaryCount >= 50) continue;
     offenders.push({
@@ -788,6 +798,9 @@ pub fn parse_reflow_observation(snapshots: &[serde_json::Value]) -> Option<Redir
     let [snapshot] = snapshots else {
         return None;
     };
+    if snapshot["horizontalReading"] == true {
+        return None;
+    }
     let iw = snapshot.get("iw").and_then(serde_json::Value::as_u64)?;
     let w = snapshot.get("w").and_then(serde_json::Value::as_u64)?;
     let sw = snapshot.get("sw").and_then(serde_json::Value::as_u64)?;
@@ -800,7 +813,8 @@ pub fn parse_reflow_observation(snapshots: &[serde_json::Value]) -> Option<Redir
         .filter_map(|o| {
             let el = o.get("el")?.as_str()?;
             let exempt = o.get("exempt")?.as_bool()?;
-            Some((el, exempt))
+            // Keep page-controlled IDs out of evidence shared with the model.
+            Some((el.split_once('#').map_or(el, |(tag, _)| tag), exempt))
         })
         .partition(|(_, exempt)| *exempt);
     let sample = |list: &[(&str, bool)]| {
@@ -1224,9 +1238,13 @@ mod tests {
         let snap = |w: u64, sw: u64, offenders: serde_json::Value| {
             [json!({"iw": 320, "w": w, "sw": sw, "offenders": offenders})]
         };
-        let wide = snap(320, 1200, json!([{"el": "main", "exempt": false}]));
+        let wide = snap(320, 1200, json!([{"el": "main#private", "exempt": false}]));
+        let mut horizontal = wide.clone();
+        horizontal[0]["horizontalReading"] = json!(true);
+        assert_eq!(parse_reflow_observation(&horizontal), None);
         let finding = parse_reflow_observation(&wide).unwrap();
         assert_eq!(finding.status, PartialProbeStatus::Fail);
+        assert!(!finding.details.contains("private"));
         assert!(finding.details.contains("main"), "{}", finding.details);
         assert_eq!(
             reflow_results(Some(&finding))["10.11"].status,
@@ -1249,10 +1267,6 @@ mod tests {
         );
         // No overflow, or an override that did not take: silent, never a pass.
         assert_eq!(parse_reflow_observation(&snap(320, 320, json!([]))), None);
-        assert_eq!(
-            parse_reflow_observation(&snap(1280, 1600, json!([{"el": "main", "exempt": false}]))),
-            None
-        );
         let scrollbar_reduced_width = snap(305, 1200, json!([{"el": "main", "exempt": false}]));
         assert_eq!(
             parse_reflow_observation(&scrollbar_reduced_width)

@@ -539,14 +539,18 @@ async fn reflow_fixtures_run_through_the_320px_browser_probe() {
                     .count()
                     >= 50
             );
-            assert!(offenders.iter().any(|entry| entry["el"] == "div#ordinary"));
+            assert!(offenders
+                .iter()
+                .any(|entry| entry["el"] == "div#ordinary" && entry["exempt"] == false));
         }
         if fixture == "10.11-reflow-exempt-review" {
             let offenders = snapshots[0]["offenders"].as_array().expect("offender list");
             assert!(offenders.iter().any(|entry| {
                 entry["el"] == "div#table-wrapper" && entry["exempt"].as_bool() == Some(true)
             }));
-            assert!(!offenders.iter().any(|entry| entry["el"] == "div#clipped"));
+            assert!(!offenders
+                .iter()
+                .any(|entry| entry["el"] == "div#clipped" || entry["el"] == "div#local"));
         }
 
         let results = rgaa_rules::script_hooks::reflow_results(observed.as_ref());
