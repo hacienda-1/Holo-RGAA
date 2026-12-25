@@ -91,6 +91,7 @@ impl Feature {
             "compte" => Some(Feature::Compte),
             "eaa" => Some(Feature::EaaDossier),
             "seo" => Some(Feature::Seo),
+            "research" => Some(Feature::Research),
             _ => None,
         }
     }
@@ -294,6 +295,7 @@ mod tests {
             "video",
             "depot",
             "compte",
+            "research",
         ] {
             let feature = Feature::from_group(group).expect(group);
             assert_eq!(feature.as_str(), group);

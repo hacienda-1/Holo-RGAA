@@ -8971,6 +8971,7 @@ dependencies = [
  "rgaa-core",
  "rgaa-leviers",
  "rgaa-license",
+ "rgaa-local-store",
  "rgaa-obscura",
  "rgaa-opportunites",
  "rgaa-orchestrator",
@@ -9148,8 +9149,10 @@ dependencies = [
  "rgaa-spider",
  "rig-core",
  "schemars 1.2.3",
+ "scraper",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -9157,7 +9160,6 @@ dependencies = [
  "toml",
  "tracing",
  "url",
- "uuid",
 ]
 
 [[package]]
@@ -9271,6 +9273,7 @@ name = "rgaa-collecteur-domaine"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "flate2",
  "hickory-resolver",
  "lol_html",
  "psl",
@@ -9584,6 +9587,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "url",
 ]
 
 [[package]]

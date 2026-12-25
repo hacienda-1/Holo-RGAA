@@ -266,13 +266,15 @@ macro_rules! transverse_js {
 /// Expression `axe.run` qui n'évalue pas les blocs transverses déjà évalués
 /// ailleurs dans l'échantillon (#429). `excluded` liste des signatures
 /// `kind:hash` ; vide, l'expression est exactement l'ancien `axe.run()`.
+/// Les racines restent dans `__rgaa_excluded_roots` pour la mesure de
+/// contraste qui suit sur la même page (`contrast::COLLECT_STYLES_JS`).
 pub(crate) fn axe_run_expression(excluded: &[String]) -> String {
     if excluded.is_empty() {
         return "axe.run()".to_owned();
     }
     let keys = serde_json::to_string(excluded).unwrap_or_else(|_| "[]".to_owned());
     format!(
-        "(() => {{ {helpers}\nconst roots = transverseRoots({keys});\nreturn roots.length ? axe.run({{ exclude: roots }}) : axe.run(); }})()",
+        "(() => {{ {helpers}\nconst roots = transverseRoots({keys});\nglobalThis.__rgaa_excluded_roots = roots;\nreturn roots.length ? axe.run({{ exclude: roots }}) : axe.run(); }})()",
         helpers = transverse_js!()
     )
 }
@@ -5340,6 +5342,7 @@ mod tests {
         let expression = axe_run_expression(&["banner:fnv1a64:00ff".to_owned()]);
         assert!(expression.contains(r#"transverseRoots(["banner:fnv1a64:00ff"])"#));
         assert!(expression.contains("axe.run({ exclude: roots })"));
+        assert!(expression.contains("globalThis.__rgaa_excluded_roots = roots;"));
         assert!(expression.contains("const transverseHash"));
         assert!(expression.contains("counts.get(key) === 1"));
     }

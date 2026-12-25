@@ -18,7 +18,7 @@ pub enum Classification {
     Manuel,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CriterionStatus {
     Pass,
@@ -478,8 +478,20 @@ pub struct PageResult {
     pub crawl_depth: u32,
 }
 
+/// Resources consumed by one batch URL, retained on replay.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UrlCost {
+    /// Wall time including model calls, excluding queueing and persistence.
+    pub session_ms: u64,
+    /// Requests dispatched to the model, including failed requests.
+    pub model_calls: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AuditResult {
+    /// Absent for legacy and unmeasured audits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<UrlCost>,
     pub audit_id: String,
     pub url: String,
     /// Account-scoped, domain-neutral envelope for cross-domain handoff.
