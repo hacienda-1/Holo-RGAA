@@ -1,0 +1,90 @@
+name: Taux de réouverture mensuel
+
+# Liste mensuelle des priorités des plugins (#438) : lance
+# `rgaa-cli metrics reouverture --all --recursive --mois <mois précédent>` et publie
+# reouverture-AAAA-MM.json en artefact. Aucun envoi externe, aucun secret.
+#
+# Source des bundles : aucun bundle d'audit du pilote n'est versionné dans ce dépôt.
+# Le dossier lu est configurable, relatif à la racine du dépôt :
+#   - variable de dépôt REOUVERTURE_BUNDLES_DIR (Settings > Secrets and variables >
+#     Actions > Variables), pour l'exécution planifiée ;
+#   - ou l'entrée `bundles_dir` d'un lancement manuel.
+# Sans dossier configuré ou présent, le job s'arrête proprement (« rien à faire »)
+# avant de compiler, au lieu d'échouer chaque mois.
+
+on:
+  schedule:
+    - cron: "0 5 1 * *"   # le 1er de chaque mois, 05:00 UTC : mois précédent
+  workflow_dispatch:
+    inputs:
+      mois:
+        description: "Mois AAAA-MM (vide : mois précédent)"
+        default: ""
+      bundles_dir:
+        description: "Dossier des bundles, relatif au dépôt (vide : variable REOUVERTURE_BUNDLES_DIR)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  reouverture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MOIS: ${{ inputs.mois }}
+      BUNDLES_DIR: ${{ inputs.bundles_dir || vars.REOUVERTURE_BUNDLES_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Entrées valides ?
+        id: pre
+        run: |
+          if [ -z "$MOIS" ]; then
+            MOIS=$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m)
+          fi
+          printf '%s' "$MOIS" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])$' || { echo "mois invalide : $MOIS" >&2; exit 1; }
+          echo "mois=$MOIS" >> "$GITHUB_OUTPUT"
+          case "$BUNDLES_DIR" in
+            "") echo "ok=false" >> "$GITHUB_OUTPUT"; echo "Aucun dossier de bundles configuré (REOUVERTURE_BUNDLES_DIR) : rien à faire."; exit 0;;
+            /*|*..*) echo "dossier invalide : $BUNDLES_DIR (relatif au dépôt, sans ..)" >&2; exit 1;;
+          esac
+          if [ -d "$BUNDLES_DIR" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"; echo "Dossier $BUNDLES_DIR absent : rien à faire."
+          fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.pre.outputs.ok == 'true'
+        with:
+          working-directory: rgaa-rs
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: steps.pre.outputs.ok == 'true'
+      - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+        if: steps.pre.outputs.ok == 'true'
+      - name: Installer les dépendances système
+        if: steps.pre.outputs.ok == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler cmake clang libssl-dev
+      - name: Compiler rgaa-cli
+        if: steps.pre.outputs.ok == 'true'
+        working-directory: rgaa-rs
+        run: cargo build --release -p rgaa-cli
+      - name: Calculer le taux du mois
+        if: steps.pre.outputs.ok == 'true'
+        env:
+          MOIS: ${{ steps.pre.outputs.mois }}
+        run: |
+          rgaa-rs/target/release/rgaa-cli metrics reouverture --all --recursive \
+            --input "$BUNDLES_DIR" --mois "$MOIS" --output "reouverture-$MOIS.json"
+      - name: Publier l'export
+        if: steps.pre.outputs.ok == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reouverture-${{ steps.pre.outputs.mois }}
+          path: reouverture-${{ steps.pre.outputs.mois }}.json
+          if-no-files-found: error

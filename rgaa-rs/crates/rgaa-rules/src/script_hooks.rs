@@ -899,10 +899,23 @@ pub fn parse_motion_observation(observation: &serde_json::Value) -> Option<Redir
 /// The 13.8 result in the shape the pipeline merges.
 #[must_use]
 pub fn motion_results(finding: Option<&RedirectFinding>) -> HashMap<String, CriterionResult> {
+    results_for("13.8", finding)
+}
+
+/// 13.7 flashes in media (#273): same result shape, the finding comes from `rgaa-obscura`.
+#[must_use]
+pub fn flash_results(finding: Option<&RedirectFinding>) -> HashMap<String, CriterionResult> {
+    results_for("13.7", finding)
+}
+
+fn results_for(
+    criterion_id: &str,
+    finding: Option<&RedirectFinding>,
+) -> HashMap<String, CriterionResult> {
     let mut map = redirect_results(finding);
     if let Some(mut result) = map.remove("13.1") {
-        result.criterion_id = "13.8".to_string();
-        map.insert("13.8".to_string(), result);
+        result.criterion_id = criterion_id.to_string();
+        map.insert(criterion_id.to_string(), result);
     }
     map
 }
