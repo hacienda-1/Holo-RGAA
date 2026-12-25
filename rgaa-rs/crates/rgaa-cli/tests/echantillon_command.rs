@@ -141,6 +141,19 @@ fn les_chemins_aliases_sont_refuses_avant_toute_ecriture() {
     assert!(!d.sortie.exists());
 }
 
+#[test]
+fn un_lien_physique_vers_l_audit_est_refuse_avant_ecriture() {
+    let d = dossier();
+    let original = std::fs::read(&d.audit).unwrap();
+    std::fs::hard_link(&d.audit, &d.sortie).unwrap();
+
+    assert!(decide(&d, &["--accepter"])
+        .unwrap_err()
+        .contains("distinct files"));
+    assert_eq!(std::fs::read(&d.audit).unwrap(), original);
+    assert!(!journal_par_defaut(&d.audit).exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn les_alias_par_lien_symbolique_sont_refuses() {

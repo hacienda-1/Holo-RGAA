@@ -105,11 +105,25 @@ fn verifier_chemins_distincts(
     let input = chemin_resolu(input)?;
     let journal = chemin_resolu(journal)?;
     let output = output.map(chemin_resolu).transpose()?;
-    if input == journal
-        || output
-            .as_ref()
-            .is_some_and(|output| output == &input || output == &journal)
-    {
+    let meme_fichier = |a: &Path, b: &Path| {
+        if a == b {
+            return Ok(true);
+        }
+        match same_file::is_same_file(a, b) {
+            Ok(same) => Ok(same),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(CliError::invalid_input(format!(
+                "cannot compare '{}' and '{}': {error}",
+                a.display(),
+                b.display()
+            ))),
+        }
+    };
+    let conflit_sortie = match output {
+        Some(path) => meme_fichier(&input, &path)? || meme_fichier(&journal, &path)?,
+        None => false,
+    };
+    if conflit_sortie || meme_fichier(&input, &journal)? {
         return Err(CliError::invalid_input(
             "audit, decision journal, and output must use distinct files".to_owned(),
         ));
