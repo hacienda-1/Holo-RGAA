@@ -1285,6 +1285,7 @@ impl Orchestrator {
                 let item_audit_id = batch_id.zip(org_id).map(|(batch_id, (org, compte))| {
                     rgaa_storage::batch_item_audit_id(org, compte, batch_id, &url)
                 });
+                let campaign_id = batch_id.map(str::to_owned);
                 async move {
                     let _permit = semaphore
                         .acquire()
@@ -1320,11 +1321,15 @@ impl Orchestrator {
                             }
                             if include_rgaa_run {
                                 if let Some((organization_id, Some(account_id))) = org_id {
-                                    audit.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(
+                                    let run = rgaa_core::AuditRun::from_rgaa_result(
                                         &audit,
                                         organization_id.to_string(),
                                         account_id.to_string(),
-                                    ));
+                                    );
+                                    audit.audit_run = Some(match &campaign_id {
+                                        Some(id) => run.with_campaign(id),
+                                        None => run,
+                                    });
                                 }
                             }
                             audit
