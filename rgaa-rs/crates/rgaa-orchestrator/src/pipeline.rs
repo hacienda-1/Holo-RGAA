@@ -1917,11 +1917,7 @@ async fn seo_robots_collecte(
                 .values()
                 .flat_map(|verdict| {
                     verdict.pages.iter().map(|page| {
-                    let state = match page.acces {
-                        rgaa_audit_lisibilite_ia::Acces::Autorise => "observed",
-                        rgaa_audit_lisibilite_ia::Acces::Bloque => "issue",
-                        rgaa_audit_lisibilite_ia::Acces::Inconnu => "unknown",
-                    };
+                    let state = etat_acces_robot(page.acces);
                     let file = collection.preuve.fichiers.iter().find(|file| {
                         url::Url::parse(&file.url)
                             .ok()
@@ -2152,7 +2148,7 @@ async fn seo_robots_collecte(
                                     "sitemap link HEAD"
                                 }
                                 .into(),
-                                state: etat_observation_lien(http_status).into(),
+                                state: etat_observation_lien(http_status, !page_auditee).into(),
                                 detail: detail.clone(),
                                 observed_at: observed_at.clone(),
                                 complete,
@@ -2312,11 +2308,26 @@ async fn seo_robots_collecte(
     (observations, fichiers)
 }
 
-/// Only an explicit 404/410 is an `issue`; an error or 5xx stays to be reviewed, never a pass.
-fn etat_observation_lien(http_status: u16) -> &'static str {
+/// A01 is a recommendation (search bots) or a benchmark (training bots): blocking is the
+/// site's choice, to be reviewed, never an `issue`.
+fn etat_acces_robot(acces: rgaa_audit_lisibilite_ia::Acces) -> &'static str {
+    match acces {
+        rgaa_audit_lisibilite_ia::Acces::Autorise => "observed",
+        rgaa_audit_lisibilite_ia::Acces::Bloque => "needs_review",
+        rgaa_audit_lisibilite_ia::Acces::Inconnu => "unknown",
+    }
+}
+
+/// Only an explicit 404/410 is an `issue` (T06, T11: Google indexes only 200). Any other 4xx,
+/// a 5xx or an error stays to be reviewed; so does a sitemap-listed URL that redirects (T07,
+/// a recommendation: Google suggests replacing it, never `issue`).
+fn etat_observation_lien(http_status: u16, listee_dans_sitemap: bool) -> &'static str {
     if matches!(http_status, 404 | 410) {
         "issue"
-    } else if http_status == 0 || (500..600).contains(&http_status) {
+    } else if http_status == 0
+        || (400..600).contains(&http_status)
+        || (listee_dans_sitemap && est_redirection_http(http_status))
+    {
         "needs_review"
     } else {
         "observed"
@@ -2418,12 +2429,10 @@ fn spider_status_observation(page: &rgaa_spider::PageSummary) -> DomainObservati
         domain: AuditDomain::Seo,
         subject_url: page.url.clone(),
         source: "spider HTTP response".into(),
-        state: if page.truncated || (500..600).contains(&status) {
+        state: if page.truncated {
             "needs_review"
-        } else if matches!(status, 404 | 410) {
-            "issue"
         } else {
-            "observed"
+            etat_observation_lien(status, false)
         }
         .into(),
         detail: detail.clone(),
@@ -2486,14 +2495,7 @@ fn push_http_status_observation(
         domain: AuditDomain::Seo,
         subject_url: link.to_owned(),
         source: source.to_owned(),
-        state: if matches!(status, 404 | 410) {
-            "issue"
-        } else if status == 0 || (500..600).contains(&status) {
-            "needs_review"
-        } else {
-            "observed"
-        }
-        .into(),
+        state: etat_observation_lien(status, sitemap_url.is_some()).into(),
         detail: detail.clone(),
         observed_at: observed_at.to_owned(),
         complete,
@@ -3506,17 +3508,34 @@ mod routing_tests {
     }
 
     #[test]
+    fn blocked_ai_robot_is_reviewed_never_an_issue() {
+        use rgaa_audit_lisibilite_ia::Acces;
+        assert_eq!(etat_acces_robot(Acces::Autorise), "observed");
+        assert_eq!(etat_acces_robot(Acces::Bloque), "needs_review");
+        assert_eq!(etat_acces_robot(Acces::Inconnu), "unknown");
+    }
+
+    #[test]
     fn link_status_maps_to_issue_only_when_explicitly_broken() {
-        for (status, state) in [
-            (200, "observed"),
-            (301, "observed"),
-            (404, "issue"),
-            (410, "issue"),
-            (403, "observed"),
-            (500, "needs_review"),
-            (0, "needs_review"),
+        for (status, page, sitemap) in [
+            (200, "observed", "observed"),
+            (301, "observed", "needs_review"),
+            (308, "observed", "needs_review"),
+            (304, "observed", "observed"),
+            (404, "issue", "issue"),
+            (410, "issue", "issue"),
+            (401, "needs_review", "needs_review"),
+            (403, "needs_review", "needs_review"),
+            (429, "needs_review", "needs_review"),
+            (500, "needs_review", "needs_review"),
+            (0, "needs_review", "needs_review"),
         ] {
-            assert_eq!(etat_observation_lien(status), state, "{status}");
+            assert_eq!(etat_observation_lien(status, false), page, "{status}");
+            assert_eq!(
+                etat_observation_lien(status, true),
+                sitemap,
+                "{status} listée"
+            );
         }
     }
 
