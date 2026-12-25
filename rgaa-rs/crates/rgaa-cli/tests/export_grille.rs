@@ -35,6 +35,7 @@ fn result(id: &str, status: CriterionStatus, verified: Option<CriterionStatus>) 
 
 fn audit() -> AuditResult {
     AuditResult {
+        cost: None,
         audit_run: None,
         audit_id: "audit-1".into(),
         navigateur_audit: None,
