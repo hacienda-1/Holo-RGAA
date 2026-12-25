@@ -277,6 +277,21 @@ pub(crate) fn axe_run_expression(excluded: &[String]) -> String {
     )
 }
 
+/// Prélude du script gap-fix (#429) : détache du DOM scrapé les blocs
+/// transverses déjà évalués sur une autre page, pour qu'aucune règle gap-fix
+/// (contraste 3.2 compris) ne les réévalue. Vide si rien n'est exclu.
+fn gap_fix_exclusion_prelude(exclusions: &HashMap<String, Vec<String>>) -> Result<String, String> {
+    if exclusions.values().all(Vec::is_empty) {
+        return Ok(String::new());
+    }
+    let json = serde_json::to_string(exclusions)
+        .map_err(|error| format!("failed to serialize transverse exclusions: {error}"))?;
+    Ok(format!(
+        "(() => {{ {helpers}\nconst entry = Object.entries({json}).find(([url]) => {{\n  try {{ return new URL(url).href === location.href; }} catch (_) {{ return false; }}\n}});\nfor (const root of transverseRoots(entry?.[1] || [])) root.remove();\n}})();\n",
+        helpers = transverse_js!()
+    ))
+}
+
 // Bound the page-supplied JSON string before deserializing it into a viewport snapshot.
 const MAX_VIEWPORT_SNAPSHOT_BYTES: usize = 1024 * 1024;
 
@@ -2985,7 +3000,25 @@ impl ObscuraBridge {
         snippets: HashMap<String, String>,
         concurrency: usize,
     ) -> Result<HashMap<String, HashMap<String, serde_json::Value>>, String> {
-        let script = Self::build_gap_fix_script(&snippets);
+        Self::run_gap_fix_batch_excluding(binary_path, urls, snippets, concurrency, &HashMap::new())
+            .await
+    }
+
+    /// [`Self::run_gap_fix_batch`] that leaves out, per URL, the transverse
+    /// blocks (`kind:hash` signatures) already evaluated on another page (#429):
+    /// they are detached from the scraped DOM before any snippet runs.
+    pub async fn run_gap_fix_batch_excluding(
+        binary_path: String,
+        urls: Vec<String>,
+        snippets: HashMap<String, String>,
+        concurrency: usize,
+        exclusions: &HashMap<String, Vec<String>>,
+    ) -> Result<HashMap<String, HashMap<String, serde_json::Value>>, String> {
+        let script = format!(
+            "{}{}",
+            gap_fix_exclusion_prelude(exclusions)?,
+            Self::build_gap_fix_script(&snippets)
+        );
 
         info!(
             urls = urls.len(),
@@ -5334,6 +5367,26 @@ mod tests {
 
     /// #429 : sans exclusion, axe tourne exactement comme avant ; avec des
     /// signatures, il résout les racines par le même hash que la sonde.
+    /// #429 : sans exclusion le script gap-fix est inchangé ; avec, le prélude
+    /// détache les racines de la page courante avant toute règle, et ne se
+    /// referme qu'une fois (pas de fuite de `const` dans la portée des règles).
+    #[test]
+    fn gap_fix_exclusion_prelude_detaches_listed_roots_only_when_needed() {
+        assert_eq!(gap_fix_exclusion_prelude(&HashMap::new()).unwrap(), "");
+        let empty = HashMap::from([("https://a.test/".to_owned(), Vec::new())]);
+        assert_eq!(gap_fix_exclusion_prelude(&empty).unwrap(), "");
+        let plan = HashMap::from([(
+            "https://a.test/".to_owned(),
+            vec!["banner:fnv1a64:00ff".to_owned()],
+        )]);
+        let prelude = gap_fix_exclusion_prelude(&plan).unwrap();
+        assert!(prelude.starts_with("(() => {"));
+        assert!(prelude.trim_end().ends_with("})();"));
+        assert!(prelude.contains(r#""banner:fnv1a64:00ff""#));
+        assert!(prelude.contains("new URL(url).href === location.href"));
+        assert!(prelude.contains("transverseRoots(entry?.[1] || [])) root.remove()"));
+    }
+
     #[test]
     fn axe_run_expression_excludes_only_the_listed_transverse_signatures() {
         assert_eq!(axe_run_expression(&[]), "axe.run()");
