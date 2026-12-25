@@ -40,8 +40,10 @@ receives the criteria no engine settled (`RGAA_LLM_COVERAGE=owned`, the
 default; targeting pattern #202), and criteria go in batches of 5.
 
 Every figure comes from `tracing` events on the `rgaa_agent::metrics` target
-(`RUST_LOG=rgaa_agent::metrics=info`). Only counts and criterion ids are
-recorded, never a prompt, page content or reply.
+(`RUST_LOG=rgaa_agent::metrics=info,rgaa_orchestrator=info`; the second
+directive keeps the `page_estimates` span, whose target is `rgaa_orchestrator`).
+Only counts, criterion ids and the audited page's public URL are recorded,
+never a prompt, page content or reply.
 
 | Event | Emitted | Fields |
 |---|---|---|
