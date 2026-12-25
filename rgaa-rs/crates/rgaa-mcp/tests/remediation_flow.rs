@@ -308,14 +308,14 @@ async fn a_menu_button_without_a_name_is_fixed_only_after_the_full_replay() {
                 .replacen(&local, &public, 1),
         )
     };
-    let reference_from = |trace: &Value, finding_id: &str, selector: &str| {
+    let reference_from = |trace: &Value, finding_id: &str, rule: &str, selector: &str| {
         json!({
             "finding_id": finding_id,
             "final_url": to_public(&trace["final_url"]),
             "viewport": trace["viewport"],
             "config": {},
             "actions": trace["actions"],
-            "test_id": "axe-core:button-name",
+            "test_id": format!("axe-core:{rule}"),
             "target": {"selector": selector, "role": trace["target"]["role"], "name": trace["target"]["name"]},
             "provenance": trace["provenance"],
             "complete": trace["complete"],
@@ -370,7 +370,7 @@ async fn a_menu_button_without_a_name_is_fixed_only_after_the_full_replay() {
         .map(|f| serde_json::to_value(f).expect("finding"))
         .collect();
     let button_id = button["id"].as_str().expect("finding id").to_owned();
-    let reference = reference_from(&trace, &button_id, "#search");
+    let reference = reference_from(&trace, &button_id, "button-name", "#search");
 
     // 3. Confirmé avant correction : le rejeu de l'état retrouve le défaut.
     let before = verify(&server, &reference, &button, &page).await;
@@ -480,7 +480,12 @@ async fn a_menu_button_without_a_name_is_fixed_only_after_the_full_replay() {
     let after = verify(&server, &reference, &button, &page).await;
     assert_eq!(status(&after), ("fixed", None), "{after}");
     assert_eq!(after["new_findings"], json!([]), "{after}");
-    let image_reference = reference_from(&trace, image["id"].as_str().expect("id"), "#hero");
+    let image_reference = reference_from(
+        &trace,
+        image["id"].as_str().expect("id"),
+        "image-alt",
+        "#hero",
+    );
     let image_after = verify(&server, &image_reference, &image, &page).await;
     assert_eq!(status(&image_after), ("persisting", None), "{image_after}");
 
@@ -489,7 +494,7 @@ async fn a_menu_button_without_a_name_is_fixed_only_after_the_full_replay() {
     ambiguous_finding["target"] = json!("[id]");
     let ambiguous = verify(
         &server,
-        &reference_from(&trace, &button_id, "[id]"),
+        &reference_from(&trace, &button_id, "button-name", "[id]"),
         &ambiguous_finding,
         &page,
     )
@@ -505,7 +510,7 @@ async fn a_menu_button_without_a_name_is_fixed_only_after_the_full_replay() {
     assert_eq!(truncated_trace["complete"], false);
     let truncated = verify(
         &server,
-        &reference_from(&truncated_trace, &button_id, "#search"),
+        &reference_from(&truncated_trace, &button_id, "button-name", "#search"),
         &button,
         &page,
     )
@@ -517,8 +522,11 @@ async fn a_menu_button_without_a_name_is_fixed_only_after_the_full_replay() {
     );
 
     let timed_out = verify_with(&server, &reference, &button, &page, Some(1)).await;
-    assert_eq!(status(&timed_out).0, "unverified", "{timed_out}");
-    assert_ne!(status(&timed_out).1, None, "{timed_out}");
+    assert_eq!(
+        status(&timed_out),
+        ("unverified", Some("timeout")),
+        "{timed_out}"
+    );
 
     let mut asserting = reference.clone();
     asserting["actions"]
