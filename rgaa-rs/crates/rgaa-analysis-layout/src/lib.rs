@@ -231,6 +231,7 @@ mod tests {
         eprintln!("3000-node layout measurement: {elapsed:?}");
         // P-07 §6.2 : budget par défaut de 500 ms pour 3 000 nœuds, vérifié en
         // `--release` seulement ; la fenêtre inclut sérialisation + parsing + analyse.
+        // La CI le lance par nom dans « Budgets de temps des plugins d'analyse (release) ».
         #[cfg(not(debug_assertions))]
         {
             let budget_ms = std::env::var("RGAA_LAYOUT_BUDGET_MS")
