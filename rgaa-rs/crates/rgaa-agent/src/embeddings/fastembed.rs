@@ -20,6 +20,34 @@ pub fn resolve_model(model_name: &str) -> Result<(fastembed::EmbeddingModel, usi
     }
 }
 
+/// Builds the fastembed model, loading ONNX Runtime first where it is not linked in.
+fn init_text_embedding(variant: fastembed::EmbeddingModel) -> Result<TextEmbedding, AgentError> {
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    load_onnx_runtime(std::env::var_os("ORT_DYLIB_PATH"))?;
+    TextEmbedding::try_new(TextInitOptions::new(variant))
+        .map_err(|e| AgentError::Embedding(format!("failed to init fastembed: {e}")))
+}
+
+/// Loads ONNX Runtime from `path` so that a missing library is an error, not ort's panic.
+///
+/// shortcut: no ONNX Runtime prebuilt exists for Intel macOS (#656), so the user must point
+/// `ORT_DYLIB_PATH` at a `libonnxruntime.dylib` they built; bundle one if Intel Macs need RAG.
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+fn load_onnx_runtime(path: Option<std::ffi::OsString>) -> Result<(), AgentError> {
+    let path = path.filter(|p| !p.is_empty()).ok_or_else(|| {
+        AgentError::Embedding(
+            "ONNX Runtime is not bundled on Intel macOS: set ORT_DYLIB_PATH to a libonnxruntime.dylib"
+                .to_owned(),
+        )
+    })?;
+    ort::init_from(&path).map(drop).map_err(|e| {
+        AgentError::Embedding(format!(
+            "failed to load ONNX Runtime from {}: {e}",
+            std::path::Path::new(&path).display()
+        ))
+    })
+}
+
 /// On-device embedding model wrapper around `fastembed`'s `TextEmbedding`.
 ///
 /// `TextEmbedding::embed` takes `&mut self` in fastembed 7, so the model is
@@ -38,8 +66,7 @@ impl FastEmbedModel {
     /// initialize (e.g. model download or backend startup failure).
     pub fn new(model_name: &str) -> Result<Self, AgentError> {
         let (variant, dims) = resolve_model(model_name)?;
-        let model = TextEmbedding::try_new(TextInitOptions::new(variant))
-            .map_err(|e| AgentError::Embedding(format!("failed to init fastembed: {e}")))?;
+        let model = init_text_embedding(variant)?;
         Ok(Self {
             model: Arc::new(Mutex::new(model)),
             dimensions: dims,
@@ -68,8 +95,7 @@ impl RigEmbeddingModel for FastEmbedModel {
                 );
             }
         }
-        let model = TextEmbedding::try_new(TextInitOptions::new(variant))
-            .expect("failed to init fastembed in make");
+        let model = init_text_embedding(variant).expect("failed to init fastembed in make");
         Self {
             model: Arc::new(Mutex::new(model)),
             dimensions: model_dims,
@@ -126,5 +152,19 @@ mod tests {
         let (variant, dims) = resolve_model("all-MiniLM-L6-v2").unwrap();
         assert_eq!(variant, fastembed::EmbeddingModel::AllMiniLML6V2);
         assert_eq!(dims, 384);
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    #[test]
+    fn a_missing_onnx_runtime_is_an_error_not_a_panic() {
+        let unset = load_onnx_runtime(None).unwrap_err().to_string();
+        assert!(unset.contains("ORT_DYLIB_PATH"), "{unset}");
+        let absent = load_onnx_runtime(Some("/nonexistent/libonnxruntime.dylib".into()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            absent.contains("/nonexistent/libonnxruntime.dylib"),
+            "{absent}"
+        );
     }
 }
