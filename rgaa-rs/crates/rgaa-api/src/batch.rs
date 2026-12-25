@@ -100,6 +100,9 @@ pub struct UrlProgress {
     pub state: UrlState,
     pub audit_id: Option<String>,
     pub taux_global: Option<f64>,
+    /// Measured session cost, absent for older records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<rgaa_core::types::UrlCost>,
     pub etat_conformite: Option<String>,
     pub error: Option<String>,
     /// Declared reason, set only on `Excluded` slots.
@@ -150,6 +153,7 @@ pub struct BatchRecord {
 
 /// What the batch keeps of one successful audit.
 struct Summary {
+    cost: Option<rgaa_core::types::UrlCost>,
     audit_id: String,
     taux_global: f64,
     etat_conformite: String,
@@ -160,6 +164,7 @@ impl Summary {
     fn of(audit: &AuditResult) -> Self {
         Self {
             audit_id: audit.audit_id.clone(),
+            cost: audit.cost,
             taux_global: audit.taux_global,
             etat_conformite: audit.etat_conformite.clone(),
             digest: UrlDigest::of(audit),
@@ -194,6 +199,7 @@ impl BatchRecord {
                     url,
                     state: UrlState::Pending,
                     audit_id: None,
+                    cost: None,
                     taux_global: None,
                     etat_conformite: None,
                     error: None,
@@ -218,6 +224,7 @@ impl BatchRecord {
                 url: page.url,
                 state: UrlState::Excluded,
                 audit_id: None,
+                cost: None,
                 taux_global: None,
                 etat_conformite: None,
                 error: None,
@@ -250,6 +257,7 @@ impl BatchRecord {
                 Ok(summary) => {
                     slot.state = UrlState::Completed;
                     slot.audit_id = Some(summary.audit_id.clone());
+                    slot.cost = summary.cost;
                     slot.taux_global = Some(summary.taux_global);
                     slot.etat_conformite = Some(summary.etat_conformite.clone());
                     // A re-recorded item replaces its digest, never doubles it.
@@ -1774,6 +1782,9 @@ fn spawn_batch(service: BatchService, record: BatchRecord, generation: u64) {
                 }
             });
 
+        if generation > 0 {
+            METRICS.resubmitted(urls.len());
+        }
         let run = service
             .runner
             .run_batch(&batch_id, org_id, compte_id, urls, config, observer)
@@ -1817,6 +1828,9 @@ fn spawn_batch(service: BatchService, record: BatchRecord, generation: u64) {
         heartbeat.abort();
         gauge.finished(state == BatchState::Failed, started.elapsed());
         for attempt in 0..3 {
+            if attempt > 0 {
+                METRICS.persistence_retry();
+            }
             match update_as_runner(&*service.store, org_id, &batch_id, generation, &|record| {
                 if force || record.state != BatchState::Completed {
                     record.fail_pending_as(&reason, state);
@@ -2263,6 +2277,7 @@ mod tests {
         let mut record = record_at(now);
         record.runner_lease_until = Some(now - ChronoDuration::seconds(1));
         let summary = Summary {
+            cost: None,
             audit_id: "audit-1".into(),
             taux_global: 95.0,
             etat_conformite: "conforme".into(),

@@ -11,8 +11,8 @@ mod runner;
 pub use competitor::{
     charger_registre, sauvegarder_registre, CompetitorConfig, CompetitorRegistry, CompetitorSource,
 };
-pub use metrics::{ComparisonReport, MetriqueBenchmark, SiteMetrics};
-pub use runner::BenchmarkRunner;
+pub use metrics::{ComparisonReport, MetriqueBenchmark, SiteMetrics, ValeurTheme};
+pub use runner::{BenchmarkRunner, ObservationSite, PageObservee, SourcePublique, SourceSite};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -22,8 +22,8 @@ use thiserror::Error;
 /// Erreurs du benchmark.
 #[derive(Debug, Error)]
 pub enum BenchmarkError {
-    #[error("trop de concurrents: {0} (max 3)")]
-    TropDeConcurrents(usize),
+    #[error("trop de concurrents: {0} (plafond {1})")]
+    TropDeConcurrents(usize, usize),
     #[error("pas de site principal défini")]
     PasDeSitePrincipal,
     #[error("erreur spider: {0}")]
@@ -41,9 +41,12 @@ pub enum BenchmarkError {
 pub struct BenchmarkConfig {
     /// Site principal (le client).
     pub site_principal: String,
-    /// Concurrents déclarés (max 3, R12/D3).
+    /// Concurrents déclarés, au plus `plafond_concurrents` (R12/D3).
     #[serde(default)]
     pub concurrents: Vec<String>,
+    /// Plafond de concurrents (D3 : 3 au MVP) ; à relever seulement après mesure.
+    #[serde(default = "default_plafond_concurrents")]
+    pub plafond_concurrents: usize,
     /// Métriques à collecter.
     #[serde(default = "default_metrics")]
     pub metriques: Vec<MetriqueBenchmark>,
@@ -66,6 +69,10 @@ fn default_metrics() -> Vec<MetriqueBenchmark> {
         MetriqueBenchmark::Seo,
         MetriqueBenchmark::Accessibilite,
     ]
+}
+
+fn default_plafond_concurrents() -> usize {
+    3
 }
 
 fn default_plafond_urls() -> usize {
@@ -136,6 +143,17 @@ mod tests {
         let config = BenchmarkConfig {
             site_principal: "https://example.com".into(),
             concurrents: vec!["a".into(), "b".into(), "c".into()],
+            ..Default::default()
+        };
+        assert!(BenchmarkRunner::new(config).is_ok());
+    }
+
+    #[test]
+    fn plafond_concurrents_configurable() {
+        let config = BenchmarkConfig {
+            site_principal: "https://example.com".into(),
+            concurrents: vec!["a".into(), "b".into(), "c".into(), "d".into()],
+            plafond_concurrents: 4,
             ..Default::default()
         };
         assert!(BenchmarkRunner::new(config).is_ok());
