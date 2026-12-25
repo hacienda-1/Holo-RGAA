@@ -65,16 +65,23 @@ fn exported_targets() -> Targets {
 /// Builds the OTLP/HTTP trace exporter only when the standard
 /// `OTEL_EXPORTER_OTLP_ENDPOINT` (or `..._TRACES_ENDPOINT`) is set; the
 /// exporter itself reads the endpoint and `OTEL_EXPORTER_OTLP_HEADERS`, so
-/// credentials go in a request header and never into a span.
-fn trace_provider(endpoint_set: bool) -> Result<Option<SdkTracerProvider>, CliError> {
+/// credentials go in a request header and never into a span. A bad endpoint
+/// disables export with a warning: telemetry must never stop an audit.
+fn trace_provider(endpoint_set: bool) -> Option<SdkTracerProvider> {
     if !endpoint_set {
-        return Ok(None);
+        return None;
     }
-    let exporter = opentelemetry_otlp::SpanExporter::builder()
+    let exporter = match opentelemetry_otlp::SpanExporter::builder()
         .with_http()
         .build()
-        .map_err(|error| CliError::execution(format!("failed to build OTLP exporter: {error}")))?;
-    Ok(Some(
+    {
+        Ok(exporter) => exporter,
+        Err(error) => {
+            eprintln!("OTLP export disabled: {error}");
+            return None;
+        }
+    };
+    Some(
         SdkTracerProvider::builder()
             .with_batch_exporter(exporter)
             .with_resource(
@@ -83,7 +90,7 @@ fn trace_provider(endpoint_set: bool) -> Result<Option<SdkTracerProvider>, CliEr
                     .build(),
             )
             .build(),
-    ))
+    )
 }
 
 fn otlp_endpoint_set() -> bool {
@@ -136,7 +143,7 @@ pub fn init(log_file: Option<&Path>) -> Result<(PathBuf, MonitoringGuard), CliEr
         )
     });
 
-    let traces = trace_provider(otlp_endpoint_set())?;
+    let traces = trace_provider(otlp_endpoint_set());
     let otel = traces.as_ref().map(|provider| {
         tracing_opentelemetry::layer()
             .with_tracer(provider.tracer("rgaa-cli"))
@@ -194,6 +201,6 @@ mod tests {
 
     #[test]
     fn no_endpoint_means_no_exporter() {
-        assert!(trace_provider(false).unwrap().is_none());
+        assert!(trace_provider(false).is_none());
     }
 }
