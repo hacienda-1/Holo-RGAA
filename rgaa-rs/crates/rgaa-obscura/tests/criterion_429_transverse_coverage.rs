@@ -1,16 +1,16 @@
 //! #429-1, évaluation unique des blocs transverses, en vrai navigateur.
 //!
 //! L'orchestrateur calcule, avant l'audit, la signature `kind:hash` de chaque
-//! bloc répété (sonde de contexte), puis la passe à axe (`exclude`) et au
-//! script gap-fix (détachement du DOM) sur les pages qui ne le portent pas.
+//! bloc répété (sonde de contexte), puis la passe à axe (`exclude`) ; la mesure
+//! déterministe de contraste qui suit sur la même page ignore les mêmes racines.
 //! Jusqu'ici, ce trajet n'était couvert que par des tests de chaîne JS.
 //!
-//! La page porte un `<header>` avec une image sans `alt` et un `<main>` correct.
-//! **Témoin** sans exclusion : axe (`image-alt`) et le gap-fix 1.1 (`1.1.1`)
-//! citent `logo.png`. **Avec** la signature de l'en-tête calculée par la sonde de
-//! contexte, ni l'un ni l'autre ne la voient plus. Si la signature JS divergeait
-//! du hash Rust de l'orchestrateur, ou si l'exclusion ne résolvait pas la
-//! racine, la seconde moitié échouerait.
+//! La page porte un `<header>` (image sans `alt`, lien « Accueil ») et un
+//! `<main>` correct. **Témoin** sans exclusion : axe cite `logo.png` et la mesure
+//! de contraste cite le lien. **Avec** la signature de l'en-tête calculée par la
+//! sonde de contexte, ni l'un ni l'autre. Si la signature JS divergeait du hash
+//! Rust de l'orchestrateur, ou si l'exclusion ne résolvait pas la racine, la
+//! seconde moitié échouerait.
 //!
 //! Câblé dans le job CI `E2E (navigateur)` (filtre `criterion_*_coverage`).
 
@@ -21,7 +21,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rgaa_obscura::ObscuraBridge;
-use rgaa_rules::GapFixRules;
 
 fn serve(dir: PathBuf) -> std::io::Result<u16> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -100,8 +99,8 @@ fn signature(landmark: &serde_json::Value) -> String {
     )
 }
 
-/// (axe voit l'image de l'en-tête, le gap-fix 1.1 la voit) pour la page.
-async fn sees_header_image(
+/// (axe voit l'image sans alt de l'en-tête, la mesure de contraste voit son lien).
+async fn sees_header(
     bridge: &Arc<ObscuraBridge>,
     url: &str,
     exclusions: &HashMap<String, Vec<String>>,
@@ -110,32 +109,21 @@ async fn sees_header_image(
         .run_axe_batch_excluding(vec![url.to_string()], 1, exclusions)
         .await
         .expect("run_axe_batch_excluding");
-    let violations = axe.get(url).expect("résultat axe");
-    let snippets: HashMap<String, String> = GapFixRules::snippets()
-        .iter()
-        .filter(|(id, _)| id.as_str() == "1.1")
-        .map(|(id, s)| (id.clone(), (*s).to_string()))
-        .collect();
-    let gap = ObscuraBridge::run_gap_fix_batch_excluding(
-        bridge.binary_path().to_string(),
-        vec![url.to_string()],
-        snippets,
-        1,
-        exclusions,
-    )
-    .await
-    .expect("run_gap_fix_batch_excluding");
-    let probe = gap
-        .get(url)
-        .and_then(|m| m.get("1.1"))
-        .expect("résultat gap-fix 1.1")
-        .to_string();
-    eprintln!("axe : {violations}\ngap-fix 1.1 : {probe}");
-    (violations.contains("logo.png"), probe.contains("logo.png"))
+    let run: serde_json::Value =
+        serde_json::from_str(axe.get(url).expect("résultat axe")).expect("JSON axe");
+    eprintln!("axe + contraste : {run}");
+    let contrast = run["violations"]
+        .as_array()
+        .into_iter()
+        .chain(run["incomplete"].as_array())
+        .flatten()
+        .filter(|rule| rule["id"] == "color-contrast")
+        .any(|rule| rule.to_string().contains("Accueil"));
+    (run["violations"].to_string().contains("logo.png"), contrast)
 }
 
 #[tokio::test]
-async fn transverse_header_is_left_out_of_axe_and_gap_fix() {
+async fn transverse_header_is_left_out_of_axe_and_contrast() {
     if !rgaa_test_corpus::e2e::enabled("criterion_429_transverse_coverage") {
         return;
     }
@@ -155,9 +143,9 @@ async fn transverse_header_is_left_out_of_axe_and_gap_fix() {
 
     // Témoin : sans exclusion, l'image sans alt de l'en-tête est vue des deux côtés.
     assert_eq!(
-        sees_header_image(&bridge, &url, &HashMap::new()).await,
+        sees_header(&bridge, &url, &HashMap::new()).await,
         (true, true),
-        "le témoin doit voir l'image sans alt de l'en-tête (axe, gap-fix)"
+        "le témoin doit voir l'en-tête (image sans alt pour axe, lien pour le contraste)"
     );
 
     // Signature de l'en-tête telle que l'orchestrateur la calcule depuis la sonde de contexte.
@@ -178,8 +166,8 @@ async fn transverse_header_is_left_out_of_axe_and_gap_fix() {
     let exclusions = HashMap::from([(url.clone(), vec![signature(&banner)])]);
 
     assert_eq!(
-        sees_header_image(&bridge, &url, &exclusions).await,
+        sees_header(&bridge, &url, &exclusions).await,
         (false, false),
-        "l'en-tête exclu ne doit plus être évalué (axe, gap-fix)"
+        "l'en-tête exclu ne doit plus être évalué (axe, contraste)"
     );
 }
