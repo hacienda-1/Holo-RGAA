@@ -21,6 +21,7 @@ pub const GROUPS: &[&str] = &[
     "compte",
     "eaa",
     "seo",
+    "research",
 ];
 
 /// Décide si un groupe est installé et couvert par la licence.
@@ -97,7 +98,7 @@ mod tests {
         assert_eq!(group_of_tool("analyze"), Some("a11y"));
         assert_eq!(group_of_tool("depot.source_map"), Some("depot"));
         assert_eq!(group_of_tool("source_map"), Some("depot"));
-        assert_eq!(group_of_tool("compte_proposer_recherche"), Some("compte"));
+        assert_eq!(group_of_tool("compte_proposer_recherche"), Some("research"));
         assert_eq!(group_of_tool("compte_demander_validation"), Some("compte"));
         assert_eq!(dispatch_name("compte.verifier_rapport"), "verifier_rapport");
         assert_eq!(group_of_tool("eaa.get_profile"), Some("eaa"));

@@ -25,6 +25,7 @@ plugins = [
   "rgaa-rs/plugins/rgaa-moteurs-ia/skills",
   "rgaa-rs/plugins/rgaa-obso/skills",
   "rgaa-rs/plugins/rgaa-perf/skills",
+  "rgaa-rs/plugins/rgaa-research/skills",
   "rgaa-rs/plugins/rgaa-secu/skills",
   "rgaa-rs/plugins/rgaa-traceurs/skills",
   "rgaa-rs/plugins/rgaa-video/skills",

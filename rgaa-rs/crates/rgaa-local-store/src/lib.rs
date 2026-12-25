@@ -952,6 +952,7 @@ mod tests {
 
     fn audit(url: &str, taux: f64) -> rgaa_core::AuditResult {
         rgaa_core::AuditResult {
+            cost: None,
             audit_run: None,
             // One pipeline id per audit, as the orchestrator assigns.
             audit_id: format!("pipeline-{url}"),

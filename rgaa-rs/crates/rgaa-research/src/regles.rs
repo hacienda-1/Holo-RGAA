@@ -241,6 +241,8 @@ pub fn regles_par_defaut(
     cannibalisation: (&str, &str),
     gap: (&str, &str),
 ) -> String {
+    // Une règle Auto Research doit déclarer ses blockers (F-AR-8, #829).
+    const BLOCKERS: &str = r#"["a11y", "perf", "contenu", "reglementaire", "eaa"]"#;
     // Minor 4: escape catalogue identifiers for TOML (backslash, quote, newline)
     fn esc(s: &str) -> String {
         s.replace('\\', "\\\\")
@@ -264,6 +266,7 @@ pub fn regles_par_defaut(
          offre_id = \"{offre_s}\"\n\
          levier_id = \"{levier_s}\"\n\
          origine = \"verdict_automatique\"\n\
+         blockers = {BLOCKERS}\n\
          pourquoi_maintenant = \"Page deja en position cible avec des impressions prouvees\"\n\
          \n[[regles]]\n\
          id = \"seo-cannibalisation\"\n\
@@ -272,6 +275,7 @@ pub fn regles_par_defaut(
          offre_id = \"{offre_c}\"\n\
          levier_id = \"{levier_c}\"\n\
          origine = \"verdict_automatique\"\n\
+         blockers = {BLOCKERS}\n\
          pourquoi_maintenant = \"Plusieurs pages du site captent la meme requete\"\n\
          \n[[regles]]\n\
          id = \"seo-gap-couverture\"\n\
@@ -280,6 +284,7 @@ pub fn regles_par_defaut(
          offre_id = \"{offre_g}\"\n\
          levier_id = \"{levier_g}\"\n\
          origine = \"verdict_automatique\"\n\
+         blockers = {BLOCKERS}\n\
          pourquoi_maintenant = \"Impressions prouvees sans page correspondante\"\n",
     )
 }
@@ -358,10 +363,9 @@ mod tests {
         );
         let regles = rgaa_opportunites::depuis_toml(&toml).unwrap();
         assert_eq!(regles.regles.len(), 3);
-        assert!(regles
-            .regles
-            .iter()
-            .all(|r| r.controles_rgaa.is_empty() && !r.mecanismes.is_empty()));
+        assert!(regles.regles.iter().all(|r| r.controles_rgaa.is_empty()
+            && !r.mecanismes.is_empty()
+            && r.blockers.len() == 5));
         assert!(!toml.contains("prix"));
     }
 

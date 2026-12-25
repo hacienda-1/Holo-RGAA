@@ -191,6 +191,7 @@ mod tests {
 
     fn audit(pages: Vec<PageResult>) -> AuditResult {
         AuditResult {
+            cost: None,
             audit_run: None,
             audit_id: "audit-test".into(),
             navigateur_audit: None,
