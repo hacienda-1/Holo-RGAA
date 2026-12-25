@@ -63,9 +63,11 @@ usable verdict; a partially usable batch is not counted. Multiply the
 reported tokens by the provider's prices to get its cost, as a lower bound. A
 batch is billed as one call, so tokens per criterion are the batch's tokens
 shared across the ids in `criteria`, not an exact per-criterion figure.
-`latency_ms` in the page summary is the sum of measured prompt durations. It
-can exceed page wall time when calls overlap, but sequential calls or time
-outside the prompt timer can make it smaller.
+`latency_ms` in the page summary is the sum of measured prompt durations.
+Failed calls contribute their measured duration even though their events
+report no usage or model-call count. It can exceed page wall time when calls
+overlap, but sequential calls or time outside the prompt timer can make it
+smaller.
 
 Typical cost: the only measured figure is the run above (7 pages, complete
 audit, 43 batches, 194 k input + 163 k output tokens, **0.45 €** on Mistral
