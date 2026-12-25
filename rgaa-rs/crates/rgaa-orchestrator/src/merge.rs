@@ -43,7 +43,7 @@ use std::collections::HashMap;
 use rgaa_core::types::{CriterionResult, CriterionStatus, TestOutcome, VerdictBasis};
 
 /// Sources whose verdicts are reproducible evidence about the criterion.
-const DETERMINISTIC_SOURCES: [&str; 3] = ["axe-core", "gap-fix", "manual"];
+const DETERMINISTIC_SOURCES: [&str; 4] = ["axe-core", "gap-fix", "manual", "automated"];
 
 /// Sources that mark a mechanism having failed rather than having concluded.
 const ERROR_SOURCES: [&str; 1] = ["agent-error"];

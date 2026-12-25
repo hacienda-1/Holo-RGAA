@@ -895,7 +895,7 @@ coverage  = "partial"
 # (two-dimensional exemption). Never passes: test 2 and clipped content stay unproven (#802).
 tests     = ["1"]
 outcomes  = ["fail", "review"]
-fixtures  = ["10.11-reflow-pass", "10.11-reflow-fail"]
+fixtures  = ["10.11-reflow-pass", "10.11-reflow-fail", "10.11-reflow-exempt-review"]
 legacy    = false
 
 [[mechanism]]

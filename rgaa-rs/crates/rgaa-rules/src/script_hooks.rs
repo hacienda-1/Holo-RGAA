@@ -15,7 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rgaa_core::{Classification, CriterionResult, CriterionStatus};
+use rgaa_core::{Classification, CriterionResult, CriterionStatus, TestOutcome};
 
 /// How long the page is observed without interaction.
 pub const REDIRECT_OBSERVATION_MS: u64 = 6_000;
@@ -740,22 +740,37 @@ pub fn orientation_results(finding: Option<&RedirectFinding>) -> HashMap<String,
 pub const REFLOW_VIEWPORTS: [(u32, u32); 1] = [(320, 256)];
 
 /// Viewport width, document scroll width and the visible elements whose right edge passes
-/// the viewport. `exempt` marks content RGAA allows to scroll in two dimensions.
+/// the viewport. `exempt` marks content RGAA allows to scroll in two dimensions or a wrapper
+/// that may be overflowing because of that content.
 pub const REFLOW_READ: &str = r#"
 (() => {
   const root = document.documentElement;
   const w = root.clientWidth;
   const EXEMPT = 'table, pre, code, canvas, video, iframe, svg, map, img[usemap], [role=application]';
   const offenders = [];
+  const exemptAncestors = new WeakSet();
+  for (const e of document.body.querySelectorAll(EXEMPT)) {
+    for (let ancestor = e; ancestor; ancestor = ancestor.parentElement) exemptAncestors.add(ancestor);
+  }
+  let exemptCount = 0;
+  let ordinaryCount = 0;
   for (const e of document.body.querySelectorAll('*')) {
-    if (offenders.length >= 50) break;
     const r = e.getBoundingClientRect();
     if (r.right <= w + 1 || r.width === 0 || r.height === 0) continue;
     if (getComputedStyle(e).visibility === 'hidden') continue;
+    let clipped = false;
+    for (let ancestor = e.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      if (getComputedStyle(ancestor).overflowX !== 'visible') { clipped = true; break; }
+    }
+    if (clipped) continue;
+    const exempt = !!e.closest(EXEMPT) || exemptAncestors.has(e);
+    if (exempt ? exemptCount >= 50 : ordinaryCount >= 50) continue;
     offenders.push({
       el: e.tagName.toLowerCase() + (e.id ? '#' + e.id : ''),
-      exempt: !!e.closest(EXEMPT)
+      exempt
     });
+    if (exempt) exemptCount++; else ordinaryCount++;
+    if (exemptCount >= 50 && ordinaryCount >= 50) break;
   }
   return JSON.stringify({ w, sw: root.scrollWidth, offenders });
 })()
@@ -820,9 +835,19 @@ pub fn parse_reflow_observation(snapshots: &[serde_json::Value]) -> Option<Redir
 /// The 10.11 result in the shape the pipeline merges.
 #[must_use]
 pub fn reflow_results(finding: Option<&RedirectFinding>) -> HashMap<String, CriterionResult> {
+    let Some(finding) = finding else {
+        return HashMap::new();
+    };
     let mut map = redirect_results(finding);
     if let Some(mut result) = map.remove("13.1") {
         result.criterion_id = "10.11".to_string();
+        result.source = "automated".to_string();
+        result.tests = vec![TestOutcome {
+            test_key: "1".to_string(),
+            status: finding.status.into(),
+            source: "automated".to_string(),
+            evidence: Some(finding.details.clone()),
+        }];
         map.insert("10.11".to_string(), result);
     }
     map
@@ -1204,6 +1229,16 @@ mod tests {
             reflow_results(Some(&finding))["10.11"].status,
             CriterionStatus::Fail
         );
+        let results = reflow_results(Some(&finding));
+        let result = &results["10.11"];
+        assert_eq!(result.source, "automated");
+        assert_eq!(result.tests[0].test_key, "1");
+        assert_eq!(result.tests[0].status, CriterionStatus::Fail);
+        assert_eq!(result.tests[0].source, "automated");
+        assert!(result.tests[0]
+            .evidence
+            .as_deref()
+            .is_some_and(|evidence| evidence.contains("main")));
         let table = snap(320, 900, json!([{"el": "table", "exempt": true}]));
         assert_eq!(
             parse_reflow_observation(&table).unwrap().status,
