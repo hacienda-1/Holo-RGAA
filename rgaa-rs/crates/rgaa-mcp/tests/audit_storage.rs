@@ -241,12 +241,13 @@ async fn the_sample_decision_is_appended_without_rewriting_the_audit() {
             Some("m"),
         )))
         .await
-        .expect_err("storage without a decision journal must reject the write");
-    assert_eq!(error.code(), "EXECUTION_FAILED");
+        .err()
+        .expect("storage without a decision journal must reject the write");
     assert!(
-        error
-            .message
-            .contains("ce stockage n'enregistre pas encore les décisions de revue"),
+        error.message.starts_with("EXECUTION_FAILED: ")
+            && error
+                .message
+                .contains("ce stockage n'enregistre pas encore les décisions de revue"),
         "{}",
         error.message
     );
