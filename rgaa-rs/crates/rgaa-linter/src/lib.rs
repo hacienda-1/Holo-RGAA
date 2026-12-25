@@ -340,13 +340,17 @@ pub fn lint_paths<P: AsRef<Path>>(
     if paths.is_empty() {
         return Err(LintError::NothingToLint);
     }
-    let mut sources = Vec::with_capacity(paths.len());
+    let started = Instant::now();
+    let mut reports = Vec::with_capacity(paths.len());
+    let mut findings = Vec::new();
+    let mut budget = WorkBudget::new();
     for path in paths {
         let path = path.as_ref();
         let display = path.display().to_string();
-        Language::from_path(&display).ok_or_else(|| LintError::UnsupportedLanguage {
-            path: path.to_path_buf(),
-        })?;
+        let language =
+            Language::from_path(&display).ok_or_else(|| LintError::UnsupportedLanguage {
+                path: path.to_path_buf(),
+            })?;
         let metadata = std::fs::metadata(path).map_err(|source| {
             if source.kind() == std::io::ErrorKind::NotFound {
                 LintError::SourceNotFound(path.to_path_buf())
@@ -368,12 +372,19 @@ pub fn lint_paths<P: AsRef<Path>>(
                 path: path.to_path_buf(),
                 source,
             })?;
-        sources.push(Source {
-            path: display,
-            content,
-        });
+        let (report, mut file_findings) =
+            lint_one(&display, &content, language, options, &mut budget)?;
+        reports.push(report);
+        findings.append(&mut file_findings);
     }
-    lint_files(&sources, options)
+    Ok(LintReport::assemble(
+        options.profile,
+        options.config_source.clone(),
+        true,
+        reports,
+        findings,
+        started.elapsed().as_micros(),
+    ))
 }
 
 /// Lints files the caller has already read from disk, with findings mapped onto their paths.
