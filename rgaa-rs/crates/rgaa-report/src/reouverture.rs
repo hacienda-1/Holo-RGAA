@@ -107,6 +107,9 @@ pub struct CriterePriorite {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportReouverture {
     pub schema: String,
+    /// Mois retenu (`AAAA-MM`) quand l'export est restreint à un mois.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mois: Option<String>,
     pub global: CompteursReouverture,
     pub par_audit: Vec<AuditReouverture>,
     pub par_critere: IndexMap<String, CompteursReouverture>,
@@ -259,6 +262,7 @@ pub fn compute_reouverture(bundles: &[&AuditBundle]) -> ExportReouverture {
 
     ExportReouverture {
         schema: SCHEMA_REOUVERTURE.into(),
+        mois: None,
         global,
         par_audit,
         par_critere: par_critere.into_iter().collect(),
@@ -267,13 +271,63 @@ pub fn compute_reouverture(bundles: &[&AuditBundle]) -> ExportReouverture {
     }
 }
 
+/// Date d'un audit : le plus ancien `observed_at` de sa provenance, à défaut la
+/// plus ancienne décision de revue. `None` quand le bundle ne porte aucune date.
+///
+/// shortcut: comparaison lexicographique, juste pour des RFC 3339 au même
+/// décalage (le cas des bundles produits ici) ; parser les dates si des
+/// fuseaux différents apparaissent.
+#[must_use]
+pub fn date_audit(bundle: &AuditBundle) -> Option<&str> {
+    let observee = bundle
+        .provenance
+        .iter()
+        .map(|provenance| provenance.observed_at.as_str())
+        .filter(|date| !date.is_empty())
+        .min();
+    observee.or_else(|| {
+        bundle
+            .pages
+            .iter()
+            .flat_map(|page| page.criteria.iter())
+            .chain(bundle.site_criteria.iter())
+            .flat_map(|criterion| criterion.review_events.iter())
+            .map(|event| event.reviewed_at.as_str())
+            .filter(|date| !date.is_empty())
+            .min()
+    })
+}
+
+/// Vrai si `mois` est de la forme `AAAA-MM` avec un mois de 01 à 12.
+#[must_use]
+pub fn mois_valide(mois: &str) -> bool {
+    let b = mois.as_bytes();
+    b.len() == 7
+        && b[4] == b'-'
+        && b[..4].iter().chain(&b[5..]).all(u8::is_ascii_digit)
+        && matches!(
+            &mois[5..],
+            "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
+        )
+}
+
+/// Vrai si l'audit est daté du mois `AAAA-MM`.
+#[must_use]
+pub fn est_du_mois(bundle: &AuditBundle, mois: &str) -> bool {
+    date_audit(bundle).is_some_and(|date| date.get(..7) == Some(mois))
+}
+
 /// Sérialise l'export en JSON.
 ///
 /// # Errors
 /// Returns [`ReportError::Execution`] when serialization fails.
-pub fn export_reouverture_json(bundles: &[&AuditBundle]) -> Result<String, ReportError> {
-    serde_json::to_string_pretty(&compute_reouverture(bundles))
-        .map_err(|error| ReportError::execution(error.to_string()))
+pub fn export_reouverture_json(
+    bundles: &[&AuditBundle],
+    mois: Option<&str>,
+) -> Result<String, ReportError> {
+    let mut export = compute_reouverture(bundles);
+    export.mois = mois.map(str::to_owned);
+    serde_json::to_string_pretty(&export).map_err(|error| ReportError::execution(error.to_string()))
 }
 
 #[cfg(test)]
@@ -544,7 +598,7 @@ mod tests {
         });
         bun.non_conformities = vec![nc("nc-1", "1.1", url)];
 
-        let export = export_reouverture_json(&[&bun]).expect("export");
+        let export = export_reouverture_json(&[&bun], None).expect("export");
         assert!(export.contains("taux_reouverture_percent"));
         assert!(export.contains("indeterminables"));
 
@@ -570,5 +624,66 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn date_et_filtre_du_mois() {
+        let mut revu = bundle();
+        let mut page = PageAudit {
+            page_id: "page-0".into(),
+            url: "https://example.test".into(),
+            title: None,
+            criteria: Vec::new(),
+            findings: Vec::new(),
+            errors: Vec::new(),
+            completed: true,
+            duration_ms: 0,
+        };
+        let mut critere = result("1.1", CriterionStatus::Pass);
+        for quand in ["2026-12-03T09:00:00Z", "2026-11-30T23:00:00Z"] {
+            critere.review_events.push(rgaa_core::ReviewEvent {
+                status: CriterionStatus::Fail,
+                author: "relecteur".into(),
+                reviewed_at: quand.into(),
+                reason: "constat".into(),
+                evidence: Vec::new(),
+                qualification: None,
+            });
+        }
+        page.criteria.push(critere);
+        revu.pages.push(page);
+        // À défaut de provenance, la plus ancienne décision de revue date l'audit.
+        assert_eq!(date_audit(&revu), Some("2026-11-30T23:00:00Z"));
+        assert!(est_du_mois(&revu, "2026-11"));
+        assert!(!est_du_mois(&revu, "2026-12"));
+
+        // La provenance l'emporte sur les décisions de revue.
+        revu.provenance.push(
+            serde_json::from_value(serde_json::json!({
+                "domain": "rgaa", "referential": "rgaa", "referential_version": "4.1.2",
+                "organization_id": "o", "account_id": "a", "asset_id": "s",
+                "url": "https://example.test", "source": "axe-core",
+                "observed_at": "2026-12-01T08:00:00Z",
+                "status": "observed", "confidence": "high"
+            }))
+            .expect("provenance"),
+        );
+        assert!(est_du_mois(&revu, "2026-12"));
+
+        let sans_date = bundle();
+        assert_eq!(date_audit(&sans_date), None);
+        assert!(!est_du_mois(&sans_date, "2026-12"));
+
+        assert!(mois_valide("2026-12"));
+        for invalide in [
+            "2026-13", "2026-00", "2026-1", "26-12-01", "2026/12", "abcd-12",
+        ] {
+            assert!(!mois_valide(invalide), "{invalide}");
+        }
+
+        let json = export_reouverture_json(&[&revu], Some("2026-12")).expect("export");
+        assert!(json.contains("\"mois\": \"2026-12\""));
+        let sans_mois = export_reouverture_json(&[&revu], None).expect("export");
+        assert!(!sans_mois.contains("\"mois\""));
     }
 }

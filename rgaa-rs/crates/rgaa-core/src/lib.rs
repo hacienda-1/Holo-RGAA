@@ -78,7 +78,10 @@ pub use qualified_id::{QualifiedId, QualifiedIdError, KNOWN_REFERENTIALS};
 pub use referentiel::{
     CritereReferentiel, ErreurReferentiel, FichierReferentiel, ReferentielCharge, ThemeReferentiel,
 };
-pub use registry::{Mechanism, MechanismKind, MechanismRegistry, Outcome};
+pub use registry::{
+    ChromeProof, Engine, GapStatus, Mechanism, MechanismKind, MechanismRegistry, ObscuraGap,
+    Outcome,
+};
 pub use review_decision::{BusinessImpact, Geste, ReviewDecision, ReviewSigningKey, ReviewTarget};
 pub use rgesn::RgesnCatalog;
 pub use rgesn_donnees::{

@@ -111,6 +111,12 @@ pub struct AuditBundle {
     /// `NotCompliantItem`). Empty on bundles that predate the field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub non_conformities: Vec<NonConformity>,
+    /// P-00 analysis-plugin proofs attached to the audit (`rgaa plugins
+    /// attach`), kept as raw JSON because `rgaa-analysis::Preuve` depends on
+    /// this crate. The report reads the `screenreader-*` ones to declare the
+    /// assistive technology that really ran (#430).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preuves_plugins: Vec<serde_json::Value>,
     pub checkpoints: Vec<CheckpointResult>,
     pub summary: AuditSummary,
 }
@@ -168,6 +174,7 @@ impl AuditBundle {
             provenance: Vec::new(),
             findings: Vec::new(),
             non_conformities: Vec::new(),
+            preuves_plugins: Vec::new(),
             checkpoints: Vec::new(),
             summary: AuditSummary::default(),
         }
@@ -453,6 +460,7 @@ impl TryFrom<AuditResult> for AuditBundle {
                 .unwrap_or_default(),
             findings,
             non_conformities,
+            preuves_plugins: Vec::new(),
             checkpoints: Vec::new(),
             summary: AuditSummary {
                 total_pages: page_count,
