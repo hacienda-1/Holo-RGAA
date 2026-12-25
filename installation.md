@@ -532,8 +532,8 @@ L'installeur effectue les étapes suivantes :
 Variables d'environnement prises en compte : `RGAA_VERSION` (tag de release) et
 `RGAA_INSTALL_DIR`. Pour désinstaller : `./install.sh --uninstall`.
 
-Par défaut, les plugins Claude Code et Codex proviennent de GitHub (`master`,
-ou le tag choisi avec `RGAA_VERSION`). Pour les installer depuis une copie
+Par défaut, les plugins Claude Code et Codex proviennent de GitHub, au même tag
+que les binaires (`master` pour `RGAA_VERSION=latest` et pour `--build`). Pour les installer depuis une copie
 locale de confiance, utilisez `./install.sh --local-plugins .` à sa racine.
 
 ### 9.2 À la main
@@ -590,6 +590,25 @@ Le plugin travaille sur les fichiers locaux. La synchronisation avec le
 portefeuille de comptes Holo et l’envoi de messages ne sont pas automatiques.
 
 ---
+
+### 9.3 Versions et épinglage
+
+- Sans `RGAA_VERSION`, l'installeur résout la dernière release **stable**
+  (tag `v*`, pre-releases exclues) via l'API GitHub et installe binaires et
+  plugins à ce tag. S'il ne peut pas la résoudre, il s'arrête au lieu de
+  retomber sur `master`.
+- `RGAA_VERSION=vX.Y` épingle une release :
+  `curl -sSL .../install.sh | RGAA_VERSION=v0.3 bash` (la variable se place
+  devant `bash`, pas devant `curl`).
+- `RGAA_VERSION=latest` installe la pre-release reconstruite à chaque push sur
+  `master` : les verdicts peuvent changer d'un commit à l'autre.
+- `--build` compile `master`, pas un tag.
+
+Seuls les tags `v*` sont considérés stables. Il n'y a pas encore de cadence de
+release ni de politique de support, et pas de LTS. Les binaires n'embarquent
+pas le SHA du commit : pour tracer ce qui tourne, enregistrez le tag installé
+(`RGAA_VERSION`) dans votre gestion de configuration ; le commit correspondant
+se lit avec `git rev-list -n 1 <tag>`.
 
 ## 10. Facultatif : Obscura en service systemd
 
