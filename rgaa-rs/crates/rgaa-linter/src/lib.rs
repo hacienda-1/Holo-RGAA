@@ -341,10 +341,9 @@ pub fn lint_paths<P: AsRef<Path>>(
         return Err(LintError::NothingToLint);
     }
     let started = Instant::now();
-    let mut files = Vec::with_capacity(paths.len());
+    let mut reports = Vec::with_capacity(paths.len());
     let mut findings = Vec::new();
     let mut budget = WorkBudget::new();
-
     for path in paths {
         let path = path.as_ref();
         let display = path.display().to_string();
@@ -375,14 +374,51 @@ pub fn lint_paths<P: AsRef<Path>>(
             })?;
         let (report, mut file_findings) =
             lint_one(&display, &content, language, options, &mut budget)?;
-        files.push(report);
+        reports.push(report);
         findings.append(&mut file_findings);
     }
     Ok(LintReport::assemble(
         options.profile,
         options.config_source.clone(),
         true,
-        files,
+        reports,
+        findings,
+        started.elapsed().as_micros(),
+    ))
+}
+
+/// Lints source-mapped files one at a time so callers can use confined reads.
+///
+/// # Errors
+/// Stops at the first read or lint error without requesting another file.
+/// An empty iterator returns [`LintError::NothingToLint`].
+pub fn lint_files<E: From<LintError>>(
+    files: impl Iterator<Item = Result<Source, E>>,
+    options: &LintOptions,
+) -> Result<LintReport, E> {
+    let started = Instant::now();
+    let mut reports = Vec::new();
+    let mut findings = Vec::new();
+    let mut budget = WorkBudget::new();
+    for file in files {
+        let file = file?;
+        let language =
+            Language::from_path(&file.path).ok_or_else(|| LintError::UnsupportedLanguage {
+                path: PathBuf::from(&file.path),
+            })?;
+        let (report, mut file_findings) =
+            lint_one(&file.path, &file.content, language, options, &mut budget)?;
+        reports.push(report);
+        findings.append(&mut file_findings);
+    }
+    if reports.is_empty() {
+        return Err(LintError::NothingToLint.into());
+    }
+    Ok(LintReport::assemble(
+        options.profile,
+        options.config_source.clone(),
+        true,
+        reports,
         findings,
         started.elapsed().as_micros(),
     ))
@@ -417,6 +453,26 @@ fn lint_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lint_files_stops_reading_on_the_first_lint_error() {
+        let options = LintOptions {
+            config: LintConfig::default(),
+            profile: Profile::Rgaa41,
+            config_source: String::new(),
+        };
+        let files = (0..2).map(|index| {
+            assert_eq!(index, 0, "read past the unsupported file");
+            Ok::<_, LintError>(Source {
+                path: "unknown.pdf".into(),
+                content: String::new(),
+            })
+        });
+        assert!(matches!(
+            lint_files(files, &options),
+            Err(LintError::UnsupportedLanguage { .. })
+        ));
+    }
 
     #[test]
     fn named_content_is_checked_only_within_the_available_budget() {
