@@ -3283,7 +3283,6 @@ mod tests {
 
     #[test]
     fn redaction_handles_non_ascii_after_an_incomplete_scheme() {
-        let input = "api_key=beareé";
-        assert_eq!(redact(input), input);
+        assert_eq!(redact("api_key=beareé"), "api_key=[REDACTED]");
     }
 }

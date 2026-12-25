@@ -84,6 +84,13 @@ fn chemin_resolu(path: &Path) -> Result<PathBuf, CliError> {
     if let Ok(path) = path.canonicalize() {
         return Ok(path);
     }
+    // A dangling link would be created through on first write, so its target cannot be compared yet.
+    if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(CliError::invalid_input(format!(
+            "path '{}' is a symbolic link to a missing file",
+            path.display()
+        )));
+    }
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())

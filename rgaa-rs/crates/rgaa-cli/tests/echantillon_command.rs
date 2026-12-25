@@ -178,6 +178,18 @@ fn les_alias_par_lien_symbolique_sont_refuses() {
     assert_eq!(std::fs::read(&d.audit).unwrap(), original);
 }
 
+#[cfg(unix)]
+#[test]
+fn une_sortie_en_lien_symbolique_vers_le_journal_absent_est_refusee() {
+    let d = dossier();
+    std::os::unix::fs::symlink(journal_par_defaut(&d.audit), &d.sortie).unwrap();
+
+    assert!(decide(&d, &["--accepter"])
+        .unwrap_err()
+        .contains("symbolic link to a missing file"));
+    assert!(!journal_par_defaut(&d.audit).exists());
+}
+
 #[test]
 fn remplacer_sans_justification_ou_sans_decision_est_refuse() {
     let d = dossier();
