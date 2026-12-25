@@ -1610,6 +1610,45 @@ pub struct ToolServer {
 }
 
 impl ToolServer {
+    /// #1160: the owning account of every stored audit a call targets (see
+    /// [`crate::autorisation::audits_cibles_outil`]), `None` for an audit without an
+    /// `audit_run` binding, with the action required on each. A `reaudit` without
+    /// `reference_audit_id` also resolves the previous audit it would compare with. An unknown
+    /// id adds nothing: the tool itself answers that it is not stored.
+    pub async fn comptes_des_audits_cibles(
+        &self,
+        tool: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<Option<(Vec<Option<String>>, crate::autorisation::Action)>, String> {
+        let Some((ids, action)) = crate::autorisation::audits_cibles_outil(tool, arguments) else {
+            return Ok(None);
+        };
+        let storage = self.storage_service.as_ref();
+        let reference_implicite = matches!(tool, "reaudit" | "a11y.reaudit")
+            && arguments
+                .get("reference_audit_id")
+                .is_none_or(serde_json::Value::is_null);
+        let mut comptes = Vec::with_capacity(ids.len() + 1);
+        for (position, id) in ids.iter().enumerate() {
+            let Some(audit) = storage.get_audit(id).await? else {
+                continue;
+            };
+            if reference_implicite && position == 0 {
+                if let Some(precedent) =
+                    previous_audit_id(storage, &audit.audit_id, &audit.url).await?
+                {
+                    if let Some(precedent) = storage.get_audit(&precedent).await? {
+                        comptes.push(
+                            crate::autorisation::compte_de_l_audit(&precedent).map(str::to_owned),
+                        );
+                    }
+                }
+            }
+            comptes.push(crate::autorisation::compte_de_l_audit(&audit).map(str::to_owned));
+        }
+        Ok(Some((comptes, action)))
+    }
+
     /// Canonical names declared in the unique registry (#1036).
     #[must_use]
     pub const fn tool_names() -> &'static [&'static str] {

@@ -542,6 +542,10 @@ enum RefusAppel {
     Configuration,
     /// An explicit confirmation is required for an account write or revocation.
     Confirmation,
+    /// A targeted stored audit has no client account binding (#1160).
+    AuditSansCompte,
+    /// The audit storage could not be read to find the audit's account: fail closed.
+    Stockage,
 }
 
 impl RefusAppel {
@@ -559,15 +563,20 @@ impl RefusAppel {
             Self::Confirmation => {
                 "account write requires explicit confirmation with X-Rgaa-Confirm-Write: true"
             }
+            Self::AuditSansCompte => {
+                "audit is not bound to a client account; refused while RGAA_ACCORDS_CLIENTS is configured"
+            }
+            Self::Stockage => "audit storage is unreadable; cannot check the audit's client account",
         }
     }
 
     fn status(self) -> StatusCode {
         match self {
-            Self::Configuration => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::PasDAccord | Self::RoleInsuffisant | Self::GestionComptes => {
-                StatusCode::FORBIDDEN
-            }
+            Self::Configuration | Self::Stockage => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::PasDAccord
+            | Self::RoleInsuffisant
+            | Self::GestionComptes
+            | Self::AuditSansCompte => StatusCode::FORBIDDEN,
             Self::Confirmation => StatusCode::PRECONDITION_REQUIRED,
         }
     }
@@ -604,24 +613,13 @@ fn verifier_appel(
     contexte: &ContexteAutorisation,
 ) -> Result<(), RefusAppel> {
     use rgaa_mcp::autorisation::{
-        cible_compte_outil, est_outil_liste_comptes, outil_niveau_agence, Decision,
+        cible_compte_outil, est_outil_liste_comptes, outil_niveau_agence,
     };
     if est_outil_liste_comptes(tool) {
         return Ok(());
     }
     if let Some((compte_id, action)) = cible_compte_outil(tool, arguments) {
-        return match contexte
-            .accords
-            .decider(&contexte.identite, &compte_id, action)
-        {
-            Decision::Accorde => Ok(()),
-            Decision::Refuse(rgaa_mcp::autorisation::MotifRefus::PasDAccord) => {
-                Err(RefusAppel::PasDAccord)
-            }
-            Decision::Refuse(rgaa_mcp::autorisation::MotifRefus::RoleInsuffisant) => {
-                Err(RefusAppel::RoleInsuffisant)
-            }
-        };
+        return decider_compte(contexte, &compte_id, action);
     }
     if let Some(action) = outil_niveau_agence(tool) {
         if contexte
@@ -631,6 +629,47 @@ fn verifier_appel(
             return Ok(());
         }
         return Err(RefusAppel::GestionComptes);
+    }
+    Ok(())
+}
+
+fn decider_compte(
+    contexte: &ContexteAutorisation,
+    compte_id: &str,
+    action: rgaa_mcp::autorisation::Action,
+) -> Result<(), RefusAppel> {
+    use rgaa_mcp::autorisation::{Decision, MotifRefus};
+    match contexte
+        .accords
+        .decider(&contexte.identite, compte_id, action)
+    {
+        Decision::Accorde => Ok(()),
+        Decision::Refuse(MotifRefus::PasDAccord) => Err(RefusAppel::PasDAccord),
+        Decision::Refuse(MotifRefus::RoleInsuffisant) => Err(RefusAppel::RoleInsuffisant),
+    }
+}
+
+/// #1160: a tool that names a stored audit by id is decided on the account that owns the
+/// audit, exactly as if it had passed that `compte_id`. An audit without a binding is refused.
+async fn verifier_audits(
+    server: &ToolServer,
+    tool: &str,
+    arguments: &Value,
+    contexte: &ContexteAutorisation,
+) -> Result<(), RefusAppel> {
+    let cibles = server
+        .comptes_des_audits_cibles(tool, arguments)
+        .await
+        .map_err(|error| {
+            tracing::error!(error = %error, tool = %tool, "audit account lookup failed");
+            RefusAppel::Stockage
+        })?;
+    let Some((comptes, action)) = cibles else {
+        return Ok(());
+    };
+    for compte in comptes {
+        let compte = compte.ok_or(RefusAppel::AuditSansCompte)?;
+        decider_compte(contexte, &compte, action)?;
     }
     Ok(())
 }
@@ -761,7 +800,11 @@ async fn jsonrpc(
             };
             if let Some(contexte) = &contexte {
                 let arguments = Value::Object(params.arguments.clone().unwrap_or_default());
-                if let Err(refus) = verifier_appel(name, &arguments, contexte) {
+                let verdict = match verifier_appel(name, &arguments, contexte) {
+                    Ok(()) => verifier_audits(&state.server, name, &arguments, contexte).await,
+                    refus => refus,
+                };
+                if let Err(refus) = verdict {
                     tracing::warn!(
                         identite = %contexte.identite,
                         tool = %name,

@@ -90,7 +90,15 @@ async fn spawn_serveur(
     token: Option<&str>,
     identites: Option<&str>,
 ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
-    let app = app_with_auth_complete(AppState::new(test_server()), None, token, identites);
+    spawn_serveur_avec(test_server(), token, identites).await
+}
+
+async fn spawn_serveur_avec(
+    server: ToolServer,
+    token: Option<&str>,
+    identites: Option<&str>,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let app = app_with_auth_complete(AppState::new(server), None, token, identites);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -504,6 +512,142 @@ async fn une_campagne_ne_se_lance_que_sur_un_compte_accorde() {
         "{body}"
     );
 
+    handle.abort();
+    reset_env();
+}
+
+/// Un audit stocké, rattaché au compte `compte` par son `audit_run`, ou sans rattachement.
+fn audit_stocke(id: &str, url: &str, compte: Option<&str>) -> rgaa_core::AuditResult {
+    let mut audit: rgaa_core::AuditResult = serde_json::from_value(json!({
+        "audit_id": id, "url": url, "pages": [],
+        "total_criteria": 0, "passed": 0, "failed": 0, "na": 0,
+        "overall_compliance": 0.0, "taux_global": 0.0, "coverage_percent": 0.0,
+        "automatic_verdict_coverage_percent": 0.0, "test_evidence_coverage_percent": 0.0,
+        "verified_compliance_percent": 0.0, "etat_conformite": "non_conforme",
+        "duration_ms": 1, "audit_complete": true, "audit_type": "complet",
+        "domain_observations": []
+    }))
+    .expect("fixture AuditResult");
+    audit.audit_run =
+        compte.map(|compte| rgaa_core::AuditRun::from_rgaa_result(&audit, "org-1", compte));
+    audit
+}
+
+/// Serveur dont l'historique contient `audits`.
+async fn serveur_avec_audits(audits: &[rgaa_core::AuditResult]) -> (tempfile::TempDir, ToolServer) {
+    use rgaa_mcp::server::{AuditStorageService, LocalAuditStorage};
+    let dossier = tempfile::tempdir().expect("temporary directory");
+    let storage = Arc::new(LocalAuditStorage::new(dossier.path().join("audits.db")));
+    for audit in audits {
+        storage.save_audit(audit).await.expect("save audit");
+    }
+    let server = ToolServer::new(
+        Arc::new(StubAnalyze),
+        Arc::new(RemediationServiceImpl::default()),
+        Arc::new(StubGuided),
+        Arc::new(OrchestrationService::new()),
+        storage,
+    )
+    .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()));
+    (dossier, server)
+}
+
+/// #1160 : un `audit_id` n'est pas une autorisation. La frontière résout le compte de l'audit
+/// stocké et exige un accord du porteur sur ce compte, comme pour un `compte_id` direct.
+#[tokio::test]
+async fn un_audit_stocke_n_est_lu_que_sur_un_compte_accorde() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"revue"}}]"#),
+    );
+    let (_dossier, server) = serveur_avec_audits(&[
+        audit_stocke("audit-b", "https://b.example/", Some(COMPTE_B)),
+        audit_stocke("audit-a1", "https://a.example/", Some(COMPTE_A)),
+        audit_stocke("audit-a2", "https://a.example/", Some(COMPTE_A)),
+        audit_stocke("audit-libre", "https://libre.example/", None),
+    ])
+    .await;
+    let (addr, handle) = spawn_serveur_avec(server, None, Some(IDENTITES)).await;
+
+    // Grant accordé : l'audit du compte A est servi.
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "a11y.get_audit_result",
+        json!({"audit_id": "audit-a1"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert!(body.get("error").is_none(), "{body}");
+
+    // Sans grant : l'audit du compte B, ou celui de A pour bob, est refusé avant distribution.
+    for (jeton, audit) in [(JETON_ALICE, "audit-b"), (JETON_BOB, "audit-a1")] {
+        let (status, body) = tools_call(
+            addr,
+            jeton,
+            "a11y.get_audit_result",
+            json!({"audit_id": audit}),
+        )
+        .await;
+        assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{audit}: {body}");
+        assert!(refuse(&body, "not authorized"), "{body}");
+    }
+
+    // Un audit sans rattachement est refusé tant qu'un contrôle par compte est configuré.
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "a11y.get_audit_result",
+        json!({"audit_id": "audit-libre"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+    assert!(refuse(&body, "not bound to a client account"), "{body}");
+
+    // Le réaudit vérifie chaque audit lu : la référence explicite sur B est refusée…
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "a11y.reaudit",
+        json!({"audit_id": "audit-a2", "reference_audit_id": "audit-b"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+    // … et la référence implicite (l'audit précédent de la même URL, sur A) passe.
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "a11y.reaudit",
+        json!({"audit_id": "audit-a2"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert!(body.get("error").is_none(), "{body}");
+
+    handle.abort();
+    reset_env();
+}
+
+/// #1160 : hors mode identité (jeton partagé), un audit sans rattachement reste lisible.
+#[tokio::test]
+async fn hors_mode_identite_un_audit_stocke_reste_lisible() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    let (_dossier, server) =
+        serveur_avec_audits(&[audit_stocke("audit-libre", "https://libre.example/", None)]).await;
+    let (addr, handle) = spawn_serveur_avec(server, Some("s3cret"), None).await;
+    let (status, body) = tools_call(
+        addr,
+        "s3cret",
+        "a11y.get_audit_result",
+        json!({"audit_id": "audit-libre"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert!(body.get("error").is_none(), "{body}");
+    assert!(body["result"].to_string().contains("audit-libre"), "{body}");
     handle.abort();
     reset_env();
 }
