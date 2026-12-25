@@ -44,7 +44,7 @@ pub struct Ligne {
 
 pub async fn run(args: MigrateArgs) -> Result<i32, CliError> {
     let instance = InstanceAuditStorage::from_env().map_err(CliError::invalid_input)?;
-    let lignes = migrer(&LocalAuditStorage::from_home(), &instance).await?;
+    let lignes = migrer(&LocalAuditStorage::read_only_from_home(), &instance).await?;
     let complet = lignes.iter().all(|l| l.issue == Issue::Migre);
     let rapport = serde_json::to_string_pretty(&lignes)
         .map_err(|e| CliError::execution(format!("rapport de migration : {e}")))?;
@@ -59,12 +59,14 @@ pub async fn migrer(
     instance: &dyn AuditStorageService,
 ) -> Result<Vec<Ligne>, CliError> {
     let mut lignes = Vec::new();
+    // Un audit ajouté entre deux pages décale la liste : un même ID peut revenir.
+    let mut vus = std::collections::HashSet::new();
     for offset in (0..).step_by(PAGE) {
         let page = local
             .list_audits(PAGE, offset)
             .await
             .map_err(|e| CliError::execution(format!("lecture de la base locale : {e}")))?;
-        for resume in &page {
+        for resume in page.iter().filter(|r| vus.insert(r.id.clone())) {
             lignes.push(migrer_un(local, instance, &resume.id).await);
         }
         if page.len() < PAGE {
@@ -89,15 +91,23 @@ async fn migrer_un(
         Ok(None) => return ligne(Issue::Echec, Some("absent_de_la_base_locale")),
         Err(e) => return ligne(Issue::Echec, Some(&e)),
     };
+    let identique = |relu: &rgaa_core::AuditResult| {
+        serde_json::to_value(relu).ok() == serde_json::to_value(&audit).ok()
+    };
+    // Lire d'abord : chaque POST compte sur le quota, même pour un audit déjà migré.
+    match instance.get_audit(id).await {
+        Ok(Some(relu)) if identique(&relu) => return ligne(Issue::Migre, None),
+        Ok(Some(_)) => return ligne(Issue::Conflit, Some("content_conflict")),
+        Ok(None) => {}
+        Err(e) => return ligne(Issue::Echec, Some(&e)),
+    }
     match instance.save_audit(&audit).await {
         Ok(()) => {}
         Err(e) if e == "content_conflict" => return ligne(Issue::Conflit, Some(&e)),
         Err(e) => return ligne(Issue::Echec, Some(&e)),
     }
     match instance.get_audit(id).await {
-        Ok(Some(relu)) if serde_json::to_value(&relu).ok() == serde_json::to_value(&audit).ok() => {
-            ligne(Issue::Migre, None)
-        }
+        Ok(Some(relu)) if identique(&relu) => ligne(Issue::Migre, None),
         Ok(Some(_)) => ligne(Issue::Conflit, Some("content_conflict")),
         Ok(None) => ligne(Issue::Echec, Some("absent_apres_envoi")),
         Err(e) => ligne(Issue::Echec, Some(&e)),
@@ -118,10 +128,14 @@ mod tests {
     /// Stockage en mémoire qui refuse un contenu divergent sous un même identifiant, comme
     /// `POST /v1/audits`.
     #[derive(Default)]
-    struct Memoire(Mutex<BTreeMap<String, rgaa_core::AuditResult>>);
+    struct Memoire(
+        Mutex<BTreeMap<String, rgaa_core::AuditResult>>,
+        std::sync::atomic::AtomicUsize,
+    );
 
     impl AuditStorageService for Memoire {
         fn save_audit<'a>(&'a self, audit: &'a rgaa_core::AuditResult) -> Fut<'a, ()> {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Box::pin(async move {
                 let mut audits = self.0.lock().unwrap();
                 match audits.get(&audit.audit_id) {
@@ -227,8 +241,13 @@ mod tests {
             "base locale intacte"
         );
 
-        // Relancer la migration ne change rien : idempotente.
+        // Deux audits déjà présents : seuls les PAGE manquants sont envoyés (quota).
+        let posts = |m: &Memoire| m.1.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(posts(&instance), 2 + PAGE);
+
+        // Relancer la migration ne change rien et n'envoie plus rien : idempotente.
         let encore = migrer(&local, &instance).await.unwrap();
+        assert_eq!(posts(&instance), 2 + PAGE, "aucun POST à la relance");
         assert_eq!(
             encore.iter().filter(|l| l.issue == Issue::Migre).count(),
             PAGE + 1

@@ -1176,12 +1176,23 @@ impl AuditStorageService for NoOpStorageService {
 /// already use, so an audit run from an agent shows up there too.
 pub struct LocalAuditStorage {
     db_path: Result<std::path::PathBuf, String>,
+    read_only: bool,
 }
 
 impl LocalAuditStorage {
     pub fn new(db_path: std::path::PathBuf) -> Self {
         Self {
             db_path: Ok(db_path),
+            read_only: false,
+        }
+    }
+
+    /// `~/.rgaa/audits.db` opened for reading only (migration source): the
+    /// database is never created, initialised or written.
+    pub fn read_only_from_home() -> Self {
+        Self {
+            read_only: true,
+            ..Self::from_home()
         }
     }
 
@@ -1190,6 +1201,7 @@ impl LocalAuditStorage {
     pub fn from_home() -> Self {
         Self {
             db_path: rgaa_local_store::default_db_path().map_err(|e| e.to_string()),
+            read_only: false,
         }
     }
 
@@ -1202,8 +1214,13 @@ impl LocalAuditStorage {
             + 'static,
     ) -> Result<T, String> {
         let path = self.db_path.clone()?;
+        let read_only = self.read_only;
         tokio::task::spawn_blocking(move || {
-            let store = rgaa_local_store::Storage::new(&path)?;
+            let store = if read_only {
+                rgaa_local_store::Storage::open_read_only(&path)?
+            } else {
+                rgaa_local_store::Storage::new(&path)?
+            };
             op(&store)
         })
         .await
