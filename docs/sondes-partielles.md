@@ -98,6 +98,29 @@ directement est conservé et les autres résultats deviennent `NeedsReview`
 | 13.11 | `probe-13-11-listener-inventory` (review), `probe-13-11-pointer-cancellation` (review) | Repère les actions sur `mousedown`/`pointerdown`/`touchstart` (#272). | Prouver que l'action est annulable ou réversible : essai réel. | partiel |
 | 13.12 | `probe-13-12-listener-inventory` (review), `probe-13-12-motion-alternative` (review) | Repère `devicemotion`, `deviceorientation` et accéléromètre (#272). | Prouver qu'une alternative d'interface équivalente existe et que la détection de mouvement se désactive. | non |
 
+## Sondes comportementales sous Obscura (#501)
+
+Ce que des interactions synthétiques (focus, `keydown` Échap, `mouseenter`,
+`pointerdown`/`pointermove`/`touchmove`/`mousedown`, jamais `click`) permettent
+d'observer honnêtement sous Obscura 0.2.4, sur des fixtures sans action métier.
+Preuve : `rgaa-rs/crates/rgaa-obscura/tests/criterion_behavioural_probes_coverage.rs`
+(job `E2E (navigateur)`), qui vérifie aussi qu'aucune interaction n'a produit de
+navigation, de soumission, de requête réseau, de fenêtre, d'écriture d'historique,
+de stockage ou d’écriture de cookie (instrumentation de la page et journal du serveur de fixtures).
+
+| Scénario | Fixtures | Classement | Ce qui est observé / limite |
+|---|---|---|---|
+| Annulation clavier : sortie Échap d'une modale | `12.9-modal-escape-exit-pass` | **démontré sous Obscura** | La modale disparaît au `keydown` Échap synthétique. Le verdict 12.9 reste à #264 (`probe-12-9-*`). |
+| Annulation clavier : navigation Tab native | — | **review seulement** | Limite déclarée : Obscura n'a pas de navigation Tab native ; elle n'est pas simulée. Le parcours borné de 12.9 passe par CDP (#264). |
+| Survol/focus 12.11 : apparition au survol | `12.11-keyboard-access-pass` / `-fail` | **démontré sous Obscura** | Seulement pour un affichage piloté par `mouseenter` en JavaScript ; un `:hover` purement CSS n'est pas déclenché par un événement synthétique. |
+| Survol/focus 12.11 : atteignabilité au focus | `12.11-keyboard-access-pass` / `-fail` | **démontré sous Obscura**, avec une limite | Le contenu apparaît au focus dans la seule variante conforme. Limite : `focus()` d'Obscura 0.2.4 focalise aussi un `span` sans `tabindex` (un navigateur le refuse) ; l'atteignabilité se lit donc sur `tabIndex >= 0`, pas sur `document.activeElement`. |
+| Survol/focus 12.11 : sortie Échap | `12.11-keyboard-access-pass` | **démontré sous Obscura** | Le contenu se masque au `keydown` Échap. |
+| Gestes 13.10/13.11 : signal `pointerdown`/`pointermove`/`touchmove`/`mousedown` | `13.10-gesture-alternative-*`, `13.10-listener-inventory-fail`, `13.11-pointer-cancel-*`, `13.11-listener-inventory-fail` | **démontré sous Obscura** (signal), **review seulement** (équivalence) | Les événements sont reçus sans navigation, même sur `13.11-pointer-cancel-fail` dont le `onclick` navigue. L'équivalence fonctionnelle d'une alternative n'est pas prouvée : les mécanismes restent `partial` / `review`. |
+
+Aucun scénario n'est classé **Chrome requis** : rien n'est donc déclaré
+`engine = "chrome"`. Une capacité qui s'avérerait indisponible sous Obscura serait
+d'abord documentée ici avec une fixture comparative Chrome (#502).
+
 ## Suivi
 
 La checklist de suivi est sur l'issue #799 (une case par critère). Parmi les

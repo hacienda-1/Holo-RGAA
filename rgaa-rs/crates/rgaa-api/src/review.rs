@@ -191,11 +191,11 @@ pub(crate) async fn page(Extension(_auth): Extension<Reviewer>) -> Html<String> 
     label { display:block; font-weight:600; margin-top:.75rem }
     input,textarea,select,button { display:block; width:100%; max-width:40rem; border:1px solid var(--line); border-radius:.35rem; padding:.55rem; font:inherit; background:var(--surface) }
     button { margin-top:1rem; width:auto } button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible { outline:3px solid var(--focus); outline-offset:2px }
-    .hint { color:var(--muted) } [aria-live] { min-height:1.5rem; margin-top:.75rem }
+    .hint { color:var(--muted); background-color:inherit } [aria-live] { min-height:1.5rem; margin-top:.75rem }
     summary{cursor:pointer;font-weight:bold;padding:.6rem}fieldset{min-width:0;margin:.8rem 0;border:1px solid #52606d}legend,summary,pre,#queue p{overflow-wrap:anywhere}pre{white-space:pre-wrap}input[type=checkbox]{display:inline;width:1.3rem;height:1.3rem}button{margin-top:.6rem}
   </style>
 </head>
-<body><main>
+<body><a href="#contenu">Aller au contenu principal</a><main id="contenu">
   <header><p>Compte agence · relecture humaine</p><p id="mode" class="hint"><!--MODE--></p><h1>Nouvelle décision de revue</h1></header>
   <form action="/review/logout" method="post"><button>Se déconnecter</button></form>
   <section aria-labelledby="seo-title"><h2 id="seo-title">Revue SEO</h2>
@@ -248,6 +248,7 @@ mod tests {
         .0;
         for marker in [
             "lang=\"fr\"",
+            "href=\"#contenu\"",
             "action=\"/review/decisions\" method=\"post\"",
             "name=\"target_kind\"",
             "name=\"target_id\"",

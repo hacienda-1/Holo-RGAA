@@ -1,0 +1,152 @@
+//! #958 — « La page passe l'audit RGAA de l'outil sans non-conformité détectée. »
+//!
+//! La page de revue est servie par `rgaa-api` ; la file SEO n'existe qu'après le chargement
+//! d'un audit. Le test reconstruit donc la page depuis ses sources réelles (`review.rs`,
+//! `review_seo.js`, `review_reouverture.js`), remplace l'API par une réponse simulée qui
+//! couvre les cas de la file (non conforme, « à revoir » non relu, décision reprise), puis
+//! passe la page rendue aux moteurs déterministes de l'outil : axe-core (via `AxeMapper`) et
+//! toutes les sondes gap-fix. Aucun critère ne doit sortir en `Fail`.
+//!
+//! Câblé dans le job CI `E2E (navigateur)`, qui pose `RUN_E2E=1`. En local, lancer
+//! à la main avec `RUN_E2E=1` (nécessite le binaire Obscura épinglé sur le PATH).
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::Path;
+use std::sync::Arc;
+
+use rgaa_core::CriterionStatus;
+use rgaa_obscura::ObscuraBridge;
+use rgaa_rules::{AxeMapper, GapFixRules};
+
+/// File simulée : deux contrôles, trois pages, une décision reprise.
+const FILE: &str = r#"{
+ "e1":{"controle":"T04","titre":"Balise title présente et unique","page":"https://exemple.fr/","version":"1","verdict":"non_conforme","valeurs":{"titres":0},"reprise":null},
+ "e2":{"controle":"T04","titre":"Balise title présente et unique","page":"https://exemple.fr/contact","version":"1","verdict":"a_revoir","valeurs":{"titres":2},"reprise":["retenir","relectrice@agence.fr","2026-12-20T10:00:00Z"]},
+ "e3":{"controle":"S16","titre":"Date d’événement valide","page":"https://exemple.fr/agenda","version":"1","verdict":"a_revoir","valeurs":{"startDate":"bientôt"},"reprise":null}}"#;
+
+const REOUVERTURE: &str = r#"{"global":{"taux_reouverture_percent":12.5,"rouvertes":1,"signalees":8,"indeterminables":0},"top_10_criteres":[{"critere_id":"3.2","taux_reouverture_percent":50.0,"rouvertes":1,"signalees":2}]}"#;
+
+/// La page telle que `review::page` la sert, file SEO chargée et dépliée.
+fn page() -> String {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rgaa-api/src");
+    let read = |name: &str| std::fs::read_to_string(src.join(name)).expect(name);
+    let rust = read("review.rs");
+    let html = rust
+        .split_once("pub(crate) async fn page")
+        .and_then(|(_, rest)| rest.split_once("r##\""))
+        .and_then(|(_, rest)| rest.split_once("\"##"))
+        .expect("gabarit HTML de review::page")
+        .0;
+    let mock = format!(
+        "window.fetch=async u=>{{const json=b=>new Response(b,{{headers:{{'Content-Type':'application/json'}}}});\
+         if(String(u).startsWith('/review/seo/'))return json({FILE:?});\
+         if(String(u).startsWith('/review/reouverture'))return json({REOUVERTURE:?});\
+         return new Response('',{{status:404}})}};"
+    );
+    // Les `<details>` fermés masquent leurs pages aux moteurs : on les ouvre à l'insertion.
+    let go = "new MutationObserver(()=>document.querySelectorAll('#queue details').forEach(d=>d.open=true))\
+              .observe(document.querySelector('#queue'),{childList:true});\
+              document.querySelector('#audit-id').value='audit-1';\
+              document.querySelector('#audit').requestSubmit();";
+    html.replace(
+        "<!--MODE-->",
+        "Mode : Souverain · Envoi externe : désactivé",
+    )
+    .replace(
+        "</body>",
+        &format!(
+            "<script>{mock}</script><script>{}{}</script><script>{go}</script></body>",
+            read("review_seo.js"),
+            read("review_reouverture.js")
+        ),
+    )
+}
+
+fn serve(body: String) -> std::io::Result<u16> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream
+                .write_all(head.as_bytes())
+                .and_then(|()| stream.write_all(body.as_bytes()));
+        }
+    });
+    Ok(port)
+}
+
+#[tokio::test]
+async fn revue_seo_page_has_no_detected_non_conformity() {
+    if !rgaa_test_corpus::e2e::enabled("revue_seo_page") {
+        return;
+    }
+    rgaa_test_corpus::e2e::allow_private_network();
+    let port = serve(page()).expect("serveur de la page");
+    let url = format!("http://127.0.0.1:{port}/review");
+
+    let mut server = ObscuraBridge::new()
+        .with_ephemeral_port()
+        .expect("port CDP libre");
+    server
+        .start_server()
+        .await
+        .expect("démarrage du serveur CDP d'Obscura");
+
+    // Témoin : sans file rendue, un audit propre ne prouverait rien.
+    let rendu = server
+        .observe_with_init_script(
+            &url,
+            "",
+            std::time::Duration::from_secs(2),
+            "JSON.stringify([document.querySelectorAll('#queue fieldset').length,\
+             document.querySelector('#pending').textContent,\
+             document.querySelector('#queue').textContent.includes('Retenu par relectrice@agence.fr')])",
+        )
+        .await
+        .expect("lecture de la file rendue");
+    eprintln!("file rendue : {rendu}");
+    let rendu = rendu["result"]["value"].as_str().unwrap_or_default();
+    assert!(
+        rendu.starts_with("[3,") && rendu.contains("non relus : 1") && rendu.contains("true"),
+        "la file SEO simulée doit être rendue (3 pages, 1 « à revoir » non relu, décision reprise) : {rendu}"
+    );
+
+    let bridge = Arc::new(server);
+    let binary = bridge.binary_path().to_string();
+    let mut axe = bridge
+        .run_axe_batch(vec![url.clone()], 1)
+        .await
+        .expect("run_axe_batch");
+    let violations = axe.remove(&url).expect("résultat axe");
+    let mut echecs: Vec<String> = AxeMapper::map(&violations)
+        .expect("mapping axe")
+        .into_iter()
+        .filter(|(_, r)| r.status == CriterionStatus::Fail)
+        .map(|(id, r)| format!("axe {id} : {:?}", r.violations))
+        .collect();
+
+    let snippets: HashMap<String, String> = GapFixRules::snippets()
+        .iter()
+        .map(|(id, s)| (id.clone(), (*s).to_string()))
+        .collect();
+    let mut probes = ObscuraBridge::run_gap_fix_batch(binary, vec![url.clone()], snippets, 1)
+        .await
+        .expect("run_gap_fix_batch");
+    let raw = probes.remove(&url).expect("résultat des sondes");
+    echecs.extend(
+        GapFixRules::parse_results(&raw)
+            .into_iter()
+            .filter(|(_, r)| r.status == CriterionStatus::Fail)
+            .map(|(id, r)| format!("sonde {id} : {:?}", r.violations)),
+    );
+    assert!(echecs.is_empty(), "non-conformités détectées : {echecs:#?}");
+}

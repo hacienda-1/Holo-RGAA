@@ -244,6 +244,7 @@ jobs:
       packages: ${{ steps.select.outputs.packages }}
       catalogue: ${{ steps.select.outputs.catalogue }}
       approval: ${{ steps.select.outputs.approval }}
+      intel_macos: ${{ steps.select.outputs.intel_macos }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -286,6 +287,7 @@ jobs:
               print("packages=" + json.dumps(packages), file=out)
               print("catalogue=" + str(windows or bool(crates & {"rgaa-mcp", "rgaa-catalogue"})).lower(), file=out)
               print("approval=" + str(windows or "rgaa-cli" in crates).lower(), file=out)
+              print("intel_macos=" + str(windows or "rgaa-agent" in crates).lower(), file=out)
 
   windows-catalogue:
     needs: changes
@@ -346,6 +348,42 @@ jobs:
           }
           cargo test -p rgaa-cli --lib commands::approve
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # #656: ort-sys has no prebuilt ONNX Runtime for Intel macOS; rgaa-agent loads it at run
+  # time there. Building this test proves the ort-sys build script passes on that target,
+  # and the `#[cfg]` test proves a missing library is an error, not a panic.
+  intel-macos-ort:
+    needs: changes
+    if: needs.changes.outputs.intel_macos == 'true'
+    name: Intel macOS ONNX Runtime
+    runs-on: macos-15-intel
+    # Same budget as the release build on this runner: a cold build of rgaa-agent takes over an hour.
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: rgaa-rs
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rgaa-rs
+      # Prebuilt protoc (for lance): `brew install protobuf` took 34 min on this runner.
+      - name: Install protoc (for lance)
+        shell: bash
+        run: |
+          v=28.3
+          curl -sSfL -o "$RUNNER_TEMP/protoc.zip" "https://github.com/protocolbuffers/protobuf/releases/download/v$v/protoc-$v-osx-x86_64.zip"
+          unzip -q "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
+          echo "PROTOC=$RUNNER_TEMP/protoc/bin/protoc" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/protoc/bin/protoc" --version
+      - name: Run the Intel macOS ONNX Runtime test (fail when the filter matches none)
+        shell: bash
+        run: |
+          filter=embeddings::fastembed::tests::a_missing_onnx_runtime_is_an_error_not_a_panic
+          cargo test -p rgaa-agent --lib "$filter" -- --list | grep -q ': test$' \
+            || { echo "cargo test filter '$filter' matched no tests"; exit 1; }
+          cargo test -p rgaa-agent --lib "$filter" -- --exact
 
   build-and-test:
     needs: changes
@@ -724,7 +762,7 @@ jobs:
         # (`with_ephemeral_port`) qui rend ça possible, et la faire exercer par
         # la CI est la meilleure garde contre son retour à un port fixe.
         run: |
-          filter='binary(/^criterion_.+_coverage$/) + binary(=alt_carriers) + binary(=network_capture) + binary(=egress_guard) + binary(=consentement_e2e) + binary(=keyboard_focus) + binary(=state_replay)'
+          filter='binary(/^criterion_.+_coverage$/) + binary(=alt_carriers) + binary(=network_capture) + binary(=egress_guard) + binary(=consentement_e2e) + binary(=keyboard_focus) + binary(=state_replay) + binary(=revue_seo_page)'
           cargo nextest run -p rgaa-obscura -p rgaa-audit-traceurs --no-tests=fail --test-threads 2 -E "$filter"
           # Cycle de vie : il faut des processus enfants. Obscura n'en crée qu'à
           # partir de 2 workers, et un pont reçoit au plus la moitié du budget.

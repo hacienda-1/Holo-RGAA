@@ -591,6 +591,7 @@ pub fn assemble_site_audit(
     );
 
     AuditResult {
+        cost: None,
         audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
         navigateur_audit: None,
@@ -1285,6 +1286,7 @@ impl Orchestrator {
                 let item_audit_id = batch_id.zip(org_id).map(|(batch_id, (org, compte))| {
                     rgaa_storage::batch_item_audit_id(org, compte, batch_id, &url)
                 });
+                let campaign_id = batch_id.map(str::to_owned);
                 async move {
                     let _permit = semaphore
                         .acquire()
@@ -1303,7 +1305,7 @@ impl Orchestrator {
                     let replayed = stored.is_some();
                     let mut audit_outcome = match stored {
                         Some(audit) => Ok(audit),
-                        None => audit_one(
+                        None => measured_session(audit_one(
                             agent,
                             tool_ctx,
                             url.clone(),
@@ -1311,7 +1313,7 @@ impl Orchestrator {
                             Arc::new(|_| {}),
                             collect_full_seo,
                             excluded,
-                        )
+                        ))
                         .await
                         .map(|mut audit| {
                             audit.navigateur_audit = navigateur_audit;
@@ -1320,11 +1322,15 @@ impl Orchestrator {
                             }
                             if include_rgaa_run {
                                 if let Some((organization_id, Some(account_id))) = org_id {
-                                    audit.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(
+                                    let run = rgaa_core::AuditRun::from_rgaa_result(
                                         &audit,
                                         organization_id.to_string(),
                                         account_id.to_string(),
-                                    ));
+                                    );
+                                    audit.audit_run = Some(match &campaign_id {
+                                        Some(id) => run.with_campaign(id),
+                                        None => run,
+                                    });
                                 }
                             }
                             audit
@@ -1855,6 +1861,7 @@ fn seo_only_audit(
     audit_type: AuditType,
 ) -> AuditResult {
     AuditResult {
+        cost: None,
         audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
         url: url.to_owned(),
@@ -2618,6 +2625,58 @@ async fn llms_txt_observation(origin: &str) -> DomainObservation {
     llms_txt_collecte(origin).await.0
 }
 
+/// Traduit la collecte `llms.txt` en observation `seo` et en fichier lu pour `rgaa-seo`.
+fn llms_txt_depuis_collecte(
+    collection: rgaa_collecteur_domaine::CollecteLlmsTxt,
+) -> (DomainObservation, Option<rgaa_seo::Fichier>) {
+    let proof = collection.preuve;
+    let state = match proof.etat {
+        rgaa_collecteur_domaine::EtatLlmsTxt::Lu
+            if proof
+                .statut_http
+                .is_some_and(|status| (200..300).contains(&status)) =>
+        {
+            "observed"
+        }
+        rgaa_collecteur_domaine::EtatLlmsTxt::Incomplet => "needs_review",
+        rgaa_collecteur_domaine::EtatLlmsTxt::Echec
+            if proof
+                .statut_http
+                .is_some_and(|status| matches!(status, 404 | 410)) =>
+        {
+            "needs_review"
+        }
+        rgaa_collecteur_domaine::EtatLlmsTxt::Echec => "unknown",
+        rgaa_collecteur_domaine::EtatLlmsTxt::Lu => "needs_review",
+    };
+    let subject_url = proof
+        .url_finale
+        .clone()
+        .unwrap_or(proof.url_demandee.clone());
+    let fichier = proof.statut_http.and_then(|statut| {
+        crate::seo_controles::fichier_lu(
+            &proof.url_demandee,
+            proof.url_finale.as_deref(),
+            statut,
+            collection.type_contenu.as_deref(),
+            &collection.contenu,
+            proof.complete,
+        )
+    });
+    let observation = DomainObservation {
+        domain: AuditDomain::Seo,
+        subject_url,
+        source: "llms.txt".into(),
+        state: state.into(),
+        detail: serde_json::to_value(&proof)
+            .unwrap_or_else(|_| serde_json::json!({ "reason": "preuve non sérialisable" })),
+        observed_at: proof.lue_le.to_rfc3339(),
+        complete: proof.complete && (200..300).contains(&proof.statut_http.unwrap_or(0)),
+        evidence_sha256: proof.sha256,
+    };
+    (observation, fichier)
+}
+
 /// L'observation `llms.txt` et le fichier lu pour `rgaa-seo` (même collecte).
 async fn llms_txt_collecte(origin: &str) -> (DomainObservation, Option<rgaa_seo::Fichier>) {
     let fallback_url = url::Url::parse(origin)
@@ -2626,54 +2685,7 @@ async fn llms_txt_collecte(origin: &str) -> (DomainObservation, Option<rgaa_seo:
         .map(|url| url.to_string())
         .unwrap_or_else(|| origin.to_owned());
     match rgaa_collecteur_domaine::collecter_llms_txt(origin).await {
-        Ok(collection) => {
-            let proof = collection.preuve;
-            let state = match proof.etat {
-                rgaa_collecteur_domaine::EtatLlmsTxt::Lu
-                    if proof
-                        .statut_http
-                        .is_some_and(|status| (200..300).contains(&status)) =>
-                {
-                    "observed"
-                }
-                rgaa_collecteur_domaine::EtatLlmsTxt::Incomplet => "needs_review",
-                rgaa_collecteur_domaine::EtatLlmsTxt::Echec
-                    if proof
-                        .statut_http
-                        .is_some_and(|status| matches!(status, 404 | 410)) =>
-                {
-                    "needs_review"
-                }
-                rgaa_collecteur_domaine::EtatLlmsTxt::Echec => "unknown",
-                rgaa_collecteur_domaine::EtatLlmsTxt::Lu => "needs_review",
-            };
-            let subject_url = proof
-                .url_finale
-                .clone()
-                .unwrap_or(proof.url_demandee.clone());
-            let fichier = proof.statut_http.and_then(|statut| {
-                crate::seo_controles::fichier_lu(
-                    &proof.url_demandee,
-                    proof.url_finale.as_deref(),
-                    statut,
-                    collection.type_contenu.as_deref(),
-                    &collection.contenu,
-                    proof.complete,
-                )
-            });
-            let observation = DomainObservation {
-                domain: AuditDomain::Seo,
-                subject_url,
-                source: "llms.txt".into(),
-                state: state.into(),
-                detail: serde_json::to_value(&proof)
-                    .unwrap_or_else(|_| serde_json::json!({ "reason": "preuve non sérialisable" })),
-                observed_at: proof.lue_le.to_rfc3339(),
-                complete: proof.complete && (200..300).contains(&proof.statut_http.unwrap_or(0)),
-                evidence_sha256: proof.sha256,
-            };
-            (observation, fichier)
-        }
+        Ok(collection) => llms_txt_depuis_collecte(collection),
         Err(error) => (
             DomainObservation {
                 domain: AuditDomain::Seo,
@@ -2999,6 +3011,69 @@ fn est_seo_uniquement(domains: &[AuditDomain]) -> bool {
     !domains.is_empty() && domains.iter().all(|domain| *domain == AuditDomain::Seo)
 }
 
+// First six indices follow AuditPhase::index.
+const SEO_PHASE: usize = 6;
+const SETUP_PHASE: usize = 7;
+const PHASE_NAMES: [&str; 8] = [
+    "axe",
+    "gap_fix",
+    "page_context",
+    "agent_ia_assiste",
+    "agent_partial",
+    "merging",
+    "seo",
+    "setup",
+];
+static PHASE_NS: [std::sync::atomic::AtomicU64; PHASE_NAMES.len()] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; PHASE_NAMES.len()];
+
+/// Process-wide elapsed times, with fixed labels independent of the URL or tenant.
+pub fn phase_durations() -> impl Iterator<Item = (&'static str, std::time::Duration)> {
+    PHASE_NAMES.into_iter().zip(&PHASE_NS).map(|(name, ns)| {
+        (
+            name,
+            std::time::Duration::from_nanos(ns.load(std::sync::atomic::Ordering::Relaxed)),
+        )
+    })
+}
+
+struct PhaseTimer {
+    index: usize,
+    start: std::time::Instant,
+}
+
+impl PhaseTimer {
+    fn start(index: usize) -> Self {
+        Self {
+            index,
+            start: std::time::Instant::now(),
+        }
+    }
+}
+
+impl Drop for PhaseTimer {
+    fn drop(&mut self) {
+        PHASE_NS[self.index].fetch_add(
+            self.start.elapsed().as_nanos() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+}
+
+async fn measured_session(
+    work: impl std::future::Future<Output = Result<AuditResult, String>>,
+) -> Result<AuditResult, String> {
+    // shortcut: session includes AI waits, instrument CDP for active browser time.
+    let start = std::time::Instant::now();
+    let (result, model_calls) = rgaa_agent::http::count_model_calls(work).await;
+    let mut audit = result?;
+    audit.cost = Some(rgaa_core::types::UrlCost {
+        session_ms: start.elapsed().as_millis() as u64,
+        model_calls,
+    });
+    Ok(audit)
+}
+
 async fn audit_one(
     agent: Arc<RgaaAgent>,
     tool_ctx: ToolContext,
@@ -3010,8 +3085,14 @@ async fn audit_one(
     // evaluates (#429): axe and the page context leave them out.
     transverse_exclusions: Vec<String>,
 ) -> Result<AuditResult, String> {
+    let seo_only = est_seo_uniquement(&config.domains);
+    let mut timer = PhaseTimer::start(if seo_only { SEO_PHASE } else { SETUP_PHASE });
+    let mut on_phase = |phase: AuditPhase| {
+        timer = PhaseTimer::start(phase.index());
+        on_phase(phase);
+    };
     let audit_type = config.audit_type;
-    if est_seo_uniquement(&config.domains) {
+    if seo_only {
         let urls = [url.clone()];
         let contexts = capture_seo_contexts(&urls).await;
         let rendered = contexts
@@ -3314,21 +3395,15 @@ async fn audit_one(
         .chain(motion_results.values())
         .cloned()
         .collect();
-    let estimate_results = if !agent.allows_model_calls() {
-        info!(url, "LLM mode is off: skip model estimates");
-        HashMap::new()
-    } else {
-        let coverage = LlmCoverage::from_env();
-        let holo_criteria = select_holo_candidates(audit_type, &prior_results, coverage);
-        info!(
-            criteria = holo_criteria.len(),
-            coverage = coverage.as_str(),
-            "Queueing Holo automatic estimates"
-        );
-        agent
-            .run_automatic_estimates(&holo_criteria, &page_context, &prior_results)
-            .await
-    };
+    let estimate_results = request_holo_estimates(
+        agent.as_ref(),
+        &url,
+        audit_type,
+        &page_context,
+        &prior_results,
+        LlmCoverage::from_env(),
+    )
+    .await;
 
     // Retain the progress event for consumers expecting six ordered phases;
     // this is bookkeeping only and intentionally issues no second Holo call.
@@ -3417,6 +3492,55 @@ fn transverse_contexts_complete(
     })
 }
 
+/// The two agent calls the estimate step makes; a seam so a test can count them.
+trait EstimateAgent {
+    fn allows_model_calls(&self) -> bool;
+    async fn run_automatic_estimates(
+        &self,
+        criteria: &[Criterion],
+        page_context: &PageContext,
+        prior_results: &[CriterionResult],
+    ) -> HashMap<String, CriterionResult>;
+}
+
+impl EstimateAgent for RgaaAgent {
+    fn allows_model_calls(&self) -> bool {
+        RgaaAgent::allows_model_calls(self)
+    }
+    async fn run_automatic_estimates(
+        &self,
+        criteria: &[Criterion],
+        page_context: &PageContext,
+        prior_results: &[CriterionResult],
+    ) -> HashMap<String, CriterionResult> {
+        RgaaAgent::run_automatic_estimates(self, criteria, page_context, prior_results).await
+    }
+}
+
+/// Step 4 of a page audit: ask the agent for estimates on Holo's unresolved routes only.
+async fn request_holo_estimates(
+    agent: &impl EstimateAgent,
+    url: &str,
+    audit_type: AuditType,
+    page_context: &PageContext,
+    prior_results: &[CriterionResult],
+    coverage: LlmCoverage,
+) -> HashMap<String, CriterionResult> {
+    if !agent.allows_model_calls() {
+        info!(url, "LLM mode is off: skip model estimates");
+        return HashMap::new();
+    }
+    let holo_criteria = select_holo_candidates(audit_type, prior_results, coverage);
+    info!(
+        criteria = holo_criteria.len(),
+        coverage = coverage.as_str(),
+        "Queueing Holo automatic estimates"
+    );
+    agent
+        .run_automatic_estimates(&holo_criteria, page_context, prior_results)
+        .await
+}
+
 /// Holo may estimate only its own unresolved criterion routes.
 fn select_holo_candidates(
     audit_type: AuditType,
@@ -3464,6 +3588,87 @@ fn select_holo_candidates(
 #[cfg(test)]
 mod routing_tests {
     use super::*;
+
+    fn collecte_llms(
+        etat: rgaa_collecteur_domaine::EtatLlmsTxt,
+        statut: Option<u16>,
+        corps: &str,
+        url_finale: Option<&str>,
+    ) -> rgaa_collecteur_domaine::CollecteLlmsTxt {
+        use rgaa_collecteur_domaine::{CollecteLlmsTxt, EtatLlmsTxt, PreuveLlmsTxt};
+        let complete = etat == EtatLlmsTxt::Lu;
+        let lu = !corps.is_empty();
+        CollecteLlmsTxt {
+            preuve: PreuveLlmsTxt {
+                url_demandee: "https://exemple.fr/llms.txt".into(),
+                url_finale: url_finale.map(str::to_owned),
+                statut_http: statut,
+                content_length: None,
+                taille_decodee_octets: complete.then_some(corps.len() as u64),
+                taille_decodee_minimale_octets: None,
+                octets_conserves: corps.len(),
+                sha256: lu.then(|| "abc123".to_string()),
+                complete,
+                etat,
+                raison: None,
+                lue_le: chrono::Utc::now(),
+            },
+            contenu: corps.into(),
+            type_contenu: Some("text/plain".into()),
+        }
+    }
+
+    #[test]
+    fn llms_txt_expose_statut_url_finale_empreinte_et_ne_conclut_que_si_complet() {
+        use rgaa_collecteur_domaine::EtatLlmsTxt::{Echec, Incomplet, Lu};
+        let finale = "https://exemple.fr/ia/llms.txt";
+        let cas = [
+            (Lu, Some(200), "# Site", "observed", true, Some(finale)),
+            (Lu, Some(204), "x", "observed", true, Some(finale)),
+            (
+                Incomplet,
+                Some(200),
+                "x",
+                "needs_review",
+                false,
+                Some(finale),
+            ),
+            (
+                Incomplet,
+                Some(206),
+                "x",
+                "needs_review",
+                false,
+                Some(finale),
+            ),
+            (Echec, Some(404), "", "needs_review", false, Some(finale)),
+            (Echec, Some(410), "", "needs_review", false, Some(finale)),
+            (Echec, Some(500), "", "unknown", false, Some(finale)),
+            (Echec, None, "", "unknown", false, None),
+        ];
+        for (etat, statut, corps, etat_attendu, complete, url_finale) in cas {
+            let (obs, _) =
+                llms_txt_depuis_collecte(collecte_llms(etat.clone(), statut, corps, url_finale));
+            let nom = format!("{etat:?} {statut:?}");
+            assert_eq!(obs.domain, AuditDomain::Seo, "{nom}");
+            assert_eq!(obs.source, "llms.txt", "{nom}");
+            assert_eq!(obs.state, etat_attendu.into(), "{nom}");
+            assert_eq!(obs.complete, complete, "{nom}");
+            assert_eq!(
+                obs.subject_url,
+                url_finale.unwrap_or("https://exemple.fr/llms.txt"),
+                "{nom}"
+            );
+            assert_eq!(
+                obs.detail["statut_http"],
+                serde_json::json!(statut),
+                "{nom}"
+            );
+            assert_eq!(obs.detail["octets_conserves"], corps.len(), "{nom}");
+            assert_eq!(obs.evidence_sha256.is_some(), !corps.is_empty(), "{nom}");
+            assert!(!obs.observed_at.is_empty(), "{nom}");
+        }
+    }
 
     #[test]
     fn json_ld_tronque_impose_une_revue_meme_si_le_html_est_identique() {
@@ -3535,6 +3740,26 @@ mod routing_tests {
                 "{status} listée"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn measured_url_session_keeps_elapsed_time_without_model_calls() {
+        let before = phase_durations().nth(SETUP_PHASE).unwrap().1;
+        let audit = measured_session(async {
+            let _phase = PhaseTimer::start(SETUP_PHASE);
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            Ok(seo_only_audit(
+                "https://a.test",
+                vec![],
+                AuditType::default(),
+            ))
+        })
+        .await
+        .unwrap();
+        let cost = audit.cost.unwrap();
+        assert_eq!(cost.model_calls, 0);
+        assert!(cost.session_ms >= 4);
+        assert!(phase_durations().nth(SETUP_PHASE).unwrap().1 > before);
     }
 
     #[test]
@@ -4108,6 +4333,122 @@ mod routing_tests {
         assert!(!ids.contains("1.2"));
         assert!(ids.contains("3.1"));
         assert!(!ids.contains("4.2"));
+    }
+
+    /// Records every criterion list the estimate step sends to the model.
+    struct FakeAgent {
+        model_calls: bool,
+        sent: std::sync::Mutex<Vec<Vec<String>>>,
+    }
+
+    impl FakeAgent {
+        fn new(model_calls: bool) -> Self {
+            Self {
+                model_calls,
+                sent: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+        fn sent(&self) -> Vec<Vec<String>> {
+            self.sent.lock().expect("fake agent lock").clone()
+        }
+    }
+
+    impl EstimateAgent for FakeAgent {
+        fn allows_model_calls(&self) -> bool {
+            self.model_calls
+        }
+        async fn run_automatic_estimates(
+            &self,
+            criteria: &[Criterion],
+            _page_context: &PageContext,
+            _prior_results: &[CriterionResult],
+        ) -> HashMap<String, CriterionResult> {
+            self.sent
+                .lock()
+                .expect("fake agent lock")
+                .push(criteria.iter().map(|c| c.id.to_string()).collect());
+            HashMap::new()
+        }
+    }
+
+    fn empty_page_context() -> PageContext {
+        PageContext {
+            title: None,
+            lang: None,
+            headings: Vec::new(),
+            images: Vec::new(),
+            iframes: Vec::new(),
+            links: Vec::new(),
+            forms: Vec::new(),
+            media: Vec::new(),
+            navigation: Vec::new(),
+            tables: Vec::new(),
+        }
+    }
+
+    fn holo_ids_in_catalogue_order() -> Vec<String> {
+        RgaaCriteria::all()
+            .iter()
+            .filter(|c| EnginePlan::primary(c.id) == Some(PlanEngine::Holo))
+            .map(|c| c.id.to_string())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn fake_agent_receives_exactly_the_unresolved_holo_routes_in_catalogue_order() {
+        let agent = FakeAgent::new(true);
+        let all_holo = holo_ids_in_catalogue_order();
+        assert_eq!(all_holo.len(), 32);
+
+        request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &[],
+            LlmCoverage::Owned,
+        )
+        .await;
+        assert_eq!(agent.sent(), vec![all_holo.clone()]);
+
+        // A definitive deterministic verdict removes its route; a non-Holo verdict changes nothing.
+        let agent = FakeAgent::new(true);
+        let settled = [
+            deterministic_result("1.2", CriterionStatus::Fail, "axe-core"),
+            deterministic_result("1.1", CriterionStatus::Pass, "axe-core"),
+        ];
+        request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &settled,
+            LlmCoverage::Owned,
+        )
+        .await;
+        let expected: Vec<String> = all_holo.into_iter().filter(|id| id != "1.2").collect();
+        assert_eq!(agent.sent(), vec![expected]);
+        assert!(agent.sent()[0]
+            .iter()
+            .all(|id| EnginePlan::primary(id) == Some(PlanEngine::Holo)));
+    }
+
+    #[tokio::test]
+    async fn llm_mode_off_never_calls_the_fake_agent() {
+        let agent = FakeAgent::new(false);
+
+        let results = request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &[],
+            LlmCoverage::Exhaustive,
+        )
+        .await;
+
+        assert!(results.is_empty());
+        assert!(agent.sent().is_empty());
     }
 
     #[test]

@@ -13,12 +13,13 @@ use std::collections::{BTreeMap, HashSet};
 use rgaa_core::{
     AuditBundle, CriterionResult, CriterionStatus, Finding, FindingFingerprint, TRANSVERSE_PAGE_URL,
 };
+use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::compare;
 
 /// Sort d'un élément entre l'audit initial et le réaudit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Evolution {
     /// Ouverte avant, disparue ou conforme maintenant.
@@ -44,7 +45,7 @@ impl Evolution {
 }
 
 /// Un finding classé.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ElementReaudit {
     pub evolution: Evolution,
     pub critere: String,
@@ -54,7 +55,7 @@ pub struct ElementReaudit {
 }
 
 /// Effectifs par sort.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Compteurs {
     pub corrigees: usize,
     pub toujours_presentes: usize,
@@ -75,7 +76,7 @@ impl Compteurs {
 
 /// Décision d'un relecteur sur l'audit initial, reprise **à titre de
 /// proposition** pour un critère dont le verdict machine n'a pas changé.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct DecisionProposee {
     pub page: String,
     pub critere: String,
@@ -85,7 +86,7 @@ pub struct DecisionProposee {
 }
 
 /// Résultat de la comparaison de deux audits.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Reaudit {
     pub audit_initial: String,
     pub reaudit: String,
