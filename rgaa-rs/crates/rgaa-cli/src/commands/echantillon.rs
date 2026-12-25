@@ -6,8 +6,10 @@
 //! au journal du stockage local. Les deux passent par `rgaa_core::decider_echantillon`.
 
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+
+use fs2::FileExt;
 
 use chrono::{SecondsFormat, Utc};
 use rgaa_core::{AuditResult, DecisionEchantillon, ReviewDecision};
@@ -61,6 +63,10 @@ pub fn lire_journal(path: &Path) -> Result<Vec<ReviewDecision>, CliError> {
             )))
         }
     };
+    lire_journal_contenu(&raw, path)
+}
+
+fn lire_journal_contenu(raw: &str, path: &Path) -> Result<Vec<ReviewDecision>, CliError> {
     raw.lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
@@ -74,6 +80,43 @@ pub fn lire_journal(path: &Path) -> Result<Vec<ReviewDecision>, CliError> {
         .collect()
 }
 
+fn chemin_resolu(path: &Path) -> Result<PathBuf, CliError> {
+    if let Ok(path) = path.canonicalize() {
+        return Ok(path);
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let parent = parent.canonicalize().map_err(|error| {
+        CliError::invalid_input(format!("cannot resolve path '{}': {error}", path.display()))
+    })?;
+    let name = path.file_name().ok_or_else(|| {
+        CliError::invalid_input(format!("path '{}' has no file name", path.display()))
+    })?;
+    Ok(parent.join(name))
+}
+
+fn verifier_chemins_distincts(
+    input: &Path,
+    journal: &Path,
+    output: Option<&Path>,
+) -> Result<(), CliError> {
+    let input = chemin_resolu(input)?;
+    let journal = chemin_resolu(journal)?;
+    let output = output.map(chemin_resolu).transpose()?;
+    if input == journal
+        || output
+            .as_ref()
+            .is_some_and(|output| output == &input || output == &journal)
+    {
+        return Err(CliError::invalid_input(
+            "audit, decision journal, and output must use distinct files".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// Reads an audit, appends the auditor's sample decision to its log, and prints
 /// the sample now in force.
 pub fn run(args: EchantillonArgs) -> Result<i32, CliError> {
@@ -85,6 +128,11 @@ pub fn run(args: EchantillonArgs) -> Result<i32, CliError> {
     })?;
     let audit: AuditResult = serde_json::from_str(&raw)
         .map_err(|error| CliError::invalid_input(format!("invalid audit JSON: {error}")))?;
+    let journal = args
+        .decisions
+        .unwrap_or_else(|| journal_par_defaut(&args.input));
+    verifier_chemins_distincts(&args.input, &journal, args.common.output.as_deref())?;
+
     let decision = if args.accepter {
         DecisionEchantillon::Accepter
     } else {
@@ -101,25 +149,52 @@ pub fn run(args: EchantillonArgs) -> Result<i32, CliError> {
     )
     .map_err(|error| CliError::invalid_input(error.to_string()))?;
 
-    let journal = args
-        .decisions
-        .unwrap_or_else(|| journal_par_defaut(&args.input));
     let mut line = serde_json::to_string(&decision)
         .map_err(|error| CliError::execution(format!("failed to serialize decision: {error}")))?;
     line.push('\n');
-    OpenOptions::new()
+    let mut file = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(&journal)
-        .and_then(|mut file| file.write_all(line.as_bytes()))
         .map_err(|error| {
             CliError::execution(format!(
                 "failed to append decision to '{}': {error}",
                 journal.display()
             ))
         })?;
+    file.lock_exclusive().map_err(|error| {
+        CliError::execution(format!(
+            "failed to lock decisions '{}': {error}",
+            journal.display()
+        ))
+    })?;
+    let mut existing = String::new();
+    file.read_to_string(&mut existing).map_err(|error| {
+        CliError::execution(format!(
+            "failed to read decisions '{}': {error}",
+            journal.display()
+        ))
+    })?;
+    let mut decisions = lire_journal_contenu(&existing, &journal)?;
+    if !existing.is_empty() && !existing.ends_with('\n') {
+        file.write_all(b"\n").map_err(|error| {
+            CliError::execution(format!(
+                "failed to append decision to '{}': {error}",
+                journal.display()
+            ))
+        })?;
+    }
+    file.write_all(line.as_bytes()).map_err(|error| {
+        CliError::execution(format!(
+            "failed to append decision to '{}': {error}",
+            journal.display()
+        ))
+    })?;
+    decisions.push(decision);
+    drop(file);
 
-    let retenu = rgaa_core::echantillon_retenu(&audit, &lire_journal(&journal)?);
+    let retenu = rgaa_core::echantillon_retenu(&audit, &decisions);
     let non_auditees = retenu.non_auditees(&audit);
     let rendu = serde_json::to_string_pretty(&retenu)
         .map_err(|error| CliError::execution(format!("failed to serialize sample: {error}")))?;

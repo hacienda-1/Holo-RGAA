@@ -56,6 +56,7 @@ rgaa-connecteurs = { path = "../rgaa-connecteurs" }
 rgaa-mcp = { path = "../rgaa-mcp" }
 rgaa-spider = { path = "../rgaa-spider" }
 url = "2"
+fs2 = "0.4"
 clap = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }

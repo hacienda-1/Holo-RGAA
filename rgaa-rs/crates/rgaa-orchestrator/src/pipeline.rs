@@ -1544,7 +1544,11 @@ pub async fn run_crawl_and_audit(
         )
     };
 
-    let proposition = proposer_echantillon_audite(url, &urls, &explorees, config.max_pages);
+    let proposition = if est_seo_uniquement(&config.domains) {
+        Vec::new()
+    } else {
+        proposer_echantillon_audite(url, &urls, &explorees, config.max_pages)
+    };
     let mut audit = audit_discovered_urls(orchestrator, url, urls, raw_html, config, start).await?;
     audit.echantillon_propose = proposition;
     Ok(audit)

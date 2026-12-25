@@ -484,16 +484,16 @@ impl Storage {
     }
 
     pub fn delete_audit(&self, id: &str) -> Result<(), StorageError> {
-        let n = self
-            .conn
-            .execute("DELETE FROM audits WHERE id = ?1", params![id])?;
+        let tx = self.conn.unchecked_transaction()?;
+        let n = tx.execute("DELETE FROM audits WHERE id = ?1", params![id])?;
         if n == 0 {
             return Err(StorageError::NotFound(id.to_string()));
         }
-        self.conn.execute(
+        tx.execute(
             "DELETE FROM review_decisions WHERE audit_id = ?1",
             params![id],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1061,6 +1061,38 @@ mod tests {
         ));
         storage.delete_audit(&id).expect("delete");
         assert!(storage.review_decisions_for_audit(&id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn audit_delete_rolls_back_when_decision_cleanup_fails() {
+        let (_dir, path) = temp_db();
+        let storage = Storage::new(&path).expect("open database");
+        let stored = audit("https://e.test/", 40.0);
+        let id = storage.save_audit(&stored).expect("save");
+        let decision = rgaa_core::decider_echantillon(
+            &stored,
+            &rgaa_core::DecisionEchantillon::Remplacer {
+                urls: vec!["https://e.test/panier".into()],
+                justification: "panier".into(),
+            },
+            "A",
+            "t",
+        )
+        .expect("decision");
+        storage
+            .append_review_decision(&id, &decision)
+            .expect("append");
+        storage
+            .conn
+            .execute_batch(
+                "CREATE TRIGGER fail_review_cleanup BEFORE DELETE ON review_decisions
+                 BEGIN SELECT RAISE(ABORT, 'cleanup interrupted'); END;",
+            )
+            .expect("create failure trigger");
+
+        assert!(storage.delete_audit(&id).is_err());
+        assert_eq!(storage.get_audit(&id).unwrap(), Some(stored));
+        assert_eq!(storage.review_decisions_for_audit(&id).unwrap().len(), 1);
     }
 
     #[test]

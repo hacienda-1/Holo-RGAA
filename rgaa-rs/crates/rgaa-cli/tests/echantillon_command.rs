@@ -79,6 +79,9 @@ fn les_decisions_s_ajoutent_au_journal_sans_toucher_l_audit() {
     assert_eq!(sortie["etat"], "remplace");
     assert_eq!(sortie["pages"][1]["url"], "https://e.test/panier");
 
+    let journal_path = journal_par_defaut(&d.audit);
+    let journal = std::fs::read(&journal_path).unwrap();
+    std::fs::write(&journal_path, journal.strip_suffix(b"\n").unwrap()).unwrap();
     assert_eq!(decide(&d, &["--accepter"]).unwrap()["etat"], "valide");
     assert_eq!(std::fs::read(&d.audit).unwrap(), avant, "audit immuable");
     let journal = lire_journal(&journal_par_defaut(&d.audit)).unwrap();
@@ -87,6 +90,79 @@ fn les_decisions_s_ajoutent_au_journal_sans_toucher_l_audit() {
         echantillon_retenu(&audit_propose(), &journal).etat,
         EtatEchantillon::Valide
     );
+}
+
+#[test]
+fn les_chemins_aliases_sont_refuses_avant_toute_ecriture() {
+    let d = dossier();
+    let original = std::fs::read(&d.audit).unwrap();
+    let cli = Cli::try_parse_from([
+        "echantillon",
+        "--input",
+        d.audit.to_str().unwrap(),
+        "--output",
+        d.audit.to_str().unwrap(),
+        "--author",
+        "Alice",
+        "--accepter",
+    ])
+    .unwrap();
+    assert!(run(cli.args).is_err());
+    assert_eq!(std::fs::read(&d.audit).unwrap(), original);
+
+    let cli = Cli::try_parse_from([
+        "echantillon",
+        "--input",
+        d.audit.to_str().unwrap(),
+        "--decisions",
+        d.audit.to_str().unwrap(),
+        "--author",
+        "Alice",
+        "--accepter",
+    ])
+    .unwrap();
+    assert!(run(cli.args).is_err());
+    assert_eq!(std::fs::read(&d.audit).unwrap(), original);
+
+    let cli = Cli::try_parse_from([
+        "echantillon",
+        "--input",
+        d.audit.to_str().unwrap(),
+        "--decisions",
+        d.sortie.to_str().unwrap(),
+        "--output",
+        d.sortie.to_str().unwrap(),
+        "--author",
+        "Alice",
+        "--accepter",
+    ])
+    .unwrap();
+    assert!(run(cli.args).is_err());
+    assert!(!d.sortie.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn les_alias_par_lien_symbolique_sont_refuses() {
+    use std::os::unix::fs::symlink;
+
+    let d = dossier();
+    let original = std::fs::read(&d.audit).unwrap();
+    let alias = d._dir.path().join("audit-alias.json");
+    symlink(&d.audit, &alias).unwrap();
+    let cli = Cli::try_parse_from([
+        "echantillon",
+        "--input",
+        d.audit.to_str().unwrap(),
+        "--output",
+        alias.to_str().unwrap(),
+        "--author",
+        "Alice",
+        "--accepter",
+    ])
+    .unwrap();
+    assert!(run(cli.args).is_err());
+    assert_eq!(std::fs::read(&d.audit).unwrap(), original);
 }
 
 #[test]

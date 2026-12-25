@@ -17,6 +17,45 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const AUDIT_ID: &str = "pipeline-audit-622";
 
+struct AuditWithoutDecisionStorage(rgaa_core::AuditResult);
+
+impl AuditStorageService for AuditWithoutDecisionStorage {
+    fn save_audit<'a>(
+        &'a self,
+        _audit: &'a rgaa_core::AuditResult,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn get_audit(
+        &self,
+        _audit_id: &str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Option<rgaa_core::AuditResult>, String>>
+                + Send
+                + '_,
+        >,
+    > {
+        let audit = self.0.clone();
+        Box::pin(async move { Ok(Some(audit)) })
+    }
+
+    fn list_audits(
+        &self,
+        _limit: usize,
+        _offset: usize,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<rgaa_local_store::AuditSummary>, String>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
 /// Stands in for the crawl: returns a finished audit with a pipeline id.
 struct FixedAudit;
 
@@ -194,15 +233,23 @@ async fn the_sample_decision_is_appended_without_rewriting_the_audit() {
     assert_eq!(storage.review_decisions(AUDIT_ID).await.unwrap().len(), 1);
 
     // A backend without a decision log refuses explicitly.
-    let sans_journal = self::server(Arc::new(NoOpStorageService));
-    assert!(sans_journal
+    let sans_journal = self::server(Arc::new(AuditWithoutDecisionStorage(avant.clone())));
+    let error = sans_journal
         .valider_echantillon(Parameters(valider(
             DecisionEchantillonInput::Remplacer,
             &["https://example.test/"],
             Some("m"),
         )))
         .await
-        .is_err());
+        .expect_err("storage without a decision journal must reject the write");
+    assert_eq!(error.code(), "EXECUTION_FAILED");
+    assert!(
+        error
+            .message
+            .contains("ce stockage n'enregistre pas encore les décisions de revue"),
+        "{}",
+        error.message
+    );
 }
 
 #[tokio::test]

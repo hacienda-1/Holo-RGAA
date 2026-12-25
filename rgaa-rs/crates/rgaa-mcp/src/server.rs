@@ -455,7 +455,10 @@ fn token_until_delimiter(input: &str, start: usize) -> usize {
 }
 
 fn starts_with_ci(input: &str, at: usize, word: &str) -> bool {
-    input.len() - at >= word.len() && input[at..at + word.len()].eq_ignore_ascii_case(word)
+    input
+        .as_bytes()
+        .get(at..at.saturating_add(word.len()))
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(word.as_bytes()))
 }
 
 fn value_end(input: &str, start: usize) -> usize {
@@ -3275,6 +3278,12 @@ mod tests {
     #[test]
     fn redaction_does_not_touch_plain_text() {
         let input = "the selector did not match any element";
+        assert_eq!(redact(input), input);
+    }
+
+    #[test]
+    fn redaction_handles_non_ascii_after_an_incomplete_scheme() {
+        let input = "api_key=beareé";
         assert_eq!(redact(input), input);
     }
 }
