@@ -1030,7 +1030,7 @@ mod batch_tests {
 
         let usable = map_automatic_response(
             &criteria,
-            r#"[{"criterion_id":"1.1","verdict":"pass","confidence":0.9,"justification":"ok"}]"#,
+            r#"[{"criterion_id":"1.1","verdict":"pass","confidence":0.9,"justification":"ok"},{"criterion_id":"3.1","verdict":"fail","confidence":0.8,"justification":"ko"}]"#,
         );
         assert!(!failed_batch(&usable));
 
