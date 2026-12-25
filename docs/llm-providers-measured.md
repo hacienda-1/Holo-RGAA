@@ -48,8 +48,14 @@ recorded, never a prompt, page content or reply.
 | `model call cost` | once per model batch | `criteria` (ids in the batch), `tier`, `outcome`, `latency_ms`, `model_calls`, `tool_calls`, `input_tokens`, `output_tokens`, `total_tokens` |
 | `page estimate cost` | once per audited page | `criteria_count`, `batches`, `failed_batches`, plus the same counters summed over the page's batches |
 
-The tokens of an audit run are the sum of its `page estimate cost` events.
-Multiply them by the provider's prices to get its cost. A batch is billed as
+The tokens of an audit run are the sum of its `page estimate cost` events;
+each one runs inside a `page_estimates` span carrying `page_url`, so a JSON log
+layer that records spans can group events by page when audits interleave.
+These sums count only the usage the provider reported: a failed call (counted
+in `failed_batches`, like a batch the circuit breaker skipped) adds zero
+tokens even if it was billed, and a successful reply without usage also adds
+zero without being flagged. Multiply them by the provider's prices to get its
+cost, as a lower bound. A batch is billed as
 one call, so tokens per criterion are the batch's tokens shared across the
 ids in `criteria`, not an exact per-criterion figure. `latency_ms` in the page
 summary is time spent in model calls: batches run concurrently, so it is

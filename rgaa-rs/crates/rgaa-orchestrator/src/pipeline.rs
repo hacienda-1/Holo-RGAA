@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
-use tracing::info;
+use tracing::{info, Instrument};
 
 use rgaa_obscura::ObscuraBridge;
 
@@ -3323,8 +3323,10 @@ async fn audit_one(
             coverage = coverage.as_str(),
             "Queueing Holo automatic estimates"
         );
+        // The span ties each `page estimate cost` event to its page when audits interleave (#797).
         agent
             .run_automatic_estimates(&holo_criteria, &page_context, &prior_results)
+            .instrument(tracing::info_span!("page_estimates", page_url = %url))
             .await
     };
 
