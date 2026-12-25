@@ -1,6 +1,7 @@
 use crate::config::AgentConfig;
 use crate::criteria_defs::VISUAL_CRITERIA;
 use crate::error::AgentError;
+use crate::metrics::CallMetrics;
 use crate::prompts::{page_discovery_preamble, PromptBuilder};
 use crate::ratelimit::{ModelTier, Ratelimiter};
 use crate::verify::{map_automatic_response, map_verdict, unresolved_automatic_results};
@@ -277,7 +278,7 @@ impl RgaaAgent {
             .chunks(BATCH_SIZE)
             .map(<[Criterion]>::to_vec)
             .collect();
-        stream::iter(batches)
+        let outcome = stream::iter(batches)
             .map(|batch| {
                 let rendered = Arc::clone(&rendered);
                 let prior_results = Arc::clone(&prior_results);
@@ -293,14 +294,14 @@ impl RgaaAgent {
                         ModelTier::Tactical
                     };
                     if self.breaker_open() {
-                        return unresolved_automatic_results(&batch, "automatic estimate circuit breaker is open");
+                        let results = unresolved_automatic_results(&batch, "automatic estimate circuit breaker is open");
+                        return (results, CallMetrics::default(), true);
                     }
                     let prompt = PromptBuilder::build_automatic_from_rendered(&batch, &rendered, &prior_results);
                     self.rate_limiter.acquire(tier).await;
-                    match self
-                        .prompt_automatic_measured(tier, &prompt, &ids)
-                        .await
-                    {
+                    let (reply, metrics) = self.prompt_automatic_measured(tier, &prompt, &ids).await;
+                    let failed = reply.is_err();
+                    let results = match reply {
                         Ok(response) => {
                             self.record_success();
                             // Same contract as the batch path below: models wrap
@@ -318,15 +319,22 @@ impl RgaaAgent {
                             tracing::warn!(criteria = %ids, error = %error, "automatic estimate failed");
                             unresolved_automatic_results(&batch, "automatic estimate provider call failed")
                         }
-                    }
+                    };
+                    (results, metrics, failed)
                 }
             })
             .buffer_unordered(self.agent_concurrency)
-            .fold(HashMap::with_capacity(criteria.len()), |mut results, batch| async move {
-                results.extend(batch);
-                results
-            })
-            .await
+            .fold(
+                (HashMap::with_capacity(criteria.len()), CallMetrics::default(), 0usize, 0usize),
+                |(mut results, total, batches, failed_batches), (batch, metrics, failed)| async move {
+                    results.extend(batch);
+                    (results, total.saturating_add(metrics), batches + 1, failed_batches + usize::from(failed))
+                },
+            )
+            .await;
+        let (results, total, batches, failed_batches) = outcome;
+        total.emit_page_summary(criteria.len(), batches, failed_batches);
+        results
     }
 
     /// Builds the agent and rate limiter.
@@ -503,18 +511,27 @@ impl RgaaAgent {
 
     /// Runs an automatic estimate on the one-shot agent that cannot launch a
     /// redundant site crawl, while recording the same per-batch cost event.
+    /// The counters come back too, for the per-page summary (#797).
     async fn prompt_automatic_measured(
         &self,
         tier: ModelTier,
         prompt: &str,
         criteria: &str,
-    ) -> Result<String, rig_agent::completion::PromptError> {
+    ) -> (
+        Result<String, rig_agent::completion::PromptError>,
+        CallMetrics,
+    ) {
         let tier_name = match tier {
             ModelTier::Tactical => "tactical",
             ModelTier::Reasoning => "reasoning",
         };
-        crate::metrics::measured_prompt(self.automatic_agent_for(tier), tier_name, prompt, criteria)
-            .await
+        crate::metrics::measured_prompt_with_metrics(
+            self.automatic_agent_for(tier),
+            tier_name,
+            prompt,
+            criteria,
+        )
+        .await
     }
 
     /// The agent bound to `tier`'s model.

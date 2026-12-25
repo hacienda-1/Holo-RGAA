@@ -32,6 +32,34 @@ evaluation does not return it. The `rig` agent path normalizes the response to
 final `text` before decoding and does not expose the thinking artifact. Audit
 verdicts and justifications use final text on both paths.
 
+## Tracking the IA cost of an audit (#797)
+
+Only the criteria judged by the model cost money; deterministic engines are
+free. Two levers keep the bill down, both already in place: the model only
+receives the criteria no engine settled (`RGAA_LLM_COVERAGE=owned`, the
+default; targeting pattern #202), and criteria go in batches of 5.
+
+Every figure comes from `tracing` events on the `rgaa_agent::metrics` target
+(`RUST_LOG=rgaa_agent::metrics=info`). Only counts and criterion ids are
+recorded, never a prompt, page content or reply.
+
+| Event | Emitted | Fields |
+|---|---|---|
+| `model call cost` | once per model batch | `criteria` (ids in the batch), `tier`, `outcome`, `latency_ms`, `model_calls`, `tool_calls`, `input_tokens`, `output_tokens`, `total_tokens` |
+| `page estimate cost` | once per audited page | `criteria_count`, `batches`, `failed_batches`, plus the same counters summed over the page's batches |
+
+The tokens of an audit run are the sum of its `page estimate cost` events.
+Multiply them by the provider's prices to get its cost. A batch is billed as
+one call, so tokens per criterion are the batch's tokens shared across the
+ids in `criteria`, not an exact per-criterion figure. `latency_ms` in the page
+summary is time spent in model calls: batches run concurrently, so it is
+larger than wall time.
+
+Typical cost: the only measured figure is the run above (7 pages, complete
+audit, 43 batches, 194 k input + 163 k output tokens, **0.45 €** on Mistral
+Large 4). Measure again before quoting a range for another provider or another
+site size.
+
 ## NVIDIA NIM (`integrate.api.nvidia.com`)
 
 | Setting | Value | Why |

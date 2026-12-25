@@ -109,6 +109,37 @@ impl CallMetrics {
         }
     }
 
+    /// Adds another run's counters, saturating; latency is summed, so it is
+    /// the time spent in model calls, not wall time under concurrency.
+    pub fn saturating_add(self, other: Self) -> Self {
+        Self {
+            input_tokens: self.input_tokens.saturating_add(other.input_tokens),
+            output_tokens: self.output_tokens.saturating_add(other.output_tokens),
+            total_tokens: self.total_tokens.saturating_add(other.total_tokens),
+            model_calls: self.model_calls.saturating_add(other.model_calls),
+            tool_calls: self.tool_calls.saturating_add(other.tool_calls),
+            latency_ms: self.latency_ms.saturating_add(other.latency_ms),
+        }
+    }
+
+    /// Emits the per-page summary of every estimate batch of one page (#797),
+    /// so the IA cost of an audit is the sum of these events, one per page.
+    pub fn emit_page_summary(&self, criteria_count: usize, batches: usize, failed_batches: usize) {
+        tracing::info!(
+            target: "rgaa_agent::metrics",
+            criteria_count,
+            batches,
+            failed_batches,
+            latency_ms = self.latency_ms,
+            model_calls = self.model_calls,
+            tool_calls = self.tool_calls,
+            input_tokens = self.input_tokens,
+            output_tokens = self.output_tokens,
+            total_tokens = self.total_tokens,
+            "page estimate cost"
+        );
+    }
+
     /// Emits the cost event for a call that returned a reply.
     pub fn emit_ok(&self, criteria: &str, tier: &str) {
         tracing::info!(
@@ -155,6 +186,29 @@ pub async fn measured_prompt(
     measured_prompt_with_diagnostics(agent, tier, prompt, criteria, false)
         .await
         .map(|(output, _)| output)
+}
+
+/// [`measured_prompt`] that also hands back the counters it emitted, so a
+/// caller can total them. A failed call reports only its latency.
+pub async fn measured_prompt_with_metrics(
+    agent: &Agent,
+    tier: &str,
+    prompt: &str,
+    criteria: &str,
+) -> (Result<String, PromptError>, CallMetrics) {
+    let started = Instant::now();
+    match agent.prompt(prompt).extended_details().await {
+        Ok(response) => {
+            let metrics = CallMetrics::from_response(&response, started.elapsed());
+            metrics.emit_ok(criteria, tier);
+            (Ok(response.output), metrics)
+        }
+        Err(e) => {
+            emit_error(criteria, tier, started.elapsed());
+            let metrics = CallMetrics::from_parts(0, 0, 0, 0, 0, started.elapsed());
+            (Err(e), metrics)
+        }
+    }
 }
 
 /// Runs a measured prompt and optionally returns readable reasoning text in a
@@ -229,6 +283,25 @@ mod tests {
         let m = CallMetrics::from_parts(0, 0, 0, 1, 0, Duration::from_secs(1));
         assert_eq!(m.total_tokens, 0);
         assert_eq!(m.latency_ms, 1000);
+    }
+
+    #[test]
+    fn page_totals_add_every_batch_and_saturate() {
+        let a = CallMetrics::from_parts(100, 20, 0, 1, 0, Duration::from_millis(10));
+        let b = CallMetrics::from_parts(50, 5, 0, 2, 1, Duration::from_millis(30));
+        let sum = [a, b]
+            .into_iter()
+            .fold(CallMetrics::default(), CallMetrics::saturating_add);
+        assert_eq!(
+            (sum.input_tokens, sum.output_tokens, sum.total_tokens),
+            (150, 25, 175)
+        );
+        assert_eq!(
+            (sum.model_calls, sum.tool_calls, sum.latency_ms),
+            (3, 1, 40)
+        );
+        let max = CallMetrics::from_parts(u64::MAX, 0, 0, 0, 0, Duration::ZERO);
+        assert_eq!(max.saturating_add(a).input_tokens, u64::MAX);
     }
 
     #[test]
