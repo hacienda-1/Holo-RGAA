@@ -504,17 +504,21 @@ jobs:
         env:
           RUSTC_WRAPPER: sccache
         run: cargo test --workspace --doc
-      # Les budgets de temps de P-01 et P-02 sont `#[ignore]` en debug : le pas
-      # « Run tests » ci-dessus ne les exécute donc jamais. `--no-tests=fail`
-      # empêche un vert à vide si l'un d'eux disparaît.
+      # Les budgets de temps de P-01 et P-02 sont `#[ignore]` en debug, celui de
+      # P-07 (§6.2, 500 ms) n'asserte qu'en `--release` : le pas « Run tests »
+      # ci-dessus ne les vérifie donc jamais. P-06 §5.1 (lang, 100 ms) n'est pas
+      # encore tenu (#1158) : à ajouter ici une fois ce ticket résolu.
+      # `--no-tests=fail` empêche un vert à vide si l'un d'eux disparaît.
       - name: Budgets de temps des plugins d'analyse (release)
-        if: contains(fromJSON(needs.changes.outputs.packages), '--workspace') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-contrast') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-colorvision')
+        if: contains(fromJSON(needs.changes.outputs.packages), '--workspace') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-contrast') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-colorvision') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-layout')
         env:
           RUSTC_WRAPPER: sccache
           CARGO_BUILD_JOBS: "2"
         run: |
           cargo nextest run --release --no-tests=fail \
             -p rgaa-analysis-contrast -p rgaa-analysis-colorvision --test perf
+          cargo nextest run --release --no-tests=fail -p rgaa-analysis-layout --lib \
+            -E 'test(=tests::geometry_budget_is_shared_by_headings_and_landmarks)'
       - name: Tests PostgreSQL PRD Compte
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/rgaa
