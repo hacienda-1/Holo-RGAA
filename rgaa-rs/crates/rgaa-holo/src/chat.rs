@@ -6,7 +6,7 @@
 //! [`LlmSettings`] rather than from a hardcoded endpoint.
 
 use crate::backend::LlmBackend;
-use crate::transport::{ChatTransport, HoloResponse};
+use crate::transport::{ChatTransport, HoloResponse, TracedCompletion};
 use async_trait::async_trait;
 use rgaa_core::{LlmProvenance, LlmSettings, RgaaError};
 
@@ -105,6 +105,18 @@ impl ChatBackend {
         self.guard()?;
         self.transport
             .complete_with_diagnostics(ChatTransport::text_messages(prompt))
+            .await
+    }
+
+    /// As [`Self::evaluate_with_diagnostics`], plus the token usage and
+    /// served model the API reported — what a comparison trial records.
+    ///
+    /// # Errors
+    /// See [`Self::evaluate_with_diagnostics`].
+    pub async fn evaluate_traced(&self, prompt: &str) -> Result<TracedCompletion, RgaaError> {
+        self.guard()?;
+        self.transport
+            .complete_traced(ChatTransport::text_messages(prompt))
             .await
     }
 }
