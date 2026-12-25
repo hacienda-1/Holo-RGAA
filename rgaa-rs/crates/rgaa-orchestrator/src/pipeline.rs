@@ -707,36 +707,6 @@ fn mechanism_is_routed_for_audit(
     audit_type.contains(criterion_id) && criterion_has_routed_mechanism(criterion_id, mechanism_id)
 }
 
-fn criterion_is_settled(criterion_id: &str, prior_results: &[CriterionResult]) -> bool {
-    let results = prior_results
-        .iter()
-        .filter(|result| result.criterion_id == criterion_id);
-    let has_decided_result = results.clone().any(|result| {
-        matches!(
-            result.status,
-            CriterionStatus::Pass | CriterionStatus::Fail | CriterionStatus::NotApplicable
-        )
-    });
-    if !has_decided_result {
-        return false;
-    }
-    let Some(tests) = RgaaCatalog::tests(criterion_id) else {
-        return true;
-    };
-    if !results.clone().any(|result| !result.tests.is_empty()) {
-        return true;
-    }
-    tests.keys().all(|test_key| {
-        EnginePlan::route_test(criterion_id, test_key).is_some_and(|route| {
-            results.clone().any(|result| {
-                result.tests.iter().any(|outcome| {
-                    outcome.test_key == *test_key && outcome_is_allowed(outcome, route.coverage)
-                })
-            })
-        })
-    })
-}
-
 fn mechanism_id(prefix: &str, criterion_id: &str) -> String {
     format!("{prefix}-{}", criterion_id.replace('.', "-"))
 }
@@ -3500,7 +3470,12 @@ fn select_holo_candidates(
     }
     let settled: std::collections::HashSet<&str> = prior_results
         .iter()
-        .filter(|result| criterion_is_settled(&result.criterion_id, prior_results))
+        .filter(|result| {
+            matches!(
+                result.status,
+                CriterionStatus::Pass | CriterionStatus::Fail | CriterionStatus::NotApplicable
+            )
+        })
         .map(|result| result.criterion_id.as_str())
         .collect();
 
@@ -3735,16 +3710,26 @@ mod routing_tests {
     /// second opinion, the merge keeps deterministic precedence.
     #[test]
     fn exhaustive_coverage_queues_every_scoped_criterion_even_when_settled() {
-        let settled = vec![deterministic_result(
+        let mut settled = vec![deterministic_result(
             "1.1",
             CriterionStatus::Fail,
             "axe-core",
         )];
+        let mut reflow = deterministic_result("10.11", CriterionStatus::Fail, "automated");
+        reflow.tests.push(TestOutcome {
+            test_key: "1".into(),
+            status: CriterionStatus::Fail,
+            source: "automated".into(),
+            evidence: Some("horizontal overflow at 320 CSS px".into()),
+        });
+        settled.push(reflow);
         let owned = select_holo_candidates(AuditType::Complet, &settled, LlmCoverage::Owned);
         let all = select_holo_candidates(AuditType::Complet, &settled, LlmCoverage::Exhaustive);
         assert_eq!(all.len(), 106);
         assert!(all.iter().any(|c| c.id == "1.1"));
         assert!(!owned.iter().any(|c| c.id == "1.1"));
+        assert!(all.iter().any(|c| c.id == "10.11"));
+        assert!(!owned.iter().any(|c| c.id == "10.11"));
         assert!(owned.len() < all.len());
         assert_eq!(
             select_holo_candidates(AuditType::Rapide, &[], LlmCoverage::Exhaustive).len(),
@@ -4160,23 +4145,6 @@ mod routing_tests {
         assert!(!ids.contains("1.2"));
         assert!(ids.contains("3.1"));
         assert!(!ids.contains("4.2"));
-    }
-
-    #[test]
-    fn a_reflow_failure_does_not_settle_the_unmeasured_10_11_test() {
-        let mut reflow = deterministic_result("10.11", CriterionStatus::Fail, "automated");
-        reflow.tests.push(TestOutcome {
-            test_key: "1".into(),
-            status: CriterionStatus::Fail,
-            source: "automated".into(),
-            evidence: Some("horizontal overflow at 320 CSS px".into()),
-        });
-
-        assert!(
-            select_holo_candidates(AuditType::Complet, &[reflow], LlmCoverage::Owned,)
-                .iter()
-                .any(|criterion| criterion.id == "10.11")
-        );
     }
 
     #[test]
