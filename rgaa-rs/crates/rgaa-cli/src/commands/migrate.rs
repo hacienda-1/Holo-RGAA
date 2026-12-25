@@ -129,8 +129,13 @@ async fn migrer_un(
         Ok(None) => return ligne(Issue::Echec, Some("absent_de_la_base_locale")),
         Err(e) => return ligne(Issue::Echec, Some(&e)),
     };
+    // Deux sérialisations en échec ne prouvent pas un contenu identique.
+    let attendu = match serde_json::to_value(&audit) {
+        Ok(valeur) => valeur,
+        Err(e) => return ligne(Issue::Echec, Some(&e.to_string())),
+    };
     let identique = |relu: &rgaa_core::AuditResult| {
-        serde_json::to_value(relu).ok() == serde_json::to_value(&audit).ok()
+        serde_json::to_value(relu).is_ok_and(|relu| relu == attendu)
     };
     // Lire d'abord : chaque POST compte sur le quota, même pour un audit déjà migré.
     match instance.get_audit(id).await {
