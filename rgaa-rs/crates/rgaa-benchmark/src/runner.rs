@@ -1,310 +1,348 @@
-//! Runner de benchmark passif multi-sites (#737).
+//! Runner de benchmark passif multi-sites (#737, #831).
 //!
-//! Orchestre le crawl (rgaa-spider), la collecte domaine (rgaa-collecteur-domaine)
-//! et optionnellement GSC pour générer un rapport comparatif.
+//! Une [`SourceSite`] observe chaque site ; le runner en tire les métriques et le rapport
+//! comparatif, sans réseau. La source publique lit le crawl (rgaa-spider) et la collecte
+//! domaine (rgaa-collecteur-domaine) ; un test lui substitue des fixtures locales.
 
 use crate::metrics::ComparisonReport as MetricsComparisonReport;
 use crate::{BenchmarkConfig, BenchmarkError, SiteBenchmarkResult};
+use chrono::{DateTime, Utc};
 use rig_core::tool::portable::PortableTool;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use tokio::sync::Semaphore;
+use std::future::Future;
 use tracing::{info, warn};
 
-/// Runner principal qui orchestre le benchmark multi-sites.
-pub struct BenchmarkRunner {
-    config: BenchmarkConfig,
-    spider: Arc<rgaa_spider::SpiderTool>,
-    semaphore: Arc<Semaphore>, // Limite la concurrence des crawls
+/// Page observée lors du crawl.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PageObservee {
+    pub statut: u16,
+    pub html: String,
 }
 
-impl BenchmarkRunner {
-    /// Crée un nouveau runner avec configuration.
+/// Ce qu'une source a pu lire d'un site, sans verdict.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ObservationSite {
+    #[serde(default)]
+    pub pages: Vec<PageObservee>,
+    /// Durée du crawl ; 0 quand la source ne la mesure pas (fixtures).
+    #[serde(default)]
+    pub crawl_duree_ms: u64,
+    #[serde(default)]
+    pub domaine: Option<crate::DomaineStats>,
+    /// `None` : `robots.txt` non lu.
+    #[serde(default)]
+    pub robots_txt_present: Option<bool>,
+    #[serde(default)]
+    pub gsc: Option<crate::GscStats>,
+    #[serde(default)]
+    pub erreurs: Vec<String>,
+}
+
+/// Observation passive d'un site (R12 : aucune collecte active chez les concurrents).
+pub trait SourceSite: Sync {
+    fn observer(
+        &self,
+        url: &str,
+        config: &BenchmarkConfig,
+        est_principal: bool,
+    ) -> impl Future<Output = ObservationSite> + Send;
+}
+
+/// Runner principal qui orchestre le benchmark multi-sites.
+pub struct BenchmarkRunner<S = SourcePublique> {
+    config: BenchmarkConfig,
+    source: S,
+}
+
+impl BenchmarkRunner<SourcePublique> {
+    /// Crée un runner qui observe les sites publics.
     pub fn new(config: BenchmarkConfig) -> Result<Self, BenchmarkError> {
-        if config.concurrents.len() > 3 {
-            return Err(BenchmarkError::TropDeConcurrents(config.concurrents.len()));
+        Self::avec_source(config, SourcePublique)
+    }
+}
+
+impl<S: SourceSite> BenchmarkRunner<S> {
+    /// Crée un runner sur une source donnée.
+    pub fn avec_source(config: BenchmarkConfig, source: S) -> Result<Self, BenchmarkError> {
+        if config.concurrents.len() > config.plafond_concurrents {
+            return Err(BenchmarkError::TropDeConcurrents(
+                config.concurrents.len(),
+                config.plafond_concurrents,
+            ));
         }
         if config.site_principal.trim().is_empty() {
             return Err(BenchmarkError::PasDeSitePrincipal);
         }
-
-        let spider = Arc::new(rgaa_spider::SpiderTool::new());
-
-        // Limiter à 2 crawls simultanés pour ne pas surcharger
-        let semaphore = Arc::new(Semaphore::new(2));
-
-        Ok(Self {
-            config,
-            spider,
-            semaphore,
-        })
+        Ok(Self { config, source })
     }
 
-    /// Lance le benchmark complet (principal + concurrents).
+    /// Lance le benchmark complet (principal + concurrents), daté de maintenant.
     pub async fn run(&self) -> Result<MetricsComparisonReport, BenchmarkError> {
+        self.run_le(Utc::now()).await
+    }
+
+    /// Lance le benchmark daté de `horodatage` : à sources égales, le rapport est identique.
+    pub async fn run_le(
+        &self,
+        horodatage: DateTime<Utc>,
+    ) -> Result<MetricsComparisonReport, BenchmarkError> {
         info!("Démarrage benchmark pour {}", self.config.site_principal);
 
         let mut all_sites = vec![self.config.site_principal.clone()];
         all_sites.extend(self.config.concurrents.clone());
+        let total = all_sites.len();
 
-        let mut results = Vec::with_capacity(all_sites.len());
-
-        // Crawl séquentiel pour respecter les limites de taux
+        let mut results = Vec::with_capacity(total);
+        // Séquentiel pour respecter les limites de taux.
         for (idx, site_url) in all_sites.into_iter().enumerate() {
             let est_principal = idx == 0;
-            let _permit = self.semaphore.acquire().await.unwrap();
-
-            info!(
-                "Benchmark site {}/{}: {}",
-                idx + 1,
-                self.config.concurrents.len() + 1,
-                site_url
-            );
-
-            match self.benchmark_site(&site_url, est_principal).await {
-                Ok(result) => results.push(result),
-                Err(e) => {
-                    warn!("Échec benchmark pour {}: {}", site_url, e);
-                    results.push(SiteBenchmarkResult {
-                        url: site_url,
-                        est_principal,
-                        metriques: Default::default(),
-                        crawl_stats: Default::default(),
-                        domaine_stats: None,
-                        gsc_stats: None,
-                        erreurs: vec![e.to_string()],
-                        timestamp: chrono::Utc::now().to_rfc3339(),
-                    });
-                }
+            info!("Benchmark site {}/{}: {}", idx + 1, total, site_url);
+            let observation = self
+                .source
+                .observer(&site_url, &self.config, est_principal)
+                .await;
+            for erreur in &observation.erreurs {
+                warn!("Benchmark {}: {}", site_url, erreur);
             }
+            // GSC ne vaut que pour le site du client, et seulement sur demande.
+            let observation = ObservationSite {
+                gsc: observation
+                    .gsc
+                    .filter(|_| est_principal && self.config.inclure_gsc),
+                ..observation
+            };
+            results.push(resultat(site_url, est_principal, observation, horodatage));
         }
 
-        let report = MetricsComparisonReport::from_results(&results, &self.config);
+        let report = MetricsComparisonReport::from_results(&results, &self.config, horodatage);
         info!(
             "Benchmark terminé pour {} (score principal: {})",
             self.config.site_principal, report.site_principal.score_global
         );
         Ok(report)
     }
+}
 
-    /// Lance le benchmark pour un site unique.
-    async fn benchmark_site(
+fn resultat(
+    url: String,
+    est_principal: bool,
+    observation: ObservationSite,
+    horodatage: DateTime<Utc>,
+) -> SiteBenchmarkResult {
+    let valides: Vec<&PageObservee> = observation
+        .pages
+        .iter()
+        .filter(|p| p.statut == 200)
+        .collect();
+    let crawl_stats = crate::CrawlStats {
+        urls_crawlées: observation.pages.len(),
+        pages_valides: valides.len(),
+        pages_erreur: observation.pages.len() - valides.len(),
+        temps_total_ms: observation.crawl_duree_ms,
+        taille_totale_octets: valides.iter().map(|p| p.html.len() as u64).sum(),
+    };
+    let metriques = calculer_metriques(
+        &valides,
+        &observation.domaine,
+        observation.robots_txt_present,
+    );
+    SiteBenchmarkResult {
+        url,
+        est_principal,
+        metriques,
+        crawl_stats,
+        domaine_stats: observation.domaine,
+        gsc_stats: observation.gsc,
+        erreurs: observation.erreurs,
+        timestamp: horodatage.to_rfc3339(),
+    }
+}
+
+fn calculer_metriques(
+    pages: &[&PageObservee],
+    domaine: &Option<crate::DomaineStats>,
+    robots_txt_present: Option<bool>,
+) -> crate::SiteMetrics {
+    let mut metrics = crate::SiteMetrics::default();
+
+    // Lectures domaine et robots.txt : indépendantes des pages crawlées.
+    if let Some(d) = domaine {
+        // 0: the certificate or HTTP read failed.
+        metrics.securite_mesuree = d.http_status != 0;
+        metrics.tls_valide = d.tls_valide;
+        metrics.spf_present = d.dns_spf;
+        metrics.dmarc_present = d.dns_dmarc;
+        metrics.mx_present = d.dns_mx;
+        metrics.hsts_present = d
+            .en_tetes_securite
+            .contains_key("strict-transport-security");
+        metrics.csp_present = d.en_tetes_securite.contains_key("content-security-policy");
+    }
+    metrics.robots_txt_present = robots_txt_present;
+
+    if pages.is_empty() {
+        return metrics;
+    }
+
+    metrics.pages_total = pages.len();
+    metrics.pages_avec_title = pages
+        .iter()
+        .filter(|p| extract_title(&p.html).is_some())
+        .count();
+    metrics.taille_moyenne_octets = pages.iter().map(|p| p.html.len()).sum::<usize>() / pages.len();
+    metrics.pages_indexables = pages.iter().filter(|p| !noindex(&p.html)).count();
+    metrics
+}
+
+/// Source réelle : crawl public, collecte domaine et `robots.txt`. GSC n'est pas encore
+/// branché (rgaa-connecteurs) : elle n'en rend jamais.
+pub struct SourcePublique;
+
+impl SourceSite for SourcePublique {
+    async fn observer(
         &self,
         url: &str,
-        est_principal: bool,
-    ) -> Result<SiteBenchmarkResult, BenchmarkError> {
-        let mut erreurs = Vec::new();
+        config: &BenchmarkConfig,
+        _est_principal: bool,
+    ) -> ObservationSite {
+        let mut observation = ObservationSite::default();
 
-        // 1. Crawl public
-        let (crawl_stats, pages_data) = match self.crawl_site(url).await {
-            Ok(r) => r,
-            Err(e) => {
-                erreurs.push(format!("crawl: {}", e));
-                (Default::default(), Vec::new())
+        match crawl_site(url, config.plafond_urls_par_site).await {
+            Ok((pages, duree)) => {
+                observation.pages = pages;
+                observation.crawl_duree_ms = duree;
             }
-        };
+            Err(e) => observation.erreurs.push(format!("crawl: {}", e)),
+        }
 
-        // 2. Collecte domaine (DNS, TLS, HTTP, headers)
-        let domaine_stats = if self.config.metriques.iter().any(|m| {
+        if config.metriques.iter().any(|m| {
             matches!(
                 m,
                 crate::MetriqueBenchmark::Securite | crate::MetriqueBenchmark::Seo
             )
         }) {
-            match self.collecte_domaine(url).await {
-                Ok(d) => Some(d),
-                Err(e) => {
-                    erreurs.push(format!("domaine: {}", e));
-                    None
-                }
-            }
-        } else {
-            None
-        };
-
-        // 3. GSC si demandé (principal seulement)
-        let gsc_stats = if est_principal && self.config.inclure_gsc {
-            self.collecte_gsc(url).await.ok()
-        } else {
-            None
-        };
-
-        // 4. Calculer métriques
-        let metriques = self.calculer_metriques(&pages_data, &domaine_stats);
-
-        Ok(SiteBenchmarkResult {
-            url: url.to_string(),
-            est_principal,
-            metriques,
-            crawl_stats,
-            domaine_stats,
-            gsc_stats,
-            erreurs,
-            timestamp: chrono::Utc::now().to_rfc3339(),
-        })
-    }
-
-    async fn crawl_site(
-        &self,
-        url: &str,
-    ) -> Result<(crate::CrawlStats, Vec<PageData>), BenchmarkError> {
-        let start = std::time::Instant::now();
-        let mut pages_data = Vec::new();
-        let mut urls_crawlées = 0;
-        let mut pages_valides = 0;
-        let mut pages_erreur = 0;
-        let mut taille_totale = 0u64;
-
-        let args = rgaa_spider::types::CrawlSiteArgs {
-            url: url.to_string(),
-            max_pages: Some(self.config.plafond_urls_par_site as u32),
-            max_depth: Some(3),
-            respect_robots_txt: Some(true),
-            concurrency_limit: Some(2),
-            request_delay_ms: Some(100),
-            request_timeout_ms: Some(30000),
-            crawl_timeout_ms: Some(60000),
-            retry_budget: Some(2),
-            url_blacklist: None,
-        };
-
-        let result: rgaa_spider::types::CrawlSiteOutput = PortableTool::call(&*self.spider, args)
-            .await
-            .map_err(|e| BenchmarkError::Spider(e.to_string()))?;
-
-        for page in result.pages {
-            urls_crawlées += 1;
-            if page.status_code == 200 {
-                pages_valides += 1;
-                taille_totale += page.html.len() as u64;
-                pages_data.push(PageData {
-                    title: extract_title(&page.html),
-                    html_size: page.html.len(),
-                });
-            } else {
-                pages_erreur += 1;
+            match collecte_domaine(url).await {
+                Ok(d) => observation.domaine = Some(d),
+                Err(e) => observation.erreurs.push(format!("domaine: {}", e)),
             }
         }
 
-        let stats = crate::CrawlStats {
-            urls_crawlées,
-            pages_valides,
-            pages_erreur,
-            temps_total_ms: start.elapsed().as_millis() as u64,
-            taille_totale_octets: taille_totale,
-        };
-
-        Ok((stats, pages_data))
-    }
-
-    async fn collecte_domaine(&self, url: &str) -> Result<crate::DomaineStats, BenchmarkError> {
-        use rgaa_collecteur_domaine::{CollecteurDomaine, ResolveurPublic};
-        let resolveur =
-            ResolveurPublic::cloudflare().map_err(|e| BenchmarkError::Collecteur(e.to_string()))?;
-        let collecte = CollecteurDomaine::collecter(url, &resolveur)
-            .await
-            .map_err(|e| BenchmarkError::Collecteur(e.to_string()))?;
-
-        // Extract data from Lecture enum using pattern matching
-        let (tls_valide, tls_expiration, http_status, redirections, en_tetes_securite) =
-            match (&collecte.preuve.certificat, &collecte.preuve.http) {
-                (
-                    rgaa_collecteur_domaine::Lecture::Lue(cert),
-                    rgaa_collecteur_domaine::Lecture::Lue(http_val),
-                ) => {
-                    let tls_valide = cert.pas_apres > chrono::Utc::now();
-                    let tls_expiration = Some(cert.pas_apres.to_rfc3339());
-                    let http_status = http_val.statut;
-                    let redirections: Vec<String> = Vec::new();
-                    let en_tetes_securite: BTreeMap<String, String> = http_val
-                        .en_tetes
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.first().cloned().unwrap_or_default()))
-                        .collect();
-                    (
-                        tls_valide,
-                        tls_expiration,
-                        http_status,
-                        redirections,
-                        en_tetes_securite,
-                    )
+        if config.metriques.contains(&crate::MetriqueBenchmark::Seo) {
+            match rgaa_collecteur_domaine::CollecteurDomaine::collecter_robots(&[url]).await {
+                Ok(c) => {
+                    observation.robots_txt_present =
+                        c.preuve.fichiers.first().and_then(|f| match &f.reponse {
+                            // RFC 9309 §2.3.1 : 4xx = absent ; 5xx ou autre = non établi.
+                            rgaa_collecteur_domaine::Lecture::Lue(r) => match r.statut {
+                                200..=299 => Some(true),
+                                400..=499 => Some(false),
+                                _ => None,
+                            },
+                            _ => None,
+                        })
                 }
-                _ => (false, None, 0, Vec::new(), BTreeMap::new()),
-            };
-
-        // Extract DNS info from Lecture enum
-        let dns_spf = match &collecte.preuve.spf {
-            rgaa_collecteur_domaine::Lecture::Lue(v) => !v.is_empty(),
-            _ => false,
-        };
-        let dns_dmarc = match &collecte.preuve.dmarc {
-            rgaa_collecteur_domaine::Lecture::Lue(v) => !v.is_empty(),
-            _ => false,
-        };
-        let dns_mx = match &collecte.preuve.mx {
-            rgaa_collecteur_domaine::Lecture::Lue(v) => !v.is_empty(),
-            _ => false,
-        };
-
-        Ok(crate::DomaineStats {
-            dns_spf,
-            dns_dmarc,
-            dns_mx,
-            tls_valide,
-            tls_expiration,
-            http_status,
-            redirections,
-            en_tetes_securite,
-        })
-    }
-
-    async fn collecte_gsc(&self, _url: &str) -> Result<crate::GscStats, BenchmarkError> {
-        // TODO: Intégrer rgaa-connecteurs quand disponible
-        Err(BenchmarkError::ConfigInvalide(
-            "GSC non encore implémenté".into(),
-        ))
-    }
-
-    fn calculer_metriques(
-        &self,
-        pages: &[PageData],
-        domaine: &Option<crate::DomaineStats>,
-    ) -> crate::SiteMetrics {
-        let mut metrics = crate::SiteMetrics::default();
-
-        if pages.is_empty() {
-            return metrics;
+                Err(e) => observation.erreurs.push(format!("robots: {}", e)),
+            }
         }
 
-        metrics.pages_total = pages.len();
-        metrics.pages_avec_title = pages.iter().filter(|p| p.title.is_some()).count();
-        metrics.taille_moyenne_octets = if !pages.is_empty() {
-            pages.iter().map(|p| p.html_size).sum::<usize>() / pages.len()
-        } else {
-            0
-        };
-
-        if let Some(d) = domaine {
-            // 0: the certificate or HTTP read failed.
-            metrics.securite_mesuree = d.http_status != 0;
-            metrics.tls_valide = d.tls_valide;
-            metrics.spf_present = d.dns_spf;
-            metrics.dmarc_present = d.dns_dmarc;
-            metrics.mx_present = d.dns_mx;
-            metrics.hsts_present = d
-                .en_tetes_securite
-                .contains_key("strict-transport-security");
-            metrics.csp_present = d.en_tetes_securite.contains_key("content-security-policy");
-        }
-
-        metrics
+        observation
     }
 }
 
-/// Données d'une page crawlée (only fields used for metrics).
-struct PageData {
-    title: Option<String>,
-    html_size: usize,
+async fn crawl_site(
+    url: &str,
+    plafond_urls: usize,
+) -> Result<(Vec<PageObservee>, u64), BenchmarkError> {
+    let start = std::time::Instant::now();
+    let args = rgaa_spider::types::CrawlSiteArgs {
+        url: url.to_string(),
+        max_pages: Some(plafond_urls as u32),
+        max_depth: Some(3),
+        respect_robots_txt: Some(true),
+        concurrency_limit: Some(2),
+        request_delay_ms: Some(100),
+        request_timeout_ms: Some(30000),
+        crawl_timeout_ms: Some(60000),
+        retry_budget: Some(2),
+        url_blacklist: None,
+    };
+
+    let result: rgaa_spider::types::CrawlSiteOutput =
+        PortableTool::call(&rgaa_spider::SpiderTool::new(), args)
+            .await
+            .map_err(|e| BenchmarkError::Spider(e.to_string()))?;
+
+    let pages = result
+        .pages
+        .into_iter()
+        .map(|p| PageObservee {
+            statut: p.status_code,
+            html: p.html,
+        })
+        .collect();
+    Ok((pages, start.elapsed().as_millis() as u64))
+}
+
+async fn collecte_domaine(url: &str) -> Result<crate::DomaineStats, BenchmarkError> {
+    use rgaa_collecteur_domaine::{CollecteurDomaine, ResolveurPublic};
+    let resolveur =
+        ResolveurPublic::cloudflare().map_err(|e| BenchmarkError::Collecteur(e.to_string()))?;
+    let collecte = CollecteurDomaine::collecter(url, &resolveur)
+        .await
+        .map_err(|e| BenchmarkError::Collecteur(e.to_string()))?;
+
+    // Extract data from Lecture enum using pattern matching
+    let (tls_valide, tls_expiration, http_status, redirections, en_tetes_securite) =
+        match (&collecte.preuve.certificat, &collecte.preuve.http) {
+            (
+                rgaa_collecteur_domaine::Lecture::Lue(cert),
+                rgaa_collecteur_domaine::Lecture::Lue(http_val),
+            ) => {
+                let tls_valide = cert.pas_apres > collecte.collectee_le;
+                let tls_expiration = Some(cert.pas_apres.to_rfc3339());
+                let http_status = http_val.statut;
+                let redirections: Vec<String> = Vec::new();
+                let en_tetes_securite: BTreeMap<String, String> = http_val
+                    .en_tetes
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.first().cloned().unwrap_or_default()))
+                    .collect();
+                (
+                    tls_valide,
+                    tls_expiration,
+                    http_status,
+                    redirections,
+                    en_tetes_securite,
+                )
+            }
+            _ => (false, None, 0, Vec::new(), BTreeMap::new()),
+        };
+
+    // Extract DNS info from Lecture enum
+    let dns_spf = match &collecte.preuve.spf {
+        rgaa_collecteur_domaine::Lecture::Lue(v) => !v.is_empty(),
+        _ => false,
+    };
+    let dns_dmarc = match &collecte.preuve.dmarc {
+        rgaa_collecteur_domaine::Lecture::Lue(v) => !v.is_empty(),
+        _ => false,
+    };
+    let dns_mx = match &collecte.preuve.mx {
+        rgaa_collecteur_domaine::Lecture::Lue(v) => !v.is_empty(),
+        _ => false,
+    };
+
+    Ok(crate::DomaineStats {
+        dns_spf,
+        dns_dmarc,
+        dns_mx,
+        tls_valide,
+        tls_expiration,
+        http_status,
+        redirections,
+        en_tetes_securite,
+    })
 }
 
 /// Extrait le title du HTML.
@@ -317,5 +355,44 @@ fn extract_title(html: &str) -> Option<String> {
         None
     } else {
         Some(title.to_string())
+    }
+}
+
+/// Une `<meta name="robots">` dont `content` porte la directive `noindex` (ou `none`).
+fn noindex(html: &str) -> bool {
+    scraper::Html::parse_document(html)
+        .tree
+        .values()
+        .filter_map(scraper::Node::as_element)
+        .filter(|e| e.name() == "meta")
+        .filter(|e| {
+            e.attr("name")
+                .is_some_and(|n| n.eq_ignore_ascii_case("robots"))
+        })
+        .filter_map(|e| e.attr("content"))
+        .flat_map(|c| c.split(','))
+        .any(|d| {
+            let d = d.trim();
+            d.eq_ignore_ascii_case("noindex") || d.eq_ignore_ascii_case("none")
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn noindex_lu_dans_la_meta_robots() {
+        assert!(noindex(
+            r#"<head><META name="robots" content="noindex, follow"></head>"#
+        ));
+        assert!(!noindex(
+            r#"<head><meta name="robots" content="index"><p>noindex</p></head>"#
+        ));
+        assert!(noindex("<meta name = 'Robots' content=none>"));
+        assert!(!noindex(
+            r#"<meta name="robots" content="index" data-x="noindex">"#
+        ));
+        assert!(!noindex("<head><title>t</title></head>"));
     }
 }

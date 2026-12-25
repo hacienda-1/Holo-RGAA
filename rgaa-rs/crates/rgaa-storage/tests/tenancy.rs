@@ -46,6 +46,7 @@ fn bundle(id: &str) -> AuditBundle {
 fn audit(id: &str) -> AuditResult {
     AuditResult {
         echantillon_propose: Vec::new(),
+        cost: None,
         audit_run: None,
         audit_id: id.to_owned(),
         url: "https://example.test".to_owned(),

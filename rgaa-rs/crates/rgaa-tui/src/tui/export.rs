@@ -221,6 +221,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rgaa-export-{}.html", std::process::id()));
         let audit = rgaa_core::AuditResult {
             echantillon_propose: Vec::new(),
+            cost: None,
             audit_run: None,
             audit_id: "test".into(),
             navigateur_audit: None,

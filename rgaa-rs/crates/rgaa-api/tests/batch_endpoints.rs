@@ -25,6 +25,10 @@ use std::time::Duration;
 fn audit(url: &str, taux: f64) -> AuditResult {
     AuditResult {
         echantillon_propose: Vec::new(),
+        cost: Some(rgaa_core::types::UrlCost {
+            session_ms: 123,
+            model_calls: 2,
+        }),
         audit_run: None,
         audit_id: format!("audit-for-{url}"),
         navigateur_audit: None,
@@ -1162,6 +1166,9 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
             .expect("persisted results");
         assert_eq!(results_body["compte_id"], compte_id.to_string());
         assert_eq!(results_body["audited"], 1);
+        assert_eq!(results_body["urls"][0]["taux_global"], expected_taux);
+        assert_eq!(results_body["urls"][0]["cost"]["session_ms"], 123);
+        assert_eq!(results_body["urls"][0]["cost"]["model_calls"], 2);
         assert_eq!(
             results_body["urls"][0]["audit_id"],
             status_body["urls"][0]["audit_id"]

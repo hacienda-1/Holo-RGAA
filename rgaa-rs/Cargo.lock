@@ -9148,8 +9148,10 @@ dependencies = [
  "rgaa-spider",
  "rig-core",
  "schemars 1.2.3",
+ "scraper",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -9157,7 +9159,6 @@ dependencies = [
  "toml",
  "tracing",
  "url",
- "uuid",
 ]
 
 [[package]]
@@ -9584,6 +9585,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "url",
 ]
 
 [[package]]

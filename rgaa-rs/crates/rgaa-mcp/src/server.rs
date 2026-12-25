@@ -654,6 +654,48 @@ pub trait AuditStorageService: Send + Sync {
     }
 }
 
+async fn stored_audit(
+    storage: &dyn AuditStorageService,
+    audit_id: &str,
+) -> Result<Option<rgaa_core::AuditResult>, ErrorData> {
+    storage
+        .get_audit(audit_id)
+        .await
+        .map_err(|e| McpFailure::execution(e).into_error_data())
+}
+
+/// The audit stored just before `audit_id` on the same URL (history is newest first).
+async fn previous_audit_id(
+    storage: &dyn AuditStorageService,
+    audit_id: &str,
+    url: &str,
+) -> Result<Option<String>, String> {
+    const PAGE: usize = 200;
+    let mut current: Option<(chrono::DateTime<chrono::Utc>, String)> = None;
+    let mut offset = 0;
+    loop {
+        let page = storage.list_audits(PAGE, offset).await?;
+        for summary in &page {
+            // The Instance API stores the id lowercase while the audit keeps its own case.
+            if summary.id.eq_ignore_ascii_case(audit_id) {
+                current = Some((summary.created_at, summary.id.clone()));
+                continue;
+            }
+            // Compare with the current audit's sort key, not its position: a save between
+            // two pages shifts OFFSET and replays newer rows on the next page.
+            if let Some((at, id)) = &current {
+                if summary.url == url && (summary.created_at, &summary.id) < (*at, id) {
+                    return Ok(Some(summary.id.clone()));
+                }
+            }
+        }
+        if page.len() < PAGE {
+            return Ok(None);
+        }
+        offset += PAGE;
+    }
+}
+
 const NO_BATCH_STORAGE: &str = "no batch storage is configured for this server";
 
 /// Backends without an append-only decision log (Instance, none) say so explicitly.
@@ -2281,6 +2323,45 @@ macro_rules! tool_router_impl {
                         urls_non_auditees: echantillon.non_auditees(&audit),
                         echantillon,
                     }))
+                }
+
+                #[tool(
+                    name = "a11y.reaudit",
+                    description = "Compare a stored audit (`audit_id`) with the previous stored audit of the same URL, or with `reference_audit_id` when given. Nothing is re-run: both audits are read from the audit history. Returns each finding as corrigée / toujours présente / régressée / nouvelle, counts per criterion and per page (site-wide elements under `transverses`), the matching rate, both conformity rates, and the reviewer decisions of the initial audit proposed for unchanged criteria (never applied). Fails with a clear message when either audit is not stored or no previous audit of that URL exists."
+                )]
+                pub async fn reaudit(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<ReauditInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<rgaa_remediation::reaudit::Reaudit>, ErrorData> {
+                    self.admit("a11y.reaudit")?;
+                    let input = request.0;
+                    let storage = self.storage_service.as_ref();
+                    let courant = stored_audit(storage, &input.audit_id)
+                        .await?
+                        .ok_or_else(|| McpFailure::invalid(format!("audit introuvable : {}", input.audit_id)).into_error_data())?;
+                    let initial = match input.reference_audit_id {
+                        Some(reference) => stored_audit(storage, &reference)
+                            .await?
+                            .ok_or_else(|| McpFailure::invalid(format!("audit de référence introuvable : {reference}")).into_error_data())?,
+                        None => {
+                            let reference = previous_audit_id(storage, &courant.audit_id, &courant.url)
+                                .await
+                                .map_err(|e| McpFailure::execution(e).into_error_data())?
+                                .ok_or_else(|| McpFailure::invalid(format!(
+                                    "aucun audit précédent de {} n'est enregistré : passez reference_audit_id",
+                                    courant.url
+                                )).into_error_data())?;
+                            stored_audit(storage, &reference)
+                                .await?
+                                .ok_or_else(|| McpFailure::invalid(format!("audit de référence introuvable : {reference}")).into_error_data())?
+                        }
+                    };
+                    let bundle = |audit: rgaa_core::AuditResult| {
+                        rgaa_core::AuditBundle::try_from(audit)
+                            .map_err(|e| McpFailure::execution(e.to_string()).into_error_data())
+                    };
+                    let comparaison = rgaa_remediation::reaudit::reaudit(&bundle(initial)?, &bundle(courant)?);
+                    Ok(rmcp::handler::server::wrapper::Json(comparaison))
                 }
 
                 #[tool(

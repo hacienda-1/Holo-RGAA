@@ -383,6 +383,29 @@ impl TryFrom<AuditResult> for AuditBundle {
             });
         }
 
+        // The orchestrator moves site-level criteria out of the pages: without this
+        // loop their violations never become findings.
+        for criterion in &result.site_criteria {
+            let also_on_a_page = page_audits.iter().any(|page| {
+                page.criteria
+                    .iter()
+                    .any(|c| c.criterion_id == criterion.criterion_id)
+            });
+            if also_on_a_page {
+                continue;
+            }
+            for violation in &criterion.violations {
+                let finding = finding_from_violation(
+                    violation,
+                    criterion,
+                    crate::types::TRANSVERSE_PAGE_URL,
+                    "site",
+                    findings.len(),
+                )?;
+                findings.push(finding);
+            }
+        }
+
         let page_count = page_audits.len();
         let total_findings = findings.len();
 
@@ -666,6 +689,7 @@ mod tests {
     fn sample_audit_result() -> crate::AuditResult {
         crate::AuditResult {
             echantillon_propose: Vec::new(),
+            cost: None,
             audit_run: None,
             audit_id: "audit-1".into(),
             url: "https://example.test".into(),
@@ -921,6 +945,35 @@ mod tests {
         assert_eq!(bundle.summary.needs_review, 1);
         assert_eq!(bundle.summary.na, 0);
         assert_eq!(bundle.summary.errors, 0);
+    }
+
+    #[test]
+    fn site_criterion_violations_become_transverse_findings_once() {
+        let mut result = sample_audit_result();
+        let page_findings = AuditBundle::try_from(result.clone())
+            .unwrap()
+            .findings
+            .len();
+        let mut site = result.pages[0].criteria[0].clone();
+        assert!(!site.violations.is_empty(), "fixture has a violation");
+        site.criterion_id = "12.2".into();
+        result.site_criteria.push(site.clone());
+        // A site criterion still listed on a page is already counted there.
+        result
+            .site_criteria
+            .push(result.pages[0].criteria[0].clone());
+
+        let bundle = AuditBundle::try_from(result).unwrap();
+
+        let site_findings: Vec<_> = bundle
+            .findings
+            .iter()
+            .filter(|f| f.url == crate::types::TRANSVERSE_PAGE_URL)
+            .collect();
+        assert_eq!(site_findings.len(), site.violations.len());
+        assert_eq!(bundle.findings.len(), page_findings + site.violations.len());
+        assert_eq!(bundle.summary.total_findings, bundle.findings.len());
+        bundle.validate().expect("ids stay unique");
     }
 
     #[test]

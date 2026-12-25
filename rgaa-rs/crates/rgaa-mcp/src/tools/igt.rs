@@ -63,6 +63,16 @@ pub struct ValiderEchantillonOutput {
     pub urls_non_auditees: Vec<String>,
 }
 
+/// Entrée de `a11y.reaudit` (#451).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ReauditInput {
+    /// Le réaudit : un audit enregistré.
+    pub audit_id: String,
+    /// L'audit initial. Absent : l'audit enregistré juste avant `audit_id` sur la même URL.
+    #[serde(default)]
+    pub reference_audit_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ListAuditsInput {
     #[serde(default = "default_audit_page_size")]
@@ -392,6 +402,7 @@ mod tests {
     fn audit_result_dto_exposes_domain_observations_and_keeps_rgaa_summary() {
         let result = AuditResult {
             echantillon_propose: Vec::new(),
+            cost: None,
             audit_run: None,
             audit_id: "seo-audit".into(),
             url: "https://example.test".into(),

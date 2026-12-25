@@ -72,6 +72,9 @@ pub struct OpportuniteGscResponse {
     pub levier_id: String,
     pub pourquoi_maintenant: Option<String>,
     pub preuves: Vec<String>,
+    /// Constats bloquants de la page cible, tirés du même audit (F-AR-8, F-CYC-2).
+    /// `None` : les preuves de l'audit n'ont pas pu être relues, blockers non vérifiés.
+    pub blockers: Option<Vec<rgaa_opportunites::Blocker>>,
 }
 
 fn offres_distinctes(
@@ -206,13 +209,22 @@ pub async fn cross_check_gsc(
                 .iter()
                 .map(rgaa_research::GapConfirme::constat)
                 .collect::<Vec<_>>();
-            let resultats = rgaa_opportunites::evaluate(
+            let mut resultats = rgaa_opportunites::evaluate(
                 &regles,
                 &catalogue,
                 &leviers,
                 &constats,
                 Utc::now().date_naive(),
             );
+            // Même preuve que l'audit de la page cible (F-CYC-2) : le bundle est
+            // dérivé de l'audit déjà lu, sans seconde lecture.
+            let blockers_verifies = match rgaa_core::AuditBundle::try_from(audit.clone()) {
+                Ok(bundle) => {
+                    rgaa_opportunites::attacher_blockers(&mut resultats, &regles, &bundle);
+                    true
+                }
+                Err(_) => false,
+            };
             offres = Some(offres_distinctes(&resultats));
             Some(
                 resultats
@@ -224,6 +236,7 @@ pub async fn cross_check_gsc(
                         levier_id: opportunite.levier_id,
                         pourquoi_maintenant: opportunite.pourquoi_maintenant,
                         preuves: opportunite.preuves,
+                        blockers: blockers_verifies.then_some(opportunite.blockers),
                     })
                     .collect::<Vec<_>>(),
             )
@@ -281,12 +294,19 @@ fn parser_configuration_aeo(
         StatusCode::PRECONDITION_FAILED,
         "registre de leviers AEO absent".into(),
     ))?;
-    let regles = rgaa_opportunites::depuis_toml(règles_toml).map_err(|_| {
+    let mut regles = rgaa_opportunites::depuis_toml(règles_toml).map_err(|_| {
         (
             StatusCode::PRECONDITION_FAILED,
             "règles AEO invalides".into(),
         )
     })?;
+    // Les règles stockées sont toujours générées par `regles_par_defaut` ; celles
+    // écrites avant #829 n'ont pas de blockers et reçoivent les cinq types par défaut.
+    for regle in &mut regles.regles {
+        if regle.est_auto_research() && regle.blockers.is_empty() {
+            regle.blockers = rgaa_opportunites::BlockerType::TOUS.to_vec();
+        }
+    }
     let catalogue = rgaa_catalogue::depuis_toml(catalogue_toml).map_err(|_| {
         (
             StatusCode::PRECONDITION_FAILED,

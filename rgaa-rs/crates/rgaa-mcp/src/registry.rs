@@ -92,7 +92,7 @@ impl CapabilityProfile {
             Self::A11y => matches!(entry.group, "a11y" | "depot" | "eaa"),
             Self::Seo => matches!(entry.group, "seo"),
             Self::Account => {
-                matches!(entry.group, "compte")
+                matches!(entry.group, "compte" | "research")
                     && !matches!(
                         entry.name,
                         "compte.creer_compte_client"
@@ -200,6 +200,7 @@ define_registry! {
     "a11y.get_audit_result" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "a11y.list_audits" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "a11y.valider_echantillon" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
+    "a11y.reaudit" => "a11y", Gated, ToolLicense::Metered(Feature::FullAudit, 1);
     "catalog.search" => "a11y", Gated, ToolLicense::Exempt;
     "a11y.lint_static" => "a11y", Gated, ToolLicense::Metered(Feature::StaticLint, 1);
     "depot.source_map" => "depot", Gated, ToolLicense::Metered(Feature::Remediation, 1);
@@ -222,7 +223,7 @@ define_registry! {
     "compte.connecteur_importer" => "compte", Gated, ToolLicense::Exempt;
     "compte.connecteur_inspecter" => "compte", Gated, ToolLicense::Exempt;
     "compte.connecteur_revoquer" => "compte", Gated, ToolLicense::Exempt;
-    "compte_proposer_recherche" => "compte", Gated, ToolLicense::Metered(Feature::Research, 1);
+    "compte_proposer_recherche" => "research", Gated, ToolLicense::Metered(Feature::Research, 1);
     "compte_demander_validation" => "compte", Gated, ToolLicense::Exempt;
     "compte.verifier_rapport" => "compte", Gated, ToolLicense::Exempt;
 }

@@ -19,6 +19,7 @@
 | `a11y.get_audit_result` | `a11y` | `minimal` | `access:full_audit` | `a11y.get_audit_result` |
 | `a11y.list_audits` | `a11y` | `minimal` | `access:full_audit` | `a11y.list_audits` |
 | `a11y.valider_echantillon` | `a11y` | `a11y` | `access:full_audit` | `a11y.valider_echantillon` |
+| `a11y.reaudit` | `a11y` | `a11y` | `metered:full_audit:1` | `a11y.reaudit` |
 | `catalog.search` | `a11y` | `minimal` | `exempt` | `catalog.search` |
 | `a11y.lint_static` | `a11y` | `a11y` | `metered:static_lint:1` | `a11y.lint_static` |
 | `depot.source_map` | `depot` | `a11y` | `metered:remediation:1` | `depot.source_map` |
@@ -41,7 +42,7 @@
 | `compte.connecteur_importer` | `compte` | `developer` | `exempt` | `compte.connecteur_importer` |
 | `compte.connecteur_inspecter` | `compte` | `account` | `exempt` | `compte.connecteur_inspecter` |
 | `compte.connecteur_revoquer` | `compte` | `developer` | `exempt` | `compte.connecteur_revoquer` |
-| `compte_proposer_recherche` | `compte` | `account` | `metered:research:1` | `compte_proposer_recherche` |
+| `compte_proposer_recherche` | `research` | `account` | `metered:research:1` | `compte_proposer_recherche` |
 | `compte_demander_validation` | `compte` | `account` | `exempt` | `compte_demander_validation` |
 | `compte.verifier_rapport` | `compte` | `account` | `exempt` | `compte.verifier_rapport` |
 

@@ -33,6 +33,7 @@ impl AuditOrchestrationService for FixedAudit {
         Box::pin(async move {
             Ok(rgaa_core::AuditResult {
                 echantillon_propose: Vec::new(),
+                cost: None,
                 audit_run: None,
                 audit_id: AUDIT_ID.to_owned(),
                 navigateur_audit: None,

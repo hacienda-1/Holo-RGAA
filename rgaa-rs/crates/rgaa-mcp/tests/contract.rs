@@ -69,6 +69,7 @@ fn exposes_every_registered_agent_tool() {
         "a11y.get_audit_result",
         "a11y.list_audits",
         "a11y.valider_echantillon",
+        "a11y.reaudit",
         "catalog.search",
         "a11y.lint_static",
         "depot.source_map",
