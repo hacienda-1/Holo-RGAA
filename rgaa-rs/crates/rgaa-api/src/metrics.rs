@@ -22,6 +22,8 @@ pub struct Metrics {
     batches_completed: AtomicU64,
     batches_failed: AtomicU64,
     batch_duration_ms: AtomicU64,
+    urls_resubmitted: AtomicU64,
+    batch_persistence_retries: AtomicU64,
     urls_done: AtomicU64,
     urls_failed: AtomicU64,
     lease_renewals: AtomicU64,
@@ -37,6 +39,8 @@ pub static METRICS: Metrics = Metrics {
     batches_completed: AtomicU64::new(0),
     batches_failed: AtomicU64::new(0),
     batch_duration_ms: AtomicU64::new(0),
+    urls_resubmitted: AtomicU64::new(0),
+    batch_persistence_retries: AtomicU64::new(0),
     urls_done: AtomicU64::new(0),
     urls_failed: AtomicU64::new(0),
     lease_renewals: AtomicU64::new(0),
@@ -95,6 +99,12 @@ impl Metrics {
             metrics: self,
             running: false,
         }
+    }
+    pub fn resubmitted(&self, urls: usize) {
+        self.urls_resubmitted.fetch_add(urls as u64, Relaxed);
+    }
+    pub fn persistence_retry(&self) {
+        self.batch_persistence_retries.fetch_add(1, Relaxed);
     }
     pub fn url_outcome(&self, ok: bool) {
         let counter = if ok {
@@ -199,6 +209,25 @@ impl Metrics {
             "Runner lease renewals that failed.",
             self.lease_failures.load(Relaxed).to_string(),
         );
+        metric(
+            "rgaa_urls_resubmitted_total",
+            "counter",
+            "Pending URLs resubmitted after lease recovery.",
+            self.urls_resubmitted.load(Relaxed).to_string(),
+        );
+        metric(
+            "rgaa_batch_persistence_retries_total",
+            "counter",
+            "Additional attempts to persist final batch state.",
+            self.batch_persistence_retries.load(Relaxed).to_string(),
+        );
+        out.push_str("# HELP rgaa_phase_duration_seconds_total Wall time spent in each URL audit phase.\n# TYPE rgaa_phase_duration_seconds_total counter\n");
+        for (phase, duration) in rgaa_orchestrator::pipeline::phase_durations() {
+            out.push_str(&format!(
+                "rgaa_phase_duration_seconds_total{{phase=\"{phase}\"}} {}\n",
+                duration.as_secs_f64()
+            ));
+        }
         out.push_str("# HELP rgaa_quota_refusals_total Batches refused for a quota.\n# TYPE rgaa_quota_refusals_total counter\n");
         out.push_str(&format!(
             "rgaa_quota_refusals_total{{quota=\"urls_mensuel\"}} {}\n",
@@ -284,6 +313,8 @@ mod tests {
     fn render_exposes_counters_gauges_and_per_organization_quotas() {
         let metrics = Metrics::default();
         metrics.batch_created();
+        metrics.resubmitted(3);
+        metrics.persistence_retry();
         let mut gauge = metrics.batch_queued();
         gauge.started();
         metrics.url_outcome(false);
@@ -298,6 +329,9 @@ mod tests {
             used: 85,
             limit: 100,
         }]);
+        assert!(text.contains("rgaa_urls_resubmitted_total 3\n"));
+        assert!(text.contains("rgaa_batch_persistence_retries_total 1\n"));
+        assert!(text.contains(r#"rgaa_phase_duration_seconds_total{phase="axe"} "#));
         assert!(text.contains("rgaa_batches_created_total 1\n"));
         assert!(text.contains("rgaa_batches_queued 0\n"));
         assert!(text.contains("rgaa_batches_running 0\n"));

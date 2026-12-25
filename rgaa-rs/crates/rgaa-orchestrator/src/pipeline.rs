@@ -591,6 +591,7 @@ pub fn assemble_site_audit(
     );
 
     AuditResult {
+        cost: None,
         audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
         navigateur_audit: None,
@@ -1304,7 +1305,7 @@ impl Orchestrator {
                     let replayed = stored.is_some();
                     let mut audit_outcome = match stored {
                         Some(audit) => Ok(audit),
-                        None => audit_one(
+                        None => measured_session(audit_one(
                             agent,
                             tool_ctx,
                             url.clone(),
@@ -1312,7 +1313,7 @@ impl Orchestrator {
                             Arc::new(|_| {}),
                             collect_full_seo,
                             excluded,
-                        )
+                        ))
                         .await
                         .map(|mut audit| {
                             audit.navigateur_audit = navigateur_audit;
@@ -1860,6 +1861,7 @@ fn seo_only_audit(
     audit_type: AuditType,
 ) -> AuditResult {
     AuditResult {
+        cost: None,
         audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
         url: url.to_owned(),
@@ -3009,6 +3011,69 @@ fn est_seo_uniquement(domains: &[AuditDomain]) -> bool {
     !domains.is_empty() && domains.iter().all(|domain| *domain == AuditDomain::Seo)
 }
 
+// First six indices follow AuditPhase::index.
+const SEO_PHASE: usize = 6;
+const SETUP_PHASE: usize = 7;
+const PHASE_NAMES: [&str; 8] = [
+    "axe",
+    "gap_fix",
+    "page_context",
+    "agent_ia_assiste",
+    "agent_partial",
+    "merging",
+    "seo",
+    "setup",
+];
+static PHASE_NS: [std::sync::atomic::AtomicU64; PHASE_NAMES.len()] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; PHASE_NAMES.len()];
+
+/// Process-wide elapsed times, with fixed labels independent of the URL or tenant.
+pub fn phase_durations() -> impl Iterator<Item = (&'static str, std::time::Duration)> {
+    PHASE_NAMES.into_iter().zip(&PHASE_NS).map(|(name, ns)| {
+        (
+            name,
+            std::time::Duration::from_nanos(ns.load(std::sync::atomic::Ordering::Relaxed)),
+        )
+    })
+}
+
+struct PhaseTimer {
+    index: usize,
+    start: std::time::Instant,
+}
+
+impl PhaseTimer {
+    fn start(index: usize) -> Self {
+        Self {
+            index,
+            start: std::time::Instant::now(),
+        }
+    }
+}
+
+impl Drop for PhaseTimer {
+    fn drop(&mut self) {
+        PHASE_NS[self.index].fetch_add(
+            self.start.elapsed().as_nanos() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+}
+
+async fn measured_session(
+    work: impl std::future::Future<Output = Result<AuditResult, String>>,
+) -> Result<AuditResult, String> {
+    // shortcut: session includes AI waits, instrument CDP for active browser time.
+    let start = std::time::Instant::now();
+    let (result, model_calls) = rgaa_agent::http::count_model_calls(work).await;
+    let mut audit = result?;
+    audit.cost = Some(rgaa_core::types::UrlCost {
+        session_ms: start.elapsed().as_millis() as u64,
+        model_calls,
+    });
+    Ok(audit)
+}
+
 async fn audit_one(
     agent: Arc<RgaaAgent>,
     tool_ctx: ToolContext,
@@ -3020,8 +3085,14 @@ async fn audit_one(
     // evaluates (#429): axe and the page context leave them out.
     transverse_exclusions: Vec<String>,
 ) -> Result<AuditResult, String> {
+    let seo_only = est_seo_uniquement(&config.domains);
+    let mut timer = PhaseTimer::start(if seo_only { SEO_PHASE } else { SETUP_PHASE });
+    let mut on_phase = |phase: AuditPhase| {
+        timer = PhaseTimer::start(phase.index());
+        on_phase(phase);
+    };
     let audit_type = config.audit_type;
-    if est_seo_uniquement(&config.domains) {
+    if seo_only {
         let urls = [url.clone()];
         let contexts = capture_seo_contexts(&urls).await;
         let rendered = contexts
@@ -3626,6 +3697,26 @@ mod routing_tests {
                 "{status} listée"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn measured_url_session_keeps_elapsed_time_without_model_calls() {
+        let before = phase_durations().nth(SETUP_PHASE).unwrap().1;
+        let audit = measured_session(async {
+            let _phase = PhaseTimer::start(SETUP_PHASE);
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            Ok(seo_only_audit(
+                "https://a.test",
+                vec![],
+                AuditType::default(),
+            ))
+        })
+        .await
+        .unwrap();
+        let cost = audit.cost.unwrap();
+        assert_eq!(cost.model_calls, 0);
+        assert!(cost.session_ms >= 4);
+        assert!(phase_durations().nth(SETUP_PHASE).unwrap().1 > before);
     }
 
     #[test]
