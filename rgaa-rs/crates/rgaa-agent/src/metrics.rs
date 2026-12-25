@@ -204,8 +204,9 @@ pub async fn measured_prompt_with_metrics(
             (Ok(response.output), metrics)
         }
         Err(e) => {
-            emit_error(criteria, tier, started.elapsed());
-            let metrics = CallMetrics::from_parts(0, 0, 0, 0, 0, started.elapsed());
+            let elapsed = started.elapsed();
+            emit_error(criteria, tier, elapsed);
+            let metrics = CallMetrics::from_parts(0, 0, 0, 0, 0, elapsed);
             (Err(e), metrics)
         }
     }
