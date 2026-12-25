@@ -88,3 +88,36 @@ async fn comparaison_par_theme_sur_les_memes_metriques() {
 
     assert_eq!(rapport.concurrents[2].erreurs, ["crawl: hôte injoignable"]);
 }
+
+#[tokio::test]
+async fn gsc_reserve_au_principal_et_domaine_lu_sans_page_valide() {
+    let mut fixtures: BTreeMap<String, ObservationSite> =
+        serde_json::from_str(include_str!("fixtures/sites.json")).unwrap();
+    let principal = fixtures["https://principal.test/"].clone();
+    // Un concurrent sans page valide, mais dont la collecte domaine et GSC ont répondu.
+    fixtures.insert(
+        "https://concurrent-c.test/".into(),
+        ObservationSite {
+            pages: Vec::new(),
+            ..principal
+        },
+    );
+    let config = BenchmarkConfig {
+        site_principal: "https://principal.test/".into(),
+        concurrents: vec!["https://concurrent-c.test/".into()],
+        ..Default::default()
+    };
+    let rapport = BenchmarkRunner::avec_source(config, SourceFixtures(fixtures))
+        .unwrap()
+        .run_le(horodatage())
+        .await
+        .unwrap();
+    assert!(
+        rapport.site_principal.gsc_stats.is_none(),
+        "inclure_gsc absent"
+    );
+    let c = &rapport.concurrents[0];
+    assert!(c.gsc_stats.is_none(), "GSC jamais chez un concurrent");
+    assert!(c.metriques.securite_mesuree);
+    assert_eq!(c.metriques.robots_txt_present, Some(true));
+}

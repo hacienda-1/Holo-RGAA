@@ -105,6 +105,13 @@ impl<S: SourceSite> BenchmarkRunner<S> {
             for erreur in &observation.erreurs {
                 warn!("Benchmark {}: {}", site_url, erreur);
             }
+            // GSC ne vaut que pour le site du client, et seulement sur demande.
+            let observation = ObservationSite {
+                gsc: observation
+                    .gsc
+                    .filter(|_| est_principal && self.config.inclure_gsc),
+                ..observation
+            };
             results.push(resultat(site_url, est_principal, observation, horodatage));
         }
 
@@ -159,19 +166,7 @@ fn calculer_metriques(
 ) -> crate::SiteMetrics {
     let mut metrics = crate::SiteMetrics::default();
 
-    if pages.is_empty() {
-        return metrics;
-    }
-
-    metrics.pages_total = pages.len();
-    metrics.pages_avec_title = pages
-        .iter()
-        .filter(|p| extract_title(&p.html).is_some())
-        .count();
-    metrics.taille_moyenne_octets = pages.iter().map(|p| p.html.len()).sum::<usize>() / pages.len();
-    metrics.pages_indexables = pages.iter().filter(|p| !noindex(&p.html)).count();
-    metrics.robots_txt_present = robots_txt_present;
-
+    // Lectures domaine et robots.txt : indépendantes des pages crawlées.
     if let Some(d) = domaine {
         // 0: the certificate or HTTP read failed.
         metrics.securite_mesuree = d.http_status != 0;
@@ -184,7 +179,19 @@ fn calculer_metriques(
             .contains_key("strict-transport-security");
         metrics.csp_present = d.en_tetes_securite.contains_key("content-security-policy");
     }
+    metrics.robots_txt_present = robots_txt_present;
 
+    if pages.is_empty() {
+        return metrics;
+    }
+
+    metrics.pages_total = pages.len();
+    metrics.pages_avec_title = pages
+        .iter()
+        .filter(|p| extract_title(&p.html).is_some())
+        .count();
+    metrics.taille_moyenne_octets = pages.iter().map(|p| p.html.len()).sum::<usize>() / pages.len();
+    metrics.pages_indexables = pages.iter().filter(|p| !noindex(&p.html)).count();
     metrics
 }
 
@@ -226,9 +233,12 @@ impl SourceSite for SourcePublique {
                 Ok(c) => {
                     observation.robots_txt_present =
                         c.preuve.fichiers.first().and_then(|f| match &f.reponse {
-                            rgaa_collecteur_domaine::Lecture::Lue(r) => {
-                                Some((200..300).contains(&r.statut))
-                            }
+                            // RFC 9309 §2.3.1 : 4xx = absent ; 5xx ou autre = non établi.
+                            rgaa_collecteur_domaine::Lecture::Lue(r) => match r.statut {
+                                200..=299 => Some(true),
+                                400..=499 => Some(false),
+                                _ => None,
+                            },
                             _ => None,
                         })
                 }
@@ -348,14 +358,23 @@ fn extract_title(html: &str) -> Option<String> {
     }
 }
 
-/// `<meta name="robots" content="…noindex…">`, repérée sans parseur HTML.
-// shortcut: lecture textuelle de la balise, à remplacer par un parseur si les faux positifs gênent.
+/// Une `<meta name="robots">` dont `content` porte la directive `noindex` (ou `none`).
 fn noindex(html: &str) -> bool {
-    let html = html.to_ascii_lowercase();
-    html.split("<meta")
-        .skip(1)
-        .filter_map(|reste| reste.split('>').next())
-        .any(|balise| balise.contains("name=\"robots\"") && balise.contains("noindex"))
+    scraper::Html::parse_document(html)
+        .tree
+        .values()
+        .filter_map(scraper::Node::as_element)
+        .filter(|e| e.name() == "meta")
+        .filter(|e| {
+            e.attr("name")
+                .is_some_and(|n| n.eq_ignore_ascii_case("robots"))
+        })
+        .filter_map(|e| e.attr("content"))
+        .flat_map(|c| c.split(','))
+        .any(|d| {
+            let d = d.trim();
+            d.eq_ignore_ascii_case("noindex") || d.eq_ignore_ascii_case("none")
+        })
 }
 
 #[cfg(test)]
@@ -369,6 +388,10 @@ mod tests {
         ));
         assert!(!noindex(
             r#"<head><meta name="robots" content="index"><p>noindex</p></head>"#
+        ));
+        assert!(noindex("<meta name = 'Robots' content=none>"));
+        assert!(!noindex(
+            r#"<meta name="robots" content="index" data-x="noindex">"#
         ));
         assert!(!noindex("<head><title>t</title></head>"));
     }
