@@ -17,6 +17,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::server::McpFailure;
 
+impl From<rgaa_linter::LintError> for McpFailure {
+    fn from(error: rgaa_linter::LintError) -> Self {
+        Self::invalid(error.to_string())
+    }
+}
+
 /// One in-memory source file.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct LintSourceInput {
@@ -87,18 +93,13 @@ impl LintStaticRequest {
         };
 
         if !self.source_files.is_empty() {
-            let files: Vec<Source> = self
-                .source_files
-                .iter()
-                .map(|path| {
-                    super::path_guard::read_document(path).map(|(resolved, content)| Source {
-                        path: resolved.display().to_string(),
-                        content,
-                    })
+            let files = self.source_files.iter().map(|path| {
+                super::path_guard::read_document(path).map(|(resolved, content)| Source {
+                    path: resolved.display().to_string(),
+                    content,
                 })
-                .collect::<Result<_, _>>()?;
-            return rgaa_linter::lint_files(&files, &options)
-                .map_err(|error| McpFailure::invalid(error.to_string()));
+            });
+            return rgaa_linter::lint_files(files, &options);
         }
         let sources: Vec<Source> = self
             .sources
