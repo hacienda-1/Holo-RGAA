@@ -769,7 +769,16 @@ pub const REFLOW_READ: &str = r#"
   const exemptAncestors = new WeakSet();
   for (const e of document.body.querySelectorAll(EXEMPT)) {
     if (!overflowsPage(e)) continue;
-    for (let ancestor = e; ancestor; ancestor = ancestor.parentElement) exemptAncestors.add(ancestor);
+    exemptAncestors.add(e);
+    // Only wrappers sized by the exempt content inherit it: a wider ancestor overflows on its own.
+    let edge = e.getBoundingClientRect().right;
+    for (let ancestor = e.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      const s = getComputedStyle(ancestor);
+      const right = ancestor.getBoundingClientRect().right;
+      if (right - parseFloat(s.paddingRight) - parseFloat(s.borderRightWidth) > edge + 1) break;
+      exemptAncestors.add(ancestor);
+      edge = right;
+    }
   }
   let exemptCount = 0;
   let ordinaryCount = 0;
