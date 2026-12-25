@@ -18,10 +18,12 @@
 | `audit.batch_result` | `a11y` | `minimal` | `access:batch` | `audit.batch_result` |
 | `a11y.get_audit_result` | `a11y` | `minimal` | `access:full_audit` | `a11y.get_audit_result` |
 | `a11y.list_audits` | `a11y` | `minimal` | `access:full_audit` | `a11y.list_audits` |
+| `a11y.valider_echantillon` | `a11y` | `a11y` | `access:full_audit` | `a11y.valider_echantillon` |
 | `catalog.search` | `a11y` | `minimal` | `exempt` | `catalog.search` |
 | `a11y.lint_static` | `a11y` | `a11y` | `metered:static_lint:1` | `a11y.lint_static` |
 | `depot.source_map` | `depot` | `a11y` | `metered:remediation:1` | `depot.source_map` |
 | `a11y.verify_fix` | `a11y` | `a11y` | `metered:remediation:1` | `a11y.verify_fix` |
+| `a11y.verify_replay` | `a11y` | `a11y` | `metered:remediation:1` | `a11y.verify_replay` |
 | `a11y.run_analysis_plugin` | `a11y` | `a11y` | `exempt` | `a11y.run_analysis_plugin` |
 | `compte.list_comptes_clients` | `compte` | `account` | `exempt` | `compte.list_comptes_clients` |
 | `compte.get_compte_client` | `compte` | `account` | `exempt` | `compte.get_compte_client` |
