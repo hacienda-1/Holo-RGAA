@@ -137,6 +137,11 @@ pub fn assemble_from_bundles(
 
 impl Brief {
     /// Propose un forfait par opportunité retenue ; seul le prix validé du catalogue est repris (R9, DC-5).
+    ///
+    /// # Errors
+    ///
+    /// [`ErreurForfait::OffreNonCitable`] si l'offre d'une opportunité est absente du catalogue ou non
+    /// validée.
     #[must_use = "le brief complété doit être utilisé"]
     pub fn avec_forfaits(
         mut self,
@@ -255,7 +260,7 @@ impl Brief {
                         prix.maximum,
                         markdown_text(&prix.devise)
                     )),
-                    None => out.push_str(" ; prix : non validé au catalogue"),
+                    None => out.push_str(" ; prix catalogue : non renseigné ou non validé"),
                 }
                 match &forfait.competences {
                     None => {}
