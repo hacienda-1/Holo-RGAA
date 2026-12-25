@@ -1866,6 +1866,37 @@ pub async fn get_batch_status(
     Ok(Json(record.status_response()))
 }
 
+async fn get_batch_report(
+    service: State<BatchService>,
+    auth: Option<Extension<crate::routes::AuthContext>>,
+    scope: axum::extract::Query<BatchReadScope>,
+    id: Path<String>,
+) -> Result<axum::response::Html<String>, StatusCode> {
+    let Json(results) = get_batch_results(service, auth, scope, id).await?;
+    let completion = match results.completion_status {
+        BatchCompletionStatus::Complete => "complète",
+        BatchCompletionStatus::Incomplete => "incomplète",
+    };
+    let pages = results.urls.iter().map(|page| {
+        let (state, reason) = match page.state {
+            UrlState::Completed => ("Audit terminé", None),
+            UrlState::Failed => ("Échec", page.error.as_deref()),
+            UrlState::Pending => ("Non testée", None),
+            UrlState::Excluded => ("Exclue", page.exclusion_reason.as_deref()),
+        };
+        (page.url.as_str(), state, reason.unwrap_or_default())
+    });
+    Ok(axum::response::Html(
+        rgaa_report::report::html::generate_campaign_html(
+            &results.campaign_id,
+            completion,
+            results.declaration_allowed,
+            results.coverage_percent,
+            pages,
+        ),
+    ))
+}
+
 pub async fn get_batch_results(
     State(service): State<BatchService>,
     auth: Option<Extension<crate::routes::AuthContext>>,
@@ -2008,6 +2039,7 @@ pub fn batch_router(service: BatchService) -> Router {
         .route("/v1/batches", post(create_batch))
         .route("/v1/batches/:id", get(get_batch_status))
         .route("/v1/batches/:id/results", get(get_batch_results))
+        .route("/v1/batches/:id/report", get(get_batch_report))
         .with_state(service)
 }
 

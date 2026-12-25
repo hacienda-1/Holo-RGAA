@@ -96,10 +96,22 @@ async fn recherche(State(faux): State<Partage>, requete: Request) -> (StatusCode
         faux.refus_401_recherche -= 1;
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "expired"})));
     }
+    let demande: Value = serde_json::from_str(&corps).unwrap();
+    if let Some(filtre) = demande["dimensionFilterGroups"][0]["filters"][0].as_object() {
+        assert_eq!(demande["dimensions"], json!(["query", "device"]));
+        assert_eq!(filtre["dimension"], "device");
+        assert_eq!(filtre["operator"], "EQUALS");
+        let mut page: Value =
+            serde_json::from_str(include_str!("fixtures/gsc-device.json")).unwrap();
+        page["rows"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|ligne| demande["startRow"] == 0 && ligne["keys"][1] == filtre["expression"]);
+        return (StatusCode::OK, Json(page));
+    }
     if let Some(pagination) = faux.pagination {
         // Serveur déterministe : les lignes portent leur rang absolu, ce qui
         // permet de vérifier le décalage `startRow` page après page.
-        let demande: Value = serde_json::from_str(&corps).unwrap();
         let debut = demande["startRow"].as_u64().unwrap_or(0) as usize;
         let limite = demande["rowLimit"].as_u64().unwrap_or(1_000) as usize;
         let total = pagination.pages * pagination.par_page;
@@ -960,4 +972,54 @@ fn pagination_invalide_refusee_avant_tout_appel() {
     assert!(SearchConsole::appel(&api, &demande).is_err());
     demande.max_lignes = 4;
     assert!(SearchConsole::appel(&api, &demande).is_ok());
+}
+
+#[tokio::test]
+async fn export_device_par_passage() {
+    let banc = banc().await;
+    let compte = Uuid::new_v4();
+    autoriser(&banc, compte, "search-console").await;
+    let mobile = demande_recherche().with_device(Device::Mobile);
+    let bureau = demande_recherche().with_device(Device::Desktop);
+    for _ in 0..2 {
+        let mut passage = banc.connecteurs.passage_recherche(compte);
+        for (demande, appareil) in [
+            (&mobile, "MOBILE"),
+            (&mobile, "MOBILE"),
+            (&bureau, "DESKTOP"),
+            (&mobile, "MOBILE"),
+        ] {
+            let export = passage
+                .importer_recherche(demande, "site", "28j")
+                .await
+                .unwrap();
+            assert_eq!(export.donnees.nombre_lignes, 1);
+            assert_eq!(export.donnees.lignes[0].cles, ["test", appareil]);
+        }
+        banc.faux.lock().unwrap().refus_jeton = true;
+        assert!(matches!(
+            passage.importer_recherche(&mobile, "site", "28j").await,
+            Err(Erreur::AutorisationRetiree)
+        ));
+        banc.faux.lock().unwrap().refus_jeton = false;
+    }
+    let offsets: Vec<_> = banc
+        .faux
+        .lock()
+        .unwrap()
+        .recus
+        .iter()
+        .filter_map(|(_, _, corps)| serde_json::from_str::<Value>(corps).ok())
+        .filter_map(|corps| corps["startRow"].as_u64())
+        .collect();
+    assert_eq!(offsets, [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]);
+}
+
+#[test]
+fn dimension_device_unique() {
+    let mut demande = demande_recherche().with_device(Device::Tablet);
+    demande.dimensions.push("device".into());
+    let (_, corps) =
+        SearchConsole::appel(&"https://example.com/".parse().unwrap(), &demande).unwrap();
+    assert_eq!(corps["dimensions"], json!(["query", "device"]));
 }
