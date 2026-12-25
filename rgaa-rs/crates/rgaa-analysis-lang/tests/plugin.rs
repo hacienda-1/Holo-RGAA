@@ -326,7 +326,8 @@ async fn proofs_never_carry_a_status_or_a_verdict() {
 /// vérifié qu'en `--release` (un build debug est 10 à 100 fois plus lent) ; en
 /// debug, le test vérifie seulement que la page est traitée. Le premier appel
 /// charge les modèles lingua : on mesure le second, comme pour une page
-/// d'un audit en cours.
+/// d'un audit en cours. La CI le lance par nom dans « Budgets de temps des
+/// plugins d'analyse (release) ».
 #[tokio::test]
 async fn a_2000_word_page_is_analysed_within_the_budget() {
     // 120 paragraphes de 18 mots (2 160 mots), dont 12 citations anglaises.
