@@ -700,6 +700,83 @@ mod tests {
         std::fs::remove_dir_all(root).expect("temporary evidence removed");
     }
 
+    struct JourneyCassette(std::collections::VecDeque<(GuidedAction, GuidedObservation)>);
+
+    impl GuidedExecutor for JourneyCassette {
+        async fn execute(
+            &mut self,
+            action: &GuidedAction,
+        ) -> Result<GuidedObservation, ObscuraError> {
+            let (expected, observation) = self.0.pop_front().expect("unexpected extra action");
+            assert_eq!(action, &expected);
+            Ok(observation)
+        }
+    }
+
+    #[tokio::test]
+    async fn atelier_boreal_replays_identical_dossiers_and_blocks_draft_export() {
+        use crate::eaa_dossier::{write_eaa_dossier_archive, EaaDossierArchiveError};
+
+        let profile = rgaa_core::EaaProfile::embedded().expect("embedded profile");
+        let corpus: serde_json::Value = serde_json::from_str(include_str!(
+            "../../rgaa-test-corpus/eaa-ecommerce/observations-v1.json"
+        ))
+        .expect("Atelier Boréal manifest");
+        let product = information_product_journey("https://atelier.invalid/product.html");
+        let replay = || async {
+            let (store, root) = evidence_store();
+            let mut cassette = JourneyCassette(
+                serde_json::from_str(include_str!(
+                    "../../rgaa-test-corpus/eaa-ecommerce/product-v1.cassette.json"
+                ))
+                .expect("product journey cassette"),
+            );
+            let mut context = dossier_context();
+            context.service_id = corpus["dataset_id"].as_str().expect("dataset ID").into();
+            let assembly = execute_eaa_service_dossier(
+                &profile,
+                context,
+                None,
+                &[(&product, None)],
+                &mut cassette,
+                Some(&store),
+            )
+            .await
+            .expect("offline replay");
+            assert!(cassette.0.is_empty());
+            let dossier = assembly.dossier;
+            for id in &product.guided_test().criterion_mapping {
+                let record = dossier
+                    .requirements
+                    .iter()
+                    .find(|r| &r.requirement_id == id)
+                    .expect("mapped requirement");
+                let measurement = record.measurement.as_ref().expect("recorded measurement");
+                assert_eq!(
+                    serde_json::to_value(measurement.outcome).expect("technical outcome"),
+                    corpus["expected_requirement_outcomes"][id.as_str()]
+                );
+                assert!(!measurement.evidence.is_empty());
+                for reference in &measurement.evidence {
+                    store
+                        .read_hashed_reference(reference)
+                        .expect("verified local evidence");
+                }
+            }
+            assert!(rgaa_report::render_eaa_dossier_html(&profile, &dossier).is_err());
+            let mut zip = std::io::Cursor::new(Vec::new());
+            assert!(matches!(
+                write_eaa_dossier_archive(&profile, &dossier, &store, &mut zip),
+                Err(EaaDossierArchiveError::NotReady(_))
+            ));
+            assert!(zip.into_inner().is_empty());
+            let bytes = serde_json::to_vec(&dossier).expect("serialized dossier");
+            std::fs::remove_dir_all(root).expect("remove replay evidence");
+            bytes
+        };
+        assert_eq!(replay().await, replay().await);
+    }
+
     #[tokio::test]
     async fn multiple_journeys_assemble_one_dossier_without_claiming_applicability() {
         let profile = rgaa_core::EaaProfile::embedded().expect("profil embarqué valide");

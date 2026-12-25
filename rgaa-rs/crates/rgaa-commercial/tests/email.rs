@@ -267,3 +267,22 @@ fn controler_approuvee_exige_une_decision_signee_favorable_sur_le_rendu_exact() 
         [Blocage::ApprobationInvalide]
     );
 }
+
+/// #961 : une opportunité envoyée garde son levier, sa source et sa date. Le
+/// brouillon approuvé fige ces octets : un retrait ou une expiration ultérieure
+/// du levier dans le registre ne peut ni les réécrire ni bloquer cet envoi.
+#[test]
+fn une_opportunite_envoyee_garde_levier_source_et_date() {
+    let brouillon = brouillon();
+    let key = ReviewSigningKey::new(b"reviewer-secret".to_vec());
+    let decision = decision(&brouillon, &key);
+    let demande = envoyer_si_approuve(&brouillon, &decision, &key).expect("déjà approuvé");
+    assert_eq!(demande.empreinte, deliverable_hash(&brouillon.octets()));
+    for attendu in [
+        "Levier : levier-fixture",
+        "Source : https://example.invalid/levier",
+        "Date : 2026-12-09",
+    ] {
+        assert!(brouillon.piece_jointe.contains(attendu), "{attendu}");
+    }
+}
