@@ -18,6 +18,7 @@
 | `audit.batch_result` | `a11y` | `minimal` | `access:batch` | `audit.batch_result` |
 | `a11y.get_audit_result` | `a11y` | `minimal` | `access:full_audit` | `a11y.get_audit_result` |
 | `a11y.list_audits` | `a11y` | `minimal` | `access:full_audit` | `a11y.list_audits` |
+| `a11y.reaudit` | `a11y` | `a11y` | `metered:full_audit:1` | `a11y.reaudit` |
 | `catalog.search` | `a11y` | `minimal` | `exempt` | `catalog.search` |
 | `a11y.lint_static` | `a11y` | `a11y` | `metered:static_lint:1` | `a11y.lint_static` |
 | `depot.source_map` | `depot` | `a11y` | `metered:remediation:1` | `depot.source_map` |
