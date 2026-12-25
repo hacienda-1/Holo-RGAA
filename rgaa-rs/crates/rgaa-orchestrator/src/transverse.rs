@@ -9,16 +9,19 @@
 //! 2. [`detect_transverse_landmarks`] retient les signatures présentes sur
 //!    **plus de 80 %** des pages (le seuil est strict, et il faut au moins deux pages) ;
 //! 3. [`exclusion_plan`] confie chaque bloc répété à la première page de
-//!    l'échantillon qui le porte : sur les autres pages, axe et le contexte
-//!    de page (donc les prompts Holo) l'ignorent. La détection tourne **avant**
+//!    l'échantillon qui le porte : sur les autres pages, axe, la mesure
+//!    déterministe de contraste et le contexte de page (donc les prompts Holo)
+//!    l'ignorent. La détection tourne **avant**
 //!    l'audit, à partir d'un seul passage local d'Obscura ;
 //! 4. une violation n'est déplacée vers la page `transverses` que si chaque
 //!    nœud possède un sélecteur unique, résolu dans un seul landmark répété du
 //!    même échantillon.
 //!
 //! Limite : les sondes de comportement (clavier, redirections, popups,
-//! écouteurs, orientation, mouvement), les règles gap-fix et la mesure de
-//! contraste portent sur la page entière et ne sont pas scopées par bloc.
+//! écouteurs, orientation, mouvement) observent la page entière (navigation,
+//! fenêtres, viewport, parcours du focus) et ne sont pas scopées par bloc ; les
+//! règles gap-fix non plus (existence à l'échelle de la page, références qui
+//! traversent les blocs).
 //!
 //! La normalisation ignore les attributs volatils (`id`, classes générées,
 //! états d'interface) : elle ne retient que les balises, rôles, libellés et

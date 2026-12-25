@@ -8971,6 +8971,7 @@ dependencies = [
  "rgaa-core",
  "rgaa-leviers",
  "rgaa-license",
+ "rgaa-local-store",
  "rgaa-obscura",
  "rgaa-opportunites",
  "rgaa-orchestrator",
