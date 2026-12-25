@@ -3073,6 +3073,8 @@ async fn measured_session(
     Ok(audit)
 }
 
+// Keep per-page audit identifiers explicit so concurrent pages stay isolated.
+#[allow(clippy::too_many_arguments)]
 async fn audit_one(
     agent: Arc<RgaaAgent>,
     tool_ctx: ToolContext,
