@@ -173,7 +173,7 @@ RGAA_INSTANCE_URL=https://instance.example RGAA_INSTANCE_API_KEY=… rgaa audit 
 - An audit already present with the same content counts as migrated, so the command can be run again after an interruption.
 - An audit whose ID exists on the Instance with different content is reported `conflit` and is not overwritten.
 - Each sent audit is read back from the Instance and compared with the Local copy before it is reported `migre`.
-- **Quota:** each migrated audit is a `POST /v1/audits` and counts as one FullAudit against the Instance quota.
+- **Quota:** each upload is a `POST /v1/audits` and counts as one FullAudit against the Instance quota. Identical audits already on the Instance require no POST.
 
 The report is a JSON array with one line per audit: `audit_id`, `issue` (`migre`, `conflit` or `echec`) and, when not migrated, `cause`.
 

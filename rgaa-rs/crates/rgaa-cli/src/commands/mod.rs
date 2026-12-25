@@ -62,7 +62,7 @@ pub enum AuditCommand {
     Review(review::ReviewArgs),
     /// Check compliance against the configured policy.
     Policy(policy::PolicyArgs),
-    /// Copy the Local audits to the configured Instance (ADR 0009, slice 4). Each migrated
+    /// Copy the Local audits to the configured Instance (ADR 0009, slice 4). Each uploaded
     /// audit counts as one FullAudit against the Instance quota.
     Migrate(migrate::MigrateArgs),
 }

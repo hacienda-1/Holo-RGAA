@@ -9,13 +9,15 @@
 use rgaa_mcp::server::{AuditStorageService, InstanceAuditStorage, LocalAuditStorage};
 use serde::Serialize;
 
-use crate::commands::{write_output, CommonArgs};
+use crate::commands::CommonArgs;
 use crate::CliError;
+use std::io::Write;
+use std::path::Path;
 
 /// Arguments de `rgaa audit migrate`.
 ///
 /// Instance cible : `RGAA_INSTANCE_URL` et `RGAA_INSTANCE_API_KEY` (ou l'entrée de trousseau
-/// `rgaa / instance_api_key`). Chaque audit migré est un `POST /v1/audits` : il compte comme
+/// `rgaa / instance_api_key`). Chaque audit envoyé est un `POST /v1/audits` : il compte comme
 /// un audit FullAudit sur le quota de l'instance.
 #[derive(Debug, clap::Args)]
 pub struct MigrateArgs {
@@ -42,27 +44,49 @@ pub struct Ligne {
     pub cause: Option<String>,
 }
 
+// Conserver le descripteur vérifié pour ne jamais rouvrir un chemin potentiellement remplacé.
+fn open_report(source: &Path, output: &Path) -> Result<same_file::Handle, CliError> {
+    let error = |e| CliError::execution(format!("ouverture du rapport de migration : {e}"));
+    let database = same_file::Handle::from_path(source)
+        .map_err(|e| CliError::execution(format!("lecture de la base locale : {e}")))?;
+    let report = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(output)
+        .and_then(same_file::Handle::from_file)
+        .map_err(error)?;
+    if report == database {
+        return Err(CliError::invalid_input(
+            "le rapport ne peut pas remplacer la base locale",
+        ));
+    }
+    Ok(report)
+}
+
 pub async fn run(args: MigrateArgs) -> Result<i32, CliError> {
     let instance = InstanceAuditStorage::from_env().map_err(CliError::invalid_input)?;
+    let output = if let Some(path) = args.common.output {
+        let source = rgaa_local_store::default_db_path()
+            .map_err(|e| CliError::execution(format!("chemin de la base locale : {e}")))?;
+        Some(open_report(&source, &path)?)
+    } else {
+        None
+    };
     let lignes = migrer(&LocalAuditStorage::read_only_from_home(), &instance).await?;
     let complet = lignes.iter().all(|l| l.issue == Issue::Migre);
     let rapport = serde_json::to_string_pretty(&lignes)
         .map_err(|e| CliError::execution(format!("rapport de migration : {e}")))?;
-    if let (Some(output), Ok(source)) = (
-        args.common.output.as_ref(),
-        rgaa_local_store::default_db_path(),
-    ) {
-        let output = std::fs::canonicalize(output).unwrap_or_else(|_| output.clone());
-        let source = std::fs::canonicalize(source).map_err(|e| {
-            CliError::execution(format!("lecture du chemin de la base locale : {e}"))
-        })?;
-        if output == source {
-            return Err(CliError::invalid_input(
-                "le rapport ne peut pas remplacer la base locale",
-            ));
+    if let Some(mut output) = output {
+        let file = output.as_file_mut();
+        let error = |e| CliError::execution(format!("écriture du rapport de migration : {e}"));
+        if file.metadata().map_err(error)?.is_file() {
+            file.set_len(0).map_err(error)?;
         }
+        file.write_all(rapport.as_bytes()).map_err(error)?;
+    } else {
+        println!("{rapport}");
     }
-    write_output(&args.common.output, &rapport)?;
     Ok(if complet { 0 } else { 1 })
 }
 
@@ -136,6 +160,19 @@ mod tests {
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Mutex;
+
+    #[test]
+    fn report_refuses_database_and_hard_links_without_truncating() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("audits.db");
+        let alias = dir.path().join("report.json");
+        std::fs::write(&source, b"sqlite").unwrap();
+        std::fs::hard_link(&source, &alias).unwrap();
+        assert!(open_report(&source, &source).is_err());
+        assert!(open_report(&source, &alias).is_err());
+        assert_eq!(std::fs::read(&source).unwrap(), b"sqlite");
+        assert!(open_report(&source, &dir.path().join("other.json")).is_ok());
+    }
 
     type Fut<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 

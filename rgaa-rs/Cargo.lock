@@ -9234,6 +9234,7 @@ dependencies = [
  "rgaa-rgesn-agent",
  "rgaa-seo",
  "rgaa-spider",
+ "same-file",
  "serde",
  "serde_json",
  "serde_yaml",
