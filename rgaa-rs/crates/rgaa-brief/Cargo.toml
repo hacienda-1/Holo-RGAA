@@ -6,8 +6,6 @@ rust-version.workspace = true
 
 [dependencies]
 chrono = { workspace = true }
+rgaa-catalogue = { path = "../rgaa-catalogue" }
 rgaa-opportunites = { path = "../rgaa-opportunites" }
 rgaa-core = { path = "../rgaa-core" }
-
-[dev-dependencies]
-rgaa-catalogue = { path = "../rgaa-catalogue" }

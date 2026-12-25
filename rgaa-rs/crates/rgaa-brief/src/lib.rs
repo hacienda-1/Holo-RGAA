@@ -3,8 +3,12 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use chrono::NaiveDate;
+use rgaa_catalogue::Catalogue;
 use rgaa_core::AuditBundle;
-use rgaa_opportunites::Opportunite;
+use rgaa_opportunites::{
+    forfait::{BaseCompetences, ErreurForfait, Forfait, Forfaits},
+    Opportunite,
+};
 
 /// Données minimales d'un compte nécessaires à l'assemblage du brief.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +67,9 @@ pub struct Brief {
     /// `None` au premier passage afin de distinguer l'absence de comparaison d'une liste vide.
     pub ecarts: Option<Vec<Ecart>>,
     pub opportunites: Vec<Opportunite>,
+    /// Forfaits proposés, dérivés d'opportunités via `rgaa-catalogue` (#832).
+    /// Vide tant que le pipeline forfaits n'a pas été appliqué.
+    pub forfaits: Vec<Forfait>,
     pub questions: Vec<Question>,
 }
 
@@ -106,6 +113,7 @@ pub fn assemble(
             .take(3)
             .cloned()
             .collect(),
+        forfaits: Vec::new(),
         questions,
     }
 }
@@ -131,6 +139,30 @@ pub fn assemble_from_bundles(
 }
 
 impl Brief {
+    /// Attache les forfaits déjà calculés depuis les opportunités validées.
+    #[must_use]
+    pub fn avec_forfaits(mut self, forfaits: Vec<Forfait>) -> Self {
+        self.forfaits = forfaits;
+        self
+    }
+
+    /// Calcule puis attache les forfaits d'opportunités via `rgaa-catalogue`
+    /// (appariement compétences et prix du catalogue validé uniquement, #832).
+    ///
+    /// # Errors
+    ///
+    /// Retourne [`ErreurForfait::OffreNonCitable`] si une offre n'est pas
+    /// présente et validée dans le catalogue.
+    pub fn avec_forfaits_depuis_opportunites(
+        self,
+        opportunites: &[Opportunite],
+        catalogue: &Catalogue,
+        base: Option<&BaseCompetences>,
+    ) -> Result<Self, ErreurForfait> {
+        let forfaits = Forfaits::depuis_opportunites(opportunites, catalogue, base)?;
+        Ok(self.avec_forfaits(forfaits))
+    }
+
     /// Produit un rendu Markdown stable pour une même entrée.
     #[must_use]
     pub fn to_markdown(&self) -> String {
@@ -215,6 +247,47 @@ impl Brief {
                 ));
             }
             out.push('\n');
+        }
+        if !self.forfaits.is_empty() {
+            out.push_str("\n## Forfaits proposés\n");
+            for forfait in &self.forfaits {
+                out.push_str(&format!(
+                    "\n- **{}** — offre `{}` ; actif : {} ; unité : {} ; preuves : {}",
+                    markdown_text(&forfait.intitule),
+                    markdown_text(&forfait.offre_id),
+                    markdown_text(&forfait.actif),
+                    markdown_text(&forfait.unite),
+                    forfait
+                        .preuves
+                        .iter()
+                        .map(|preuve| format!("`{}`", markdown_text(preuve)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+                match &forfait.prix {
+                    Some(prix) => out.push_str(&format!(
+                        " ; prix catalogue : {}–{} {}",
+                        prix.minimum,
+                        prix.maximum,
+                        markdown_text(&prix.devise)
+                    )),
+                    None => out.push_str(" ; prix catalogue non validé"),
+                }
+                if let Some(competences) = &forfait.competences {
+                    out.push_str(" ; compétences : ");
+                    out.push_str(
+                        &competences
+                            .iter()
+                            .map(|competence| markdown_text(competence))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    );
+                    if competences.is_empty() {
+                        out.push_str("aucune");
+                    }
+                }
+                out.push('\n');
+            }
         }
         out.push_str("\n## Questions à poser\n");
         if !self.questions.is_empty() {
