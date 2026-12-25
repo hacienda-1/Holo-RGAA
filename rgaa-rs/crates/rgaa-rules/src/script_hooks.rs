@@ -794,6 +794,8 @@ pub const REFLOW_READ: &str = r#"
     // Only wrappers sized by the exempt content inherit it: a wider ancestor overflows on its own.
     for (let ancestor = e.parentElement; ancestor; ancestor = ancestor.parentElement) {
       const s = getComputedStyle(ancestor);
+      // A clipping ancestor is not sized by what it clips.
+      if (s.overflowX !== 'visible') break;
       const r = ancestor.getBoundingClientRect();
       if (rtl ? r.left + parseFloat(s.paddingLeft) + parseFloat(s.borderLeftWidth) < edge.left - 1
               : r.right - parseFloat(s.paddingRight) - parseFloat(s.borderRightWidth) > edge.right + 1) break;

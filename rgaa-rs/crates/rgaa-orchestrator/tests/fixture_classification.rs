@@ -542,6 +542,10 @@ async fn reflow_fixtures_run_through_the_320px_browser_probe() {
             assert!(offenders
                 .iter()
                 .any(|entry| entry["el"] == "div#ordinary" && entry["exempt"] == false));
+            // A fixed-width block that clips a wider table overflows on its own.
+            assert!(offenders
+                .iter()
+                .any(|entry| entry["el"] == "div#clipping" && entry["exempt"] == false));
         }
         if fixture == "10.11-reflow-exempt-review" {
             let offenders = snapshots[0]["offenders"].as_array().expect("offender list");
