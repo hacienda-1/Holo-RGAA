@@ -1,0 +1,47 @@
+{
+  "https://principal.test/": {
+    "pages": [
+      { "statut": 200, "html": "<html><head><title>Accueil</title></head><body><h1>Accueil</h1></body></html>" },
+      { "statut": 200, "html": "<html><head><title>Contact</title></head><body><h1>Contact</h1></body></html>" },
+      { "statut": 404, "html": "" }
+    ],
+    "domaine": {
+      "dns_spf": true, "dns_dmarc": true, "dns_mx": true, "tls_valide": true,
+      "tls_expiration": "2027-06-01T00:00:00+00:00", "http_status": 200, "redirections": [],
+      "en_tetes_securite": { "strict-transport-security": "max-age=31536000" }
+    },
+    "robots_txt_present": true,
+    "gsc": {
+      "requetes_total": 120, "impressions_total": 5400, "clics_total": 310,
+      "position_moyenne": 8.5, "pages_indexees": 2
+    }
+  },
+  "https://concurrent-a.test/": {
+    "pages": [
+      { "statut": 200, "html": "<html><head><title>A</title><meta name=\"robots\" content=\"noindex\"></head><body>a</body></html>" },
+      { "statut": 200, "html": "<html><head></head><body>sans titre</body></html>" }
+    ],
+    "domaine": {
+      "dns_spf": true, "dns_dmarc": false, "dns_mx": true, "tls_valide": true,
+      "tls_expiration": null, "http_status": 200, "redirections": [],
+      "en_tetes_securite": {
+        "strict-transport-security": "max-age=600",
+        "content-security-policy": "default-src 'self'"
+      }
+    },
+    "robots_txt_present": false
+  },
+  "https://concurrent-b.test/": {
+    "pages": [
+      { "statut": 200, "html": "<html><head><title>B</title></head><body>b</body></html>" }
+    ],
+    "domaine": {
+      "dns_spf": false, "dns_dmarc": false, "dns_mx": false, "tls_valide": false,
+      "tls_expiration": null, "http_status": 200, "redirections": [], "en_tetes_securite": {}
+    },
+    "robots_txt_present": true
+  },
+  "https://concurrent-c.test/": {
+    "erreurs": ["crawl: hôte injoignable"]
+  }
+}

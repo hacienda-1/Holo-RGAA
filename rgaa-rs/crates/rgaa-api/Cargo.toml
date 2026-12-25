@@ -57,6 +57,7 @@ zip = { version = "=9.8.1", default-features = false }
 tempfile = "3"
 
 [dev-dependencies]
+rgaa-local-store = { path = "../rgaa-local-store" }
 toml = { workspace = true }
 # Même crate que `reqwest-egress` des dépendances : les tests parlent HTTP brut aux serveurs locaux.
 reqwest-egress = { package = "reqwest", version = "0.13", features = ["json"] }

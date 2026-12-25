@@ -220,6 +220,7 @@ mod tests {
     fn html_export_includes_site_level_criteria() {
         let path = std::env::temp_dir().join(format!("rgaa-export-{}.html", std::process::id()));
         let audit = rgaa_core::AuditResult {
+            cost: None,
             audit_run: None,
             audit_id: "test".into(),
             navigateur_audit: None,

@@ -255,6 +255,15 @@ impl AuditRun {
         run
     }
 
+    /// Ties every observation of the run to the campaign (the batch id, #1087) it was audited in.
+    #[must_use]
+    pub fn with_campaign(mut self, campaign_id: &str) -> Self {
+        for entry in &mut self.provenance {
+            entry.campaign_id = Some(campaign_id.to_owned());
+        }
+        self
+    }
+
     /// Rejects runs whose schema version differs from the supported one.
     pub fn validate_schema(&self) -> Result<(), AuditRunError> {
         if self.schema_version != AUDIT_RUN_SCHEMA_VERSION {

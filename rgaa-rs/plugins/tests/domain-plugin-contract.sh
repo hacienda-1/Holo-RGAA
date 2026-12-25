@@ -25,6 +25,17 @@ for i in "${!plugins[@]}"; do
     exit 1
   fi
 done
+research="$ROOT/rgaa-research"
+for path in .claude-plugin/plugin.json .mcp.json skills/recherche/SKILL.md commands/recherche.md agents/chercheur.md; do
+  test -f "$research/$path"
+done
+jq -e '.mcpServers["rgaa-mcp"].args == ["--groups", "research"] and (.mcpServers["rgaa-mcp"].command == "rgaa-mcp")' "$research/.mcp.json" >/dev/null
+jq -e '(.dependencies // []) | length == 0' "$research/.claude-plugin/plugin.json" >/dev/null
+grep -Fq 'compte_proposer_recherche' "$research/skills/recherche/SKILL.md"
+if grep -rniE '€|euros?|prix|montant|regle[_ -]?id|opportunit' "$research/skills"; then
+  echo "domain plugin contains business logic: rgaa-research" >&2
+  exit 1
+fi
 compte="$ROOT/rgaa-compte"
 for path in .claude-plugin/plugin.json commands/brief.md commands/auditer-actif.md skills/brief/SKILL.md skills/onboarding/SKILL.md skills/cartographie/SKILL.md skills/strategie/SKILL.md skills/commercial/SKILL.md skills/veille/SKILL.md agents/onboarding.md agents/cartographie.md agents/stratege.md agents/commercial.md agents/veille.md; do
   test -f "$compte/$path"

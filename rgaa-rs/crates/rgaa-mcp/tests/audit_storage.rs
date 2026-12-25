@@ -32,6 +32,7 @@ impl AuditOrchestrationService for FixedAudit {
         let url = url.to_owned();
         Box::pin(async move {
             Ok(rgaa_core::AuditResult {
+                cost: None,
                 audit_run: None,
                 audit_id: AUDIT_ID.to_owned(),
                 navigateur_audit: None,
