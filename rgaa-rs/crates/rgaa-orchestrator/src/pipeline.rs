@@ -3321,6 +3321,7 @@ async fn audit_one(
         .collect();
     let estimate_results = request_holo_estimates(
         agent.as_ref(),
+        url,
         audit_type,
         &page_context,
         &prior_results,
@@ -3443,13 +3444,14 @@ impl EstimateAgent for RgaaAgent {
 /// Step 4 of a page audit: ask the agent for estimates on Holo's unresolved routes only.
 async fn request_holo_estimates(
     agent: &impl EstimateAgent,
+    url: &str,
     audit_type: AuditType,
     page_context: &PageContext,
     prior_results: &[CriterionResult],
     coverage: LlmCoverage,
 ) -> HashMap<String, CriterionResult> {
     if !agent.allows_model_calls() {
-        info!("LLM mode is off: skip model estimates");
+        info!(url, "LLM mode is off: skip model estimates");
         return HashMap::new();
     }
     let holo_criteria = select_holo_candidates(audit_type, prior_results, coverage);
@@ -4304,6 +4306,7 @@ mod routing_tests {
 
         request_holo_estimates(
             &agent,
+            "https://example.test/",
             AuditType::Complet,
             &empty_page_context(),
             &[],
@@ -4320,6 +4323,7 @@ mod routing_tests {
         ];
         request_holo_estimates(
             &agent,
+            "https://example.test/",
             AuditType::Complet,
             &empty_page_context(),
             &settled,
@@ -4339,6 +4343,7 @@ mod routing_tests {
 
         let results = request_holo_estimates(
             &agent,
+            "https://example.test/",
             AuditType::Complet,
             &empty_page_context(),
             &[],
