@@ -1318,6 +1318,10 @@ impl Orchestrator {
                         .await
                         .map(|mut audit| {
                             audit.navigateur_audit = navigateur_audit;
+                            // audit_one's SEO-only early return keeps its own id.
+                            if let Some(id) = &item_audit_id {
+                                audit.audit_id = id.clone();
+                            }
                             if include_rgaa_run {
                                 if let Some((organization_id, Some(account_id))) = org_id {
                                     let run = rgaa_core::AuditRun::from_rgaa_result(
