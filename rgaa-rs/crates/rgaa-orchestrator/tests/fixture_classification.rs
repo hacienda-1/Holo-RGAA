@@ -520,6 +520,7 @@ async fn reflow_fixtures_run_through_the_320px_browser_probe() {
             .await
             .expect("rendered reflow observation");
         assert_eq!(snapshots.len(), 1, "{fixture}");
+        assert_eq!(snapshots[0]["iw"], 320, "{fixture}: viewport override");
         let observed = rgaa_rules::script_hooks::parse_reflow_observation(&snapshots);
         assert_eq!(
             observed

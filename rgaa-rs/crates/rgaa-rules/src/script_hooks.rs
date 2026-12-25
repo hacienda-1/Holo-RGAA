@@ -739,13 +739,14 @@ pub fn orientation_results(finding: Option<&RedirectFinding>) -> HashMap<String,
 /// the audit viewport (the old snippet compared to a hardcoded 320 without resizing).
 pub const REFLOW_VIEWPORTS: [(u32, u32); 1] = [(320, 256)];
 
-/// Viewport width, document scroll width and the visible elements whose right edge passes
-/// the viewport. `exempt` marks content RGAA allows to scroll in two dimensions or a wrapper
-/// that may be overflowing because of that content.
+/// Inner viewport width, available document width, scroll width and visible elements whose
+/// right edge passes the available width. `exempt` marks content RGAA allows to scroll in
+/// two dimensions or a wrapper that may be overflowing because of that content.
 pub const REFLOW_READ: &str = r#"
 (() => {
   const root = document.documentElement;
   const w = root.clientWidth;
+  const iw = window.innerWidth;
   const EXEMPT = 'table, pre, code, canvas, video, iframe, svg, map, img[usemap], [role=application]';
   const offenders = [];
   const exemptAncestors = new WeakSet();
@@ -760,7 +761,8 @@ pub const REFLOW_READ: &str = r#"
     if (getComputedStyle(e).visibility === 'hidden') continue;
     let clipped = false;
     for (let ancestor = e.parentElement; ancestor; ancestor = ancestor.parentElement) {
-      if (getComputedStyle(ancestor).overflowX !== 'visible') { clipped = true; break; }
+      const overflowX = getComputedStyle(ancestor).overflowX;
+      if (overflowX === 'hidden' || overflowX === 'clip') { clipped = true; break; }
     }
     if (clipped) continue;
     const exempt = !!e.closest(EXEMPT) || exemptAncestors.has(e);
@@ -772,7 +774,7 @@ pub const REFLOW_READ: &str = r#"
     if (exempt) exemptCount++; else ordinaryCount++;
     if (exemptCount >= 50 && ordinaryCount >= 50) break;
   }
-  return JSON.stringify({ w, sw: root.scrollWidth, offenders });
+  return JSON.stringify({ iw, w, sw: root.scrollWidth, offenders });
 })()
 "#;
 
@@ -780,15 +782,16 @@ pub const REFLOW_READ: &str = r#"
 /// ordinary content fails; scroll caused only by tables, code, media or maps is review (the
 /// two-dimensional exemption needs a human). Never passes: silence does not prove test 10.11.2
 /// (horizontal-reading pages) nor content loss hidden by `overflow: hidden`.
-/// `None` when the override did not take (width ≠ 320) or nothing overflows.
+/// `None` when the override did not take (`innerWidth` ≠ 320) or nothing overflows.
 #[must_use]
 pub fn parse_reflow_observation(snapshots: &[serde_json::Value]) -> Option<RedirectFinding> {
     let [snapshot] = snapshots else {
         return None;
     };
+    let iw = snapshot.get("iw").and_then(serde_json::Value::as_u64)?;
     let w = snapshot.get("w").and_then(serde_json::Value::as_u64)?;
     let sw = snapshot.get("sw").and_then(serde_json::Value::as_u64)?;
-    if w != u64::from(REFLOW_VIEWPORTS[0].0) || sw <= w + 1 {
+    if iw != u64::from(REFLOW_VIEWPORTS[0].0) || sw <= w + 1 {
         return None;
     }
     let offenders = snapshot.get("offenders")?.as_array()?;
@@ -1219,7 +1222,7 @@ mod tests {
     #[test]
     fn reflow_at_320_fails_ordinary_overflow_and_reviews_exempt_content() {
         let snap = |w: u64, sw: u64, offenders: serde_json::Value| {
-            [json!({"w": w, "sw": sw, "offenders": offenders})]
+            [json!({"iw": 320, "w": w, "sw": sw, "offenders": offenders})]
         };
         let wide = snap(320, 1200, json!([{"el": "main", "exempt": false}]));
         let finding = parse_reflow_observation(&wide).unwrap();
@@ -1250,6 +1253,20 @@ mod tests {
             parse_reflow_observation(&snap(1280, 1600, json!([{"el": "main", "exempt": false}]))),
             None
         );
+        let scrollbar_reduced_width = snap(305, 1200, json!([{"el": "main", "exempt": false}]));
+        assert_eq!(
+            parse_reflow_observation(&scrollbar_reduced_width)
+                .unwrap()
+                .status,
+            PartialProbeStatus::Fail
+        );
+        let override_did_not_take = [json!({
+            "iw": 1280,
+            "w": 320,
+            "sw": 1600,
+            "offenders": [{"el": "main", "exempt": false}]
+        })];
+        assert_eq!(parse_reflow_observation(&override_did_not_take), None);
         assert!(reflow_results(None).is_empty());
     }
 
