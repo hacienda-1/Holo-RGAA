@@ -2618,6 +2618,58 @@ async fn llms_txt_observation(origin: &str) -> DomainObservation {
     llms_txt_collecte(origin).await.0
 }
 
+/// Traduit la collecte `llms.txt` en observation `seo` et en fichier lu pour `rgaa-seo`.
+fn llms_txt_depuis_collecte(
+    collection: rgaa_collecteur_domaine::CollecteLlmsTxt,
+) -> (DomainObservation, Option<rgaa_seo::Fichier>) {
+    let proof = collection.preuve;
+    let state = match proof.etat {
+        rgaa_collecteur_domaine::EtatLlmsTxt::Lu
+            if proof
+                .statut_http
+                .is_some_and(|status| (200..300).contains(&status)) =>
+        {
+            "observed"
+        }
+        rgaa_collecteur_domaine::EtatLlmsTxt::Incomplet => "needs_review",
+        rgaa_collecteur_domaine::EtatLlmsTxt::Echec
+            if proof
+                .statut_http
+                .is_some_and(|status| matches!(status, 404 | 410)) =>
+        {
+            "needs_review"
+        }
+        rgaa_collecteur_domaine::EtatLlmsTxt::Echec => "unknown",
+        rgaa_collecteur_domaine::EtatLlmsTxt::Lu => "needs_review",
+    };
+    let subject_url = proof
+        .url_finale
+        .clone()
+        .unwrap_or(proof.url_demandee.clone());
+    let fichier = proof.statut_http.and_then(|statut| {
+        crate::seo_controles::fichier_lu(
+            &proof.url_demandee,
+            proof.url_finale.as_deref(),
+            statut,
+            collection.type_contenu.as_deref(),
+            &collection.contenu,
+            proof.complete,
+        )
+    });
+    let observation = DomainObservation {
+        domain: AuditDomain::Seo,
+        subject_url,
+        source: "llms.txt".into(),
+        state: state.into(),
+        detail: serde_json::to_value(&proof)
+            .unwrap_or_else(|_| serde_json::json!({ "reason": "preuve non sérialisable" })),
+        observed_at: proof.lue_le.to_rfc3339(),
+        complete: proof.complete && (200..300).contains(&proof.statut_http.unwrap_or(0)),
+        evidence_sha256: proof.sha256,
+    };
+    (observation, fichier)
+}
+
 /// L'observation `llms.txt` et le fichier lu pour `rgaa-seo` (même collecte).
 async fn llms_txt_collecte(origin: &str) -> (DomainObservation, Option<rgaa_seo::Fichier>) {
     let fallback_url = url::Url::parse(origin)
@@ -2626,54 +2678,7 @@ async fn llms_txt_collecte(origin: &str) -> (DomainObservation, Option<rgaa_seo:
         .map(|url| url.to_string())
         .unwrap_or_else(|| origin.to_owned());
     match rgaa_collecteur_domaine::collecter_llms_txt(origin).await {
-        Ok(collection) => {
-            let proof = collection.preuve;
-            let state = match proof.etat {
-                rgaa_collecteur_domaine::EtatLlmsTxt::Lu
-                    if proof
-                        .statut_http
-                        .is_some_and(|status| (200..300).contains(&status)) =>
-                {
-                    "observed"
-                }
-                rgaa_collecteur_domaine::EtatLlmsTxt::Incomplet => "needs_review",
-                rgaa_collecteur_domaine::EtatLlmsTxt::Echec
-                    if proof
-                        .statut_http
-                        .is_some_and(|status| matches!(status, 404 | 410)) =>
-                {
-                    "needs_review"
-                }
-                rgaa_collecteur_domaine::EtatLlmsTxt::Echec => "unknown",
-                rgaa_collecteur_domaine::EtatLlmsTxt::Lu => "needs_review",
-            };
-            let subject_url = proof
-                .url_finale
-                .clone()
-                .unwrap_or(proof.url_demandee.clone());
-            let fichier = proof.statut_http.and_then(|statut| {
-                crate::seo_controles::fichier_lu(
-                    &proof.url_demandee,
-                    proof.url_finale.as_deref(),
-                    statut,
-                    collection.type_contenu.as_deref(),
-                    &collection.contenu,
-                    proof.complete,
-                )
-            });
-            let observation = DomainObservation {
-                domain: AuditDomain::Seo,
-                subject_url,
-                source: "llms.txt".into(),
-                state: state.into(),
-                detail: serde_json::to_value(&proof)
-                    .unwrap_or_else(|_| serde_json::json!({ "reason": "preuve non sérialisable" })),
-                observed_at: proof.lue_le.to_rfc3339(),
-                complete: proof.complete && (200..300).contains(&proof.statut_http.unwrap_or(0)),
-                evidence_sha256: proof.sha256,
-            };
-            (observation, fichier)
-        }
+        Ok(collection) => llms_txt_depuis_collecte(collection),
         Err(error) => (
             DomainObservation {
                 domain: AuditDomain::Seo,
@@ -3464,6 +3469,87 @@ fn select_holo_candidates(
 #[cfg(test)]
 mod routing_tests {
     use super::*;
+
+    fn collecte_llms(
+        etat: rgaa_collecteur_domaine::EtatLlmsTxt,
+        statut: Option<u16>,
+        corps: &str,
+        url_finale: Option<&str>,
+    ) -> rgaa_collecteur_domaine::CollecteLlmsTxt {
+        use rgaa_collecteur_domaine::{CollecteLlmsTxt, EtatLlmsTxt, PreuveLlmsTxt};
+        let complete = etat == EtatLlmsTxt::Lu;
+        let lu = !corps.is_empty();
+        CollecteLlmsTxt {
+            preuve: PreuveLlmsTxt {
+                url_demandee: "https://exemple.fr/llms.txt".into(),
+                url_finale: url_finale.map(str::to_owned),
+                statut_http: statut,
+                content_length: None,
+                taille_decodee_octets: complete.then_some(corps.len() as u64),
+                taille_decodee_minimale_octets: None,
+                octets_conserves: corps.len(),
+                sha256: lu.then(|| "abc123".to_string()),
+                complete,
+                etat,
+                raison: None,
+                lue_le: chrono::Utc::now(),
+            },
+            contenu: corps.into(),
+            type_contenu: Some("text/plain".into()),
+        }
+    }
+
+    #[test]
+    fn llms_txt_expose_statut_url_finale_empreinte_et_ne_conclut_que_si_complet() {
+        use rgaa_collecteur_domaine::EtatLlmsTxt::{Echec, Incomplet, Lu};
+        let finale = "https://exemple.fr/ia/llms.txt";
+        let cas = [
+            (Lu, Some(200), "# Site", "observed", true, Some(finale)),
+            (Lu, Some(204), "x", "observed", true, Some(finale)),
+            (
+                Incomplet,
+                Some(200),
+                "x",
+                "needs_review",
+                false,
+                Some(finale),
+            ),
+            (
+                Incomplet,
+                Some(206),
+                "x",
+                "needs_review",
+                false,
+                Some(finale),
+            ),
+            (Echec, Some(404), "", "needs_review", false, Some(finale)),
+            (Echec, Some(410), "", "needs_review", false, Some(finale)),
+            (Echec, Some(500), "", "unknown", false, Some(finale)),
+            (Echec, None, "", "unknown", false, None),
+        ];
+        for (etat, statut, corps, etat_attendu, complete, url_finale) in cas {
+            let (obs, _) =
+                llms_txt_depuis_collecte(collecte_llms(etat.clone(), statut, corps, url_finale));
+            let nom = format!("{etat:?} {statut:?}");
+            assert_eq!(obs.domain, AuditDomain::Seo, "{nom}");
+            assert_eq!(obs.source, "llms.txt", "{nom}");
+            assert_eq!(obs.state, etat_attendu.into(), "{nom}");
+            assert_eq!(obs.complete, complete, "{nom}");
+            assert_eq!(
+                obs.subject_url,
+                url_finale.unwrap_or("https://exemple.fr/llms.txt"),
+                "{nom}"
+            );
+            assert_eq!(
+                obs.detail["statut_http"],
+                serde_json::json!(statut),
+                "{nom}"
+            );
+            assert_eq!(obs.detail["octets_conserves"], corps.len(), "{nom}");
+            assert_eq!(obs.evidence_sha256.is_some(), !corps.is_empty(), "{nom}");
+            assert!(!obs.observed_at.is_empty(), "{nom}");
+        }
+    }
 
     #[test]
     fn json_ld_tronque_impose_une_revue_meme_si_le_html_est_identique() {
