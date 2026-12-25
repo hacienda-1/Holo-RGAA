@@ -1311,6 +1311,7 @@ impl Orchestrator {
                             Arc::new(|_| {}),
                             collect_full_seo,
                             excluded,
+                            item_audit_id.clone(),
                         )
                         .await
                         .map(|mut audit| {
@@ -1460,6 +1461,7 @@ impl Orchestrator {
                     on_phase,
                     true,
                     Vec::new(),
+                    None,
                 )
                 .await?;
                 audit.navigateur_audit = navigateur_audit;
@@ -3009,6 +3011,7 @@ async fn audit_one(
     // `kind:hash` signatures of the transverse blocks another page already
     // evaluates (#429): axe and the page context leave them out.
     transverse_exclusions: Vec<String>,
+    audit_id: Option<String>,
 ) -> Result<AuditResult, String> {
     let audit_type = config.audit_type;
     if est_seo_uniquement(&config.domains) {
@@ -3022,6 +3025,8 @@ async fn audit_one(
         observations.push(llms_txt_observation(&url).await);
         return Ok(seo_only_audit(&url, observations, audit_type));
     }
+    let audit_id = audit_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let page_id = uuid::Uuid::new_v4().to_string();
     let start = std::time::Instant::now();
     info!(url, audit_type = audit_type.as_str(), "Starting audit");
 
@@ -3325,10 +3330,10 @@ async fn audit_one(
             coverage = coverage.as_str(),
             "Queueing Holo automatic estimates"
         );
-        // The span ties each `page estimate cost` event to its page when audits interleave (#797).
+        // Keep model cost events attributable without logging the audited URL (#797).
         agent
             .run_automatic_estimates(&holo_criteria, &page_context, &prior_results)
-            .instrument(tracing::info_span!("page_estimates", page_url = %url))
+            .instrument(tracing::info_span!("page_estimates", audit_id, page_id))
             .await
     };
 
@@ -3361,6 +3366,7 @@ async fn audit_one(
         start.elapsed().as_millis() as u64,
         audit_type,
     );
+    result.audit_id = audit_id;
     if config.domains.contains(&AuditDomain::Seo) {
         if collect_full_seo {
             let urls = [result.url.clone()];

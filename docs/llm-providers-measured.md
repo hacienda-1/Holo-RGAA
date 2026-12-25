@@ -42,8 +42,9 @@ default; targeting pattern #202), and criteria go in batches of 5.
 Every figure comes from `tracing` events on the `rgaa_agent::metrics` target
 (`RUST_LOG=rgaa_agent::metrics=info,rgaa_orchestrator=info`; the second
 directive keeps the `page_estimates` span, whose target is `rgaa_orchestrator`).
-Only counts, criterion ids and the audited page's public URL are recorded,
-never a prompt, page content or reply.
+The cost events and their `page_estimates` span record only counts, criterion
+ids and opaque audit/page identifiers, never the audited URL, a prompt, page
+content or reply.
 
 | Event | Emitted | Fields |
 |---|---|---|
@@ -51,17 +52,20 @@ never a prompt, page content or reply.
 | `page estimate cost` | once per audited page | `criteria_count`, `batches`, `failed_batches`, plus the same counters summed over the page's batches |
 
 The tokens of an audit run are the sum of its `page estimate cost` events;
-each one runs inside a `page_estimates` span carrying `page_url`, so a JSON log
-layer that records spans can group events by page when audits interleave.
-These sums count only the usage the provider reported: a failed call (counted
-in `failed_batches`, like a batch the circuit breaker skipped) adds zero
-tokens even if it was billed, and a successful reply without usage also adds
-zero without being flagged. Multiply them by the provider's prices to get its
-cost, as a lower bound. A batch is billed as
-one call, so tokens per criterion are the batch's tokens shared across the
-ids in `criteria`, not an exact per-criterion figure. `latency_ms` in the page
-summary is time spent in model calls: batches run concurrently, so it is
-larger than wall time.
+each one runs inside a `page_estimates` span carrying opaque `audit_id` and
+`page_id` fields, so a JSON log layer that records spans can group events by
+page when audits interleave without recording the audited URL. These sums
+count only the usage the provider reported: a failed call adds zero tokens
+even if it was billed, and a successful reply without usage also adds zero.
+`failed_batches` counts batches with no usable verdicts, including prompt
+errors, batches skipped by the circuit breaker, and replies that yield no
+usable verdict; a partially usable batch is not counted. Multiply the
+reported tokens by the provider's prices to get its cost, as a lower bound. A
+batch is billed as one call, so tokens per criterion are the batch's tokens
+shared across the ids in `criteria`, not an exact per-criterion figure.
+`latency_ms` in the page summary is the sum of measured prompt durations. It
+can exceed page wall time when calls overlap, but sequential calls or time
+outside the prompt timer can make it smaller.
 
 Typical cost: the only measured figure is the run above (7 pages, complete
 audit, 43 batches, 194 k input + 163 k output tokens, **0.45 €** on Mistral

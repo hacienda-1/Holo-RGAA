@@ -42,6 +42,12 @@ fn tier_for(criterion_id: &str) -> ModelTier {
     }
 }
 
+fn failed_batch(results: &HashMap<String, CriterionResult>) -> bool {
+    results
+        .values()
+        .all(|result| result.automated_verdict.is_none())
+}
+
 /// Batch evaluation response from the LLM
 #[derive(Deserialize, Debug, Clone)]
 struct BatchEvaluationResponse {
@@ -300,7 +306,6 @@ impl RgaaAgent {
                     let prompt = PromptBuilder::build_automatic_from_rendered(&batch, &rendered, &prior_results);
                     self.rate_limiter.acquire(tier).await;
                     let (reply, metrics) = self.prompt_automatic_measured(tier, &prompt, &ids).await;
-                    let failed = reply.is_err();
                     let results = match reply {
                         Ok(response) => {
                             self.record_success();
@@ -320,6 +325,7 @@ impl RgaaAgent {
                             unresolved_automatic_results(&batch, "automatic estimate provider call failed")
                         }
                     };
+                    let failed = failed_batch(&results);
                     (results, metrics, failed)
                 }
             })
@@ -1007,6 +1013,32 @@ mod batch_tests {
             .and_then(|a| serde_json::from_str(a).ok())
             .or_else(|| serde_json::from_str(text).ok())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn failed_batch_means_no_usable_automated_verdicts() {
+        let criteria = [
+            rgaa_core::RgaaCriteria::find("1.1")
+                .expect("1.1 is in the catalog")
+                .clone(),
+            rgaa_core::RgaaCriteria::find("3.1")
+                .expect("3.1 is in the catalog")
+                .clone(),
+        ];
+        let unresolved = map_automatic_response(&criteria, "[]");
+        assert!(failed_batch(&unresolved));
+
+        let usable = map_automatic_response(
+            &criteria,
+            r#"[{"criterion_id":"1.1","verdict":"pass","confidence":0.9,"justification":"ok"}]"#,
+        );
+        assert!(!failed_batch(&usable));
+
+        let partial = map_automatic_response(
+            &criteria,
+            r#"[{"criterion_id":"1.1","verdict":"pass","confidence":0.9,"justification":"ok"}]"#,
+        );
+        assert!(!failed_batch(&partial));
     }
 
     #[test]
