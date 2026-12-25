@@ -2,8 +2,8 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use uuid::Uuid;
 
 /// Métriques de benchmark disponibles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -19,6 +19,24 @@ pub enum MetriqueBenchmark {
     Seo,
     /// RGAA / accessibilité (critères automatiques).
     Accessibilite,
+}
+
+impl MetriqueBenchmark {
+    /// Clé du thème dans le rapport (nom sérialisé).
+    pub fn cle(self) -> &'static str {
+        match self {
+            Self::Structure => "structure",
+            Self::Performance => "performance",
+            Self::Securite => "securite",
+            Self::Seo => "seo",
+            Self::Accessibilite => "accessibilite",
+        }
+    }
+
+    /// Sens de la comparaison de [`SiteMetrics::valeur_theme`].
+    fn plus_grand_meilleur(self) -> bool {
+        !matches!(self, Self::Performance | Self::Accessibilite)
+    }
 }
 
 /// Métriques agrégées pour un site.
@@ -55,6 +73,40 @@ pub struct SiteMetrics {
 }
 
 impl SiteMetrics {
+    /// Valeur comparée entre sites pour un thème ; `None` : non mesurée.
+    ///
+    /// Structure : part des pages avec `<title>`. Performance : poids HTML moyen en octets
+    /// (plus petit = meilleur). Sécurité : nombre d'indicateurs présents sur 6 (TLS, SPF,
+    /// DMARC, MX, HSTS, CSP). SEO : `robots.txt` présent (0/1) + part des pages
+    /// indexables. Accessibilité : nombre de violations (plus petit = meilleur).
+    pub fn valeur_theme(&self, theme: MetriqueBenchmark) -> Option<f64> {
+        let part = |n: usize| (self.pages_total > 0).then(|| n as f64 / self.pages_total as f64);
+        match theme {
+            MetriqueBenchmark::Structure => part(self.pages_avec_title),
+            MetriqueBenchmark::Performance => {
+                (self.pages_total > 0).then_some(self.taille_moyenne_octets as f64)
+            }
+            MetriqueBenchmark::Securite => self.securite_mesuree.then(|| {
+                [
+                    self.tls_valide,
+                    self.spf_present,
+                    self.dmarc_present,
+                    self.mx_present,
+                    self.hsts_present,
+                    self.csp_present,
+                ]
+                .iter()
+                .filter(|b| **b)
+                .count() as f64
+            }),
+            MetriqueBenchmark::Seo => {
+                let robots = f64::from(u8::from(self.robots_txt_present?));
+                Some(robots + part(self.pages_indexables)?)
+            }
+            MetriqueBenchmark::Accessibilite => self.violations_a11y_total.map(|v| v as f64),
+        }
+    }
+
     /// Score global pondéré (0-100).
     pub fn score_global(&self) -> u8 {
         let mut score = 0u16;
@@ -134,7 +186,7 @@ impl SiteMetrics {
 /// Rapport de comparaison multi-sites.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ComparisonReport {
-    /// Identifiant unique du rapport (UUID v4).
+    /// Empreinte SHA-256 de la configuration et des résultats : même entrée, même id.
     pub id: String,
     pub site_principal: SiteBenchmarkSummary,
     pub concurrents: Vec<SiteBenchmarkSummary>,
@@ -192,8 +244,12 @@ pub struct GscStatsSummary {
 /// Comparaison détaillée entre le principal et les concurrents.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ComparaisonDetaillee {
-    /// Pour chaque métrique, la position du principal (1 = meilleur).
+    /// Pour chaque thème mesuré chez le principal, sa position (1 = meilleur, ex aequo
+    /// partagent la place).
     pub positions: BTreeMap<String, usize>,
+    /// Pour chaque thème configuré, la même valeur ([`SiteMetrics::valeur_theme`]) pour
+    /// chaque site, principal en tête.
+    pub par_theme: BTreeMap<String, Vec<ValeurTheme>>,
     /// Écart de score global avec chaque concurrent.
     pub ecarts_score: Vec<EcartScore>,
     /// Points forts du principal vs concurrents.
@@ -202,6 +258,13 @@ pub struct ComparaisonDetaillee {
     pub points_faibles: Vec<String>,
     /// Recommandations prioritaires.
     pub recommandations: Vec<RecommandationBenchmark>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ValeurTheme {
+    pub url: String,
+    /// `None` : non mesurée pour ce site.
+    pub valeur: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -221,10 +284,11 @@ pub struct RecommandationBenchmark {
 }
 
 impl ComparisonReport {
-    /// Génère le rapport à partir des résultats bruts.
+    /// Génère le rapport à partir des résultats bruts, daté de `horodatage`.
     pub fn from_results(
         results: &[crate::SiteBenchmarkResult],
         config: &crate::BenchmarkConfig,
+        horodatage: chrono::DateTime<chrono::Utc>,
     ) -> Self {
         let mut summaries = Vec::new();
         for r in results {
@@ -272,15 +336,46 @@ impl ComparisonReport {
             .expect("site principal");
         let concurrents: Vec<_> = summaries.into_iter().filter(|s| !s.est_principal).collect();
 
-        let comparaison = Self::comparer(&principal, &concurrents);
+        let mut comparaison = Self::comparer(&principal, &concurrents);
+        for &theme in &config.metriques {
+            let valeurs: Vec<ValeurTheme> = std::iter::once(&principal)
+                .chain(&concurrents)
+                .map(|s| ValeurTheme {
+                    url: s.url.clone(),
+                    valeur: s.metriques.valeur_theme(theme),
+                })
+                .collect();
+            if let Some(p) = valeurs[0].valeur {
+                let meilleurs = valeurs[1..]
+                    .iter()
+                    .filter_map(|v| v.valeur)
+                    .filter(|&c| {
+                        if theme.plus_grand_meilleur() {
+                            c > p
+                        } else {
+                            c < p
+                        }
+                    })
+                    .count();
+                comparaison
+                    .positions
+                    .insert(theme.cle().to_string(), meilleurs + 1);
+            }
+            comparaison
+                .par_theme
+                .insert(theme.cle().to_string(), valeurs);
+        }
+
+        let config = serde_json::to_value(config).unwrap_or_default();
+        let empreinte = serde_json::to_vec(&(&config, results)).unwrap_or_default();
 
         Self {
-            id: Uuid::new_v4().to_string(),
+            id: format!("{:x}", Sha256::digest(empreinte)),
             site_principal: principal,
             concurrents,
             comparaison,
-            timestamp: chrono::Utc::now().to_rfc3339(),
-            config: serde_json::to_value(config).unwrap_or_default(),
+            timestamp: horodatage.to_rfc3339(),
+            config,
         }
     }
 
@@ -288,7 +383,6 @@ impl ComparisonReport {
         principal: &SiteBenchmarkSummary,
         concurrents: &[SiteBenchmarkSummary],
     ) -> ComparaisonDetaillee {
-        let positions = BTreeMap::new();
         let mut ecarts_score = Vec::new();
         let mut points_forts = Vec::new();
         let mut points_faibles = Vec::new();
@@ -369,7 +463,8 @@ impl ComparisonReport {
         }
 
         ComparaisonDetaillee {
-            positions,
+            positions: BTreeMap::new(),
+            par_theme: BTreeMap::new(),
             ecarts_score,
             points_forts,
             points_faibles,
@@ -446,6 +541,7 @@ impl Default for crate::BenchmarkConfig {
         Self {
             site_principal: String::new(),
             concurrents: Vec::new(),
+            plafond_concurrents: 3,
             metriques: vec![
                 MetriqueBenchmark::Structure,
                 MetriqueBenchmark::Performance,
