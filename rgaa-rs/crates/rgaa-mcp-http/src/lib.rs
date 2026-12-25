@@ -739,9 +739,9 @@ async fn jsonrpc(
                 "get_audit_result"
                     | "list_audits"
                     | "valider_echantillon"
+                    | "reaudit"
                     | "batch_status"
                     | "batch_result"
-                "get_audit_result" | "list_audits" | "reaudit" | "batch_status" | "batch_result"
             ) && authenticated.is_none()
             {
                 return (
