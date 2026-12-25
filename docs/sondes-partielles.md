@@ -106,7 +106,7 @@ d'observer honnêtement sous Obscura 0.2.4, sur des fixtures sans action métier
 Preuve : `rgaa-rs/crates/rgaa-obscura/tests/criterion_behavioural_probes_coverage.rs`
 (job `E2E (navigateur)`), qui vérifie aussi qu'aucune interaction n'a produit de
 navigation, de soumission, de requête réseau, de fenêtre, d'écriture d'historique,
-de stockage ou de cookie (instrumentation de la page et journal du serveur de fixtures).
+de stockage ou d’écriture de cookie (instrumentation de la page et journal du serveur de fixtures).
 
 | Scénario | Fixtures | Classement | Ce qui est observé / limite |
 |---|---|---|---|

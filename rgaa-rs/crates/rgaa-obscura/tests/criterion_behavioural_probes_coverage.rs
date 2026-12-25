@@ -25,7 +25,7 @@ use serde_json::Value;
 const HOOK: &str = r#"
 (() => {
   const fx = window.__fx = { submits: 0, network: [], opened: 0, history: 0, storage: 0,
-    received: {}, cookie: document.cookie, result: null };
+    cookieWrites: 0, received: {}, cookie: document.cookie, result: null };
   const wrap = (obj, key, before) => { try { const orig = obj[key]; if (typeof orig !== 'function') return;
     obj[key] = function () { before.apply(this, arguments); return orig.apply(this, arguments); }; } catch (e) {} };
   document.addEventListener('submit', () => { fx.submits++; }, true);
@@ -35,6 +35,9 @@ const HOOK: &str = r#"
   if (window.XMLHttpRequest) wrap(XMLHttpRequest.prototype, 'open', (m, u) => { fx.network.push('xhr ' + u); });
   if (navigator.sendBeacon) wrap(navigator, 'sendBeacon', (u) => { fx.network.push('beacon ' + u); });
   wrap(window, 'open', () => { fx.opened++; });
+  try { const d = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+    if (d && d.set) Object.defineProperty(document, 'cookie', { configurable: true, get: () => d.get.call(document),
+      set: (v) => { fx.cookieWrites++; d.set.call(document, v); } }); } catch (e) {}
   wrap(history, 'pushState', () => { fx.history++; });
   wrap(history, 'replaceState', () => { fx.history++; });
   if (window.Storage) for (const k of ['setItem', 'removeItem', 'clear']) wrap(Storage.prototype, k, () => { fx.storage++; });
@@ -46,7 +49,8 @@ const HOOK: &str = r#"
     el.dispatchEvent(new C(type, Object.assign({ bubbles: type !== 'mouseenter', cancelable: true }, init || {})));
   };
   const escape = () => fire(document.activeElement || document.body, 'keydown', 'KeyboardEvent', { key: 'Escape' });
-  const shown = (el) => !!el && !el.hasAttribute('hidden');
+  const shown = (el) => !!el && !el.hasAttribute('hidden')
+    && (!window.getComputedStyle || getComputedStyle(el).display !== 'none');
   const run = () => {
     const r = fx.result = {};
     const t = document.getElementById('t'), h = document.getElementById('help');
@@ -141,7 +145,7 @@ fn side_effects(url: &str, after: &Value) -> Vec<String> {
         found.push("instrumentation absente (document remplacé ?)".into());
         return found;
     }
-    for key in ["submits", "opened", "history", "storage"] {
+    for key in ["submits", "opened", "history", "storage", "cookieWrites"] {
         if fx[key].as_u64() != Some(0) {
             found.push(format!("{key} = {}", fx[key]));
         }
@@ -164,10 +168,12 @@ fn side_effects(url: &str, after: &Value) -> Vec<String> {
 fn side_effects_flags_navigation_storage_and_requests() {
     let url = "http://127.0.0.1:1/x.html";
     let clean = serde_json::json!({"href": url, "cookieChanged": false,
-        "fx": {"submits": 0, "opened": 0, "history": 0, "storage": 0, "network": [], "received": {}}});
+        "fx": {"submits": 0, "opened": 0, "history": 0, "storage": 0, "cookieWrites": 0,
+               "network": [], "received": {}}});
     assert!(side_effects(url, &clean).is_empty());
     let dirty = serde_json::json!({"href": "http://127.0.0.1:1/done", "cookieChanged": true,
-        "fx": {"submits": 1, "opened": 0, "history": 0, "storage": 2, "network": ["fetch /api"],
+        "fx": {"submits": 1, "opened": 0, "history": 0, "storage": 2, "cookieWrites": 0,
+               "network": ["fetch /api"],
                "received": {"click": 1}}});
     assert_eq!(side_effects(url, &dirty).len(), 6);
     assert_eq!(
@@ -228,16 +234,24 @@ async fn behavioural_probes_observe_signals_without_side_effects() {
     }
     bridge.stop_server().await;
 
-    // Le serveur n'a vu que les chargements des fixtures elles-mêmes.
+    // Le serveur n'a vu qu'un chargement de chaque fixture : ni ressource ni rechargement.
     let requests = log
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     assert!(!requests.is_empty(), "journal du serveur vide");
+    for fixture in fixtures {
+        let load = format!("GET /{fixture}.html");
+        let count = requests.iter().filter(|r| **r == load).count();
+        if count != 1 {
+            wrong.push(format!("{fixture}: {count} chargement(s) au lieu d'un"));
+        }
+    }
     for request in &requests {
-        let expected = fixtures
-            .iter()
-            .any(|f| request == &format!("GET /{f}.html") || request == "GET /favicon.ico");
+        let expected = request == "GET /favicon.ico"
+            || fixtures
+                .iter()
+                .any(|f| request == &format!("GET /{f}.html"));
         if !expected {
             wrong.push(format!("requête inattendue : {request}"));
         }
