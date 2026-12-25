@@ -3,8 +3,15 @@
 `observations-v1.json` records deterministic technical observations for the
 fictional **Atelier Boréal** shop. IDs refer to the EAA profile requirement
 catalogue; they are traceability labels, not legal interpretations or
-conformity results. The sample is static and local. Tests read these files
-directly and do not launch a browser, cassette client, or network request.
+conformity results. The sample is static and local. The report tests read the manifest directly.
+
+The orchestrator replays `product-v1.cassette.json` twice without a browser or
+network. Each pair contains a guided action and its synthetic observation.
+The tree references, axe result (`image-alt`) and one-pixel PNG exercise local
+evidence storage. They are synthetic inputs, independent of the expected
+outcomes in the manifest. The separate Chromium test checks the actual page.
+The replay compares serialized dossiers and checks that HTML and ZIP exports
+remain blocked for the draft profile. It does not measure profile recall.
 
 The manifest references every profile requirement at least once. Inventory and
 seller-information samples are explicitly marked for human review; they are

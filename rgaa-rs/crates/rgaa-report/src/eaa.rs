@@ -317,18 +317,27 @@ impl EaaReadinessGate {
         }
 
         for required in &profile.profile.dossier_information.annex_v.required_content {
-            if !dossier.annex_v_information.iter().any(|information| {
-                information.topic == *required
-                    && nonempty(&information.content)
-                    && nonempty(&information.source)
-                    && nonempty(&information.recorded_at)
-            }) {
+            if !dossier
+                .annex_v_information
+                .iter()
+                .any(|item| item.topic == *required)
+            {
                 issues.push(EaaReadinessIssue(format!(
                     "Annex V information missing or incomplete: {required}"
                 )));
             }
         }
         for (index, information) in dossier.annex_v_information.iter().enumerate() {
+            if !nonempty(&information.topic)
+                || !nonempty(&information.content)
+                || !nonempty(&information.source)
+                || !nonempty(&information.recorded_at)
+            {
+                issues.push(EaaReadinessIssue(format!(
+                    "Annex V information missing or incomplete: {}",
+                    information.topic
+                )));
+            }
             let contains_evidence_reference =
                 information.source.contains("; page=") || information.source.contains("; probe=");
             if contains_evidence_reference {
@@ -358,14 +367,20 @@ impl EaaReadinessGate {
             EaaPublicInformationFormat::Written,
             EaaPublicInformationFormat::Oral,
         ] {
-            if !dossier.public_information.iter().any(|information| {
-                information.format == format
-                    && nonempty(&information.content)
-                    && nonempty(&information.accessibility)
-                    && nonempty(&information.source)
-                    && nonempty(&information.recorded_at)
-                    && has_hashed_evidence(&information.evidence)
-            }) {
+            let mut entries = dossier
+                .public_information
+                .iter()
+                .filter(|item| item.format == format)
+                .peekable();
+            if entries.peek().is_none()
+                || !entries.all(|information| {
+                    nonempty(&information.content)
+                        && nonempty(&information.accessibility)
+                        && nonempty(&information.source)
+                        && nonempty(&information.recorded_at)
+                        && has_hashed_evidence(&information.evidence)
+                })
+            {
                 issues.push(EaaReadinessIssue(format!(
                     "public service information missing or incomplete: {format:?}"
                 )));
@@ -1406,6 +1421,26 @@ mod tests {
             .requirements
             .iter()
             .all(|row| row.measurement.is_some()));
+    }
+
+    #[test]
+    fn gate_rejects_unsourced_additions_even_when_required_information_is_present() {
+        let profile = profile_with_complete_mapping_fields();
+        let mut dossier = dossier(&profile);
+        let mut extra = dossier.annex_v_information[0].clone();
+        extra.source = " ".into();
+        dossier.annex_v_information.push(extra);
+        let mut written = dossier.public_information[0].clone();
+        written.evidence.clear();
+        dossier.public_information.push(written);
+
+        let errors = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(errors.iter().any(|issue| issue
+            .0
+            .starts_with("Annex V information missing or incomplete")));
+        assert!(errors.iter().any(|issue| issue
+            .0
+            .contains("public service information missing or incomplete: Written")));
     }
 
     #[test]
