@@ -56,6 +56,18 @@ Décision du coordinateur : `export ara` n'envoie que les décisions que le rapp
 autres restent `NOT_TESTED`. La règle de preuve du rapport et la grille CSV (#434) ne changent
 pas. Les décisions du tableau ci-dessus portent chacune une preuve.
 
+Contre-essai avec le binaire corrigé : la même décision 3.1 (Accueil), sans preuve, n'est plus
+exportée et reste `NOT_TESTED`.
+
+## Limite connue : audit relu en partie
+
+Les taux ne sont égaux que si chaque critère décidé l'est sur toutes les pages. Dans le
+contre-essai, 3.1 est conforme sur Contact et non testé sur Accueil. Ara ignore la page non
+testée et compte 3.1 conforme (taux 60). Notre rapport exige une décision sur chaque page, ne
+compte pas 3.1 et donne 50 %. Ara considère un tel audit comme incomplet
+(`isAuditComplete`), et son taux reste donc provisoire jusqu'à la fin de la revue. La règle
+du rapport ne change pas.
+
 Vérifié dans l'API seulement ; l'interface web d'Ara n'a pas été lancée. Elle lit ces mêmes
 endpoints.
 
