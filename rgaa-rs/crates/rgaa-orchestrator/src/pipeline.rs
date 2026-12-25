@@ -3321,7 +3321,7 @@ async fn audit_one(
         .collect();
     let estimate_results = request_holo_estimates(
         agent.as_ref(),
-        url,
+        &url,
         audit_type,
         &page_context,
         &prior_results,
