@@ -7,7 +7,10 @@
 #   - `legacy = false` => fixtures présentes dans `rgaa-test-corpus/criteria/`
 #     (une paire `-pass`/`-fail`, ou une paire par test si `complete`) ;
 #   - toute règle axe citée existe dans axe-core ;
-#   - aucun mécanisme actif sans entrée ici.
+#   - aucun mécanisme actif sans entrée ici ;
+#   - `engine = "chrome"` => `[mechanism.chrome_proof]` (fixture listée et présente,
+#     test de divergence, justification) ; sans Chrome, le critère reste `NeedsReview`
+#     avec la raison `moteur absent` (#502).
 # `legacy = true` : hérité, exempté de fixtures. Les critères sans mécanisme
 # (anciennes entrées `partial` à `axe_rules: []`) n'apparaissent pas : ils
 # retombent dans le repli du pipeline.
@@ -1434,3 +1437,36 @@ tests     = []
 outcomes  = ["fail"]
 fixtures  = ["4.12-media-no-trap-pass", "4.12-media-keydown-trap-fail"]
 legacy    = false
+
+# Écarts de conformité d'Obscura 0.2.4 (#371, docs/obscura-371-faisabilite.md) et leur
+# statut explicite (#502) : `fixed_upstream`, `mitigated` (contourné avec preuve) ou
+# `needs_review` (les critères touchés ne rendent jamais `Pass`). Le harnais
+# `criterion_engine_divergence_coverage` (rgaa-obscura) échoue dès que le binaire
+# épinglé ne diverge plus de la valeur de référence Chrome : le statut doit alors passer
+# à `fixed_upstream`.
+[[obscura_gap]]
+id = "cssom-background-initial"
+issue = 371
+capability = "CSSOM : getComputedStyle omet les valeurs initiales background-*"
+status = "mitigated"
+criteria = ["3.2"]
+evidence = ["criterion_3_2_coverage", "criterion_engine_divergence_coverage"]
+
+[[obscura_gap]]
+id = "canvas-text"
+issue = 371
+capability = "Canvas : fillText/measureText ne rendent pas de vrai texte"
+# Contourné pour le texte DOM par le shim #456 (styles calculés, ratio WCAG en Rust) ;
+# le texte peint dans un <canvas> reste invisible et ne produit jamais de verdict.
+status = "mitigated"
+criteria = ["3.2", "10.6"]
+evidence = ["criterion_3_2_coverage", "criterion_10_6_coverage", "criterion_engine_divergence_coverage"]
+
+[[obscura_gap]]
+id = "table-dom"
+issue = 371
+capability = "DOM : interfaces HTMLTable*/rows/cells absentes"
+# Non corrigé par #456 : td-headers-attr tombe en `incomplete`, 5.7 ne passe jamais.
+status = "needs_review"
+criteria = ["5.7"]
+evidence = ["criterion_5_7_coverage", "criterion_engine_divergence_coverage"]
