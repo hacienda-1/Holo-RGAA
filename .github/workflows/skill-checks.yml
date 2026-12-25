@@ -81,6 +81,7 @@ jobs:
         rgaa-rs/plugins/rgaa-moteurs-ia/skills
         rgaa-rs/plugins/rgaa-traceurs/skills
         rgaa-rs/plugins/rgaa-perf/skills
+        rgaa-rs/plugins/rgaa-research/skills
         rgaa-rs/plugins/rgaa-design/skills
         rgaa-rs/plugins/rgaa-video/skills
         rgaa-rs/plugins/rgaa-depot/skills

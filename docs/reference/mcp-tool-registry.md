@@ -41,7 +41,7 @@
 | `compte.connecteur_importer` | `compte` | `developer` | `exempt` | `compte.connecteur_importer` |
 | `compte.connecteur_inspecter` | `compte` | `account` | `exempt` | `compte.connecteur_inspecter` |
 | `compte.connecteur_revoquer` | `compte` | `developer` | `exempt` | `compte.connecteur_revoquer` |
-| `compte_proposer_recherche` | `compte` | `account` | `metered:research:1` | `compte_proposer_recherche` |
+| `compte_proposer_recherche` | `research` | `account` | `metered:research:1` | `compte_proposer_recherche` |
 | `compte_demander_validation` | `compte` | `account` | `exempt` | `compte_demander_validation` |
 | `compte.verifier_rapport` | `compte` | `account` | `exempt` | `compte.verifier_rapport` |
 
