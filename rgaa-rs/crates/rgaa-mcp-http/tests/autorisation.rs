@@ -595,16 +595,19 @@ async fn un_audit_stocke_n_est_lu_que_sur_un_compte_accorde() {
         assert!(refuse(&body, "not authorized"), "{body}");
     }
 
-    // Un audit sans rattachement est refusé tant qu'un contrôle par compte est configuré.
-    let (status, body) = tools_call(
-        addr,
-        JETON_ALICE,
-        "a11y.get_audit_result",
-        json!({"audit_id": "audit-libre"}),
-    )
-    .await;
-    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
-    assert!(refuse(&body, "not bound to a client account"), "{body}");
+    // Un audit sans rattachement, ou inconnu, est refusé tant qu'un contrôle par compte est
+    // configuré : aucune décision n'a porté sur ce qu'un enregistrement ultérieur servirait.
+    for audit in ["audit-libre", "audit-inconnu"] {
+        let (status, body) = tools_call(
+            addr,
+            JETON_ALICE,
+            "a11y.get_audit_result",
+            json!({"audit_id": audit}),
+        )
+        .await;
+        assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{audit}: {body}");
+        assert!(refuse(&body, "not bound to a client account"), "{body}");
+    }
 
     // Le réaudit vérifie chaque audit lu : la référence explicite sur B est refusée…
     let (status, body) = tools_call(
