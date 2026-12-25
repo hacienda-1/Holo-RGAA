@@ -92,7 +92,7 @@ impl CapabilityProfile {
             Self::A11y => matches!(entry.group, "a11y" | "depot" | "eaa"),
             Self::Seo => matches!(entry.group, "seo"),
             Self::Account => {
-                matches!(entry.group, "compte")
+                matches!(entry.group, "compte" | "research")
                     && !matches!(
                         entry.name,
                         "compte.creer_compte_client"
@@ -221,7 +221,7 @@ define_registry! {
     "compte.connecteur_importer" => "compte", Gated, ToolLicense::Exempt;
     "compte.connecteur_inspecter" => "compte", Gated, ToolLicense::Exempt;
     "compte.connecteur_revoquer" => "compte", Gated, ToolLicense::Exempt;
-    "compte_proposer_recherche" => "compte", Gated, ToolLicense::Metered(Feature::Research, 1);
+    "compte_proposer_recherche" => "research", Gated, ToolLicense::Metered(Feature::Research, 1);
     "compte_demander_validation" => "compte", Gated, ToolLicense::Exempt;
     "compte.verifier_rapport" => "compte", Gated, ToolLicense::Exempt;
 }
