@@ -73,17 +73,22 @@ irm https://raw.githubusercontent.com/jamon8888/Holo-RGAA/master/rgaa-rs/install
 <summary>Details (optional)</summary>
 
 The script detects your platform (Linux/macOS/Windows, x86_64/aarch64), downloads
-`rgaa`, `rgaa-cli`, `rgaa-api`, `rgaa-mcp` from the latest GitHub release,
+`rgaa`, `rgaa-cli`, `rgaa-api`, `rgaa-mcp` from the latest **stable** GitHub release (`v*` tag; plugins from the same tag),
 installs to `~/.local/bin/`, configures the Claude Code and Codex plugins, and verifies everything.
 The Codex plugin is staged in a dedicated local marketplace and enabled in
 `CODEX_HOME/config.toml` (default `~/.codex/config.toml`). Restart Codex after
 installation. Details are in
 [`rgaa-rs/plugins/rgaa-codex/`](rgaa-rs/plugins/rgaa-codex/README.md).
 
-- Bleeding edge (rebuilt on every push to `master`):
+- Pin a release (recommended for production; record the tag in your configuration management):
   ```bash
-  RGAA_VERSION=latest curl -sSL https://raw.githubusercontent.com/jamon8888/Holo-RGAA/master/install.sh | bash
+  curl -sSL https://raw.githubusercontent.com/jamon8888/Holo-RGAA/master/install.sh | RGAA_VERSION=v0.3 bash
   ```
+- Bleeding edge (pre-release rebuilt on every push to `master`, plugins from `master`; verdicts can change between commits):
+  ```bash
+  curl -sSL https://raw.githubusercontent.com/jamon8888/Holo-RGAA/master/install.sh | RGAA_VERSION=latest bash
+  ```
+- Versions: only `v*` tags are stable. There is no release cadence, support policy or LTS yet; see [installation.md §9.3](installation.md#93-versions-et-épinglage).
 - Interactive wizard (once `rgaa` is installed): `rgaa install`
 - Build from source (pinned Rust 1.98.1, ~20-40 min first build):
   ```bash
