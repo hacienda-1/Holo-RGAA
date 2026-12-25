@@ -189,10 +189,17 @@ pub(crate) const COLLECT_STYLES_JS: &str = r#"
     return true;
   }
 
+  // #429 : blocs transverses déjà évalués sur une autre page (racines posées par
+  // l'expression axe sur cette même page) — leur contraste n'est pas remesuré ici.
+  var excludedRoots = globalThis.__rgaa_excluded_roots || [];
+  function isExcluded(el) {
+    return excludedRoots.some(function (root) { return root.contains(el); });
+  }
+
   var texts = [], all = document.querySelectorAll('body *');
   for (var i = 0; i < all.length; i++) {
     var el = all[i], style = getComputedStyle(el);
-    if (style.visibility === 'hidden' || !isRendered(el) || !directText(el)) { continue; }
+    if (isExcluded(el) || style.visibility === 'hidden' || !isRendered(el) || !directText(el)) { continue; }
     var info = pathInfo(el);
     texts.push({
       tag: el.tagName,
@@ -210,7 +217,7 @@ pub(crate) const COLLECT_STYLES_JS: &str = r#"
   var links = [], anchors = document.querySelectorAll('a[href]');
   for (var k = 0; k < anchors.length; k++) {
     var anchor = anchors[k], anchorStyle = getComputedStyle(anchor);
-    if (anchorStyle.visibility === 'hidden' || !isRendered(anchor)) { continue; }
+    if (isExcluded(anchor) || anchorStyle.visibility === 'hidden' || !isRendered(anchor)) { continue; }
     var parent = anchor.parentElement, around = '';
     if (parent) {
       var siblings = parent.childNodes;

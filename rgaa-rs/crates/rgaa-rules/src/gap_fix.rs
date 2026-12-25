@@ -576,7 +576,16 @@ impl GapFixRules {
     /// - `review` yields `NeedsReview`, keeping the nodes and details. It makes no
     ///   verdict, so coverage does not gate it.
     /// - An unrecognised `outcome` degrades to `review` (never to `Pass`).
+    /// - A criterion whose mechanism needs Chrome yields `NeedsReview` with the reason
+    ///   `moteur absent` whatever the probe said: it ran under Obscura (#502).
     pub fn parse_results(
+        js_results: &HashMap<String, serde_json::Value>,
+    ) -> HashMap<String, CriterionResult> {
+        Self::parse_results_in(MechanismRegistry::builtin(), js_results)
+    }
+
+    fn parse_results_in(
+        registry: &MechanismRegistry,
         js_results: &HashMap<String, serde_json::Value>,
     ) -> HashMap<String, CriterionResult> {
         let mut results = HashMap::new();
@@ -620,9 +629,15 @@ impl GapFixRules {
                 },
             };
 
+            let engine_reason = registry.missing_engine_reason(criterion_id);
+            let (outcome, unknown_outcome, reason) = match &engine_reason {
+                Some(r) => (ProbeOutcome::Review, None, Some(r.as_str())),
+                None => (outcome, unknown_outcome, reason),
+            };
+
             let (status, violations, justification) = match outcome {
                 ProbeOutcome::Pass => {
-                    if !Self::covers_whole_criterion(criterion_id) {
+                    if !registry.probe_is_complete(criterion_id) {
                         continue;
                     }
                     (CriterionStatus::Pass, vec![], None)
@@ -1137,6 +1152,26 @@ mod tests {
             .expect("review carries a justification");
         assert!(justification.contains("moteur absent"));
         assert!(justification.contains("3 focusable"));
+    }
+
+    /// #502 : un critère dont le mécanisme exige Chrome ne passe jamais sous Obscura,
+    /// il reste `NeedsReview` avec la raison `moteur absent`.
+    #[test]
+    fn a_chrome_mechanism_without_chrome_needs_review_with_its_reason() {
+        let registry = MechanismRegistry::from_toml_str(
+            "[[mechanism]]\nid=\"probe-11-6-c\"\ncriterion=\"11.6\"\nkind=\"js-static\"\n\
+             engine=\"chrome\"\ncoverage=\"complete\"\noutcomes=[\"fail\",\"pass\"]\nlegacy=true\n",
+        )
+        .expect("registry parses");
+        let js = HashMap::from([("11.6".to_string(), json!({"outcome": "pass", "nodes": 0}))]);
+        let result = GapFixRules::parse_results_in(&registry, &js)
+            .remove("11.6")
+            .expect("a review result");
+        assert_eq!(result.status, CriterionStatus::NeedsReview);
+        assert!(result
+            .justification
+            .expect("justification")
+            .contains("moteur absent: chrome requis par probe-11-6-c"));
     }
 
     /// A review without a reason still reviews; it just has no reason to show.
