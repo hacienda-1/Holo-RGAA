@@ -89,6 +89,8 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Stora
 
 [dev-dependencies]
 tempfile = "3"
+# Garde E2E partagée : un test navigateur ne passe jamais en silence (#515).
+rgaa-test-corpus = { path = "../rgaa-test-corpus" }
 # The acceptance tests exercise the echo plugin; enabling it here unifies with
 # the normal dependency during `cargo test -p rgaa-mcp` without forcing it on
 # users of the library.
