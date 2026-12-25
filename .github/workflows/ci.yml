@@ -514,12 +514,15 @@ jobs:
           RUSTC_WRAPPER: sccache
           CARGO_BUILD_JOBS: "2"
         run: |
+          # Chaque budget est mesuré même si un précédent échoue ; le pas échoue à la fin.
+          status=0
           cargo nextest run --release --no-tests=fail \
-            -p rgaa-analysis-contrast -p rgaa-analysis-colorvision --test perf
+            -p rgaa-analysis-contrast -p rgaa-analysis-colorvision --test perf || status=1
           cargo nextest run --release --no-tests=fail -p rgaa-analysis-lang --test plugin \
-            -E 'test(=a_2000_word_page_is_analysed_within_the_budget)'
+            -E 'test(=a_2000_word_page_is_analysed_within_the_budget)' || status=1
           cargo nextest run --release --no-tests=fail -p rgaa-analysis-layout --lib \
-            -E 'test(=tests::geometry_budget_is_shared_by_headings_and_landmarks)'
+            -E 'test(=tests::geometry_budget_is_shared_by_headings_and_landmarks)' || status=1
+          exit "$status"
       - name: Tests PostgreSQL PRD Compte
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/rgaa
