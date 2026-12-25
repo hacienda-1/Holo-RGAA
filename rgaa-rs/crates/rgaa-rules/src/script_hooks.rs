@@ -755,14 +755,18 @@ pub const REFLOW_READ: &str = r#"
   const offenders = [];
   // Body overflow propagates to the viewport when the root has visible overflow.
   const viewportBody = getComputedStyle(root).overflowX === 'visible';
+  // The viewport scrolls toward the root's inline end: leftward on RTL pages. The other side
+  // is unscrollable (an LTR skip link at left:-9999px causes no scroll).
+  const rtl = getComputedStyle(root).direction === 'rtl';
+  const inside = r => rtl ? r.left >= -1 : r.right <= w + 1;
   function overflowsPage(e) {
     const r = e.getBoundingClientRect();
-    if (r.right <= w + 1 || r.width === 0 || r.height === 0) return false;
+    if (inside(r) || r.width === 0 || r.height === 0) return false;
     if (getComputedStyle(e).visibility !== 'visible') return false;
     for (let ancestor = e.parentElement; ancestor && ancestor !== root; ancestor = ancestor.parentElement) {
       if (ancestor === document.body && viewportBody) break;
       if (getComputedStyle(ancestor).overflowX !== 'visible' &&
-          ancestor.getBoundingClientRect().right <= w + 1) return false;
+          inside(ancestor.getBoundingClientRect())) return false;
     }
     return true;
   }
@@ -771,19 +775,22 @@ pub const REFLOW_READ: &str = r#"
     if (!overflowsPage(e)) continue;
     exemptAncestors.add(e);
     // Only wrappers sized by the exempt content inherit it: a wider ancestor overflows on its own.
-    let edge = e.getBoundingClientRect().right;
+    let edge = e.getBoundingClientRect();
     for (let ancestor = e.parentElement; ancestor; ancestor = ancestor.parentElement) {
       const s = getComputedStyle(ancestor);
-      const right = ancestor.getBoundingClientRect().right;
-      if (right - parseFloat(s.paddingRight) - parseFloat(s.borderRightWidth) > edge + 1) break;
+      const r = ancestor.getBoundingClientRect();
+      if (rtl ? r.left + parseFloat(s.paddingLeft) + parseFloat(s.borderLeftWidth) < edge.left - 1
+              : r.right - parseFloat(s.paddingRight) - parseFloat(s.borderRightWidth) > edge.right + 1) break;
       exemptAncestors.add(ancestor);
-      edge = right;
+      edge = r;
     }
   }
   let exemptCount = 0;
   let ordinaryCount = 0;
+  let minLeft = 0;
   for (const e of document.body.querySelectorAll('*')) {
     if (!overflowsPage(e)) continue;
+    minLeft = Math.min(minLeft, e.getBoundingClientRect().left);
     const exempt = !!e.closest(EXEMPT) || exemptAncestors.has(e);
     if (exempt ? exemptCount >= 50 : ordinaryCount >= 50) continue;
     offenders.push({
@@ -793,7 +800,10 @@ pub const REFLOW_READ: &str = r#"
     if (exempt) exemptCount++; else ordinaryCount++;
     if (exemptCount >= 50 && ordinaryCount >= 50) break;
   }
-  return JSON.stringify({ iw, w, sw: root.scrollWidth, offenders });
+  // Obscura 0.2.4 leaves leftward RTL overflow out of scrollWidth (and lays RTL blocks out
+  // left-to-right, so no rendered fixture covers RTL; checked on headless Chromium instead).
+  const sw = rtl ? Math.max(root.scrollWidth, Math.ceil(w - minLeft)) : root.scrollWidth;
+  return JSON.stringify({ iw, w, sw, offenders });
 })()
 "#;
 
