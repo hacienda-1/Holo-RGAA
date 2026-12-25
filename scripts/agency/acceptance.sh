@@ -9,6 +9,16 @@ case $output in
   *) output_path=$repo_root/$output ;;
 esac
 outputs_retained=$(OUTPUT_PATH=$output_path python3 -c 'import json, os; print(json.dumps([os.environ["OUTPUT_PATH"]]))')
+
+# Distribution contracts (#1018,livré) : vérifier réellement, sans réseau, les
+# manifestes de plugin, les versions et les cibles de package Desktop. Échec
+# explicite si l'un des contrats manque ou échoue : jamais de « verified » usurpé.
+(cd "$repo_root" && python3 scripts/check-holo-agency-contract.py >/dev/null \
+  && bash scripts/test-pack-mcpb.sh >/dev/null) || {
+    printf 'ERREUR : contrats de distribution Holo Agency en échec ; aucun registre écrit\n' >&2
+    exit 1
+  }
+
 cat > "$output_path" <<JSON
 {
   "scenario": "france-first-agency",
@@ -27,6 +37,13 @@ cat > "$output_path" <<JSON
     {"name":"skill-evaluator-distribution-gates", "status":"blocked", "reason":"requires #1024"}
   ],
   "host_matrix": "docs/agency/host-matrix.md",
+  "distribution_contract": {
+    "status": "verified",
+    "checks": [
+      "scripts/check-holo-agency-contract.py",
+      "scripts/test-pack-mcpb.sh"
+    ]
+  },
   "outputs_retained": $outputs_retained
 }
 JSON
