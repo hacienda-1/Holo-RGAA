@@ -18,6 +18,17 @@ fn jsonl<T: serde::Serialize>(items: &[T]) -> Result<String, serde_json::Error> 
         .collect()
 }
 
+fn write_diagnostics(path: &Path, diagnostics: &[ThinkingDiagnostic]) -> std::io::Result<()> {
+    if diagnostics.is_empty() {
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    } else {
+        std::fs::write(path, jsonl(diagnostics)?)
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -27,12 +38,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let plan = TrialPlan::from_json(&std::fs::read_to_string(plan_path)?)?;
     let out = Path::new(out_dir);
     std::fs::create_dir_all(out)?;
-    // The plan sits next to its results, so the run can be replayed as is.
-    std::fs::copy(plan_path, out.join("plan.json"))?;
+    // The plan sits next to its results, so the run can be replayed as is
+    // (but never copied onto itself when replaying that saved copy).
+    let saved_plan = out.join("plan.json");
+    if std::fs::canonicalize(plan_path)? != std::fs::canonicalize(&saved_plan).unwrap_or_default() {
+        std::fs::copy(plan_path, &saved_plan)?;
+    }
 
-    let report = run_trial(&plan, |k| std::env::var(k).ok()).await?;
-    std::fs::write(out.join("records.jsonl"), jsonl(&report.records)?)?;
-
+    // Purged before any call, so retention never depends on the trial succeeding.
     let thinking_path = out.join("thinking.jsonl");
     let mut diagnostics: Vec<ThinkingDiagnostic> = match std::fs::read_to_string(&thinking_path) {
         Ok(text) => text
@@ -43,12 +56,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(_) => Vec::new(),
     };
     ThinkingDiagnostic::purge_expired(&mut diagnostics, now_unix());
+    write_diagnostics(&thinking_path, &diagnostics)?;
+
+    let report = run_trial(&plan, |k| std::env::var(k).ok()).await?;
+    std::fs::write(out.join("records.jsonl"), jsonl(&report.records)?)?;
     diagnostics.extend(report.diagnostics);
-    if diagnostics.is_empty() {
-        let _ = std::fs::remove_file(&thinking_path);
-    } else {
-        std::fs::write(&thinking_path, jsonl(&diagnostics)?)?;
-    }
+    write_diagnostics(&thinking_path, &diagnostics)?;
 
     for r in &report.records {
         let verdict = r.verdict.as_ref().map_or("erreur", |v| v.verdict.as_str());
