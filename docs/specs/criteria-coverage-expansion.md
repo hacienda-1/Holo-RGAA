@@ -137,7 +137,7 @@ Légende. **Mécanisme** : `axe-N` règle axe native non mappée ou ré-attribu�
 | 12.4 | `data` (→ `partial`) puis `site` | — | F,R | partial | B1-L0, B1-L2 | « atteignable de manière identique » |
 | 12.5 | `site` : moteur de recherche (`[role=search]`, `input[type=search]`) présence, place et ordre dans le source | Obscura | F,R | partial | B1-L2 | indice d'applicabilité joint si aucun moteur sur tout l'échantillon (pas de `not_applicable` émis, §2) |
 | 12.8 | `data` : `tabindex` (tabindex positif) rattachée à 12.8 ; `focus-order-semantics` (tag RGAA-12.8.1) y est aussi rattachée mais **inerte** : expérimentale, désactivée par défaut sous axe 4.9.1 | Obscura | R (plafond) | partial | B1-L0 | verdict max « suspect » (`R`), jamais `F` : exige un plafond de verdict par mécanisme dans `AxeMapper` (issue dédiée) ; parcours Tab réel reste hors Obscura |
-| 12.9 | `js-C` : `keydown` Tab annulable sur chaque focusable, puis Échap (prototype) | Obscura | F,R | partial | B1-L1 | détecte les `Fail` seulement ; silence = `needs_review` ; pièges par refocus asynchrone non détectés |
+| 12.9 | `js-C` : `keydown` Tab annulable sur chaque focusable, puis Échap (prototype) | Obscura | F,R | partial | B1-L1 | détecte les `Fail` seulement ; silence = `needs_review` ; pièges par refocus asynchrone repérés par `probe-12-9-refocus-trap` (#802), focus déplacé vers le suivant puis le précédent après chargement |
 | 12.10 | `js-S` : listeners clavier globaux (hook `addEventListener`) (v) | Obscura | R | orienté | B1-L3 | conformité non décidable |
 | 12.11 | `js-C` : déclencheurs survol/focus (v : `Input.dispatchMouseEvent`) | Obscura | R | orienté | B1-L3 | « si nécessaire » interdit tout `F` direct |
 

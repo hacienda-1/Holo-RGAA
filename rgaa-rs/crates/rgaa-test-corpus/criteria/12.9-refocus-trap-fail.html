@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Test 12.9 - piège par refocus asynchrone</title>
+</head>
+<body>
+    <main>
+        <h1>Champ captif</h1>
+        <a href="#avant">Avant</a>
+        <label for="trap">Recherche</label> <input id="trap" type="text">
+        <a href="#apres">Après</a>
+    </main>
+    <script>
+var t=document.getElementById('trap');t.addEventListener('blur',function(){setTimeout(function(){t.focus();},0);});
+    </script>
+</body>
+</html>
