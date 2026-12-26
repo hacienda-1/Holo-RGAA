@@ -496,7 +496,15 @@ pub fn assemble_page_audit(
         }
     }
 
-    let mut criteria: Vec<CriterionResult> = all_results.into_values().collect();
+    // Catalog order, not `HashMap` order: repeated audits of the same page
+    // must yield byte-identical findings (#43).
+    let mut criteria: Vec<CriterionResult> = RgaaCriteria::all()
+        .iter()
+        .filter_map(|criterion| all_results.remove(criterion.id))
+        .collect();
+    let mut leftovers: Vec<CriterionResult> = all_results.into_values().collect();
+    leftovers.sort_by(|a, b| a.criterion_id.cmp(&b.criterion_id));
+    criteria.extend(leftovers);
     for criterion in &mut criteria {
         if let Some(&false) = na_map.get(criterion.criterion_id.as_str()) {
             mark_deterministically_not_applicable(criterion);
@@ -4258,6 +4266,38 @@ mod routing_tests {
             }
         }
         results
+    }
+
+    /// Page criteria come out in catalog order on every run, so repeated
+    /// audits of the same page serialize byte-identically (#43).
+    #[test]
+    fn page_criteria_follow_catalog_order_on_every_run() {
+        let catalog: Vec<&str> = RgaaCriteria::all().iter().map(|c| c.id).collect();
+        let runs: Vec<String> = (0..5)
+            .map(|_| {
+                let audit = assemble_page_audit(
+                    "https://example.test".to_owned(),
+                    None,
+                    complete_decision_set()
+                        .into_iter()
+                        .rev()
+                        .map(|result| (result.criterion_id.clone(), result)),
+                    &HashMap::new(),
+                    0,
+                    AuditType::Complet,
+                );
+                let ids: Vec<&str> = audit.pages[0]
+                    .criteria
+                    .iter()
+                    .map(|c| c.criterion_id.as_str())
+                    .collect();
+                let mut in_catalog_order = ids.clone();
+                in_catalog_order.sort_by_key(|id| catalog.iter().position(|known| known == id));
+                assert_eq!(ids, in_catalog_order);
+                serde_json::to_string(&audit.pages[0]).expect("page serializes")
+            })
+            .collect();
+        assert!(runs.windows(2).all(|pair| pair[0] == pair[1]));
     }
 
     /// The plan routing must not shadow the manual / partially-automatable
