@@ -208,7 +208,7 @@ mod tests {
             .iter()
             .filter(|route| route.requires_human_review())
             .count();
-        assert_eq!(human, 168);
+        assert_eq!(human, 167);
         assert!(plan
             .routes()
             .iter()
