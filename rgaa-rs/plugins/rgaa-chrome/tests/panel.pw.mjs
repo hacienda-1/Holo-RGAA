@@ -55,7 +55,7 @@ try {
   const id = new URL(sw.url()).host;
   const page = await ctx.newPage();
   await page.goto(siteUrl);
-  const panel = await ctx.newPage();
+  let panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${id}/panel.html`);
   await page.bringToFront(); // l'onglet audité redevient l'actif
 
@@ -69,13 +69,28 @@ try {
   const exportPath = join(dir, 'export.json');
   await download.saveAs(exportPath);
   const exportSpec = JSON.parse(readFileSync(exportPath, 'utf8'));
-  assert.deepEqual(exportSpec.user_marked_proposals, ['fng_img-0']);
+  assert.deepEqual(exportSpec.user_marked_proposals, ['fng_img|0']);
   assert.equal(exportSpec.findings.length, spec.findings.length);
+  // #547 : fermer puis rouvrir le panneau garde l'audit et ses marques (storage.session).
+  await panel.close();
+  panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${id}/panel.html`);
+  await page.bringToFront();
+  await panel.getByRole('button', { name: '✓ retenue' }).waitFor();
+  // Un autre audit (autre URL) n'hérite pas des marques.
+  writeFileSync(join(dir, 'other.json'), JSON.stringify({ ...spec, url: `${siteUrl}autre` }));
+  await panel.setInputFiles('#file', join(dir, 'other.json'));
+  await panel.getByRole('button', { name: '✓ retenue' }).waitFor({ state: 'detached' }); // marques non héritées
+  await panel.getByRole('button', { name: '⟳ marquer' }).first().waitFor();
+  // L'export se recharge via « Ouvrir un fichier », marques comprises.
+  await panel.setInputFiles('#file', exportPath);
+  await panel.getByRole('button', { name: '✓ retenue' }).waitFor();
   await panel.getByRole('button', { name: 'Sauvegarder cet audit sur cet appareil' }).click();
   await panel.getByText('Audit sauvegardé localement. Le jeton et les captures ne sont pas enregistrés.').waitFor();
   const markedAudit = await panel.evaluate(async () => (await chrome.storage.local.get('savedAudits')).savedAudits[0]);
-  assert.deepEqual(markedAudit.user_marked_proposals, ['fng_img-0']);
-  await panel.setInputFiles('#file', join(dir, 'input.json')); // un chargement normal efface les marques de session
+  assert.deepEqual(markedAudit.user_marked_proposals, ['fng_img|0']);
+  await panel.setInputFiles('#file', join(dir, 'other.json')); // un autre audit remplace celui en cours
+  await panel.getByRole('button', { name: '✓ retenue' }).waitFor({ state: 'detached' });
   await panel.locator('#saved-audits').selectOption(markedAudit.id);
   await panel.getByRole('button', { name: 'Recharger' }).click();
   await panel.getByRole('button', { name: '✓ retenue' }).waitFor();
