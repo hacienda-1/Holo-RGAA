@@ -970,7 +970,7 @@ fn attach_complete_mechanism_passes<'a>(
         let Some(test_map) = RgaaCatalog::tests(&result.criterion_id) else {
             continue;
         };
-        for test_key in test_map.keys() {
+        for test_key in test_keys_in_order(test_map) {
             let Some(route) = EnginePlan::route_test(&result.criterion_id, test_key) else {
                 continue;
             };
@@ -1003,6 +1003,14 @@ fn attach_complete_mechanism_passes<'a>(
     }
 }
 
+/// Catalog test keys in numeric order ("1", "2", …, "10"): the catalog keeps
+/// them in a `HashMap`, whose order changes between processes (#43).
+fn test_keys_in_order(test_map: &HashMap<String, Vec<String>>) -> Vec<&String> {
+    let mut keys: Vec<&String> = test_map.keys().collect();
+    keys.sort_by_key(|key| (key.parse::<u32>().unwrap_or(u32::MAX), key.as_str()));
+    keys
+}
+
 fn mark_deterministically_not_applicable(result: &mut CriterionResult) {
     // An applicability detector only adds evidence: it must never erase a
     // failure, nor a decision a human already recorded on this criterion.
@@ -1027,7 +1035,7 @@ fn mark_deterministically_not_applicable(result: &mut CriterionResult) {
         result.verdict_basis.push(VerdictBasis::Deterministic);
     }
     if let Some(test_map) = RgaaCatalog::tests(&result.criterion_id) {
-        for test_key in test_map.keys() {
+        for test_key in test_keys_in_order(test_map) {
             if !result.tests.iter().any(|test| {
                 test.test_key == *test_key
                     && test.status == CriterionStatus::NotApplicable
@@ -4298,6 +4306,25 @@ mod routing_tests {
             })
             .collect();
         assert!(runs.windows(2).all(|pair| pair[0] == pair[1]));
+    }
+
+    /// Outcomes appended per catalog test follow the numeric test order, not
+    /// the catalog `HashMap` order, which changes between processes (#43).
+    #[test]
+    fn inapplicable_criterion_lists_its_tests_in_numeric_order() {
+        let mut result = complete_prediction_set()
+            .into_iter()
+            .find(|result| result.criterion_id == "1.1")
+            .expect("1.1 is in the catalog");
+        result.tests.clear();
+        mark_deterministically_not_applicable(&mut result);
+        let keys: Vec<u32> = result
+            .tests
+            .iter()
+            .map(|test| test.test_key.parse().expect("numeric test key"))
+            .collect();
+        assert!(keys.len() > 1);
+        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]), "{keys:?}");
     }
 
     /// The plan routing must not shadow the manual / partially-automatable
