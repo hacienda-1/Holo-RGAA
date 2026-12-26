@@ -256,6 +256,7 @@ mod tests {
             audit_complete: false,
             audit_type: rgaa_core::AuditType::Complet,
             domain_observations: Vec::new(),
+            preuves_plugins: Vec::new(),
             echantillon_propose: Vec::new(),
         }
     }
