@@ -1,6 +1,7 @@
 pub mod analyze;
 pub mod approve;
 pub mod deliver;
+pub mod echantillon;
 #[cfg(feature = "dev-explore")]
 pub mod explore;
 pub mod export;
@@ -59,6 +60,8 @@ pub enum AuditCommand {
     Report(report::ReportArgs),
     /// Record a human review in a saved audit JSON.
     Review(review::ReviewArgs),
+    /// Accept the proposed page sample of a saved audit JSON, or replace it.
+    Echantillon(echantillon::EchantillonArgs),
     /// Check compliance against the configured policy.
     Policy(policy::PolicyArgs),
 }
@@ -75,6 +78,7 @@ impl AuditCommand {
             AuditCommand::Reaudit(args) => &args.common,
             AuditCommand::Report(args) => &args.common,
             AuditCommand::Review(args) => &args.common,
+            AuditCommand::Echantillon(args) => &args.common,
             AuditCommand::Policy(args) => &args.common,
         }
     }
@@ -107,6 +111,7 @@ pub async fn dispatch(command: AuditCommand) -> Result<i32, crate::CliError> {
         AuditCommand::Reaudit(args) => reaudit::run(args).await,
         AuditCommand::Report(args) => report::run(args),
         AuditCommand::Review(args) => review::run(args),
+        AuditCommand::Echantillon(args) => echantillon::run(args),
         AuditCommand::Policy(args) => policy::run(args),
     }
 }

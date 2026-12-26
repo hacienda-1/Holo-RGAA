@@ -3019,7 +3019,23 @@ impl ObscuraBridge {
         snippets: HashMap<String, String>,
         concurrency: usize,
     ) -> Result<HashMap<String, HashMap<String, serde_json::Value>>, String> {
-        let script = Self::build_gap_fix_script(&snippets);
+        Self::run_gap_fix_batch_excluding(binary_path, urls, snippets, concurrency, &[]).await
+    }
+
+    /// [`Self::run_gap_fix_batch`] where the rules that judge an element on its
+    /// own ignore the elements of the transverse blocks `excluded` (`kind:hash`
+    /// signatures) already evaluated on another page (#429). Page-wide rules
+    /// (12.7, titles, `label[for]`, table descriptions) still see the whole page:
+    /// nothing is removed from the DOM. `excluded` applies to every URL of the
+    /// batch, so a redirected page keeps its exclusions; the pipeline passes one URL.
+    pub async fn run_gap_fix_batch_excluding(
+        binary_path: String,
+        urls: Vec<String>,
+        snippets: HashMap<String, String>,
+        concurrency: usize,
+        excluded: &[String],
+    ) -> Result<HashMap<String, HashMap<String, serde_json::Value>>, String> {
+        let script = Self::build_gap_fix_script(&snippets, excluded);
 
         info!(
             urls = urls.len(),
@@ -3455,7 +3471,7 @@ impl ObscuraBridge {
     /// rather than a string. Without the `return`, every snippet evaluated
     /// to `undefined` and `JSON.stringify` dropped its key, so the batch
     /// silently came back empty.
-    fn build_gap_fix_script(snippets: &HashMap<String, String>) -> String {
+    fn build_gap_fix_script(snippets: &HashMap<String, String>, excluded: &[String]) -> String {
         let snippet_decls: String = snippets
             .iter()
             .map(|(id, snippet)| {
@@ -3488,8 +3504,19 @@ impl ObscuraBridge {
             .collect::<Vec<_>>()
             .join(", ");
 
+        // `__rgaa_kept` : filtre lu par les règles qui jugent un élément seul (#429).
+        let kept = if excluded.is_empty() {
+            String::new()
+        } else {
+            let keys = serde_json::to_string(excluded).unwrap_or_else(|_| "[]".to_owned());
+            format!(
+                "globalThis.__rgaa_kept = (() => {{ {helpers}\nconst roots = transverseRoots({keys});\nreturn el => !roots.some(root => root.contains(el)); }})();",
+                helpers = transverse_js!()
+            )
+        };
         format!(
             r#"
+  {kept}
   {snippet_decls}
   JSON.stringify({{{object_entries}}});
  "#
@@ -6170,7 +6197,7 @@ mod tests {
             "(() => { throw new Error('nope'); })()".to_string(),
         );
 
-        let script = ObscuraBridge::build_gap_fix_script(&snippets);
+        let script = ObscuraBridge::build_gap_fix_script(&snippets, &[]);
         assert!(
             script.contains("return value;"),
             "snippet value must be returned"
