@@ -84,9 +84,9 @@ export function persistedAudit(spec) {
 export const markKey = (id, n) => `${id}|${n}`;
 export const normalizeMark = (m) => (String(m).includes('|') ? String(m) : String(m).replace(/-(\d+)$/, '|$1'));
 
-// Portée des marques de session : URL + contrat chargé (champs persistés seulement).
+// Portée des marques de session : URL complète (requête et fragment compris) + contrat chargé.
 export async function auditScope(spec) {
-  const bytes = new TextEncoder().encode(JSON.stringify(persistedAudit(spec)));
+  const bytes = new TextEncoder().encode(JSON.stringify({ ...persistedAudit(spec), url: spec.url }));
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   return `marks:${[...hash].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
 }

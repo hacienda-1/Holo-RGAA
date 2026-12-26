@@ -87,7 +87,9 @@ test('clé de marque sans collision, anciennes clés relues', () => {
 test('portée des marques : même audit = même clé, autre URL ou autre contrat = autre clé', async () => {
   const spec = { url: 'https://x.test/p', findings: [{ id: 'a', target: 'img', proposals: [{ label: 'l' }] }] };
   const scope = await auditScope(spec);
-  assert.equal(await auditScope({ ...persistedAudit(spec), user_marked_proposals: ['a|0'] }), scope);
+  assert.equal(await auditScope({ ...spec, user_marked_proposals: ['a|0'], token: 't' }), scope);
   assert.notEqual(await auditScope({ ...spec, url: 'https://x.test/q' }), scope);
+  assert.notEqual(await auditScope({ ...spec, url: 'https://x.test/p?id=2' }), scope);
+  assert.notEqual(await auditScope({ ...spec, url: 'https://x.test/p#/route' }), scope);
   assert.notEqual(await auditScope({ ...spec, findings: [{ id: 'b', target: 'img' }] }), scope);
 });

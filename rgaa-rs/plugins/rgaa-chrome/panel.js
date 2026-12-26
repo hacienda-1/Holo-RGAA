@@ -125,18 +125,18 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // marked absent : on reprend les marques de session de ce même audit (URL + contrat).
-async function load(spec, tabId, marked) {
+async function load(spec, tabId, marked, scope) {
     await run(clearPreview, []); // annule l'aperçu de l'audit précédent, dans son onglet
     auditTabId = tabId ?? (await targetTab())?.id ?? null;
     currentSpec = persistedAudit(spec);
     auditSpec = spec;
     criteria = byCriterion(spec.findings);
-    markScope = await auditScope(spec);
+    markScope = scope ?? await auditScope(spec); // scope : celui de l'audit restauré, calculé sur son URL complète
     marked ??= (await chrome.storage.session.get(markScope))[markScope];
     userMarkedProposals.clear();
     const validMarks = new Set(spec.findings.flatMap((f) => (f.proposals ?? []).map((_, n) => markKey(f.id, n))));
     for (const mark of Array.isArray(marked) ? marked : []) if (validMarks.has(normalizeMark(mark))) userMarkedProposals.add(normalizeMark(mark));
-    await chrome.storage.session.set({ currentAudit: currentSpec });
+    await chrome.storage.session.set({ currentAudit: { spec: currentSpec, scope: markScope, tabId: auditTabId } });
     await saveMarks();
     if (!criteria.length) {
       i = 0;
@@ -179,13 +179,16 @@ $('delete-audit').onclick = async () => {
   const id = $('saved-audits').value;
   await chrome.storage.local.set({ savedAudits: (await savedAudits()).filter((a) => a.id !== id) });
   await refreshSavedAudits();
-// Réouverture du panneau : l'audit de la session revient avec ses marques.
-chrome.storage.session.get('currentAudit').then(({ currentAudit }) => currentAudit && load(currentAudit));
   say('Sauvegarde supprimée.');
 };
 refreshSavedAudits();
 // Réouverture du panneau : l'audit de la session revient avec ses marques.
-chrome.storage.session.get('currentAudit').then(({ currentAudit }) => currentAudit && load(currentAudit));
+// L'onglet audité n'est repris que s'il existe encore, sinon load() prend l'onglet actif.
+chrome.storage.session.get('currentAudit').then(async ({ currentAudit: a }) => {
+  if (!a) return;
+  const tab = a.tabId == null ? null : await chrome.tabs.get(a.tabId).catch(() => null);
+  await load(a.spec, tab?.id, undefined, a.scope);
+});
 
 // Navigation clavier (flèches directionnelles)
 document.addEventListener('keydown', (e) => {
