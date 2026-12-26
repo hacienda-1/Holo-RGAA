@@ -224,7 +224,9 @@ async fn a_menu_button_without_a_name_is_fixed_only_after_the_full_replay() {
     use browser::{serve, FixtureAlias};
     use rgaa_mcp::{ExploreRequest, RemediationOutcomeDto, RemediationRequest, SourceMapRequest};
     use rgaa_obscura::{GuidedStep, StateReplayRequest};
-    use rgaa_remediation::{ApprovalKey, PatchProposal, RemediationError};
+    use rgaa_remediation::{
+        ApprovalKey, FindingLifecycle, FindingState, PatchProposal, RemediationError,
+    };
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     if !rgaa_test_corpus::e2e::enabled("remediation_flow") {
@@ -464,6 +466,21 @@ async fn a_menu_button_without_a_name_is_fixed_only_after_the_full_replay() {
         patch.validate_source(&stale),
         Err(RemediationError::SourceChanged { .. })
     ));
+    let mut lifecycle = FindingLifecycle::new(&button_id);
+    for (state, reason) in [
+        (FindingState::Triaged, "reviewed"),
+        (FindingState::FixProposed, "proposal"),
+        (FindingState::AwaitingApproval, "awaiting"),
+    ] {
+        lifecycle
+            .transition(state, "auditor", reason)
+            .expect("lifecycle transition");
+    }
+    assert!(matches!(
+        lifecycle.apply_approved(&patch, &stale, &key, "relecteur"),
+        Err(RemediationError::SourceChanged { .. })
+    ));
+    assert_eq!(lifecycle.state, FindingState::AwaitingApproval);
     let stale_replay = verify(&server, &reference, &button, &page).await;
     assert_eq!(
         status(&stale_replay),
