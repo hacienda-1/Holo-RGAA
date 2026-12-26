@@ -9278,6 +9278,7 @@ dependencies = [
  "chrono",
  "clap",
  "dotenvy",
+ "fs2",
  "futures",
  "getrandom 0.2.17",
  "indexmap 2.14.2",
