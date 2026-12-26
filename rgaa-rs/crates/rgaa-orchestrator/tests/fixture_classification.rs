@@ -489,3 +489,88 @@ async fn registry_fixtures_are_classified_under_obscura() {
         wrong.join("\n  ")
     );
 }
+
+#[tokio::test]
+async fn reflow_fixtures_run_through_the_320px_browser_probe() {
+    if !rgaa_test_corpus::e2e::enabled("reflow_fixtures_run_through_the_320px_browser_probe") {
+        return;
+    }
+    rgaa_test_corpus::e2e::allow_private_network();
+    let port = serve(corpus_dir()).expect("fixture server must bind");
+    let bridge = start_fixture_browser()
+        .await
+        .expect("obscura 0.2.4 must start");
+    let cases = [
+        ("10.11-reflow-pass", None),
+        ("10.11-reflow-fail", Some(CriterionStatus::Fail)),
+        (
+            "10.11-reflow-exempt-review",
+            Some(CriterionStatus::NeedsReview),
+        ),
+    ];
+
+    for (fixture, expected) in cases {
+        let snapshots = bridge
+            .observe_viewports(
+                &format!("http://127.0.0.1:{port}/{fixture}.html"),
+                "",
+                rgaa_rules::script_hooks::REFLOW_READ,
+                &rgaa_rules::script_hooks::REFLOW_VIEWPORTS,
+            )
+            .await
+            .expect("rendered reflow observation");
+        assert_eq!(snapshots.len(), 1, "{fixture}");
+        assert_eq!(snapshots[0]["iw"], 320, "{fixture}: viewport override");
+        let observed = rgaa_rules::script_hooks::parse_reflow_observation(&snapshots);
+        assert_eq!(
+            observed
+                .as_ref()
+                .map(|finding| CriterionStatus::from(finding.status)),
+            expected,
+            "{fixture}: {snapshots:?}"
+        );
+
+        if fixture == "10.11-reflow-fail" {
+            let offenders = snapshots[0]["offenders"].as_array().expect("offender list");
+            assert!(
+                offenders
+                    .iter()
+                    .filter(|entry| entry["exempt"].as_bool() == Some(true))
+                    .count()
+                    >= 50
+            );
+            assert!(offenders
+                .iter()
+                .any(|entry| entry["el"] == "div#ordinary" && entry["exempt"] == false));
+            // A fixed-width block that clips a wider table overflows on its own.
+            assert!(offenders
+                .iter()
+                .any(|entry| entry["el"] == "div#clipping" && entry["exempt"] == false));
+        }
+        if fixture == "10.11-reflow-exempt-review" {
+            let offenders = snapshots[0]["offenders"].as_array().expect("offender list");
+            assert!(offenders.iter().any(|entry| {
+                entry["el"] == "div#table-wrapper" && entry["exempt"].as_bool() == Some(true)
+            }));
+            assert!(!offenders
+                .iter()
+                .any(|entry| entry["el"] == "div#clipped" || entry["el"] == "div#local"));
+        }
+
+        let results = rgaa_rules::script_hooks::reflow_results(observed.as_ref());
+        match expected {
+            Some(status) => {
+                let result = &results["10.11"];
+                assert_eq!(result.status, status, "{fixture}");
+                assert_eq!(result.source, "automated", "{fixture}");
+                assert_eq!(result.tests[0].test_key, "1", "{fixture}");
+                assert_eq!(result.tests[0].status, status, "{fixture}");
+                assert!(result.tests[0]
+                    .evidence
+                    .as_deref()
+                    .is_some_and(|evidence| !evidence.is_empty()));
+            }
+            None => assert!(results.is_empty(), "{fixture}"),
+        }
+    }
+}

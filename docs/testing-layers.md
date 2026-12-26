@@ -85,6 +85,11 @@ désormais dans `E2E (navigateur)`, sans condition, sur un port CDP éphémère.
 C'est un choix assumé — on ne peut pas provisionner une clé API dans un commit —
 et non un oubli.
 
+Le test `reflow_fixtures_run_through_the_320px_browser_probe` exerce séparément
+les fixtures 10.11 `pass`, `fail` et `exempt-review` avec `REFLOW_READ` sous
+Obscura à 320 × 256, y compris l'échantillonnage borné, les contenus exemptés,
+le débordement coupé et la preuve transmise au résultat.
+
 Les trois tests de `rgaa-spider/tests/spider_tool_test.rs` ne s'exécutent que sous
 `RUN_E2E=1`. Ils ne tournaient nulle part : le job `e2e` qui devait les lancer est
 conditionnel et ne les contient pas dans sa liste de `--test`. Ils ont maintenant leur

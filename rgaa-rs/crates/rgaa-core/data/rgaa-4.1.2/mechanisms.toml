@@ -888,6 +888,20 @@ fixtures  = ["13.12-listener-inventory-pass", "13.12-listener-inventory-fail"]
 legacy    = false
 
 [[mechanism]]
+id        = "probe-10-11-reflow-render"
+criterion = "10.11"
+kind      = "js-behavioural"
+engine    = "obscura"
+coverage  = "partial"
+# Page re-rendered at 320x256 (Emulation.setDeviceMetricsOverride): horizontal scroll caused by
+# ordinary content is the fail; scroll caused only by tables, code, media or maps is review
+# (two-dimensional exemption). Never passes: test 2 and clipped content stay unproven (#802).
+tests     = ["1"]
+outcomes  = ["fail", "review"]
+fixtures  = ["10.11-reflow-pass", "10.11-reflow-fail", "10.11-reflow-exempt-review"]
+legacy    = false
+
+[[mechanism]]
 id        = "probe-13-9-orientation-render"
 criterion = "13.9"
 kind      = "js-behavioural"
