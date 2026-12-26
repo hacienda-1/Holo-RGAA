@@ -188,7 +188,7 @@ impl Accords {
             if accord.identite != identite {
                 continue;
             }
-            if accord.compte_id != compte_id && accord.compte_id != COMPTE_TOUS {
+            if !meme_compte(&accord.compte_id, compte_id) && accord.compte_id != COMPTE_TOUS {
                 continue;
             }
             au_moins_un_accord = true;
@@ -238,6 +238,16 @@ impl Accords {
     }
 }
 
+/// Deux formes d'un même UUID (casse, accolades…) désignent le même compte : la frontière
+/// met certains `compte_id` sous forme canonique, l'accord configuré peut ne pas l'être.
+fn meme_compte(accord: &str, demande: &str) -> bool {
+    accord == demande
+        || matches!(
+            (uuid::Uuid::parse_str(accord), uuid::Uuid::parse_str(demande)),
+            (Ok(a), Ok(b)) if a == b
+        )
+}
+
 fn valider_identifiant(valeur: &str, label: &str) -> Result<(), String> {
     if valeur.trim().is_empty() {
         return Err(format!("{label} vide"));
@@ -261,6 +271,33 @@ mod tests {
             compte_id: compte.into(),
             role,
         }
+    }
+
+    #[test]
+    fn un_accord_en_majuscules_couvre_l_uuid_canonique() {
+        let accords = Accords::depuis(vec![accord(
+            "alice",
+            "00000000-0000-0000-0000-0000000000A1",
+            Role::Revue,
+        )]);
+        for compte in [
+            "00000000-0000-0000-0000-0000000000a1",
+            "00000000-0000-0000-0000-0000000000A1",
+        ] {
+            assert_eq!(
+                accords.decider("alice", compte, Action::Lire),
+                Decision::Accorde,
+                "{compte}"
+            );
+        }
+        assert_ne!(
+            accords.decider(
+                "alice",
+                "00000000-0000-0000-0000-0000000000b2",
+                Action::Lire
+            ),
+            Decision::Accorde
+        );
     }
 
     #[test]
