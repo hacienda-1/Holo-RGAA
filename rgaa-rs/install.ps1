@@ -3,11 +3,12 @@
 #
 # Usage:
 #   irm https://raw.githubusercontent.com/jamon8888/Holo-RGAA/master/rgaa-rs/install.ps1 | iex
-#   .\install.ps1 -Version latest        # bleeding edge (default)
-#   .\install.ps1 -Version v0.1.0        # tagged release
+#   .\install.ps1                       # latest stable v* release (default)
+#   .\install.ps1 -Version v0.1.0        # tagged release (or $env:RGAA_VERSION, for irm | iex)
+#   .\install.ps1 -Version latest        # bleeding edge: prerelease rebuilt on every master push
 #   .\install.ps1 -Uninstall             # remove installed files
 param(
-    [string]$Version = "latest",
+    [string]$Version = $env:RGAA_VERSION,
     [switch]$Uninstall
 )
 
@@ -170,6 +171,20 @@ if ($Uninstall) { Uninstall-Rgaa; exit 0 }
 if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") {
     Write-Host "No prebuilt binaries for Windows ARM64. Build from source (WSL + install.sh --build)." -ForegroundColor Red
     exit 1
+}
+
+# No version given: pin the latest stable release, never fall back to master.
+# GitHub's /releases/latest skips prereleases and drafts.
+if (-not $Version) {
+    try {
+        $Version = (Invoke-RestMethod -Uri "https://api.github.com/repos/${Repo}/releases/latest" -UserAgent "rgaa-install").tag_name
+    } catch { $Version = $null }
+    if ($Version -notlike "v*") {
+        Write-Host "Could not resolve the latest stable release from the GitHub API." -ForegroundColor Red
+        Write-Host "Pin one explicitly: -Version vX.Y (or `$env:RGAA_VERSION), or -Version latest for the master build." -ForegroundColor Red
+        exit 1
+    }
+    Write-Host "  Latest stable release: $Version"
 }
 
 # Resolve download URLs. NOTE: our `latest` release is a prerelease, which
