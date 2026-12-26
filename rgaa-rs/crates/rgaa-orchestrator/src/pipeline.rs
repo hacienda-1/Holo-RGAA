@@ -496,7 +496,15 @@ pub fn assemble_page_audit(
         }
     }
 
-    let mut criteria: Vec<CriterionResult> = all_results.into_values().collect();
+    // Catalog order, not `HashMap` order: repeated audits of the same page
+    // must yield byte-identical findings (#43).
+    let mut criteria: Vec<CriterionResult> = RgaaCriteria::all()
+        .iter()
+        .filter_map(|criterion| all_results.remove(criterion.id))
+        .collect();
+    let mut leftovers: Vec<CriterionResult> = all_results.into_values().collect();
+    leftovers.sort_by(|a, b| a.criterion_id.cmp(&b.criterion_id));
+    criteria.extend(leftovers);
     for criterion in &mut criteria {
         if let Some(&false) = na_map.get(criterion.criterion_id.as_str()) {
             mark_deterministically_not_applicable(criterion);
@@ -962,7 +970,7 @@ fn attach_complete_mechanism_passes<'a>(
         let Some(test_map) = RgaaCatalog::tests(&result.criterion_id) else {
             continue;
         };
-        for test_key in test_map.keys() {
+        for test_key in test_keys_in_order(test_map) {
             let Some(route) = EnginePlan::route_test(&result.criterion_id, test_key) else {
                 continue;
             };
@@ -995,6 +1003,14 @@ fn attach_complete_mechanism_passes<'a>(
     }
 }
 
+/// Catalog test keys in numeric order ("1", "2", …, "10"): the catalog keeps
+/// them in a `HashMap`, whose order changes between processes (#43).
+fn test_keys_in_order(test_map: &HashMap<String, Vec<String>>) -> Vec<&String> {
+    let mut keys: Vec<&String> = test_map.keys().collect();
+    keys.sort_by_key(|key| (key.parse::<u32>().unwrap_or(u32::MAX), key.as_str()));
+    keys
+}
+
 fn mark_deterministically_not_applicable(result: &mut CriterionResult) {
     // An applicability detector only adds evidence: it must never erase a
     // failure, nor a decision a human already recorded on this criterion.
@@ -1019,7 +1035,7 @@ fn mark_deterministically_not_applicable(result: &mut CriterionResult) {
         result.verdict_basis.push(VerdictBasis::Deterministic);
     }
     if let Some(test_map) = RgaaCatalog::tests(&result.criterion_id) {
-        for test_key in test_map.keys() {
+        for test_key in test_keys_in_order(test_map) {
             if !result.tests.iter().any(|test| {
                 test.test_key == *test_key
                     && test.status == CriterionStatus::NotApplicable
@@ -4258,6 +4274,57 @@ mod routing_tests {
             }
         }
         results
+    }
+
+    /// Page criteria come out in catalog order on every run, so repeated
+    /// audits of the same page serialize byte-identically (#43).
+    #[test]
+    fn page_criteria_follow_catalog_order_on_every_run() {
+        let catalog: Vec<&str> = RgaaCriteria::all().iter().map(|c| c.id).collect();
+        let runs: Vec<String> = (0..5)
+            .map(|_| {
+                let audit = assemble_page_audit(
+                    "https://example.test".to_owned(),
+                    None,
+                    complete_decision_set()
+                        .into_iter()
+                        .rev()
+                        .map(|result| (result.criterion_id.clone(), result)),
+                    &HashMap::new(),
+                    0,
+                    AuditType::Complet,
+                );
+                let ids: Vec<&str> = audit.pages[0]
+                    .criteria
+                    .iter()
+                    .map(|c| c.criterion_id.as_str())
+                    .collect();
+                let mut in_catalog_order = ids.clone();
+                in_catalog_order.sort_by_key(|id| catalog.iter().position(|known| known == id));
+                assert_eq!(ids, in_catalog_order);
+                serde_json::to_string(&audit.pages[0]).expect("page serializes")
+            })
+            .collect();
+        assert!(runs.windows(2).all(|pair| pair[0] == pair[1]));
+    }
+
+    /// Outcomes appended per catalog test follow the numeric test order, not
+    /// the catalog `HashMap` order, which changes between processes (#43).
+    #[test]
+    fn inapplicable_criterion_lists_its_tests_in_numeric_order() {
+        let mut result = complete_prediction_set()
+            .into_iter()
+            .find(|result| result.criterion_id == "1.1")
+            .expect("1.1 is in the catalog");
+        result.tests.clear();
+        mark_deterministically_not_applicable(&mut result);
+        let keys: Vec<u32> = result
+            .tests
+            .iter()
+            .map(|test| test.test_key.parse().expect("numeric test key"))
+            .collect();
+        assert!(keys.len() > 1);
+        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]), "{keys:?}");
     }
 
     /// The plan routing must not shadow the manual / partially-automatable
