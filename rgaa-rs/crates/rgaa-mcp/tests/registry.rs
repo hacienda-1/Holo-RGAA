@@ -98,6 +98,11 @@ fn capability_profiles_filter_discovery_and_dispatch() {
         .with_capability_profile(CapabilityProfile::A11y)
         .available_tool_names()
         .contains(&"a11y.remediate"));
+    // The sample is validated from the A11y profile: Minimal stays at its 8-tool target.
+    assert!(server(Arc::new(AllGroups))
+        .with_capability_profile(CapabilityProfile::A11y)
+        .available_tool_names()
+        .contains(&"a11y.valider_echantillon"));
     assert!(minimal.get_tool("a11y.remediate").is_none());
     assert!(!names
         .iter()

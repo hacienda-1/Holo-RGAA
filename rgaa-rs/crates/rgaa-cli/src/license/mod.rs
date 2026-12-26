@@ -26,9 +26,10 @@ pub const UPGRADE_URL_ENV: &str = "RGAA_LICENSE_UPGRADE_URL";
 /// remediation work.
 pub fn feature_for(command: &AuditCommand) -> Feature {
     match command {
-        AuditCommand::Analyze(_) | AuditCommand::Reaudit(_) | AuditCommand::Report(_) => {
-            Feature::FullAudit
-        }
+        AuditCommand::Analyze(_)
+        | AuditCommand::Reaudit(_)
+        | AuditCommand::Report(_)
+        | AuditCommand::Echantillon(_) => Feature::FullAudit,
         AuditCommand::Igt(_) => Feature::Igt,
         AuditCommand::Approve(_)
         | AuditCommand::Verify(_)
