@@ -27,6 +27,16 @@ pub use rgaa_core::autorisation::{
 /// validation propre à l'outil rejettera alors l'appel mal formé.
 #[must_use]
 pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(String, Action)> {
+    // #1160 : un audit RGESN rattaché à un `audit_run` porte son compte dans le run fourni ;
+    // l'outil vérifie ensuite que ce run est bien celui du stockage.
+    if matches!(tool, "rgesn_audit" | "a11y.rgesn_audit") {
+        let compte_id = arguments
+            .get("audit_run")?
+            .get("account_id")?
+            .as_str()?
+            .trim();
+        return (!compte_id.is_empty()).then(|| (compte_id.to_owned(), Action::Collecter));
+    }
     let champ = match tool {
         "get_compte_client" | "compte_get" => "id",
         "cartographier_compte_client"
@@ -86,6 +96,44 @@ pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(
         compte_id.to_owned()
     };
     Some((compte_id, action))
+}
+
+/// Les audits stockés qu'un outil lit ou modifie par identifiant, avec l'action exigée sur
+/// le compte propriétaire de chacun (#1160).
+///
+/// Un identifiant ne prouve rien : la frontière HTTP résout chaque audit, prend son compte
+/// ([`compte_de_l_audit`]) et le soumet aux accords comme un `compte_id` direct. Les
+/// identifiants absents ou vides sont omis : l'outil rejettera l'appel mal formé.
+#[must_use]
+pub fn audits_cibles_outil(
+    tool: &str,
+    arguments: &serde_json::Value,
+) -> Option<(Vec<String>, Action)> {
+    let (champs, action): (&[&str], Action) = match tool {
+        "get_audit_result" | "a11y.get_audit_result" => (&["audit_id"], Action::Lire),
+        "reaudit" | "a11y.reaudit" => (&["audit_id", "reference_audit_id"], Action::Lire),
+        "valider_echantillon" | "a11y.valider_echantillon" => (&["audit_id"], Action::PoserRevue),
+        _ => return None,
+    };
+    let ids = champs
+        .iter()
+        .filter_map(|champ| arguments.get(*champ)?.as_str())
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
+    Some((ids, action))
+}
+
+/// Le compte client propriétaire d'un audit stocké : celui de son `audit_run`. `None` pour un
+/// audit sans rattachement, que la frontière refuse dès qu'un contrôle par compte est configuré.
+#[must_use]
+pub fn compte_de_l_audit(audit: &rgaa_core::AuditResult) -> Option<&str> {
+    audit
+        .audit_run
+        .as_ref()
+        .map(|run| run.account_id.trim())
+        .filter(|compte_id| !compte_id.is_empty())
 }
 
 /// Les outils de gestion des comptes eux-mêmes (création, import) : sans
@@ -196,6 +244,44 @@ mod tests {
         );
         assert_eq!(
             cible_compte_outil("auditer_compte_client", &json!({"compte_id": 7})),
+            None
+        );
+    }
+
+    #[test]
+    fn les_outils_d_audit_stocké_ciblent_leurs_identifiants() {
+        assert_eq!(
+            audits_cibles_outil("a11y.get_audit_result", &json!({"audit_id": "a1"})),
+            Some((vec!["a1".to_string()], Action::Lire))
+        );
+        assert_eq!(
+            audits_cibles_outil(
+                "reaudit",
+                &json!({"audit_id": "a2", "reference_audit_id": " a1 "})
+            ),
+            Some((vec!["a2".to_string(), "a1".to_string()], Action::Lire))
+        );
+        assert_eq!(
+            audits_cibles_outil("valider_echantillon", &json!({"audit_id": ""})),
+            Some((vec![], Action::PoserRevue))
+        );
+        assert_eq!(
+            audits_cibles_outil("analyze", &json!({"audit_id": "a1"})),
+            None
+        );
+    }
+
+    #[test]
+    fn un_audit_rgesn_rattaché_cible_le_compte_de_son_run() {
+        assert_eq!(
+            cible_compte_outil(
+                "a11y.rgesn_audit",
+                &json!({"audit_run": {"account_id": "compte-1"}})
+            ),
+            Some(("compte-1".to_string(), Action::Collecter))
+        );
+        assert_eq!(
+            cible_compte_outil("rgesn_audit", &json!({"asset_url": "https://x"})),
             None
         );
     }
