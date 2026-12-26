@@ -657,6 +657,16 @@ pub trait AuditStorageService: Send + Sync {
     }
 }
 
+/// What [`ToolServer::comptes_des_audits_cibles`] resolved for one call (#1160).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditsCibles {
+    /// The owning account of each targeted audit; `None`: unbound or not stored.
+    pub comptes: Vec<Option<String>>,
+    pub action: crate::autorisation::Action,
+    /// The previous audit a `reaudit` without `reference_audit_id` compares with.
+    pub reference_implicite: Option<String>,
+}
+
 async fn stored_audit(
     storage: &dyn AuditStorageService,
     audit_id: &str,
@@ -1669,6 +1679,56 @@ pub struct ToolServer {
 }
 
 impl ToolServer {
+    /// #1160: the owning account of every stored audit a call targets (see
+    /// [`crate::autorisation::audits_cibles_outil`]), with the action required on each. An
+    /// audit without an `audit_run` binding, or an id that is not stored, counts as `None`.
+    /// A `reaudit` without `reference_audit_id` also resolves the previous audit it would
+    /// compare with, and returns its id so the caller pins it: the tool then reads exactly
+    /// the audit that was checked.
+    pub async fn comptes_des_audits_cibles(
+        &self,
+        tool: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<Option<AuditsCibles>, String> {
+        let Some((ids, action)) = crate::autorisation::audits_cibles_outil(tool, arguments) else {
+            return Ok(None);
+        };
+        let storage = self.storage_service.as_ref();
+        let implicite = matches!(tool, "reaudit" | "a11y.reaudit")
+            && arguments
+                .get("reference_audit_id")
+                .is_none_or(serde_json::Value::is_null);
+        let mut cibles = AuditsCibles {
+            comptes: Vec::with_capacity(ids.len() + 1),
+            action,
+            reference_implicite: None,
+        };
+        for (position, id) in ids.iter().enumerate() {
+            let audit = storage.get_audit(id).await?;
+            cibles.comptes.push(
+                audit
+                    .as_ref()
+                    .and_then(crate::autorisation::compte_de_l_audit)
+                    .map(str::to_owned),
+            );
+            let Some(audit) = audit.filter(|_| implicite && position == 0) else {
+                continue;
+            };
+            if let Some(precedent) = previous_audit_id(storage, &audit.audit_id, &audit.url).await?
+            {
+                let precedent_audit = storage.get_audit(&precedent).await?;
+                cibles.comptes.push(
+                    precedent_audit
+                        .as_ref()
+                        .and_then(crate::autorisation::compte_de_l_audit)
+                        .map(str::to_owned),
+                );
+                cibles.reference_implicite = Some(precedent);
+            }
+        }
+        Ok(Some(cibles))
+    }
+
     /// Canonical names declared in the unique registry (#1036).
     #[must_use]
     pub const fn tool_names() -> &'static [&'static str] {
