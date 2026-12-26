@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { analyzeUrl, byCriterion, fromAnalyze, parseContract, persistedAudit, storeAudit } from '../lib.js';
+import { analyzeUrl, auditScope, byCriterion, markKey, normalizeMark, fromAnalyze, parseContract, persistedAudit, storeAudit } from '../lib.js';
 
 const fixture = readFileSync(new URL('../../rgaa-consultant/tests/fixtures/visual/input.json', import.meta.url), 'utf8');
 
@@ -75,4 +75,19 @@ test('une erreur quota de stockage laisse les sauvegardes existantes intactes', 
   };
   await assert.rejects(storeAudit(storage, { id: 'new' }), /QUOTA_BYTES/);
   assert.deepEqual(existing, [{ id: 'existing' }]);
+});
+
+test('clé de marque sans collision, anciennes clés relues', () => {
+  assert.equal(markKey('a-1', 0), 'a-1|0');
+  assert.notEqual(markKey('a-1', 0), markKey('a', 10));
+  assert.equal(normalizeMark('a-1-0'), 'a-1|0');
+  assert.equal(normalizeMark('a-1|0'), 'a-1|0');
+});
+
+test('portée des marques : même audit = même clé, autre URL ou autre contrat = autre clé', async () => {
+  const spec = { url: 'https://x.test/p', findings: [{ id: 'a', target: 'img', proposals: [{ label: 'l' }] }] };
+  const scope = await auditScope(spec);
+  assert.equal(await auditScope({ ...persistedAudit(spec), user_marked_proposals: ['a|0'] }), scope);
+  assert.notEqual(await auditScope({ ...spec, url: 'https://x.test/q' }), scope);
+  assert.notEqual(await auditScope({ ...spec, findings: [{ id: 'b', target: 'img' }] }), scope);
 });

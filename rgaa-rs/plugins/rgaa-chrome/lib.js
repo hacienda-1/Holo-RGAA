@@ -79,6 +79,18 @@ export function persistedAudit(spec) {
   };
 }
 
+// Clé d'une proposition marquée : `|` ne collisionne pas avec un id de finding contenant `-`.
+// Les anciennes clés `id-n` (sauvegardes et exports antérieurs) sont relues.
+export const markKey = (id, n) => `${id}|${n}`;
+export const normalizeMark = (m) => (String(m).includes('|') ? String(m) : String(m).replace(/-(\d+)$/, '|$1'));
+
+// Portée des marques de session : URL + contrat chargé (champs persistés seulement).
+export async function auditScope(spec) {
+  const bytes = new TextEncoder().encode(JSON.stringify(persistedAudit(spec)));
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return `marks:${[...hash].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
 export async function storeAudit(storage, audit) {
   const audits = (await storage.get('savedAudits')).savedAudits ?? [];
   const next = [audit, ...audits].slice(0, 20);
