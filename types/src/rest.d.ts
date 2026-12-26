@@ -118,10 +118,13 @@ export interface ExcludedPage {
 
 /**
  * `POST /v1/batches` — answers `202` with {@link CreateBatchResponse}.
- * Resending an existing `batch_id` for the same account replays the original
- * `202` instead of starting a second batch. `400` with `{ error }` when
- * `urls` is empty, too long, has a duplicate, or a URL is not an allowed
- * audit target; `404` for a `compte_id` outside the caller's organization.
+ * Resending a `batch_id` still stored for the same account replays the
+ * original `202`; once purged after expiry, it starts a new batch. `400` with
+ * `{ error }` when `urls` is empty, too long, has a duplicate, or a URL is not
+ * an allowed audit target (malformed JSON: plain-text `400`; missing or
+ * wrong-typed field: plain-text `422`); `404` for a `compte_id` outside the
+ * caller's organization. With client-account agreements configured, omit
+ * `compte_id` and the batch is accepted but unreadable (`404`).
  */
 export interface CreateBatchRequest {
   batch_id?: string | null;
@@ -162,7 +165,7 @@ export interface UrlProgress {
 
 /**
  * `GET /v1/batches/{id}` — progress; poll this, not the results.
- * Optional query `?compte_id=`. `404` unknown, `410` expired.
+ * Optional query `?compte_id=`. `404` unknown or purged, `410` expired.
  */
 export interface BatchStatusResponse {
   execution_mode: "fan_out";
@@ -182,9 +185,11 @@ export interface BatchStatusResponse {
 }
 
 /**
- * `GET /v1/batches/{id}/results` — final aggregate. `409` until the batch is
- * `completed`, and forever if it `failed`: a partial average is never served
- * as final. `GET /v1/batches/{id}/report` renders the same data as HTML.
+ * `GET /v1/batches/{id}/results` — full aggregate. `409` until the batch is
+ * `completed` (a `failed` one stays `409` until it expires). A `completed`
+ * batch may still hold failed URLs: check `completion_status` and
+ * `declaration_allowed` before using `taux_global_moyen`.
+ * `GET /v1/batches/{id}/report` is an HTML coverage summary only.
  */
 export interface BatchResultsResponse {
   execution_mode: "fan_out";

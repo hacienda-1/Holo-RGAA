@@ -363,10 +363,10 @@ issuing the call you want to watch.
 | `GET` | `/v1/audits` | Bearer | List audit results (`limit` ≤ 200, `offset`) |
 | `POST` | `/v1/audits` | Bearer | Store an `AuditResult`; `400` if `audit_id` is not a UUID |
 | `GET` | `/v1/audits/{id}` | Bearer | Fetch one; `404` if unknown |
-| `POST` | `/v1/batches` | Bearer | Start a batch audit; `202`. Resending a `batch_id` replays the original answer |
+| `POST` | `/v1/batches` | Bearer | Start a batch audit; `202`. Resending a `batch_id` replays the original answer while the record is still stored |
 | `GET` | `/v1/batches/{id}` | Bearer | Progress (`total` / `completed` / `failed` / `pending` / `excluded`) |
-| `GET` | `/v1/batches/{id}/results` | Bearer | Final aggregate; `409` until the batch is `completed` |
-| `GET` | `/v1/batches/{id}/report` | Bearer | The same aggregate as an HTML report |
+| `GET` | `/v1/batches/{id}/results` | Bearer | Full aggregate; `409` until the batch is `completed` |
+| `GET` | `/v1/batches/{id}/report` | Bearer | HTML coverage summary: coverage, declaration status, per-page outcome. No average, no findings: read `/results` for those |
 
 `/audit` and `/audit/{id}` sit behind a concurrency limit with load
 shedding and a timeout: under load they return `503` rather than queueing.
@@ -374,11 +374,25 @@ shedding and a timeout: under load they return `503` rather than queueing.
 answerable while audits are being shed.
 
 Batch routes are licence-metered per URL. A batch reads `404` when unknown
-or outside the caller's organization and `410` once past `expires_at`.
-`results` refuses with `409` rather than serving a partial average as final:
-poll the status route, then read the results once `state` is `completed`. A
-`failed` batch stays `409` for good. Real-time progress (SSE) and signed
-webhooks are tracked in #168 and are not implemented; poll for now.
+or outside the caller's organization, and `410` once past `expires_at` while
+the expired record is still stored. Creating a batch purges expired records,
+after which the same id reads `404` and resending its `batch_id` starts a new
+batch instead of replaying the old answer.
+
+Poll the status route; `results` answers `409` until `state` is `completed`,
+and a `failed` batch answers `409` until it expires. A `completed` batch is
+settled, not necessarily complete: URLs may have failed. `results` then
+answers `200` with `completion_status: "incomplete"`,
+`declaration_allowed: false` and a `taux_global_moyen` over the successful
+URLs only. **Check `completion_status` and `declaration_allowed` before
+using the average.**
+
+When the server has client-account agreements configured, send `compte_id`
+on creation: a batch created without one is accepted (and metered) but every
+read of it answers `404`, even to its submitter.
+
+Real-time progress (SSE) and signed webhooks are tracked in #168 and are not
+implemented; poll for now.
 
 ---
 
@@ -421,7 +435,9 @@ that look secret (`password`, `secret`, `token`, …) are stripped.
 | Status | When |
 |---|---|
 | `200` / `202` / `204` | Success (`202`: batch accepted) |
-| `400` | Malformed path parameter (e.g. a non-UUID id), or a batch body refused (`{ "error": … }`) |
+| `400` | Malformed path parameter (e.g. a non-UUID id), malformed JSON (plain text), or a batch body refused by validation (`{ "error": … }`) |
+| `415` | JSON body sent without `Content-Type: application/json` |
+| `422` | JSON body with a missing or wrong-typed field (plain text) |
 | `401` | Missing or unrecognised bearer key on `/v1/*`, or `license_invalid` |
 | `402` | `feature_not_in_tier` or `license_expired` — do not retry |
 | `404` | Unknown id |
