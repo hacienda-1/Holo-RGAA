@@ -2222,8 +2222,15 @@ macro_rules! tool_router_impl {
                     &self,
                     request: rmcp::handler::server::wrapper::Parameters<AuditUrlInput>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<AuditUrlResult>, ErrorData> {
-                    self.admit("a11y.audit_url")?;
                     let input = request.0;
+                    // Before `admit` and the crawl: a refused domain consumes no quota (#627).
+                    for feature in input.domain_features() {
+                        if let Err(denial) = self.license.check(feature, 0) {
+                            tracing::info!(feature = feature.as_str(), tier = %denial.tier, "licence refused audit domain");
+                            return Err(denial_error_data_for_tool("a11y.audit_url", &denial));
+                        }
+                    }
+                    self.admit("a11y.audit_url")?;
                     let timeout_ms = resolve_audit_url_timeout(input.timeout_ms)
                         .map_err(McpFailure::into_error_data)?;
                     let deadline = tokio::time::Instant::now()
