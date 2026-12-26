@@ -248,7 +248,8 @@ pub async fn lancer_sur_la_page(
 }
 
 /// Puts the criteria served by a failed plugin in review « preuve manquante »,
-/// unless they already fail: a missing proof never hides a found defect.
+/// unless they already fail (a missing proof never hides a found defect) or
+/// were found not applicable (a missing proof cannot contradict that).
 pub fn marquer_preuves_manquantes(
     criteria: &mut [CriterionResult],
     manquantes: &[PreuveManquante],
@@ -260,7 +261,12 @@ pub fn marquer_preuves_manquantes(
                 .tests
                 .iter()
                 .any(|test| critere_du_test(test) == criterion.criterion_id);
-            if !servi || criterion.status == CriterionStatus::Fail {
+            if !servi
+                || matches!(
+                    criterion.status,
+                    CriterionStatus::Fail | CriterionStatus::NotApplicable
+                )
+            {
                 continue;
             }
             criterion.status = CriterionStatus::NeedsReview;
@@ -379,15 +385,16 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_proof_puts_served_criteria_in_review_but_never_hides_a_fail() {
+    fn a_missing_proof_puts_served_criteria_in_review_but_keeps_fail_and_na() {
         let mut criteria = vec![
             critere("1.3", CriterionStatus::Pass),
             critere("3.2", CriterionStatus::Fail),
             critere("8.4", CriterionStatus::Pass),
+            critere("1.2", CriterionStatus::NotApplicable),
         ];
         let manquantes = [PreuveManquante {
             plugin: "images".into(),
-            tests: vec!["1.3.1".into(), "3.2.1".into()],
+            tests: vec!["1.3.1".into(), "3.2.1".into(), "1.2.1".into()],
             raison: "modèle absent".into(),
         }];
 
@@ -413,6 +420,7 @@ mod tests {
         );
         assert_eq!(sidecar[0].review_reason, Some(label));
         assert_eq!(criteria[2].status, CriterionStatus::Pass);
+        assert_eq!(criteria[3].status, CriterionStatus::NotApplicable);
     }
 
     #[test]
