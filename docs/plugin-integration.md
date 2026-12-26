@@ -363,7 +363,7 @@ issuing the call you want to watch.
 | `GET` | `/v1/audits` | Bearer | List audit results (`limit` ≤ 200, `offset`) |
 | `POST` | `/v1/audits` | Bearer | Store an `AuditResult`; `400` if `audit_id` is not a UUID |
 | `GET` | `/v1/audits/{id}` | Bearer | Fetch one; `404` if unknown |
-| `POST` | `/v1/batches` | Bearer | Start a batch audit; `202`. Resending a `batch_id` replays the original answer while the record is still stored |
+| `POST` | `/v1/batches` | Bearer | Start a batch audit; `202`. Resending a `batch_id` returns the retained record's current state without restarting or extending it |
 | `GET` | `/v1/batches/{id}` | Bearer | Progress (`total` / `completed` / `failed` / `pending` / `excluded`) |
 | `GET` | `/v1/batches/{id}/results` | Bearer | Full aggregate; `409` until the batch is `completed` |
 | `GET` | `/v1/batches/{id}/report` | Bearer | HTML coverage summary: coverage, declaration status, per-page outcome. No average, no findings: read `/results` for those |
@@ -373,11 +373,12 @@ shedding and a timeout: under load they return `503` rather than queueing.
 `/health` and `/criteria` deliberately sit outside that, so liveness stays
 answerable while audits are being shed.
 
-Batch routes are licence-metered per URL. A batch reads `404` when unknown
+`POST /v1/batches` is licence-metered per URL. A batch reads `404` when unknown
 or outside the caller's organization, and `410` once past `expires_at` while
-the expired record is still stored. Creating a batch purges expired records,
-after which the same id reads `404` and resending its `batch_id` starts a new
-batch instead of replaying the old answer.
+the expired record is still stored. Resending an idempotency key returns that
+record's current state without restarting or extending it, even while it is
+expired. A later batch creation purges expired records; after that purge, the
+same id can start a new batch.
 
 Poll the status route; `results` answers `409` until `state` is `completed`,
 and a `failed` batch answers `409` until it expires. A `completed` batch is
@@ -440,6 +441,7 @@ that look secret (`password`, `secret`, `token`, …) are stripped.
 | `422` | JSON body with a missing or wrong-typed field (plain text) |
 | `401` | Missing or unrecognised bearer key on `/v1/*`, or `license_invalid` |
 | `402` | `feature_not_in_tier` or `license_expired` — do not retry |
+| `403` | Authenticated caller is not authorized for the requested client account |
 | `404` | Unknown id |
 | `409` | Batch results requested before the batch completed (or after it failed) |
 | `410` | Batch past its `expires_at` |

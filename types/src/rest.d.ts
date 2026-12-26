@@ -102,7 +102,7 @@ export interface PolicyEvaluateResponse {
 // Batch audits — mirrors rgaa-rs/crates/rgaa-api/src/batch.rs and campaign.rs.
 
 /** How the pages were chosen; echoed on the results, never inferred. */
-export interface SamplingDeclaration {
+export interface BatchSamplingDeclaration {
   /** Must not be blank. */
   method: string;
   population_size?: number | null;
@@ -110,7 +110,7 @@ export interface SamplingDeclaration {
 }
 
 /** A page left out on purpose. Never audited. */
-export interface ExcludedPage {
+export interface BatchExcludedPage {
   url: string;
   /** Must not be blank. */
   reason: string;
@@ -118,12 +118,14 @@ export interface ExcludedPage {
 
 /**
  * `POST /v1/batches` — answers `202` with {@link CreateBatchResponse}.
- * Resending a `batch_id` still stored for the same account replays the
- * original `202`; once purged after expiry, it starts a new batch. `400` with
+ * Resending a `batch_id` still stored for the same account returns that
+ * record's current state without restarting or extending it; once purged
+ * after expiry, it can start a new batch. `400` with
  * `{ error }` when `urls` is empty, too long, has a duplicate, or a URL is not
  * an allowed audit target (malformed JSON: plain-text `400`; missing or
- * wrong-typed field: plain-text `422`); `404` for a `compte_id` outside the
- * caller's organization. With client-account agreements configured, omit
+ * wrong-typed field: plain-text `422`); `403` when the caller is not
+ * authorized for `compte_id`, or `404` when it is outside the caller's
+ * organization. With client-account agreements configured, omit
  * `compte_id` and the batch is accepted but unreadable (`404`).
  */
 export interface CreateBatchRequest {
@@ -133,8 +135,8 @@ export interface CreateBatchRequest {
   /** Overrides `config.audit_type` for every URL. */
   audit_type?: unknown | null; // rgaa_core::AuditType
   config?: unknown | null; // rgaa_core::CrawlConfig
-  sampling?: SamplingDeclaration | null;
-  excluded_pages?: ExcludedPage[];
+  sampling?: BatchSamplingDeclaration | null;
+  excluded_pages?: BatchExcludedPage[];
 }
 
 export type BatchState = "running" | "completed" | "failed";
@@ -208,11 +210,11 @@ export interface BatchResultsResponse {
   coverage_percent: number;
   pending: number;
   excluded: number;
-  excluded_pages: ExcludedPage[];
+  excluded_pages: BatchExcludedPage[];
   /** Same as `batch_id`. */
   campaign_id: string;
   contract_version: number;
-  sampling: SamplingDeclaration | null;
+  sampling: BatchSamplingDeclaration | null;
   grouped_findings: unknown[]; // campaign::FindingGroup
   transverse_criteria: unknown[]; // campaign::TransverseCriterion
   domain_observations: unknown[]; // campaign::CampaignObservation
