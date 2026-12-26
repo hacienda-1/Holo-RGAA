@@ -170,11 +170,12 @@ pub fn detect_na(page_context: &serde_json::Value) -> HashMap<&'static str, bool
         }
     }
 
-    // 2.1 frames.
+    // 2.1-2.2 frames: 2.2 judges the title of a frame, so it needs one too.
     if explicitly_empty(page_context, "iframes")
         && !carrier_present(page_context, IFRAME_CARRIERS, &[])
     {
         mark_na(2, 1);
+        mark_na(2, 2);
     }
 
     // 4.x media criteria 4.1-4.13, temporal (video/audio) and non temporal
@@ -235,6 +236,7 @@ mod tests {
         assert_eq!(na.get("5.1"), Some(&false));
         // iframes absent
         assert_eq!(na.get("2.1"), Some(&false));
+        assert_eq!(na.get("2.2"), Some(&false));
         // media absent
         assert_eq!(na.get("4.1"), Some(&false));
     }

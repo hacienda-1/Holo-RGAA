@@ -3534,6 +3534,7 @@ async fn audit_one(
         audit_type,
         &page_context,
         &prior_results,
+        &na_map,
         LlmCoverage::from_env(),
     )
     .instrument(tracing::info_span!("page_estimates", audit_id, page_id))
@@ -3661,13 +3662,20 @@ async fn request_holo_estimates(
     audit_type: AuditType,
     page_context: &PageContext,
     prior_results: &[CriterionResult],
+    na_map: &HashMap<&'static str, bool>,
     coverage: LlmCoverage,
 ) -> HashMap<String, CriterionResult> {
     if !agent.allows_model_calls() {
         info!(url, "LLM mode is off: skip model estimates");
         return HashMap::new();
     }
-    let holo_criteria = select_holo_candidates(audit_type, prior_results, coverage);
+    let mut holo_criteria = select_holo_candidates(audit_type, prior_results, coverage);
+    if coverage == LlmCoverage::Owned {
+        // #797: a criterion the page proves inapplicable (no table, form, image…)
+        // is marked NotApplicable after the merge anyway; asking the model costs
+        // tokens and an invented Fail would survive that marking.
+        holo_criteria.retain(|criterion| na_map.get(criterion.id) != Some(&false));
+    }
     info!(
         criteria = holo_criteria.len(),
         coverage = coverage.as_str(),
@@ -4648,6 +4656,7 @@ mod routing_tests {
             AuditType::Complet,
             &empty_page_context(),
             &[],
+            &HashMap::new(),
             LlmCoverage::Owned,
         )
         .await;
@@ -4665,6 +4674,7 @@ mod routing_tests {
             AuditType::Complet,
             &empty_page_context(),
             &settled,
+            &HashMap::new(),
             LlmCoverage::Owned,
         )
         .await;
@@ -4673,6 +4683,48 @@ mod routing_tests {
         assert!(agent.sent()[0]
             .iter()
             .all(|id| EnginePlan::primary(id) == Some(PlanEngine::Holo)));
+    }
+
+    /// #797: in `owned` coverage a criterion the page proves inapplicable is never
+    /// sent to the model; `exhaustive` keeps its second opinion.
+    #[tokio::test]
+    async fn criteria_proved_inapplicable_are_not_sent_to_the_model() {
+        let na_map = rgaa_core::na_detection::detect_na(&serde_json::json!({
+            "images": [], "forms": [], "iframes": [], "media": [], "tables": [], "landmarks": []
+        }));
+        let agent = FakeAgent::new(true);
+        request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &[],
+            &na_map,
+            LlmCoverage::Owned,
+        )
+        .await;
+        let sent = &agent.sent()[0];
+        for id in ["1.3", "2.2", "4.9", "5.2", "11.9"] {
+            assert!(
+                !sent.contains(&id.to_string()),
+                "{id} is inapplicable yet sent"
+            );
+        }
+        assert!(sent.contains(&"8.6".to_string()));
+        assert_eq!(sent.len(), 32 - 18);
+
+        let agent = FakeAgent::new(true);
+        request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &[],
+            &na_map,
+            LlmCoverage::Exhaustive,
+        )
+        .await;
+        assert!(agent.sent()[0].contains(&"5.2".to_string()));
     }
 
     #[tokio::test]
@@ -4685,6 +4737,7 @@ mod routing_tests {
             AuditType::Complet,
             &empty_page_context(),
             &[],
+            &HashMap::new(),
             LlmCoverage::Exhaustive,
         )
         .await;
