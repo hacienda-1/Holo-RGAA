@@ -255,6 +255,29 @@ pub fn assemble_page_audit(
     duration_ms: u64,
     audit_type: AuditType,
 ) -> AuditResult {
+    assemble_page_audit_with_missing_proofs(
+        url,
+        title,
+        candidates,
+        na_map,
+        duration_ms,
+        audit_type,
+        &[],
+    )
+}
+
+/// [`assemble_page_audit`], after which the criteria served by a failed
+/// analysis plugin go to review « preuve manquante » (P-00 §8, criterion 5),
+/// before the page and site metrics are computed.
+pub fn assemble_page_audit_with_missing_proofs(
+    url: String,
+    title: Option<String>,
+    candidates: impl IntoIterator<Item = (String, CriterionResult)>,
+    na_map: &HashMap<&'static str, bool>,
+    duration_ms: u64,
+    audit_type: AuditType,
+    missing_proofs: &[crate::analysis_plugins::PreuveManquante],
+) -> AuditResult {
     // Only the criteria in the requested scope are audited. An out-of-scope
     // candidate is evidence produced for a criterion nobody asked about; it
     // must never leak into a partial audit's rate or report.
@@ -510,6 +533,7 @@ pub fn assemble_page_audit(
             mark_deterministically_not_applicable(criterion);
         }
     }
+    crate::analysis_plugins::marquer_preuves_manquantes(&mut criteria, missing_proofs);
 
     let coverage_result = validate_automatic_verdict_coverage(&criteria, audit_type);
     if let Err(error) = &coverage_result {
@@ -622,6 +646,7 @@ pub fn assemble_site_audit(
         audit_complete,
         audit_type,
         domain_observations: Vec::new(),
+        preuves_plugins: Vec::new(),
     }
 }
 
@@ -1713,6 +1738,7 @@ async fn audit_discovered_urls(
     // priority ranking) that report/export consumers rely on.
     let mut all_pages = Vec::new();
     let mut domain_observations = Vec::new();
+    let mut preuves_plugins = Vec::new();
     for page_url in &urls {
         if let Some(error) = failures.get(page_url) {
             all_pages.push(failed_page_result(page_url, error, audit_type));
@@ -1724,6 +1750,7 @@ async fn audit_discovered_urls(
                 }
             }
             domain_observations.extend(page_observations);
+            preuves_plugins.extend(audit.preuves_plugins);
             all_pages.extend(audit.pages);
         } else {
             all_pages.push(failed_page_result(
@@ -1902,6 +1929,7 @@ async fn audit_discovered_urls(
         audit_type,
     );
     audit.navigateur_audit = navigateur_audit;
+    audit.preuves_plugins = preuves_plugins;
     if config.domains.contains(&AuditDomain::Seo) {
         let (robots, mut fichiers) = seo_robots_collecte(&urls).await;
         domain_observations.extend(robots);
@@ -1961,6 +1989,7 @@ fn seo_only_audit(
         audit_complete: false,
         audit_type,
         domain_observations,
+        preuves_plugins: Vec::new(),
     }
 }
 
@@ -3543,6 +3572,15 @@ async fn audit_one(
     // this is bookkeeping only and intentionally issues no second Holo call.
     on_phase(AuditPhase::AgentPartial);
 
+    // P-00 §7: the requested analysis plugins run after axe and the
+    // deterministic probes. Their proofs never set a status.
+    let plugins = if config.plugins.is_empty() {
+        crate::analysis_plugins::ResultatPlugins::default()
+    } else {
+        crate::analysis_plugins::lancer_sur_la_page(&bridge, &url, &config.plugins, audit_type)
+            .await
+    };
+
     // 5. Merge results
     //
     // Precedence is decided by `merge::merge_results`, not by the order the
@@ -3562,15 +3600,17 @@ async fn audit_one(
         .chain(motion_results)
         .chain(flash_results)
         .chain(estimate_results);
-    let mut result = assemble_page_audit(
+    let mut result = assemble_page_audit_with_missing_proofs(
         url,
         page_context.title,
         candidates,
         &na_map,
         start.elapsed().as_millis() as u64,
         audit_type,
+        &plugins.manquantes,
     );
     result.audit_id = audit_id;
+    result.preuves_plugins = plugins.preuves;
     if config.domains.contains(&AuditDomain::Seo) {
         if collect_full_seo {
             let urls = [result.url.clone()];
@@ -4154,6 +4194,57 @@ mod routing_tests {
     /// manufactures a `Pass` that no source could have contradicted. Only a mechanism
     /// that decides every test of its criterion may pass it; every other row stays
     /// `NotTested` or `NeedsReview`, among them 10.2, 10.11 and 10.14 now assisted.
+    #[test]
+    fn a_missing_plugin_proof_turns_a_pass_into_review_and_out_of_the_totals() {
+        let pass: CriterionResult = serde_json::from_value(serde_json::json!({
+            "criterion_id": "1.1", "title": "images", "classification": "Deterministe",
+            "status": "pass", "violations": [], "confidence": 1.0, "justification": null,
+            "source": "axe-core", "citations": [], "considered_sources": [], "tests": []
+        }))
+        .expect("criterion");
+        let candidates = || vec![("1.1".to_owned(), pass.clone())];
+        let url = || "https://example.test".to_owned();
+        let sans = assemble_page_audit(
+            url(),
+            None,
+            candidates(),
+            &HashMap::new(),
+            0,
+            AuditType::Complet,
+        );
+        let manquante = crate::analysis_plugins::PreuveManquante {
+            plugin: "images".into(),
+            tests: vec!["1.1.1".into()],
+            raison: "modèle absent".into(),
+        };
+        let avec = assemble_page_audit_with_missing_proofs(
+            url(),
+            None,
+            candidates(),
+            &HashMap::new(),
+            0,
+            AuditType::Complet,
+            &[manquante],
+        );
+
+        let statut = |audit: &AuditResult| {
+            audit.pages[0]
+                .criteria
+                .iter()
+                .find(|c| c.criterion_id == "1.1")
+                .map(|c| (c.status.clone(), c.review_reason.clone()))
+        };
+        assert_eq!(statut(&sans).map(|s| s.0), Some(CriterionStatus::Pass));
+        assert_eq!(
+            statut(&avec),
+            Some((
+                CriterionStatus::NeedsReview,
+                Some("preuve manquante (images : modèle absent)".to_owned())
+            ))
+        );
+        assert_eq!(avec.passed + 1, sans.passed);
+    }
+
     #[test]
     fn a_silent_run_never_passes_a_criterion_no_rule_can_decide() {
         let mut candidates: Vec<(String, CriterionResult)> = AxeMapper::map("[]")
