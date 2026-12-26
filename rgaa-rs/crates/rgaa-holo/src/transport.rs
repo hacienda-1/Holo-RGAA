@@ -8,7 +8,7 @@
 use base64::Engine;
 use reqwest::Client;
 use rgaa_core::{CompletionParams, LlmProvenance, RgaaError};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::time::Duration;
 use tracing::{error, info, warn};
 
@@ -168,6 +168,22 @@ impl ChatTransport {
         ]
     }
 
+    pub(crate) fn structured_messages(prompt: &str) -> Vec<ChatMessage> {
+        vec![
+            ChatMessage {
+                role: "system".to_string(),
+                content: serde_json::Value::String(
+                    "Tu produis uniquement l'objet JSON strict demandé par l'utilisateur, sans texte additionnel."
+                        .to_string(),
+                ),
+            },
+            ChatMessage {
+                role: "user".to_string(),
+                content: serde_json::Value::String(prompt.to_string()),
+            },
+        ]
+    }
+
     pub(crate) fn multimodal_messages(
         prompt: &str,
         image_base64: Option<&str>,
@@ -233,11 +249,33 @@ impl ChatTransport {
             .map(|(response, _)| response)
     }
 
+    pub(crate) async fn complete_json<T: DeserializeOwned + Send>(
+        &self,
+        messages: Vec<ChatMessage>,
+    ) -> Result<T, RgaaError> {
+        self.complete_parsed(messages, extract_structured_json::<T>)
+            .await
+            .map(|(response, _)| response)
+    }
+
     #[tracing::instrument(name = "chat_complete", skip_all, fields(backend = self.label, model = %self.model))]
     pub(crate) async fn complete_with_diagnostics(
         &self,
         messages: Vec<ChatMessage>,
     ) -> Result<(HoloResponse, Option<String>), RgaaError> {
+        self.complete_parsed(messages, extract_json_with_diagnostics)
+            .await
+    }
+
+    async fn complete_parsed<T, F>(
+        &self,
+        messages: Vec<ChatMessage>,
+        parse: F,
+    ) -> Result<(T, Option<String>), RgaaError>
+    where
+        T: Send,
+        F: Fn(&str, bool) -> Option<(T, Option<String>)> + Copy,
+    {
         let request = ChatRequest {
             model: &self.model,
             messages,
@@ -300,9 +338,7 @@ impl ChatTransport {
                         consecutive_failures = 0;
                         match response.text().await {
                             Ok(text) => {
-                                if let Some(parsed) =
-                                    extract_json_with_diagnostics(&text, self.capture_thinking)
-                                {
+                                if let Some(parsed) = parse(&text, self.capture_thinking) {
                                     info!(backend = label, "Parsed LLM response");
                                     return Ok(parsed);
                                 }
@@ -400,6 +436,26 @@ fn extract_json_with_diagnostics(
         }
     }
     extract_from_content(text).map(|response| (response, None))
+}
+
+fn extract_structured_json<T: DeserializeOwned>(
+    text: &str,
+    _capture_thinking: bool,
+) -> Option<(T, Option<String>)> {
+    let content = if let Ok(envelope) = serde_json::from_str::<ChatEnvelope>(text) {
+        envelope
+            .choices
+            .into_iter()
+            .next()
+            .and_then(|choice| choice.message.content)
+            .and_then(|content| answer_text(&content))?
+    } else {
+        text.to_string()
+    };
+    let json = extract_from_code_block(&content).unwrap_or(content);
+    serde_json::from_str(json.trim())
+        .ok()
+        .map(|response| (response, None))
 }
 
 fn thinking_text(content: &serde_json::Value) -> Option<String> {

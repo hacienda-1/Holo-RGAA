@@ -488,11 +488,11 @@ impl PropositionneurRecherche for HoloPropositionneur {
         Box::pin(async move {
             let client = rgaa_holo::HoloClient::new(self.api_key.clone())
                 .map_err(|error| error.to_string())?;
-            let reponse = client
-                .evaluate(prompt)
+            let reponse: rgaa_research::propositions::PropositionsRecherche = client
+                .evaluate_json(prompt)
                 .await
                 .map_err(|error| error.to_string())?;
-            Ok(reponse.verdict)
+            serde_json::to_string(&reponse).map_err(|error| error.to_string())
         })
     }
 }

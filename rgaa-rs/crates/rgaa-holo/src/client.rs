@@ -3,6 +3,7 @@ use crate::transport::ChatTransport;
 pub use crate::transport::HoloResponse;
 use async_trait::async_trait;
 use rgaa_core::{CompletionParams, LlmProvenance, RgaaError};
+use serde::de::DeserializeOwned;
 use std::time::Duration;
 
 const API_URL: &str = "https://api.medium.text-generation-webui.myia.io/v1/chat/completions";
@@ -58,6 +59,19 @@ impl HoloClient {
     pub async fn evaluate(&self, prompt: &str) -> Result<HoloResponse, RgaaError> {
         self.transport
             .complete(ChatTransport::text_messages(prompt))
+            .await
+    }
+
+    /// Sends a prompt and decodes its strict JSON answer as `T`.
+    ///
+    /// This uses a neutral system prompt because [`Self::evaluate`] is reserved
+    /// for the RGAA verdict contract.
+    pub async fn evaluate_json<T: DeserializeOwned + Send>(
+        &self,
+        prompt: &str,
+    ) -> Result<T, RgaaError> {
+        self.transport
+            .complete_json(ChatTransport::structured_messages(prompt))
             .await
     }
 
@@ -145,6 +159,23 @@ mod tests {
             "{req}"
         );
         assert!(req.contains(MODEL));
+    }
+
+    #[tokio::test]
+    async fn test_evaluate_json_uses_structured_contract() {
+        let server = spawn_mock_server(
+            r#"{"choices":[{"message":{"content":"{\"seeds\":[\"audio\"],\"axes\":[\"comparatif\"]}"}}]}"#,
+        );
+        let client = HoloClient::new("test-key".to_string())
+            .unwrap()
+            .with_base_url(server.url());
+
+        let response: serde_json::Value = client.evaluate_json("propose des seeds").await.unwrap();
+        assert_eq!(response["seeds"][0], "audio");
+        assert_eq!(response["axes"][0], "comparatif");
+        let req = server.last_request();
+        assert!(req.contains("objet JSON strict"), "{req}");
+        assert!(!req.contains("verdict"), "{req}");
     }
 
     #[tokio::test]
