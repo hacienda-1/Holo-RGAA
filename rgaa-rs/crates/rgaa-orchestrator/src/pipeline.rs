@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
-use tracing::info;
+use tracing::{info, Instrument};
 
 use rgaa_obscura::ObscuraBridge;
 
@@ -1314,10 +1314,12 @@ impl Orchestrator {
                             Arc::new(|_| {}),
                             collect_full_seo,
                             excluded,
+                            item_audit_id.clone(),
                         ))
                         .await
                         .map(|mut audit| {
                             audit.navigateur_audit = navigateur_audit;
+                            // audit_one's SEO-only early return keeps its own id.
                             if let Some(id) = &item_audit_id {
                                 audit.audit_id = id.clone();
                             }
@@ -1467,6 +1469,7 @@ impl Orchestrator {
                     on_phase,
                     true,
                     Vec::new(),
+                    None,
                 )
                 .await?;
                 audit.navigateur_audit = navigateur_audit;
@@ -3029,9 +3032,6 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
 /// This is the single source of truth for the audit logic; both [`Orchestrator::run`]
 /// and [`Orchestrator::run_batch`] route through it so a single URL produces
 /// identical results regardless of entry point.
-/// This is the single source of truth for the audit logic; both [`Orchestrator::run`]
-/// and [`Orchestrator::run_batch`] route through it so a single URL produces
-/// identical results regardless of entry point.
 ///
 /// Takes owned values (not references) so the returned future is `Send` for
 /// all lifetimes — required by `tokio::spawn` and `buffer_unordered`.
@@ -3102,6 +3102,8 @@ async fn measured_session(
     Ok(audit)
 }
 
+// Keep per-page audit identifiers explicit so concurrent pages stay isolated.
+#[allow(clippy::too_many_arguments)]
 async fn audit_one(
     agent: Arc<RgaaAgent>,
     tool_ctx: ToolContext,
@@ -3112,6 +3114,7 @@ async fn audit_one(
     // `kind:hash` signatures of the transverse blocks another page already
     // evaluates (#429): axe and the page context leave them out.
     transverse_exclusions: Vec<String>,
+    audit_id: Option<String>,
 ) -> Result<AuditResult, String> {
     let seo_only = est_seo_uniquement(&config.domains);
     let mut timer = PhaseTimer::start(if seo_only { SEO_PHASE } else { SETUP_PHASE });
@@ -3131,6 +3134,8 @@ async fn audit_one(
         observations.push(llms_txt_observation(&url).await);
         return Ok(seo_only_audit(&url, observations, audit_type));
     }
+    let audit_id = audit_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let page_id = uuid::Uuid::new_v4().to_string();
     let start = std::time::Instant::now();
     info!(url, audit_type = audit_type.as_str(), "Starting audit");
 
@@ -3357,6 +3362,31 @@ async fn audit_one(
         HashMap::new()
     };
 
+    // 10.11 reflow (#802): re-render at 320x256 and measure horizontal overflow there.
+    let reflow_is_routed =
+        mechanism_is_routed_for_audit(audit_type, "10.11", "probe-10-11-reflow-render");
+    let reflow_results = if reflow_is_routed {
+        match bridge
+            .observe_viewports(
+                &url,
+                "",
+                rgaa_rules::script_hooks::REFLOW_READ,
+                &rgaa_rules::script_hooks::REFLOW_VIEWPORTS,
+            )
+            .await
+        {
+            Ok(snapshots) => rgaa_rules::script_hooks::reflow_results(
+                rgaa_rules::script_hooks::parse_reflow_observation(&snapshots).as_ref(),
+            ),
+            Err(error) => {
+                tracing::warn!(url, error = %error, "Obscura reflow probe failed; 10.11 keeps its fallback");
+                HashMap::new()
+            }
+        }
+    } else {
+        HashMap::new()
+    };
+
     // 13.8 automatic movement by script (#267): DOM mutations without interaction. CSS
     // animations are not detectable on Obscura 0.2.4 and are left to the existing mechanisms.
     let motion_is_routed =
@@ -3446,6 +3476,7 @@ async fn audit_one(
         .chain(popup_results.values())
         .chain(listener_results.values())
         .chain(orientation_results.values())
+        .chain(reflow_results.values())
         .chain(motion_results.values())
         .chain(flash_results.values())
         .cloned()
@@ -3458,6 +3489,7 @@ async fn audit_one(
         &prior_results,
         LlmCoverage::from_env(),
     )
+    .instrument(tracing::info_span!("page_estimates", audit_id, page_id))
     .await;
 
     // Retain the progress event for consumers expecting six ordered phases;
@@ -3479,6 +3511,7 @@ async fn audit_one(
         .chain(popup_results)
         .chain(listener_results)
         .chain(orientation_results)
+        .chain(reflow_results)
         .chain(motion_results)
         .chain(flash_results)
         .chain(estimate_results);
@@ -3490,6 +3523,7 @@ async fn audit_one(
         start.elapsed().as_millis() as u64,
         audit_type,
     );
+    result.audit_id = audit_id;
     if config.domains.contains(&AuditDomain::Seo) {
         if collect_full_seo {
             let urls = [result.url.clone()];
@@ -4008,16 +4042,26 @@ mod routing_tests {
     /// second opinion, the merge keeps deterministic precedence.
     #[test]
     fn exhaustive_coverage_queues_every_scoped_criterion_even_when_settled() {
-        let settled = vec![deterministic_result(
+        let mut settled = vec![deterministic_result(
             "1.1",
             CriterionStatus::Fail,
             "axe-core",
         )];
+        let mut reflow = deterministic_result("10.11", CriterionStatus::Fail, "automated");
+        reflow.tests.push(TestOutcome {
+            test_key: "1".into(),
+            status: CriterionStatus::Fail,
+            source: "automated".into(),
+            evidence: Some("horizontal overflow at 320 CSS px".into()),
+        });
+        settled.push(reflow);
         let owned = select_holo_candidates(AuditType::Complet, &settled, LlmCoverage::Owned);
         let all = select_holo_candidates(AuditType::Complet, &settled, LlmCoverage::Exhaustive);
         assert_eq!(all.len(), 106);
         assert!(all.iter().any(|c| c.id == "1.1"));
         assert!(!owned.iter().any(|c| c.id == "1.1"));
+        assert!(all.iter().any(|c| c.id == "10.11"));
+        assert!(!owned.iter().any(|c| c.id == "10.11"));
         assert!(owned.len() < all.len());
         assert_eq!(
             select_holo_candidates(AuditType::Rapide, &[], LlmCoverage::Exhaustive).len(),

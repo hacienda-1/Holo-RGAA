@@ -70,6 +70,29 @@ fn default_domains() -> Vec<AuditDomain> {
     vec![AuditDomain::A11y]
 }
 
+impl AuditUrlInput {
+    /// Licence features the requested domains need beyond the tool's own class
+    /// (#627): a domain the licence does not open is refused, never dropped.
+    pub fn domain_features(&self) -> Vec<rgaa_license::Feature> {
+        let domains = self
+            .config
+            .as_ref()
+            .map_or_else(default_domains, |config| config.domains.clone());
+        let mut features = Vec::new();
+        for domain in domains {
+            let feature = match domain {
+                // Covered by `Feature::FullAudit`, checked by `admit`.
+                AuditDomain::A11y => None,
+                AuditDomain::Seo => Some(rgaa_license::Feature::Seo),
+            };
+            if let Some(feature) = feature.filter(|f| !features.contains(f)) {
+                features.push(feature);
+            }
+        }
+        features
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,6 +105,21 @@ mod tests {
         let rapide: CrawlConfigInput =
             serde_json::from_str(r#"{"audit_type":"rapide"}"#).expect("configuration");
         assert_eq!(CrawlConfig::from(rapide).audit_type, AuditType::Rapide);
+    }
+
+    #[test]
+    fn audit_url_domains_name_the_licence_features_they_need() {
+        let features = |json: &str| {
+            serde_json::from_str::<AuditUrlInput>(json)
+                .expect("audit input")
+                .domain_features()
+        };
+        assert!(features(r#"{"url":"https://example.com"}"#).is_empty());
+        assert!(features(r#"{"url":"https://example.com","config":{}}"#).is_empty());
+        assert_eq!(
+            features(r#"{"url":"https://example.com","config":{"domains":["a11y","seo","seo"]}}"#),
+            [rgaa_license::Feature::Seo]
+        );
     }
 
     #[test]
