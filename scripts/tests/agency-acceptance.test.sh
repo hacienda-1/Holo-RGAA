@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Auto-test de scripts/agency/acceptance.sh (#996) : contrat du registre d'acceptation,
+# déterminisme, comptes synthétiques isolés, et vérification réellement exécutée
+# des contrats de distribution (fail-closed).
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+script="$root/scripts/agency/acceptance.sh"
+
+w=$(mktemp -d)
+trap 'rm -rf "$w"' EXIT
+
+out="$w/acceptance-record.json"
+PATH_ORIG=$PATH
+bash "$script" "$out" >/dev/null 2>"$w/stderr"
+
+python3 - "$out" <<'PY'
+import json, sys
+
+record = json.load(open(sys.argv[1], encoding="utf-8"))
+assert record["scenario"] == "france-first-agency"
+assert record["fixture_mode"] is True
+assert record["network"] is False
+assert record["real_client_data"] is False
+assert record["host_matrix"] == "docs/agency/host-matrix.md"
+assert len(record["accounts"]) == 2
+assert len(set(record["accounts"])) == 2
+assert all("fixture" in account for account in record["accounts"])
+assert record["outputs_retained"] == [sys.argv[1]]
+assert record["distribution_contract"]["status"] == "verified"
+assert record["distribution_contract"]["checks"] == [
+    "scripts/check-holo-agency-contract.py",
+    "scripts/test-pack-mcpb.sh",
+]
+steps = record["steps"]
+assert steps, "acceptance ledger must retain its product steps"
+for step in steps:
+    assert step["status"] == "blocked", step
+    assert step["reason"].strip(), step
+PY
+
+# Déterminisme : deux exécutions avec le même chemin produisent les mêmes octets.
+cp "$out" "$w/first.json"
+bash "$script" "$out" >/dev/null 2>"$w/stderr"
+cmp -s "$w/first.json" "$out" || { echo "FAIL: acceptance record is not deterministic"; exit 1; }
+
+# Fail-closed : si le contrat de distribution échoue, le script ne doit pas
+# produire un enregistrement « verified ».
+mkdir -p "$w/bin"
+real_python=$(command -v python3)
+cat >"$w/bin/python3" <<S
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [[ \$arg == *check-holo-agency-contract.py* ]]; then exit 1; fi
+done
+exec "$real_python" "\$@"
+S
+chmod +x "$w/bin/python3"
+if PATH="$w/bin:$PATH_ORIG" bash "$script" "$w/should-fail.json" >/dev/null 2>&1; then
+  echo "FAIL: acceptance succeeded with a failing distribution contract"
+  exit 1
+fi
+test ! -e "$w/should-fail.json" || { echo "FAIL: record written despite failing contract"; exit 1; }
+
+echo "Agency acceptance ledger tests passed"
