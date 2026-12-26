@@ -1354,7 +1354,9 @@
   {
     "criterion_id": "10.11",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-10-11-reflow-render"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
