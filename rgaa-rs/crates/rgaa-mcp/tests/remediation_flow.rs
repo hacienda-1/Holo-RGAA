@@ -124,7 +124,9 @@ mod browser {
 
 fn server(guided: Arc<dyn GuidedService>) -> ToolServer {
     let analyze = Arc::new(LazyObscuraBridge::new(
-        rgaa_obscura::ObscuraBridge::with_binary_path("/nonexistent/obscura-binary".into()),
+        rgaa_obscura::ObscuraBridge::with_binary_path("/nonexistent/obscura-binary".into())
+            .with_ephemeral_port()
+            .expect("port CDP libre"),
     ));
     ToolServer::new(
         Arc::new(ObscuraAnalyzeService::new(analyze)),
@@ -175,7 +177,9 @@ fn status(verification: &Value) -> (&str, Option<&str>) {
 #[tokio::test]
 async fn a_replay_without_a_started_browser_is_unverified_never_fixed() {
     let bridge = Arc::new(LazyObscuraBridge::new(
-        rgaa_obscura::ObscuraBridge::with_binary_path("/nonexistent/obscura-binary".into()),
+        rgaa_obscura::ObscuraBridge::with_binary_path("/nonexistent/obscura-binary".into())
+            .with_ephemeral_port()
+            .expect("port CDP libre"),
     ));
     let server = server(Arc::new(ObscuraGuidedService::new(bridge)));
     let url = "http://93.184.216.34/menu.html";
