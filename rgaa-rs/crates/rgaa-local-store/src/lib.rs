@@ -5,7 +5,7 @@
 mod jetons;
 pub use jetons::{ErreurJeton, JetonAcces, MagasinJetons};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -113,6 +113,14 @@ pub struct Storage {
 }
 
 impl Storage {
+    /// Opens an existing audit database for reading only: no file, directory,
+    /// permission or schema change. A missing database is an error, never created.
+    pub fn open_read_only(db_path: &Path) -> Result<Self, StorageError> {
+        Ok(Self {
+            conn: Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?,
+        })
+    }
+
     /// Opens (creating if needed) the audit database at `db_path`.
     ///
     /// The directory and the file are restricted to the owner on Unix.
@@ -1021,6 +1029,26 @@ mod tests {
             audit_type: rgaa_core::AuditType::Complet,
             domain_observations: Vec::new(),
         }
+    }
+
+    #[test]
+    fn read_only_open_reads_without_creating_or_writing() {
+        let (_directory, path) = temp_db();
+        assert!(Storage::open_read_only(&path).is_err());
+        assert!(!path.exists(), "a missing database is not created");
+
+        let id = Storage::new(&path)
+            .expect("open database")
+            .save_audit(&audit("https://example.com/", 50.0))
+            .expect("save");
+        let before = std::fs::read(&path).expect("database bytes");
+        let reader = Storage::open_read_only(&path).expect("read-only open");
+        assert_eq!(reader.list_audits(10, 0).expect("list").len(), 1);
+        assert!(reader.get_audit(&id).expect("get").is_some());
+        assert!(reader
+            .save_audit(&audit("https://example.com/other", 1.0))
+            .is_err());
+        assert_eq!(std::fs::read(&path).expect("database bytes"), before);
     }
 
     #[test]

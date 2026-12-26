@@ -29,6 +29,7 @@ pub fn feature_for(command: &AuditCommand) -> Feature {
         AuditCommand::Analyze(_)
         | AuditCommand::Reaudit(_)
         | AuditCommand::Report(_)
+        | AuditCommand::Migrate(_)
         | AuditCommand::Echantillon(_) => Feature::FullAudit,
         AuditCommand::Igt(_) => Feature::Igt,
         AuditCommand::Approve(_)
