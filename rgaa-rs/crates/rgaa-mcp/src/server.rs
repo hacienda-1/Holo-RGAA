@@ -631,6 +631,10 @@ pub trait AuditStorageService: Send + Sync {
     }
 }
 
+/// `organization_id` of the `audit_run` that `a11y.audit_url` binds: the MCP server
+/// serves a single agency and has no organization of its own (#1167).
+pub const ORGANISATION_MONO_AGENCE: &str = "local";
+
 /// What [`ToolServer::comptes_des_audits_cibles`] resolved for one call (#1160).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditsCibles {
@@ -2248,14 +2252,31 @@ macro_rules! tool_router_impl {
                         .map_err(McpFailure::into_error_data)?;
                     let deadline = tokio::time::Instant::now()
                         + std::time::Duration::from_millis(timeout_ms);
+                    let compte_id = input
+                        .compte_id
+                        .as_deref()
+                        .map(|id| {
+                            uuid::Uuid::parse_str(id.trim())
+                                .map(|id| id.to_string())
+                                .map_err(|_| McpFailure::invalid("compte_id must be a UUID").into_error_data())
+                        })
+                        .transpose()?;
                     let config = input.config.unwrap_or_default().into();
-                    let result = run_audit_with_timeout(
+                    let mut result = run_audit_with_timeout(
                         timeout_ms,
                         self.audit_service
                             .run_audit(&input.url, &config, input.audit_type),
                     )
                         .await
                         .map_err(|e| McpFailure::execution(e).into_error_data())?;
+                    // #1167: the account the HTTP boundary authorized owns the stored audit.
+                    if let Some(compte_id) = compte_id {
+                        result.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(
+                            &result,
+                            ORGANISATION_MONO_AGENCE,
+                            compte_id,
+                        ));
+                    }
                     // A failed save keeps the result in this response and says why
                     // the id is not relisible (ADR 0009, NF-U3).
                     let storage_error = match tokio::time::timeout_at(
