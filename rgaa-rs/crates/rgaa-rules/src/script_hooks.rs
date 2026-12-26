@@ -1082,6 +1082,83 @@ pub fn flash_results(finding: Option<&RedirectFinding>) -> HashMap<String, Crite
     results_for("13.7", finding)
 }
 
+/// 12.9 asynchronous refocus traps (#802): how long the page is left to run the sweep.
+/// The sweep's own budget ([`REFOCUS_HOOK`]) stays under it so the result is ready.
+pub const REFOCUS_OBSERVATION_MS: u64 = 4_000;
+
+/// 12.9 (#802): traps built by refocusing asynchronously (`blur` → `setTimeout(focus)`),
+/// which the synchronous `keydown` sweep cannot see. After `load`, each focusable gets
+/// focus, then focus moves to the next focusable in document order (what Tab would
+/// reach) and, failing that, to the previous one; after a short wait the page has had
+/// time to pull focus back. Only when both moves return to the element and Escape does
+/// not release it is it a trap — a modal that cycles focus inside itself, or closes on
+/// Escape, is not. Obscura 0.2.4 fires `blur`/`focusout` on `focus()` and runs timers
+/// (measured for #802). The run is capped by time and by number of candidates.
+pub const REFOCUS_HOOK: &str = r#"
+(() => {
+  if (window !== window.top) return;
+  const state = window.__rgaaRefocus = { done: false, candidates: 0, traps: [] };
+  const SEL = 'a[href], button, input:not([type=hidden]), select, textarea, summary, [tabindex], [contenteditable=""], [contenteditable=true]';
+  const name = e => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '');
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const run = async () => {
+    const deadline = Date.now() + 3000;
+    const all = [...document.querySelectorAll(SEL)].filter(e => !e.disabled && e.tabIndex >= 0);
+    const pulledBack = async (e, to) => {
+      e.focus();
+      if (document.activeElement !== e) return false;
+      if (to) to.focus(); else e.blur();
+      await wait(100);
+      return document.activeElement === e;
+    };
+    for (let i = 0; i < all.length && i < 40 && Date.now() < deadline; i++) {
+      const e = all[i];
+      if (!document.contains(e)) continue;
+      state.candidates++;
+      const others = all.filter(o => o !== e && !e.contains(o) && document.contains(o));
+      const next = others.find(o => e.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING) || others[0];
+      const prev = others.filter(o => e.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_PRECEDING).pop() || others[others.length - 1];
+      if (!(await pulledBack(e, next)) || !(await pulledBack(e, prev))) continue;
+      e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await wait(100);
+      if (document.activeElement === e && document.contains(e)) state.traps.push(name(e));
+    }
+    state.done = true;
+  };
+  addEventListener('load', () => setTimeout(() => { run().catch(() => { state.done = true; }); }, 50));
+})();
+"#;
+
+/// Read once the sweep has had [`REFOCUS_OBSERVATION_MS`] to run.
+pub const REFOCUS_READ: &str =
+    "JSON.stringify(window.__rgaaRefocus || { done: false, candidates: 0, traps: [] })";
+
+/// Turn the bridge's `{"at_load": .., "after": ..}` into a 12.9 finding. Only a trap is
+/// reported (`Fail`); silence, or a sweep that did not finish, keeps the other 12.9
+/// mechanisms and the fallback — never evidence of conformance.
+#[must_use]
+pub fn parse_refocus_observation(observation: &serde_json::Value) -> Option<RedirectFinding> {
+    let traps: Vec<&str> = observation
+        .pointer("/after/traps")?
+        .as_array()?
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    (!traps.is_empty()).then(|| RedirectFinding {
+        status: PartialProbeStatus::Fail,
+        details: format!(
+            "le focus est ramené de façon asynchrone, sans sortie par Tab, Maj+Tab ou Échap, sur : {}",
+            traps.iter().take(5).copied().collect::<Vec<_>>().join(", ")
+        ),
+    })
+}
+
+/// The 12.9 refocus result in the shape the pipeline merges.
+#[must_use]
+pub fn refocus_results(finding: Option<&RedirectFinding>) -> HashMap<String, CriterionResult> {
+    results_for("12.9", finding)
+}
+
 fn results_for(
     criterion_id: &str,
     finding: Option<&RedirectFinding>,
@@ -1509,5 +1586,34 @@ mod tests {
             parse_redirect_observation(&moved).unwrap().status,
             PartialProbeStatus::NeedsReview
         );
+    }
+
+    #[test]
+    fn an_async_refocus_trap_fails_12_9_and_silence_stays_silent() {
+        let trapped = json!({
+            "at_load": {"done": false, "candidates": 0, "traps": []},
+            "after": {"done": true, "candidates": 3, "traps": ["input#trap"]},
+        });
+        let finding = parse_refocus_observation(&trapped).unwrap();
+        assert_eq!(finding.status, PartialProbeStatus::Fail);
+        assert!(finding.details.contains("input#trap"));
+        let results = refocus_results(Some(&finding));
+        assert_eq!(results["12.9"].status, CriterionStatus::Fail);
+
+        for quiet in [
+            json!({"after": {"done": true, "candidates": 3, "traps": []}}),
+            json!({"after": {"done": false, "candidates": 1, "traps": []}}),
+            json!({"after": null}),
+        ] {
+            assert_eq!(parse_refocus_observation(&quiet), None, "{quiet}");
+        }
+        assert!(refocus_results(None).is_empty());
+    }
+
+    #[test]
+    fn the_refocus_sweep_finishes_inside_its_observation_window() {
+        // The in-page budget (3000 ms) plus the start delay must fit in the window.
+        assert!(REFOCUS_HOOK.contains("Date.now() + 3000"));
+        const { assert!(REFOCUS_OBSERVATION_MS > 3_000 + 50 + 3 * 100) };
     }
 }

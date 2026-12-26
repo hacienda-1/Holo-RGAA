@@ -3326,6 +3326,32 @@ async fn audit_one(
         HashMap::new()
     };
 
+    // 12.9 asynchronous refocus traps (#802): a sweep run in the page after load, which
+    // the synchronous keydown sweep cannot do. Only a trap is reported.
+    let refocus_is_routed =
+        mechanism_is_routed_for_audit(audit_type, "12.9", "probe-12-9-refocus-trap");
+    let refocus_results = if refocus_is_routed {
+        match bridge
+            .observe_with_hook(
+                &url,
+                rgaa_rules::script_hooks::REFOCUS_HOOK,
+                rgaa_rules::script_hooks::REFOCUS_READ,
+                std::time::Duration::from_millis(rgaa_rules::script_hooks::REFOCUS_OBSERVATION_MS),
+            )
+            .await
+        {
+            Ok(observation) => rgaa_rules::script_hooks::refocus_results(
+                rgaa_rules::script_hooks::parse_refocus_observation(&observation).as_ref(),
+            ),
+            Err(error) => {
+                tracing::warn!(url, error = %error, "Obscura refocus probe failed; 12.9 keeps its other mechanisms");
+                HashMap::new()
+            }
+        }
+    } else {
+        HashMap::new()
+    };
+
     // 13.2 popups without user action (#266), same hook infrastructure as 13.1.
     let popup_is_routed =
         mechanism_is_routed_for_audit(audit_type, "13.2", "probe-13-2-popup-hook");
@@ -3444,7 +3470,7 @@ async fn audit_one(
                 &url,
                 rgaa_rules::script_hooks::MOTION_HOOK,
                 rgaa_rules::script_hooks::MOTION_READ,
-                std::time::Duration::from_millis(rgaa_rules::script_hooks::REDIRECT_OBSERVATION_MS),
+                std::time::Duration::from_millis(rgaa_rules::script_hooks::MOTION_OBSERVATION_MS),
                 Some(rgaa_rules::script_hooks::MAX_MOTION_SNAPSHOT_BYTES),
             )
             .await
@@ -3521,6 +3547,7 @@ async fn audit_one(
         .chain(keyboard_results.values())
         .chain(script_hook_results.values())
         .chain(popup_results.values())
+        .chain(refocus_results.values())
         .chain(listener_results.values())
         .chain(orientation_results.values())
         .chain(reflow_results.values())
@@ -3556,6 +3583,7 @@ async fn audit_one(
         .chain(keyboard_results)
         .chain(script_hook_results)
         .chain(popup_results)
+        .chain(refocus_results)
         .chain(listener_results)
         .chain(orientation_results)
         .chain(reflow_results)
