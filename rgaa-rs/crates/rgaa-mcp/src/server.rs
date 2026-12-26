@@ -1692,10 +1692,18 @@ impl ToolServer {
         let mut skipped = 0;
         let mut listed = Vec::new();
         let mut offset = 0;
+        // Sort key of the last scanned row: a save between two pages shifts OFFSET and
+        // replays rows already scanned, which this skips (same rule as `previous_audit_id`).
+        let mut last: Option<(chrono::DateTime<chrono::Utc>, String)> = None;
         loop {
             let page = storage.list_audits(PAGE, offset).await.map_err(failure)?;
             let full = page.len() == PAGE;
             for summary in page {
+                let key = (summary.created_at, summary.id.clone());
+                if last.as_ref().is_some_and(|last| &key >= last) {
+                    continue;
+                }
+                last = Some(key);
                 let audit = storage.get_audit(&summary.id).await.map_err(failure)?;
                 if !audit
                     .as_ref()

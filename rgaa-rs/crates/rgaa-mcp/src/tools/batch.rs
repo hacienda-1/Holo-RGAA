@@ -183,7 +183,7 @@ async fn run(
                                     &result,
                                     crate::server::ORGANISATION_MONO_AGENCE,
                                     compte_id.to_string(),
-                                ));
+                                ).with_campaign(&record.batch_id));
                             }
                             match storage.save_audit(&result).await {
                             Ok(()) => Ok(result),
