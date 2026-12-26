@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Test 12.9 - Échap libère le focus sans le déplacer</title>
+</head>
+<body>
+    <main>
+        <h1>Mode d'interaction quitté par Échap</h1>
+        <a href="#avant">Avant</a>
+        <label for="e">Éditeur</label> <input id="e" type="text">
+        <a href="#apres">Après</a>
+    </main>
+    <script>
+var e=document.getElementById('e'),captif=true;
+e.addEventListener('blur',function(){setTimeout(function(){if(captif)e.focus();},0);});
+e.addEventListener('keydown',function(ev){if(ev.key==='Escape')captif=false;});
+    </script>
+</body>
+</html>

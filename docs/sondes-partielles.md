@@ -45,7 +45,7 @@ sa liste d'exceptions (mécanismes hors de ce document, pas encore routés).
 |---|---|---|---|---|
 | 1.6 | `probe-1-6-long-description-candidates` (review) | La sonde inventorie les descriptions détaillées candidates (`longdesc`, `aria-describedby`, lien ou bloc adjacent, `<details>`). | Décider si l'image a *besoin* d'une description détaillée (graphique, schéma) et si celle trouvée est pertinente. | non |
 | 3.3 | `axe-3-3` (fail), `probe-3-3-graphic-contrast` (review) | `color-contrast` d'axe ne mesure que le texte (#256) ; la sonde relève les couleurs des bordures, icônes et focus. | Identifier quels éléments graphiques portent l'information, et mesurer le ratio sur le rendu (pixels), pas seulement sur les styles calculés. | partiel |
-| 4.12 | `probe-4-12-nontemporal-keyboard-control` (fail, review), `probe-4-12-keydown-sweep` (fail) | Les sondes détectent un contrôle absent au clavier ou un `keydown` annulable bloquant. | Prouver que chaque fonction du média non temporel est contrôlable ; les pièges par refocus asynchrone restent hors de portée (#264). | possible |
+| 4.12 | `probe-4-12-nontemporal-keyboard-control` (fail, review), `probe-4-12-keydown-sweep` (fail) | Les sondes détectent un contrôle absent au clavier ou un `keydown` annulable bloquant. | Prouver que chaque fonction du média non temporel est contrôlable ; les pièges par refocus asynchrone restent hors de portée pour 4.12 (la sonde de #802 ne couvre que 12.9). | possible |
 | 4.13 | `probe-4-13-media-accessibility-inventory` (review) | Inventaire des lecteurs et de leurs attributs ARIA (nom, rôle, état). | Compatibilité réelle avec les technologies d'assistance des lecteurs personnalisés : un essai avec lecteur d'écran. | non |
 
 ## Thèmes 8 à 10 : langue, présentation
@@ -79,7 +79,7 @@ directement est conservé et les autres résultats deviennent `NeedsReview`
 | 12.4 | `axe-12-4` (fail), `site-12-4-sitemap-access` (fail, review) | Règles axe mono-page (#256) ; présence et place du lien « plan du site » sur les pages crawlées. | Couverture de tout l'ensemble de pages ; vérifier que la page cible est bien un plan du site à jour. | partiel |
 | 12.5 | `site-12-5-search-access` (fail, review) | Compare l'accès au champ de recherche sur les pages crawlées (#270). | Couverture de tout l'ensemble de pages. | partiel |
 | 12.8 | `axe-12-8` (review, plafonné #279), `probe-12-8-tab-order` (review) | `tabindex > 0` n'est qu'un indice ; la sonde compare la séquence de tabulation aux coordonnées. | Juger que l'ordre est « cohérent » au regard de la lecture visuelle, notamment en mise en page multicolonne. | non |
-| 12.9 | `probe-12-9-keyboard-trap` (review, fail), `probe-12-9-keydown-sweep` (fail) | Tabulation répétée et balayage des `keydown` annulables. | Les pièges par refocus asynchrone (#264, ouverte), et la distinction avec une modale qui retient légitimement le focus. | possible |
+| 12.9 | `probe-12-9-keyboard-trap` (review, fail), `probe-12-9-keydown-sweep` (fail), `probe-12-9-refocus-trap` (fail) | Tabulation répétée, balayage des `keydown` annulables et, après chargement, déplacement du focus vers le focusable suivant puis précédent pour repérer un refocus asynchrone (#802). | Le refocus n'est observé que pendant ~100 ms par élément et sur 40 focusables au plus ; la vraie touche Tab n'est pas simulée par Obscura ; la distinction avec une modale qui retient légitimement le focus reste humaine. | possible |
 | 12.10 | `probe-12-10-listener-inventory` (review), `probe-12-10-single-key-shortcuts` (review) | Inventorie les écouteurs `keydown`/`keypress` (#272) et les raccourcis à une touche. | Prouver qu'un raccourci est désactivable, reconfigurable ou actif seulement au focus : essai réel. | partiel |
 | 12.11 | `probe-12-11-supplemental-keyboard-access` (review) | Contrôle statique : inventorie les déclencheurs candidats (`aria-haspopup`, `aria-expanded`, `title`, `data-tooltip`, `role="tooltip"`) ; ne vérifie pas leur atteignabilité. | Tester au clavier l'atteignabilité du contenu, le déplacement vers lui et sa fermeture. | possible |
 
@@ -117,9 +117,9 @@ d'abord documentée ici avec une fixture comparative Chrome (#502).
 
 ## Suivi
 
-La checklist de suivi est sur l'issue #799 (une case par critère). Parmi les
-issues citées dans les tableaux, seule #264 (pièges clavier par refocus
-asynchrone, 4.12 et 12.9) reste ouverte.
+La checklist de suivi est sur l'issue #799 (une case par critère). Les pièges
+clavier par refocus asynchrone sont repérés pour 12.9 depuis #802 ; pour 4.12,
+ils restent une limite connue.
 
 Passer un critère en « Couvert » demande, dans l'ordre :
 

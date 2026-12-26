@@ -33,7 +33,7 @@ Performs comprehensive accessibility analysis on web pages by running a scan thr
 | `viewport_height` | `u32` | No | `1080` | Viewport height in pixels (1-7680) |
 | `selector` | `string \| string[]` | No | `None` | CSS selector or array for iframe/shadow-DOM targeting |
 | `pre_scan_actions` | `PreScanAction[]` | No | `[]` | Interactions before scan |
-| `cookies` | `CookieInput[]` | No | `[]` | Cookies to set before navigation |
+| `cookies` | `CookieInput[]` | No | `[]` | Cookies set after the first page load, before pre-scan actions |
 | `screenshot` | `ScreenshotInput` | No | `None` | Screenshot capture options |
 | `advanced_rules` | `string \| null` | No | `null` | Override advanced rules preset |
 | `igt_tools` | `string[] \| null` | No | `null` | IGTs to run after scan (e.g., `["keyboard"]`) |
@@ -78,7 +78,7 @@ pub enum WaitForState {
 
 #### Cookie Injection (`cookies`)
 
-Cookies set on browser context **before navigation** — they ride the very first request.
+Cookies are set **after** the first page load and before pre-scan actions — the initial request carries none; they reach later requests (pre-scan navigations, fetches).
 
 | Field | Required | Type | Description |
 |-------|----------|------|-------------|

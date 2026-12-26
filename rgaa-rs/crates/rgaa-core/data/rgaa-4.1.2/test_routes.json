@@ -1885,7 +1885,8 @@
     "test_key": "1",
     "mechanisms": [
       "probe-12-9-keyboard-trap",
-      "probe-12-9-keydown-sweep"
+      "probe-12-9-keydown-sweep",
+      "probe-12-9-refocus-trap"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"

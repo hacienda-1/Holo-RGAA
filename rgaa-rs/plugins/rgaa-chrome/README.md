@@ -54,6 +54,7 @@ charger le `input.json` de `/remediate-visual`.
 
 Les audits se sauvegardent uniquement sur demande, dans le stockage local de l'extension. Le jeton
 et les captures sont exclus ; les sauvegardes peuvent être rechargées ou supprimées dans le panneau.
+L'audit en cours et ses propositions marquées restent en `storage.session` (effacé à la fermeture du navigateur), rangées par audit (URL + contrat) : rouvrir le panneau les retrouve, un autre audit part sans marques. « Exporter l'audit (JSON) » produit un fichier que « fichier de findings » relit, marques comprises (`user_marked_proposals`, clés `id|index`).
 
 ## Pas encore fait (décisions en attente sur la carte #490)
 

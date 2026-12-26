@@ -142,6 +142,37 @@ fn compte_fk_error(error: sqlx::Error, compte_id: Option<Uuid>) -> StorageError 
     }
 }
 
+/// The one `AuditResult` → `AuditBundle` mapping, shared with the Local store
+/// (NF-U2, #1142): an audit that cannot be represented as a bundle is refused.
+fn audit_bundle(audit: &AuditResult) -> Result<AuditBundle, StorageError> {
+    AuditBundle::try_from(audit.clone()).map_err(|e| StorageError::InvalidBundle(e.to_string()))
+}
+
+/// Writes the `findings` rows of a freshly inserted audit, in its transaction,
+/// with the same columns as `put_bundle_for_org`. Checkpoints are skipped:
+/// the mapping from an `AuditResult` never produces any.
+async fn insert_bundle_findings(
+    tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    org_id: Uuid,
+    compte_id: Option<Uuid>,
+    audit_id: &str,
+    bundle: &AuditBundle,
+) -> Result<(), StorageError> {
+    for finding in &bundle.findings {
+        sqlx::query("INSERT INTO findings (id,audit_id,finding_id,rule,criterion_id,url,target,component_path,status,severity,fingerprint,evidence_kind,evidence_hash,source,details,org_id,compte_id,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW())")
+            .bind(Uuid::new_v4()).bind(audit_id).bind(&finding.id).bind(&finding.rule)
+            .bind(finding.criterion_id.as_ref().map(|id| id.finding_wire_id().into_owned()))
+            .bind(&finding.url).bind(&finding.target).bind(&finding.component_path)
+            .bind(format!("{:?}", finding.status)).bind(&finding.severity)
+            .bind(rgaa_core::FindingFingerprint::from_finding(finding))
+            .bind(finding.evidence.iter().map(|e| e.kind.clone()).collect::<Vec<_>>())
+            .bind(finding.evidence.iter().map(|e| e.hash.clone()).collect::<Vec<_>>())
+            .bind(&finding.source).bind(serde_json::to_value(&finding.details)?).bind(org_id).bind(compte_id)
+            .execute(&mut **tx).await?;
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl Storage for PostgresStorage {
     // Unscoped callers (orchestrator, CLI, MCP) keep their old behaviour:
@@ -249,11 +280,12 @@ impl Storage for PostgresStorage {
         let id = audit_uuid.to_string();
 
         let data = serde_json::to_value(audit)?;
+        let bundle = audit_bundle(audit)?;
         let mut tx = self.tenant_tx(org_id).await?;
         let written = sqlx::query(
             r#"
-            INSERT INTO audits (id, url, data, taux_global, etat_conformite, org_id, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+            INSERT INTO audits (id, url, data, taux_global, etat_conformite, schema_version, audit_id, config, org_id, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $1, $7, $8, NOW(), NOW())
             ON CONFLICT (id) DO NOTHING
             "#,
         )
@@ -262,9 +294,14 @@ impl Storage for PostgresStorage {
         .bind(&data)
         .bind(audit.taux_global)
         .bind(&audit.etat_conformite)
+        .bind(&bundle.schema_version)
+        .bind(serde_json::to_value(&bundle.config)?)
         .bind(org_id)
         .execute(&mut *tx)
         .await?;
+        if written.rows_affected() == 1 {
+            insert_bundle_findings(&mut tx, org_id, None, &id, &bundle).await?;
+        }
         tx.commit().await?;
 
         if written.rows_affected() == 0 {
@@ -293,12 +330,14 @@ impl Storage for PostgresStorage {
             Uuid::parse_str(&audit.audit_id).map_err(|_| StorageError::InvalidAuditId)?;
         let id = audit_uuid.to_string();
         let data = serde_json::to_value(audit)?;
+        let bundle = audit_bundle(audit)?;
         let mut tx = self.tenant_tx(org_id).await?;
         let written = sqlx::query(
-            "INSERT INTO audits (id, url, data, taux_global, etat_conformite, org_id, compte_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW()) ON CONFLICT (id) DO NOTHING",
+            "INSERT INTO audits (id, url, data, taux_global, etat_conformite, schema_version, audit_id, config, org_id, compte_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $1, $7, $8, $9, NOW(), NOW()) ON CONFLICT (id) DO NOTHING",
         )
         .bind(&id).bind(&audit.url).bind(&data).bind(audit.taux_global)
-        .bind(&audit.etat_conformite).bind(org_id).bind(compte_id)
+        .bind(&audit.etat_conformite).bind(&bundle.schema_version)
+        .bind(serde_json::to_value(&bundle.config)?).bind(org_id).bind(compte_id)
         .execute(&mut *tx).await
         .map_err(|e| compte_fk_error(e, compte_id))?;
         if written.rows_affected() == 0 {
@@ -320,6 +359,7 @@ impl Storage for PostgresStorage {
                 Some(_) => Err(StorageError::Conflict(id)),
             };
         }
+        insert_bundle_findings(&mut tx, org_id, compte_id, &id, &bundle).await?;
         tx.commit().await?;
         Ok(id)
     }
@@ -737,8 +777,15 @@ impl Storage for PostgresStorage {
         .fetch_optional(&mut *tx)
         .await?;
 
-        row.map(|(data,)| serde_json::from_value(data).map_err(StorageError::from))
-            .transpose()
+        // `put_bundle` stores a bundle in `data`, `save_audit` an `AuditResult`:
+        // both are read back through the same mapping (NF-U2, #1142).
+        row.map(
+            |(data,)| match serde_json::from_value::<AuditBundle>(data.clone()) {
+                Ok(bundle) => Ok(bundle),
+                Err(_) => audit_bundle(&serde_json::from_value(data)?),
+            },
+        )
+        .transpose()
     }
 
     // Research plan methods (T1, #824)

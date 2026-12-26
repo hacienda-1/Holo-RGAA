@@ -101,6 +101,48 @@ async fn union_schema_supports_every_live_api_path() {
     let _ = storage.delete_audit(&saved_id).await;
 }
 
+/// NF-U2 (#1142): an audit saved as an `AuditResult` (`POST /v1/audits`, the
+/// migration of a Local audit) reads back as the bundle and findings rows the
+/// Local store derives from it, through the one `AuditBundle::try_from`.
+#[tokio::test]
+async fn a_saved_audit_reads_back_as_its_bundle_and_findings() {
+    let Ok(url) = std::env::var("DATABASE_URL") else {
+        eprintln!("skipping: DATABASE_URL not set");
+        return;
+    };
+    let storage = PostgresStorage::new(&url).await.expect("connect");
+    let audit_id = uuid::Uuid::new_v4().to_string();
+    let result = sample_audit_result(&audit_id);
+    let expected = AuditBundle::try_from(result.clone()).expect("bundle");
+
+    storage.save_audit(&result).await.expect("save_audit");
+    // Idempotent repeat: no duplicate findings rows.
+    storage.save_audit(&result).await.expect("save_audit again");
+
+    let bundle = storage
+        .get_bundle_by_audit_id(&audit_id)
+        .await
+        .expect("get_bundle_by_audit_id");
+    assert_eq!(bundle, Some(expected.clone()));
+    assert_eq!(
+        storage.get_audit(&audit_id).await.expect("get_audit"),
+        Some(result)
+    );
+    let rows = Repository::new(storage.pool())
+        .list_findings(&audit_id, None, None, None, 100, 0)
+        .await
+        .expect("list_findings");
+    let ids: Vec<&str> = rows.iter().map(|row| row.finding_id.as_str()).collect();
+    let expected_ids: Vec<&str> = expected.findings.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(ids, expected_ids);
+    assert_eq!(
+        rows[0].fingerprint,
+        rgaa_core::FindingFingerprint::from_finding(&expected.findings[0])
+    );
+
+    storage.delete_audit(&audit_id).await.expect("cleanup");
+}
+
 fn sample_audit_result(audit_id: &str) -> AuditResult {
     AuditResult {
         echantillon_propose: Vec::new(),
