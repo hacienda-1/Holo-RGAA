@@ -72,42 +72,54 @@
     }
     vignette(article, p, 'Capture de l’élément mesuré ' + sujet(p))
   }
-  function image(article, p) {
+  // Le plugin images émet une preuve par volet (règles, OCR, CLIP, CAPTCHA) : seule la preuve
+  // des règles porte le contexte du nœud, rattaché aux autres par `empreinte_entree`.
+  const volet = (m) => (m.ocr ? 'ocr' : m.clip ? 'clip' : m.captcha ? 'captcha' : 'regles')
+  function image(article, p, contextes) {
     const m = p.mesures || {}
-    const ocr = m.ocr || {}
-    const clip = m.clip || {}
+    const ctx = volet(m) === 'regles' ? m : contextes.get(p.empreinte_entree)
     add(article, 'h3', 'PreuveImage · ' + sujet(p))
-    const nom = m.nom_accessible ? '« ' + m.nom_accessible + ' »' : 'absent'
-    const sousAncre = typeof clip.similarite_alt === 'number' && typeof clip.ancre_hasard === 'number' &&
-      clip.similarite_alt < clip.ancre_hasard
+    const nom = !ctx ? 'non transmis par cette preuve' : ctx.nom_accessible ? '« ' + ctx.nom_accessible + ' »' : 'absent'
     const lignes = [
       ['Tests', p.tests.join(', ')],
       ['Portée', portee(p)],
-      ['Nœud', String(m.type_noeud ?? 'inconnu')],
-      ['Nom accessible', nom + (m.dans_lien ? ' (dans un lien)' : '')],
-      ['Occurrences sur le site', String(m.occurrences_site ?? 0)],
-      ['Règles', (m.regles || []).join(', ') || 'aucune'],
-      ['Texte OCR', ocr.texte || ocr.preuve_manquante || 'aucun'],
-      ['Couverture OCR', mesure(ocr.couverture)],
-      ['Confiance OCR', mesure(ocr.confiance)],
-      ['Classe CLIP', clip.classe || clip.preuve_manquante || 'non mesurée'],
-      ['Similarité alt', mesure(clip.similarite_alt) + (sousAncre ? ' (sous l’ancre de hasard)' : '')],
-      ['Ancre de hasard', mesure(clip.ancre_hasard)],
-      ['Indice de revue', indice(p)],
+      ['Nom accessible', nom + (ctx && ctx.dans_lien ? ' (dans un lien)' : '')],
     ]
+    if (ctx) lignes.push(['Nœud', String(ctx.type_noeud || 'inconnu')], ['Occurrences sur le site', String(ctx.occurrences_site ?? 0)])
+    if (volet(m) === 'regles') lignes.push(['Règles', (m.regles || []).join(', ') || 'aucune'])
+    if (m.ocr) {
+      lignes.push(['Texte OCR', m.ocr.texte || m.ocr.preuve_manquante || 'aucun'],
+        ['Couverture OCR', mesure(m.ocr.couverture)], ['Confiance OCR', mesure(m.ocr.confiance)])
+    }
+    if (m.clip) {
+      const c = m.clip
+      const sousAncre = typeof c.similarite_alt === 'number' && typeof c.ancre_hasard === 'number' &&
+        c.similarite_alt < c.ancre_hasard
+      lignes.push(['Classe CLIP', c.classe || c.preuve_manquante || 'non mesurée'],
+        ['Similarité alt', mesure(c.similarite_alt) + (sousAncre ? ' (sous l’ancre de hasard)' : '')],
+        ['Ancre de hasard', mesure(c.ancre_hasard)])
+    }
     if (m.captcha) lignes.push(['CAPTCHA', m.captcha.raison])
     if (m.preuve_manquante) lignes.push(['Preuve manquante', m.preuve_manquante])
+    lignes.push(['Indice de revue', indice(p)])
     liste(article, lignes)
     vignette(article, p, 'Image analysée, nom accessible ' + nom)
   }
   const GROUPES = [['contrast', 'Contraste', contraste], ['images', 'Images', image]]
+  let courant = 0
   async function charger(id) {
+    // Un chargement plus récent rend les réponses précédentes caduques : jamais deux audits mêlés.
+    const n = ++courant
     out.replaceChildren()
     status.textContent = 'Chargement des preuves des plugins…'
     try {
       const response = await fetch('/review/preuves/' + id, {credentials: 'same-origin', redirect: 'error'})
       if (!response.ok) throw Error()
       const preuves = await response.json()
+      if (n !== courant) return
+      const contextes = new Map(preuves
+        .filter((p) => p.plugin === 'images' && volet(p.mesures || {}) === 'regles')
+        .map((p) => [p.empreinte_entree, p.mesures]))
       const comptes = []
       for (const [plugin, titre, rendu] of GROUPES) {
         // Les preuves « Suspect » d'abord : ce sont elles que le relecteur doit voir en premier.
@@ -117,12 +129,13 @@
         comptes.push(titre + ' : ' + lot.length + ' (dont ' + nbSuspect + ' suspectes)')
         const groupe = add(out, 'details', '')
         add(groupe, 'summary', titre + ' · ' + lot.length + ' preuves · ' + nbSuspect + ' suspectes')
-        for (const p of lot) rendu(add(groupe, 'article', ''), p)
+        for (const p of lot) rendu(add(groupe, 'article', ''), p, contextes)
       }
       status.textContent = comptes.length
         ? 'Preuves chargées. ' + comptes.join(' · ') + '.'
         : 'Aucune preuve des plugins contraste ou images pour cet audit.'
     } catch {
+      if (n !== courant) return
       status.textContent = 'Preuves des plugins indisponibles. Vérifiez l’identifiant et votre session.'
     }
   }

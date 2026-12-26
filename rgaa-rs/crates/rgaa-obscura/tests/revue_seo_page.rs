@@ -28,7 +28,7 @@ const FILE: &str = r#"{
  "e3":{"controle":"S16","titre":"Date d’événement valide","page":"https://exemple.fr/agenda","version":"1","verdict":"a_revoir","valeurs":{"startDate":"bientôt"},"reprise":null}}"#;
 
 /// Preuves simulées au format `rgaa_analysis::Preuve` : un contraste suspect avec sa vignette,
-/// une image sans OCR ni CLIP (modèle absent).
+/// les preuves « règles » et OCR (modèle absent) d'une même image, rattachées par leur empreinte.
 const PREUVES: &str = r##"[
  {"plugin":"contrast","version_plugin":"0.1.0","version_modele":null,"tests":["3.2.1"],
   "sujet":{"Element":{"selecteur":"a.plus","xpath":"/html/body/a","bbox":{"x":0,"y":0,"width":120,"height":20}}},
@@ -38,11 +38,14 @@ const PREUVES: &str = r##"[
   "artefacts":[{"nom":"crop.png","media_type":"image/png","chemin_bundle":"analysis/contrast/ab.png","sha256":"ab",
   "contenu_base64":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}],
   "empreinte_entree":"e1"},
- {"plugin":"images","version_plugin":"0.1.0","version_modele":null,"tests":["1.2.1","1.3.1"],
-  "sujet":{"Media":{"url":"https://exemple.fr/soldes.png"}},"portee":"Estimee",
+ {"plugin":"images","version_plugin":"0.1.0","version_modele":null,"tests":["1.2.1","1.3.1","1.7.1"],
+  "sujet":{"Media":{"url":"https://exemple.fr/soldes.png"}},"portee":"Mesuree",
   "mesures":{"type_noeud":"img","nom_accessible":"soldes.png","dans_lien":true,"occurrences_site":3,
-  "regles":["alt_nom_fichier"],"ocr":{"moteur":"oar-ocr","preuve_manquante":"modèle absent"},
-  "clip":{"moteur":"clip","preuve_manquante":"modèle absent"}},
+  "regles":["alt_nom_fichier"]},
+  "indice":{"Suspect":{"raison":"alt_nom_fichier"}},"artefacts":[],"empreinte_entree":"e2"},
+ {"plugin":"images","version_plugin":"0.1.0","version_modele":null,"tests":["1.3.1","1.8.1"],
+  "sujet":{"Media":{"url":"https://exemple.fr/soldes.png"}},"portee":"Estimee",
+  "mesures":{"type_noeud":"","dans_lien":false,"occurrences_site":0,"ocr":{"moteur":"absent","preuve_manquante":"modèle absent"}},
   "indice":"Neutre","artefacts":[],"empreinte_entree":"e2"},
  {"plugin":"lang","tests":["8.4.1"],"sujet":"Page","portee":"Mesuree","mesures":{},"indice":null,"artefacts":[],"empreinte_entree":"e3"}]"##;
 
@@ -135,19 +138,21 @@ async fn revue_seo_page_has_no_detected_non_conformity() {
              document.querySelector('#pending').textContent,\
              document.querySelector('#queue').textContent.includes('Retenu par relectrice@agence.fr'),\
              document.querySelectorAll('#preuves article').length,\
-             document.querySelector('#preuves img')?.getAttribute('alt') ?? ''])",
+             document.querySelector('#preuves img')?.getAttribute('alt') ?? '',\
+             (document.querySelector('#preuves').textContent.match(/« soldes\\.png » \\(dans un lien\\)/g)||[]).length])",
         )
         .await
         .expect("lecture de la file rendue");
     eprintln!("file rendue : {rendu}");
     let rendu = rendu["result"]["value"].as_str().unwrap_or_default();
     assert!(
-        rendu.starts_with("[3,") && rendu.contains("non relus : 1") && rendu.contains("true,2,"),
+        rendu.starts_with("[3,") && rendu.contains("non relus : 1") && rendu.contains("true,3,"),
         "la file SEO simulée doit être rendue (3 pages, 1 « à revoir » non relu, décision reprise) : {rendu}"
     );
     assert!(
-        rendu.contains("Capture de l’élément mesuré a.plus"),
-        "les preuves contrast et images doivent être rendues, la vignette avec son alternative : {rendu}"
+        rendu.contains("Capture de l’élément mesuré a.plus") && rendu.ends_with(",2]"),
+        "les preuves contrast et images doivent être rendues, la vignette avec son alternative, \
+         et la preuve OCR doit reprendre le nom accessible de la preuve des règles : {rendu}"
     );
 
     let bridge = Arc::new(server);
