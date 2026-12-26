@@ -80,6 +80,7 @@ fn audit_input() -> AuditUrlInput {
         audit_type: AuditType::Complet,
         config: None,
         timeout_ms: None,
+        compte_id: None,
     }
 }
 

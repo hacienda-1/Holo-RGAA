@@ -15,7 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rgaa_core::{Classification, CriterionResult, CriterionStatus};
+use rgaa_core::{Classification, CriterionResult, CriterionStatus, TestOutcome};
 
 /// How long the page is observed without interaction.
 pub const REDIRECT_OBSERVATION_MS: u64 = 6_000;
@@ -734,6 +734,180 @@ pub fn orientation_results(finding: Option<&RedirectFinding>) -> HashMap<String,
     map
 }
 
+/// 10.11 (#802): reflow. The page is re-rendered at 320×256 CSS px
+/// (`Emulation.setDeviceMetricsOverride`) and horizontal overflow is measured there, not at
+/// the audit viewport (the old snippet compared to a hardcoded 320 without resizing).
+pub const REFLOW_VIEWPORTS: [(u32, u32); 1] = [(320, 256)];
+
+/// Inner viewport width, available document width, scroll width and visible elements whose
+/// right edge passes the available width. `exempt` marks content RGAA allows to scroll in
+/// two dimensions or a wrapper that may be overflowing because of that content.
+pub const REFLOW_READ: &str = r#"
+(() => {
+  const root = document.documentElement;
+  const w = root.clientWidth;
+  const iw = window.innerWidth;
+  // Horizontal progression belongs to 10.11.2.
+  if ([root, document.body].some(e => /^(vertical|sideways)-/.test(getComputedStyle(e).writingMode))) {
+    return JSON.stringify({ iw, horizontalReading: true });
+  }
+  const EXEMPT = 'table, pre, code, canvas, video, iframe, svg, map, img[usemap], [role=application]';
+  const offenders = [];
+  // Body overflow propagates to the viewport when the root has visible overflow.
+  const viewportBody = getComputedStyle(root).overflowX === 'visible';
+  // The viewport scrolls toward the root's inline end: leftward on RTL pages. The other side
+  // is unscrollable (an LTR skip link at left:-9999px causes no scroll).
+  const rtl = getComputedStyle(root).direction === 'rtl';
+  const inside = r => rtl ? r.left >= -1 : r.right <= w + 1;
+  // The rectangle that overflows the page: the element's box, or else one of its own text
+  // runs (a long unbroken word or a nowrap line overflows a block that itself fits).
+  // Obscura 0.2.4 does not overflow text runs, so this path is checked on headless Chromium.
+  function overflowRect(e) {
+    const style = getComputedStyle(e);
+    if (style.visibility !== 'visible') return null;
+    let r = e.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return null;
+    if (inside(r)) {
+      if (style.overflowX !== 'visible') return null;
+      r = null;
+      for (const n of e.childNodes) {
+        if (n.nodeType !== 3 || !n.data.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        const t = range.getBoundingClientRect();
+        if (t.width > 0 && !inside(t)) { r = t; break; }
+      }
+      if (!r) return null;
+    }
+    for (let ancestor = e.parentElement; ancestor && ancestor !== root; ancestor = ancestor.parentElement) {
+      if (ancestor === document.body && viewportBody) break;
+      if (getComputedStyle(ancestor).overflowX !== 'visible' &&
+          inside(ancestor.getBoundingClientRect())) return null;
+    }
+    return r;
+  }
+  const exemptAncestors = new WeakSet();
+  for (const e of document.body.querySelectorAll(EXEMPT)) {
+    let edge = overflowRect(e);
+    if (!edge) continue;
+    exemptAncestors.add(e);
+    // Only wrappers sized by the exempt content inherit it: a wider ancestor overflows on its own.
+    for (let ancestor = e.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      const s = getComputedStyle(ancestor);
+      // A clipping ancestor is not sized by what it clips.
+      if (s.overflowX !== 'visible') break;
+      const r = ancestor.getBoundingClientRect();
+      if (rtl ? r.left + parseFloat(s.paddingLeft) + parseFloat(s.borderLeftWidth) < edge.left - 1
+              : r.right - parseFloat(s.paddingRight) - parseFloat(s.borderRightWidth) > edge.right + 1) break;
+      exemptAncestors.add(ancestor);
+      edge = r;
+    }
+  }
+  let exemptCount = 0;
+  let ordinaryCount = 0;
+  let minLeft = 0;
+  for (const e of document.body.querySelectorAll('*')) {
+    const r = overflowRect(e);
+    if (!r) continue;
+    minLeft = Math.min(minLeft, r.left);
+    const exempt = !!e.closest(EXEMPT) || exemptAncestors.has(e);
+    if (exempt ? exemptCount >= 50 : ordinaryCount >= 50) continue;
+    offenders.push({
+      el: e.tagName.toLowerCase() + (e.id ? '#' + e.id : ''),
+      exempt
+    });
+    if (exempt) exemptCount++; else ordinaryCount++;
+    if (exemptCount >= 50 && ordinaryCount >= 50) break;
+  }
+  // Obscura 0.2.4 leaves leftward RTL overflow out of scrollWidth (and lays RTL blocks out
+  // left-to-right, so no rendered fixture covers RTL; checked on headless Chromium instead).
+  const sw = rtl ? Math.max(root.scrollWidth, Math.ceil(w - minLeft)) : root.scrollWidth;
+  return JSON.stringify({ iw, w, sw, offenders });
+})()
+"#;
+
+/// Verdict for 10.11 from the snapshot at `REFLOW_VIEWPORTS`. Horizontal scroll caused by
+/// ordinary content fails; scroll caused only by tables, code, media or maps is review (the
+/// two-dimensional exemption needs a human). Never passes: silence does not prove test 10.11.2
+/// (horizontal-reading pages) nor content loss hidden by `overflow: hidden`.
+/// `None` when the override did not take (`innerWidth` ≠ 320) or nothing overflows.
+#[must_use]
+pub fn parse_reflow_observation(snapshots: &[serde_json::Value]) -> Option<RedirectFinding> {
+    let [snapshot] = snapshots else {
+        return None;
+    };
+    if snapshot["horizontalReading"] == true {
+        return None;
+    }
+    let iw = snapshot.get("iw").and_then(serde_json::Value::as_u64)?;
+    let w = snapshot.get("w").and_then(serde_json::Value::as_u64)?;
+    let sw = snapshot.get("sw").and_then(serde_json::Value::as_u64)?;
+    if iw != u64::from(REFLOW_VIEWPORTS[0].0) || sw <= w + 1 {
+        return None;
+    }
+    let offenders = snapshot.get("offenders")?.as_array()?;
+    let (exempt, ordinary): (Vec<_>, Vec<_>) = offenders
+        .iter()
+        .filter_map(|o| {
+            let el = o.get("el")?.as_str()?;
+            let exempt = o.get("exempt")?.as_bool()?;
+            // Keep page-controlled IDs out of evidence shared with the model.
+            Some((el.split_once('#').map_or(el, |(tag, _)| tag), exempt))
+        })
+        .partition(|(_, exempt)| *exempt);
+    let sample = |list: &[(&str, bool)]| {
+        list.iter()
+            .take(3)
+            .map(|(el, _)| *el)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    Some(if ordinary.is_empty() {
+        RedirectFinding {
+            status: PartialProbeStatus::NeedsReview,
+            details: format!(
+                "défilement horizontal à 320 px ({sw} px) sans élément ordinaire en cause ; \
+                 contenu possiblement exempté (tableau, code, média) : {}",
+                if exempt.is_empty() {
+                    "non identifié".to_string()
+                } else {
+                    sample(&exempt)
+                }
+            ),
+        }
+    } else {
+        RedirectFinding {
+            status: PartialProbeStatus::Fail,
+            details: format!(
+                "défilement horizontal à 320 px : la page mesure {sw} px de large ; éléments en \
+                 débordement : {}",
+                sample(&ordinary)
+            ),
+        }
+    })
+}
+
+/// The 10.11 result in the shape the pipeline merges.
+#[must_use]
+pub fn reflow_results(finding: Option<&RedirectFinding>) -> HashMap<String, CriterionResult> {
+    let Some(finding) = finding else {
+        return HashMap::new();
+    };
+    let mut map = redirect_results(Some(finding));
+    if let Some(mut result) = map.remove("13.1") {
+        result.criterion_id = "10.11".to_string();
+        result.source = "automated".to_string();
+        result.tests = vec![TestOutcome {
+            test_key: "1".to_string(),
+            status: finding.status.into(),
+            source: "automated".to_string(),
+            evidence: Some(finding.details.clone()),
+        }];
+        map.insert("10.11".to_string(), result);
+    }
+    map
+}
+
 /// 13.8 (issue #267): automatic movement by script. A `MutationObserver` started at
 /// `DOMContentLoaded` counts DOM changes with no interaction; the bridge reads it at load
 /// and again after the observation window, and only the **difference** counts (the page's
@@ -1108,6 +1282,57 @@ mod tests {
             .contains("message de rotation"));
         let same = [view(false, &all, &[]), view(true, &all, &[])];
         assert_eq!(parse_orientation_observation(&same), None);
+    }
+
+    #[test]
+    fn reflow_at_320_fails_ordinary_overflow_and_reviews_exempt_content() {
+        let snap = |w: u64, sw: u64, offenders: serde_json::Value| {
+            [json!({"iw": 320, "w": w, "sw": sw, "offenders": offenders})]
+        };
+        let wide = snap(320, 1200, json!([{"el": "main#private", "exempt": false}]));
+        let mut horizontal = wide.clone();
+        horizontal[0]["horizontalReading"] = json!(true);
+        assert_eq!(parse_reflow_observation(&horizontal), None);
+        let finding = parse_reflow_observation(&wide).unwrap();
+        assert_eq!(finding.status, PartialProbeStatus::Fail);
+        assert!(!finding.details.contains("private"));
+        assert!(finding.details.contains("main"), "{}", finding.details);
+        assert_eq!(
+            reflow_results(Some(&finding))["10.11"].status,
+            CriterionStatus::Fail
+        );
+        let results = reflow_results(Some(&finding));
+        let result = &results["10.11"];
+        assert_eq!(result.source, "automated");
+        assert_eq!(result.tests[0].test_key, "1");
+        assert_eq!(result.tests[0].status, CriterionStatus::Fail);
+        assert_eq!(result.tests[0].source, "automated");
+        assert!(result.tests[0]
+            .evidence
+            .as_deref()
+            .is_some_and(|evidence| evidence.contains("main")));
+        let table = snap(320, 900, json!([{"el": "table", "exempt": true}]));
+        assert_eq!(
+            parse_reflow_observation(&table).unwrap().status,
+            PartialProbeStatus::NeedsReview
+        );
+        // No overflow, or an override that did not take: silent, never a pass.
+        assert_eq!(parse_reflow_observation(&snap(320, 320, json!([]))), None);
+        let scrollbar_reduced_width = snap(305, 1200, json!([{"el": "main", "exempt": false}]));
+        assert_eq!(
+            parse_reflow_observation(&scrollbar_reduced_width)
+                .unwrap()
+                .status,
+            PartialProbeStatus::Fail
+        );
+        let override_did_not_take = [json!({
+            "iw": 1280,
+            "w": 320,
+            "sw": 1600,
+            "offenders": [{"el": "main", "exempt": false}]
+        })];
+        assert_eq!(parse_reflow_observation(&override_did_not_take), None);
+        assert!(reflow_results(None).is_empty());
     }
 
     #[test]
