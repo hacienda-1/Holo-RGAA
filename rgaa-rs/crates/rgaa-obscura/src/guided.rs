@@ -684,9 +684,13 @@ impl<'a> ObscuraGuidedExecutor<'a> {
     ) -> Result<(), ObscuraError> {
         let object_id = self.resolve_reference(reference).await?;
         let function = if value.is_some() {
-            "function(value) { this.focus(); this.value = value; this.dispatchEvent(new Event('input', {bubbles:true})); this.dispatchEvent(new Event('change', {bubbles:true})); return true; }"
+            format!(
+                "function(value) {{ const el = this; if ({}) return {}; this.focus(); this.value = value; this.dispatchEvent(new Event('input', {{bubbles:true}})); this.dispatchEvent(new Event('change', {{bubbles:true}})); return true; }}",
+                crate::IS_FILE_INPUT_JS,
+                serde_json::Value::from(crate::FILE_UPLOAD_REFUSED)
+            )
         } else {
-            "function() { this.click(); return true; }"
+            "function() { this.click(); return true; }".to_owned()
         };
         let mut params = serde_json::json!({
             "objectId": object_id,
@@ -700,6 +704,11 @@ impl<'a> ObscuraGuidedExecutor<'a> {
         if response.get("exceptionDetails").is_some() {
             return Err(ObscuraError::Evaluation(format!(
                 "failed to operate on element reference: {reference}"
+            )));
+        }
+        if crate::is_file_upload_refused(&response) {
+            return Err(ObscuraError::Evaluation(crate::file_upload_refused(
+                &format!("element reference {reference}"),
             )));
         }
         Ok(())
