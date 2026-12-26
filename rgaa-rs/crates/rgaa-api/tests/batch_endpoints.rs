@@ -24,6 +24,10 @@ use std::time::Duration;
 
 fn audit(url: &str, taux: f64) -> AuditResult {
     AuditResult {
+        cost: Some(rgaa_core::types::UrlCost {
+            session_ms: 123,
+            model_calls: 2,
+        }),
         audit_run: None,
         audit_id: format!("audit-for-{url}"),
         navigateur_audit: None,
@@ -1161,6 +1165,9 @@ async fn scheduled_batches_keep_two_account_scopes_and_results_across_restart() 
             .expect("persisted results");
         assert_eq!(results_body["compte_id"], compte_id.to_string());
         assert_eq!(results_body["audited"], 1);
+        assert_eq!(results_body["urls"][0]["taux_global"], expected_taux);
+        assert_eq!(results_body["urls"][0]["cost"]["session_ms"], 123);
+        assert_eq!(results_body["urls"][0]["cost"]["model_calls"], 2);
         assert_eq!(
             results_body["urls"][0]["audit_id"],
             status_body["urls"][0]["audit_id"]
@@ -1226,9 +1233,11 @@ async fn retrying_scheduled_batch_id_does_not_start_duplicate_work() {
 
 /// First call is the former runner: it holds until released, then reports a
 /// failure and itself fails. Every later call is the current runner and
-/// completes the item at once.
+/// completes the item at once. `former_started` tells the test the first call
+/// has happened: until then, "first call" could be the reclaiming runner.
 struct TakeoverRunner {
     calls: AtomicUsize,
+    former_started: tokio::sync::Notify,
     release_former: tokio::sync::Notify,
     former_done: tokio::sync::Notify,
 }
@@ -1244,6 +1253,7 @@ impl BatchRunner for TakeoverRunner {
         on_url: rgaa_orchestrator::BatchObserver,
     ) -> Result<(), String> {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            self.former_started.notify_one();
             self.release_former.notified().await;
             on_url(&urls[0], Err("former runner result"));
             self.former_done.notify_one();
@@ -1269,6 +1279,7 @@ async fn a_reclaimed_batch_rejects_the_former_runner_checkpoint_and_settlement()
     store.insert(&record).await.unwrap();
     let runner = Arc::new(TakeoverRunner {
         calls: AtomicUsize::new(0),
+        former_started: tokio::sync::Notify::new(),
         release_former: tokio::sync::Notify::new(),
         former_done: tokio::sync::Notify::new(),
     });
@@ -1291,6 +1302,11 @@ async fn a_reclaimed_batch_rejects_the_former_runner_checkpoint_and_settlement()
             .runner_generation,
         1
     );
+    // `reconcile_stale` only spawns the runner. Reclaiming before it reaches
+    // `run` let the reclaiming runner make the first call and stall as the
+    // "former" one, while the real former completed under a stale generation:
+    // nothing could ever settle (the CI failure of #1110 and master).
+    runner.former_started.notified().await;
     clock.advance(ChronoDuration::seconds(300));
     // A second instance reclaims it; its runner completes the batch.
     assert_eq!(service.reconcile_stale().await.unwrap(), 1);

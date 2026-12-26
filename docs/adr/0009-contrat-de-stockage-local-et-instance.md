@@ -92,3 +92,21 @@ La Wayfinder principale v1.8 résout Q-U4 : pas de synchronisation automatique e
 Vérifié dans les sources de la branche de rédaction : le `NoOpStorageService` du MCP retourne `Ok(None)`; le TUI possède un stockage SQLite avec sauvegarde, lecture, liste et permissions owner-only; `rgaa-storage` expose un trait Postgres, `PostgresStorage`, des variantes tenant-scoped et des migrations jusqu’à `013`; l’API expose des routes `/v1/audit-bundles` et exige actuellement `audit:write` pour les routes de lecture/écriture de ce groupe.
 
 Le contenu pertinent du PRD a été consulté dans le diff du PR #619, qui est ouvert et n’est pas inclus dans `origin/master`; `docs/CODEMAP.md` est absent du checkout. Le contrat proposé, la sémantique d’idempotence, les bornes de pagination, la réconciliation des écritures ambiguës, le comportement sur refus de licence et le besoin d’une portée `audit:read` sont des recommandations à valider, pas des comportements existants. Aucun test n’a été ajouté ou exécuté, car le livrable est une ADR sans code; le test rouge/vert décrit ci-dessus reste à réaliser dans la première PR d’implémentation. Aucune autre affirmation runtime, configuration de production ou politique juridique de rétention n’a été vérifiée.
+
+### Import explicite d’une proposition Auto Research (#824)
+
+Pour un plan local, sérialiser en JSON la ligne renvoyée par
+`rgaa_local_store::Storage::get_research_plan` et calculer le SHA-256 des octets
+exacts du fichier. Envoyer ces octets avec la clé Instance du compte
+(`compte:write`, licence Research) à
+`POST /v1/research/plans/import?compte_id=<uuid>&sha256=<hexadécimal minuscule>`.
+Chaque import est compté comme une création. L’empreinte contrôle le transfert,
+elle ne prouve pas l’origine du fichier.
+
+Seules les propositions `pending_approval` sans exécution du même compte et de
+la même organisation sont acceptées. L’Instance garde l’UUID du plan, recalcule
+l’estimation et date la création côté serveur. Les résultats historiques ne
+sont pas importés. Conserver la source et relire chaque plan avec
+`GET /v1/research/plans/<uuid>` après un succès (201), une interruption ou un
+conflit (409). Comparer les paramètres avant de considérer la migration acquise.
+Un nouvel envoi ne remplace jamais une ligne existante.

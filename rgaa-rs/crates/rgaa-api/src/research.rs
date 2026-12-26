@@ -72,6 +72,9 @@ pub struct OpportuniteGscResponse {
     pub levier_id: String,
     pub pourquoi_maintenant: Option<String>,
     pub preuves: Vec<String>,
+    /// Constats bloquants de la page cible, tirés du même audit (F-AR-8, F-CYC-2).
+    /// `None` : les preuves de l'audit n'ont pas pu être relues, blockers non vérifiés.
+    pub blockers: Option<Vec<rgaa_opportunites::Blocker>>,
 }
 
 fn offres_distinctes(
@@ -206,13 +209,22 @@ pub async fn cross_check_gsc(
                 .iter()
                 .map(rgaa_research::GapConfirme::constat)
                 .collect::<Vec<_>>();
-            let resultats = rgaa_opportunites::evaluate(
+            let mut resultats = rgaa_opportunites::evaluate(
                 &regles,
                 &catalogue,
                 &leviers,
                 &constats,
                 Utc::now().date_naive(),
             );
+            // Même preuve que l'audit de la page cible (F-CYC-2) : le bundle est
+            // dérivé de l'audit déjà lu, sans seconde lecture.
+            let blockers_verifies = match rgaa_core::AuditBundle::try_from(audit.clone()) {
+                Ok(bundle) => {
+                    rgaa_opportunites::attacher_blockers(&mut resultats, &regles, &bundle);
+                    true
+                }
+                Err(_) => false,
+            };
             offres = Some(offres_distinctes(&resultats));
             Some(
                 resultats
@@ -224,6 +236,7 @@ pub async fn cross_check_gsc(
                         levier_id: opportunite.levier_id,
                         pourquoi_maintenant: opportunite.pourquoi_maintenant,
                         preuves: opportunite.preuves,
+                        blockers: blockers_verifies.then_some(opportunite.blockers),
                     })
                     .collect::<Vec<_>>(),
             )
@@ -281,12 +294,19 @@ fn parser_configuration_aeo(
         StatusCode::PRECONDITION_FAILED,
         "registre de leviers AEO absent".into(),
     ))?;
-    let regles = rgaa_opportunites::depuis_toml(règles_toml).map_err(|_| {
+    let mut regles = rgaa_opportunites::depuis_toml(règles_toml).map_err(|_| {
         (
             StatusCode::PRECONDITION_FAILED,
             "règles AEO invalides".into(),
         )
     })?;
+    // Les règles stockées sont toujours générées par `regles_par_defaut` ; celles
+    // écrites avant #829 n'ont pas de blockers et reçoivent les cinq types par défaut.
+    for regle in &mut regles.regles {
+        if regle.est_auto_research() && regle.blockers.is_empty() {
+            regle.blockers = rgaa_opportunites::BlockerType::TOUS.to_vec();
+        }
+    }
     let catalogue = rgaa_catalogue::depuis_toml(catalogue_toml).map_err(|_| {
         (
             StatusCode::PRECONDITION_FAILED,
@@ -901,6 +921,72 @@ fn valider(demande: &CreateResearchPlan) -> Result<(), (StatusCode, String)> {
     Ok(())
 }
 
+/// Destination et empreinte du fichier JSON issu de SQLite (ADR 0009).
+#[derive(Deserialize)]
+struct ImportPlan {
+    compte_id: Uuid,
+    sha256: String,
+}
+
+fn lire_bundle(
+    body: &[u8],
+    org: Uuid,
+    compte: Uuid,
+    hash: &str,
+) -> Result<rgaa_storage::ResearchPlanRow, (StatusCode, String)> {
+    if format!("{:x}", Sha256::digest(body)) != hash {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "empreinte SHA-256 incorrecte".into(),
+        ));
+    }
+    let plan: rgaa_storage::ResearchPlanRow = serde_json::from_slice(body).map_err(|_| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "bundle de recherche invalide".into(),
+        )
+    })?;
+    if plan.org_id != org || plan.compte_id != compte {
+        return Err((
+            StatusCode::NOT_FOUND,
+            "organisation ou compte incompatible".into(),
+        ));
+    }
+    if plan.statut != "pending_approval" || plan.completed_at.is_some() || plan.cout_reel != 0.0 {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "seul un plan pending_approval sans exécution peut être importé".into(),
+        ));
+    }
+    Ok(plan)
+}
+
+async fn import_plan(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Query(destination): Query<ImportPlan>,
+    body: Bytes,
+) -> Result<(StatusCode, Json<ResearchPlan>), (StatusCode, String)> {
+    let plan = lire_bundle(
+        &body,
+        auth.org_id,
+        destination.compte_id,
+        &destination.sha256,
+    )?;
+    // Le tarif et la date d'entrée en Instance restent sous contrôle du serveur.
+    let demande = CreateResearchPlan {
+        compte_id: plan.compte_id,
+        description: plan.description,
+        marche: plan.marche,
+        langue: plan.langue,
+        concurrents: plan.concurrents,
+        seeds: plan.seeds,
+        pages: u32::try_from(plan.pages_cibles).unwrap_or(0),
+        requetes: u32::try_from(plan.requetes_ciblees).unwrap_or(0),
+    };
+    inserer_plan(state, auth, demande, plan.id).await
+}
+
 /// Crée un plan en `pending_approval`, borné au tenant. Le compte doit
 /// appartenir à l'organisation : la jointure garantit la frontière tenant.
 #[tracing::instrument(skip(state, auth, demande), fields(org_id = %auth.org_id))]
@@ -908,6 +994,15 @@ pub async fn create_plan(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
     Json(demande): Json<CreateResearchPlan>,
+) -> Result<(StatusCode, Json<ResearchPlan>), (StatusCode, String)> {
+    inserer_plan(state, auth, demande, Uuid::new_v4()).await
+}
+
+async fn inserer_plan(
+    state: AppState,
+    auth: AuthContext,
+    demande: CreateResearchPlan,
+    id: Uuid,
 ) -> Result<(StatusCode, Json<ResearchPlan>), (StatusCode, String)> {
     valider(&demande)?;
     let cout = cout_par_page().map_err(|message| (StatusCode::PRECONDITION_FAILED, message))?;
@@ -921,8 +1016,8 @@ pub async fn create_plan(
     let plan: ResearchPlan = sqlx::query_as::<_, ResearchPlan>(concat!(
         "INSERT INTO research_plans
             (org_id, compte_id, statut, description, marche, langue,
-             concurrents, seeds, pages_cibles, requetes, estimation_cout)
-         SELECT $1, c.id, 'pending_approval', $3, $4, $5, $6, $7, $8, $9, $10
+             concurrents, seeds, pages_cibles, requetes, estimation_cout, id)
+         SELECT $1, c.id, 'pending_approval', $3, $4, $5, $6, $7, $8, $9, $10, $11
          FROM comptes_clients c
          WHERE c.org_id = $1 AND c.id = $2
          RETURNING ",
@@ -939,12 +1034,17 @@ pub async fn create_plan(
     .bind(i32::try_from(demande.pages).unwrap_or(i32::MAX))
     .bind(i32::try_from(demande.requetes).unwrap_or(i32::MAX))
     .bind(estimation)
+    .bind(id)
     .fetch_one(&mut *tx)
     .await
     .map_err(|erreur| match erreur {
         sqlx::Error::RowNotFound => (
             StatusCode::NOT_FOUND,
             "compte inconnu pour cette organisation".into(),
+        ),
+        sqlx::Error::Database(e) if e.is_unique_violation() => (
+            StatusCode::CONFLICT,
+            "identifiant de plan déjà utilisé".into(),
         ),
         autre => erreur_interne("create_plan", autre),
     })?;
@@ -1247,6 +1347,7 @@ fn exiger_relecteur(auth: &AuthContext) -> Result<(), (StatusCode, String)> {
 pub fn research_router() -> Router<AppState> {
     Router::new()
         .route("/v1/research/plans", post(create_plan).get(list_plans))
+        .route("/v1/research/plans/import", post(import_plan))
         .route("/v1/research/plans/:id", get(get_plan))
         .route(
             "/v1/research/search-console/import",
@@ -1407,6 +1508,48 @@ pub fn aeo_config_router() -> Router<AppState> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn import_research_valide_le_bundle_local() {
+        let org = Uuid::new_v4();
+        let compte = Uuid::new_v4();
+        let mut plan = rgaa_local_store::ResearchPlanRow {
+            id: Uuid::new_v4().to_string(),
+            org_id: org.to_string(),
+            compte_id: compte.to_string(),
+            statut: "pending_approval".into(),
+            description: "site".into(),
+            marche: "FR".into(),
+            langue: "fr".into(),
+            concurrents: vec![],
+            seeds: vec![],
+            pages_cibles: 2,
+            requetes_ciblees: 4,
+            estimation_cout: 1.0,
+            cout_reel: 0.0,
+            created_at: chrono::Utc::now(),
+            completed_at: None,
+        };
+        let verifier = |plan: &rgaa_local_store::ResearchPlanRow, org, compte| {
+            let body = serde_json::to_vec(plan).unwrap();
+            let hash = format!("{:x}", Sha256::digest(&body));
+            lire_bundle(&body, org, compte, &hash)
+        };
+        assert!(verifier(&plan, org, compte).is_ok());
+        assert!(verifier(&plan, Uuid::new_v4(), compte).is_err());
+        assert!(verifier(&plan, org, Uuid::new_v4()).is_err());
+        assert!(lire_bundle(&serde_json::to_vec(&plan).unwrap(), org, compte, "faux").is_err());
+        plan.completed_at = Some(chrono::Utc::now());
+        assert!(verifier(&plan, org, compte).is_err());
+        plan.completed_at = None;
+        plan.cout_reel = 1.5;
+        assert!(verifier(&plan, org, compte).is_err());
+        plan.cout_reel = 0.0;
+        for statut in ["approved", "running", "completed", "draft"] {
+            plan.statut = statut.into();
+            assert!(verifier(&plan, org, compte).is_err());
+        }
+    }
+
     use super::*;
     use rgaa_core::DomainObservationState;
     use sha2::Digest;
@@ -1631,7 +1774,7 @@ mod tests {
             .and_then(|reste| reste.split(");").next())
             .expect("table research_plans");
         let lues = colonnes!().replace('\\', "");
-        let ecrites = "org_id compte_id statut description marche langue concurrents seeds pages_cibles requetes estimation_cout";
+        let ecrites = "org_id compte_id statut description marche langue concurrents seeds pages_cibles requetes estimation_cout id";
         let noms = lues
             .split(',')
             .map(|c| {

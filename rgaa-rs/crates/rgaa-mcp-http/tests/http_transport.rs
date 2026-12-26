@@ -874,6 +874,12 @@ mod request_side_authorization {
                     serde_json::json!({"audit_id": "fixture"}),
                     false,
                 ),
+                // Lit l'historique comme `get_audit_result` (#451).
+                (
+                    "a11y.reaudit",
+                    serde_json::json!({"audit_id": "fixture"}),
+                    false,
+                ),
             ] {
                 let request = client
                     .post(format!("http://{addr}/mcp"))
@@ -897,6 +903,13 @@ mod request_side_authorization {
                         body["error"]["message"].as_str().is_some_and(|message| {
                             message.contains("no audit storage is configured")
                         }),
+                        "{name}: {body}"
+                    );
+                } else if name == "a11y.reaudit" {
+                    assert!(
+                        body["error"]["message"]
+                            .as_str()
+                            .is_some_and(|message| message.contains("audit introuvable")),
                         "{name}: {body}"
                     );
                 } else {

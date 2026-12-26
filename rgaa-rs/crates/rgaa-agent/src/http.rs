@@ -21,6 +21,20 @@ use rig_core::http_client::{
 use rig_core::wasm_compat::WasmCompatSend;
 use serde_json::Value;
 
+tokio::task_local! {
+    static MODEL_CALLS: std::cell::Cell<u64>;
+}
+
+/// Count requests within one URL future, even when several share a client and task.
+pub async fn count_model_calls<T>(work: impl Future<Output = T>) -> (T, u64) {
+    MODEL_CALLS
+        .scope(std::cell::Cell::new(0), async {
+            let result = work.await;
+            (result, MODEL_CALLS.with(std::cell::Cell::get))
+        })
+        .await
+}
+
 /// rig's own `reqwest` client (0.13, not the workspace's 0.12) that normalises
 /// list-shaped `message.content`.
 #[derive(Clone, Debug, Default)]
@@ -60,6 +74,8 @@ impl HttpClientExt for LlmHttpClient {
         let response = self.guard().map(|()| {
             let (parts, body) = req.map(Into::into).into_parts();
             let req = Request::from_parts(parts, remove_null_temperature(body));
+            // shortcut: count non-streaming dispatches, instrument the provider for internal retries.
+            let _ = MODEL_CALLS.try_with(|calls| calls.set(calls.get() + 1));
             self.inner.send::<Bytes, Bytes>(req)
         });
         async move {
@@ -144,6 +160,25 @@ fn flatten_content(body: Bytes) -> Bytes {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn concurrent_url_sessions_count_only_their_own_model_calls() {
+        let run = |n| {
+            count_model_calls(async move {
+                let client = LlmHttpClient::new(ReqwestClient::default(), LlmMode::Byok);
+                for _ in 0..n {
+                    tokio::task::yield_now().await;
+                    // Relative URI fails locally, after dispatch.
+                    assert!(client
+                        .send::<_, Bytes>(Request::new(Bytes::new()))
+                        .await
+                        .is_err());
+                }
+            })
+        };
+        let (a, b) = tokio::join!(run(1), run(3));
+        assert_eq!((a.1, b.1), (1, 3));
+    }
 
     fn content_of(body: Bytes) -> Value {
         serde_json::from_slice::<Value>(&body).unwrap()["choices"][0]["message"]["content"].clone()

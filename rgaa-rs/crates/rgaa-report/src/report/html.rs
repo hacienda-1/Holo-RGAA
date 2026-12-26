@@ -28,6 +28,7 @@ pub fn generate_html_report_with_brand(
             .as_deref()
             .filter(|value| !value.trim().is_empty())
             .unwrap_or("navigateur non enregistré"),
+        &super::criteres_indisponibles(bundle).join(", "),
         brand,
     );
     write_html_summary(&mut html, bundle);
@@ -143,6 +144,7 @@ fn write_html_header(
     url: &str,
     audit_type: AuditType,
     navigateur: &str,
+    indisponibles: &str,
     brand: Option<&CabinetBrand>,
 ) {
     write_document_start(html, &format!("RGAA Audit Report - {audit_id}"), brand);
@@ -153,6 +155,7 @@ fn write_html_header(
             <p class="meta">ID: {} | URL: {}</p>
             <p class="meta">Type d'audit : {} ({} critères){}</p>
             <p class="meta">Navigateur : {}</p>
+            <p class="meta">Critères indisponibles (moteur absent) : {}</p>
         </header>
         <main>"#,
         brand
@@ -165,7 +168,12 @@ fn write_html_header(
         audit_type
             .partial_notice()
             .map_or_else(String::new, |notice| format!(" — {notice}")),
-        escape_html(navigateur)
+        escape_html(navigateur),
+        if indisponibles.is_empty() {
+            "aucun".to_string()
+        } else {
+            escape_html(indisponibles)
+        }
     );
 }
 
@@ -933,6 +941,38 @@ mod tests {
         });
         let html = generate_html_report(&bundle);
         assert!(html.contains("moteur absent"));
+    }
+
+    /// #502 : les critères laissés en `NeedsReview` faute de moteur sont listés en tête.
+    #[test]
+    fn unavailable_criteria_are_listed_in_the_report_header() {
+        use crate::format::ReportFormat;
+        let mut bundle = sample_bundle();
+        for format in [ReportFormat::Markdown, ReportFormat::Html] {
+            let output = crate::report::render(&bundle, format).expect("report");
+            assert!(
+                output.contains("Critères indisponibles (moteur absent) : aucun"),
+                "{format:?}: {output}"
+            );
+        }
+        let mut site = criterion("5.7", CriterionStatus::NeedsReview);
+        site.justification = Some("gap-fix review: moteur absent: chrome requis par x".into());
+        bundle.site_criteria.push(site);
+        for format in [ReportFormat::Markdown, ReportFormat::Html] {
+            let output = crate::report::render(&bundle, format).expect("report");
+            assert!(
+                output.contains("Critères indisponibles (moteur absent) : 5.7"),
+                "{format:?}: {output}"
+            );
+        }
+        let json: serde_json::Value = serde_json::from_str(
+            &crate::report::render(&bundle, ReportFormat::Json).expect("json"),
+        )
+        .expect("json parses");
+        assert_eq!(
+            json["report_properties"]["criteres_indisponibles"],
+            serde_json::json!(["5.7"])
+        );
     }
 
     #[test]

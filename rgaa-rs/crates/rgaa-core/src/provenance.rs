@@ -163,7 +163,7 @@ impl ObservationProvenance {
             account_id: run.account_id.clone(),
             asset_id: run.asset_id.clone(),
             url: url.into(),
-            // shortcut: campaign_id toujours None, à brancher sur la campagne de #1087
+            // Set by `AuditRun::with_campaign` when the run is one item of a campaign (#1087).
             campaign_id: None,
             source: record.source.clone(),
             observed_at: run.updated_at.clone(),
@@ -303,6 +303,24 @@ mod tests {
             run.validate_binding("org", "acc", "asset"),
             Err(crate::AuditRunError::ForeignBinding)
         );
+    }
+
+    #[test]
+    fn a_campaign_run_tags_every_observation_with_its_campaign() {
+        let mut run = run();
+        run.provenance.push(ObservationProvenance::for_record(
+            &run,
+            &record(),
+            "SEO",
+            "1",
+            "u",
+        ));
+        assert_eq!(run.provenance[0].campaign_id, None);
+        let run = run.with_campaign("batch-1");
+        assert_eq!(run.provenance[0].campaign_id.as_deref(), Some("batch-1"));
+        assert!(serde_json::to_string(&run)
+            .unwrap()
+            .contains("\"campaign_id\":\"batch-1\""));
     }
 
     fn github_write() -> ConnectorProvenance {

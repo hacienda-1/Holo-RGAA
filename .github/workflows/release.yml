@@ -68,6 +68,7 @@ jobs:
         rgaa-rs/plugins/rgaa-moteurs-ia/skills
         rgaa-rs/plugins/rgaa-traceurs/skills
         rgaa-rs/plugins/rgaa-perf/skills
+        rgaa-rs/plugins/rgaa-research/skills
         rgaa-rs/plugins/rgaa-design/skills
         rgaa-rs/plugins/rgaa-video/skills
         rgaa-rs/plugins/rgaa-depot/skills
@@ -643,6 +644,33 @@ jobs:
           ./rgaa-rs/install.ps1 -Version "$env:TAG"
           & "$env:LOCALAPPDATA\rgaa\bin\rgaa.exe" --version
         shell: pwsh
+
+      # Wiring probe (issue #72): the installed rgaa-cli must reach the audit
+      # command's licence gate, offline and without any LLM key. With no
+      # licence that gate refuses `audit analyze` with exit 4 before any
+      # crawl, browser or model call, so the result is deterministic. Any
+      # other code (missing DLL, crash, clap error = 2) means a broken install.
+      - name: Wiring probe (installed rgaa-cli)
+        shell: bash
+        env:
+          INSTALL_DIR_UNIX: ${{ runner.temp }}/rgaa-install
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cli="$LOCALAPPDATA/rgaa/bin/rgaa-cli.exe"
+          else
+            cli="$INSTALL_DIR_UNIX/rgaa-cli"
+          fi
+          cd "$RUNNER_TEMP"
+          set +e
+          out=$(env -u HOLO3_API_KEY -u MYIA_API_KEY -u RGAA_LICENSE_KEY \
+            "$cli" audit analyze --url http://127.0.0.1:9/ 2>&1)
+          code=$?
+          set -e
+          echo "$out" | tail -5
+          if [ "$code" -ne 4 ]; then
+            echo "::error::rgaa-cli audit analyze exited $code, expected 4 (licence gate)"
+            exit 1
+          fi
 
   # ─── Publish GitHub Release ────────────────────────────────────────────────
 
