@@ -3084,7 +3084,8 @@ async fn audit_one(
     on_phase: Arc<dyn Fn(AuditPhase) + Send + Sync>,
     collect_full_seo: bool,
     // `kind:hash` signatures of the transverse blocks another page already
-    // evaluates (#429): axe and the page context leave them out.
+    // evaluates (#429): axe, the page context and the element-local gap-fix
+    // rules leave them out.
     transverse_exclusions: Vec<String>,
     audit_id: Option<String>,
 ) -> Result<AuditResult, String> {
@@ -3133,7 +3134,7 @@ async fn audit_one(
     let exclusions = if transverse_exclusions.is_empty() {
         HashMap::new()
     } else {
-        HashMap::from([(url.clone(), transverse_exclusions)])
+        HashMap::from([(url.clone(), transverse_exclusions.clone())])
     };
     let mut axe_by_url = bridge
         .clone()
@@ -3164,7 +3165,7 @@ async fn audit_one(
     // type-check there with "expected `&HashMap<_, &_>`, found `HashMap<_,
     // &_>`". Keeping the borrow so the real test build stays green.
     #[allow(clippy::needless_borrow)]
-    let mut gap_by_url = ObscuraBridge::run_gap_fix_batch(
+    let mut gap_by_url = ObscuraBridge::run_gap_fix_batch_excluding(
         bridge.binary_path().to_string(),
         urls.clone(),
         gap_snippets
@@ -3172,6 +3173,7 @@ async fn audit_one(
             .map(|(k, v)| (k.clone(), v.to_string()))
             .collect(),
         1,
+        &transverse_exclusions,
     )
     .await?;
     let gap_js_results = gap_by_url.remove(url.as_str()).unwrap_or_default();
