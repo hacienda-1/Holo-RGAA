@@ -393,6 +393,7 @@ mod tests {
     #[test]
     fn an_incomplete_audit_exits_nonzero_even_though_it_is_rendered() {
         let mut result = rgaa_core::AuditResult {
+            echantillon_propose: Vec::new(),
             cost: None,
             audit_run: None,
             audit_id: "a".into(),
@@ -426,6 +427,7 @@ mod tests {
     #[test]
     fn table_renders_domain_observations_without_an_rgaa_score() {
         let result = rgaa_core::AuditResult {
+            echantillon_propose: Vec::new(),
             cost: None,
             audit_run: None,
             audit_id: "seo-audit".into(),

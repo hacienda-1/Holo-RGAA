@@ -254,6 +254,7 @@ mod tests {
     #[test]
     fn domain_only_summary_shows_observations_without_an_rgaa_verdict() {
         let result = rgaa_core::AuditResult {
+            echantillon_propose: Vec::new(),
             cost: None,
             audit_run: None,
             audit_id: "seo-audit".into(),

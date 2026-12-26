@@ -191,6 +191,7 @@ mod tests {
 
     fn audit(pages: Vec<PageResult>) -> AuditResult {
         AuditResult {
+            echantillon_propose: Vec::new(),
             cost: None,
             audit_run: None,
             audit_id: "audit-test".into(),

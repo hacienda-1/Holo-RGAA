@@ -24,6 +24,7 @@ use std::time::Duration;
 
 fn audit(url: &str, taux: f64) -> AuditResult {
     AuditResult {
+        echantillon_propose: Vec::new(),
         cost: Some(rgaa_core::types::UrlCost {
             session_ms: 123,
             model_calls: 2,

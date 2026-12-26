@@ -785,7 +785,12 @@ async fn jsonrpc(
             let name = rgaa_mcp::groups::dispatch_name(params.name.as_ref());
             if matches!(
                 name,
-                "get_audit_result" | "list_audits" | "reaudit" | "batch_status" | "batch_result"
+                "get_audit_result"
+                    | "list_audits"
+                    | "valider_echantillon"
+                    | "reaudit"
+                    | "batch_status"
+                    | "batch_result"
             ) && authenticated.is_none()
             {
                 return (
@@ -1049,6 +1054,16 @@ async fn call_tool(
             let McpJson(resp) = server.list_audits(Parameters(req)).await?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize list_audits response: {e}"), None)
+            })?
+        }
+        "valider_echantillon" => {
+            let req: rgaa_mcp::ValiderEchantillonInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.valider_echantillon(Parameters(req)).await?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(
+                    format!("serialize valider_echantillon response: {e}"),
+                    None,
+                )
             })?
         }
         "reaudit" => {

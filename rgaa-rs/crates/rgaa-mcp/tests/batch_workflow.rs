@@ -32,6 +32,7 @@ const AUTRE_COMPTE: &str = "7f1d8c3e-1a4b-4c55-8a3e-2d9b6f0e5b77";
 
 fn audit(url: &str, audit_type: AuditType) -> rgaa_core::AuditResult {
     rgaa_core::AuditResult {
+        echantillon_propose: Vec::new(),
         cost: None,
         audit_run: None,
         audit_id: format!("audit-{}", url.rsplit('/').next().unwrap_or("x")),
