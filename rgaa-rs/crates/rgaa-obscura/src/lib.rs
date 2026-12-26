@@ -3625,7 +3625,8 @@ impl ObscuraBridge {
         // en aval et releve d'un autre lot.
         return { src: el.getAttribute('src') || el.getAttribute('data') || el.src || '', carrier, alt, has_alt, is_decorative: !has_alt };
       });
-    const iframes = Array.from(document.querySelectorAll('iframe')).filter(outsideExcluded)
+    // `frame` too: a frameset page has frames to title (2.1, 2.2) but no iframe.
+    const iframes = Array.from(document.querySelectorAll('iframe, frame')).filter(outsideExcluded)
       .map(iframe => ({ src: iframe.src || null, title: iframe.title || null, has_title: iframe.hasAttribute('title') }));
     const media = Array.from(document.querySelectorAll('video, audio')).filter(outsideExcluded)
       .map(m => ({ media_type: m.tagName.toLowerCase(), has_captions: false, has_transcript: false, has_controls: m.hasAttribute('controls') }));

@@ -118,7 +118,7 @@ const FORM_ROLES: &[&str] = &[
 const MEDIA_CARRIERS: &[&str] = &[
     "video", "audio", "object", "embed", "iframe", "svg", "canvas",
 ];
-const IFRAME_CARRIERS: &[&str] = &["iframe"];
+const IFRAME_CARRIERS: &[&str] = &["iframe", "frame"];
 
 /// Detect which RGAA criteria are not applicable based on *observed* page context.
 ///
@@ -239,6 +239,19 @@ mod tests {
         assert_eq!(na.get("2.2"), Some(&false));
         // media absent
         assert_eq!(na.get("4.1"), Some(&false));
+    }
+
+    /// A frameset page has `<frame>` elements and no `<iframe>`: 2.1 and 2.2
+    /// still apply.
+    #[test]
+    fn legacy_frames_keep_2_1_and_2_2_applicable() {
+        let context = serde_json::json!({
+            "iframes": [],
+            "nodes": [{"tag": "frame"}]
+        });
+        let na = detect_na(&context);
+        assert_eq!(na.get("2.1"), Some(&true));
+        assert_eq!(na.get("2.2"), Some(&true));
     }
 
     #[test]
