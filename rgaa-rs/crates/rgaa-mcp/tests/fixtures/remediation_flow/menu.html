@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="fr">
+<head><meta charset="utf-8"><title>Parcours de remédiation</title></head>
+<body>
+<main>
+<h1>Parcours de remédiation</h1>
+<!-- Le bouton sans nom n'est rendu qu'une fois le menu ouvert : seul un rejeu du clic le fait voir à axe-core. -->
+<div role="button" tabindex="0" id="menu-toggle">Menu</div>
+<div id="menu" hidden>
+<button type="button" id="search"></button>
+</div>
+<img id="hero" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+</main>
+<script>
+document.getElementById('menu-toggle').addEventListener('click', function () {
+  document.getElementById('menu').hidden = false;
+});
+</script>
+</body>
+</html>

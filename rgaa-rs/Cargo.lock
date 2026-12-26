@@ -9586,6 +9586,7 @@ dependencies = [
  "rgaa-research",
  "rgaa-seo",
  "rgaa-spider",
+ "rgaa-test-corpus",
  "rmcp",
  "schemars 1.2.3",
  "serde",
