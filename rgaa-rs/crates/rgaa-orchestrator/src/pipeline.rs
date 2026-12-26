@@ -591,6 +591,7 @@ pub fn assemble_site_audit(
     );
 
     AuditResult {
+        echantillon_propose: Vec::new(),
         cost: None,
         audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
@@ -1513,11 +1514,9 @@ pub async fn run_crawl_and_audit(
 ) -> Result<AuditResult, String> {
     let start = std::time::Instant::now();
 
-    let (urls, raw_html) = if config.sample_mode {
-        (
-            discover_rgaa_sample_pages(url, config).await?,
-            HashMap::new(),
-        )
+    let (urls, raw_html, explorees) = if config.sample_mode {
+        let (urls, explorees) = discover_rgaa_sample_pages(url, config).await?;
+        (urls, HashMap::new(), explorees)
     } else {
         let spider_args = CrawlSiteArgs {
             url: url.to_string(),
@@ -1541,10 +1540,39 @@ pub async fn run_crawl_and_audit(
             .cloned()
             .map(|page| (page.url.clone(), page))
             .collect();
-        (output.pages.into_iter().map(|p| p.url).collect(), raw_html)
+        (
+            output.pages.iter().map(|p| p.url.clone()).collect(),
+            raw_html,
+            output.pages,
+        )
     };
 
-    audit_discovered_urls(orchestrator, url, urls, raw_html, config, start).await
+    let proposition = if est_seo_uniquement(&config.domains) {
+        Vec::new()
+    } else {
+        proposer_echantillon_audite(url, &urls, &explorees, config.max_pages)
+    };
+    let mut audit = audit_discovered_urls(orchestrator, url, urls, raw_html, config, start).await?;
+    audit.echantillon_propose = proposition;
+    Ok(audit)
+}
+
+/// Template sample (#452) over the pages this audit will actually cover, so
+/// every proposed page is audited. It stays a proposal until the auditor
+/// records a decision (`rgaa_core::decider_echantillon`).
+fn proposer_echantillon_audite(
+    base_url: &str,
+    urls: &[String],
+    explorees: &[rgaa_spider::PageSummary],
+    max_pages: usize,
+) -> Vec<rgaa_core::PageProposee> {
+    let audites: Vec<String> = urls.iter().take(max_pages).cloned().collect();
+    let explorees: Vec<rgaa_spider::PageSummary> = explorees
+        .iter()
+        .filter(|page| audites.contains(&page.url))
+        .cloned()
+        .collect();
+    crate::gabarits::proposer_echantillon(&explorees, &pages_obligatoires(base_url, &audites))
 }
 
 /// Audits an explicit, already-discovered list of page URLs and aggregates
@@ -1864,6 +1892,7 @@ fn seo_only_audit(
     audit_type: AuditType,
 ) -> AuditResult {
     AuditResult {
+        echantillon_propose: Vec::new(),
         cost: None,
         audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
@@ -2741,12 +2770,49 @@ fn failed_page_result(url: &str, error: &str, audit_type: AuditType) -> PageResu
     }
 }
 
+/// Paths probed for the RGAA mandatory pages besides the home page, one entry
+/// per kind (contact, legal notice, accessibility, help, site map, sign-in):
+/// the first path that answers wins.
+const PAGES_OBLIGATOIRES: [&[&str]; 6] = [
+    &["/contact", "/contactez-nous", "/nous-contacter"],
+    &["/mentions-legales"],
+    &["/accessibilite", "/declaration-accessibilite"],
+    &["/aide", "/help", "/faq"],
+    &["/plan-du-site", "/sitemap", "/plan-site"],
+    &[
+        "/connexion",
+        "/login",
+        "/authentification",
+        "/identification",
+    ],
+];
+
+/// URLs of `urls` that are RGAA mandatory pages of `base_url`: the home page
+/// or one of [`PAGES_OBLIGATOIRES`].
+fn pages_obligatoires(base_url: &str, urls: &[String]) -> Vec<String> {
+    let base = base_url.trim_end_matches('/');
+    urls.iter()
+        .filter(|url| {
+            url.strip_prefix(base).is_some_and(|chemin| {
+                let chemin = chemin.trim_end_matches('/');
+                chemin.is_empty()
+                    || PAGES_OBLIGATOIRES
+                        .iter()
+                        .flat_map(|p| p.iter())
+                        .any(|p| *p == chemin)
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 /// Discover RGAA mandatory 7 sample pages.
-/// Returns URLs for: Accueil, Contact, Mentions légales, Accessibilité, Aide, Plan du site, Authentification (if exists).
+/// Returns URLs for: Accueil, Contact, Mentions légales, Accessibilité, Aide, Plan du site, Authentification (if exists),
+/// plus the pages the fallback crawl fetched (with their HTML, for the template sample).
 async fn discover_rgaa_sample_pages(
     base_url: &str,
     config: &CrawlConfig,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, Vec<rgaa_spider::PageSummary>), String> {
     // Preserve configured proxies; direct and NO_PROXY connections use the
     // public-address resolver, while proxy destinations are checked preflight.
     let client = sitemap_links::audit_link_client_with_timeout(Duration::from_secs(5))
@@ -2754,29 +2820,9 @@ async fn discover_rgaa_sample_pages(
 
     let base = base_url.trim_end_matches('/');
     let mut pages = vec![base.to_string()]; // 1. Accueil
+    let mut explorees = Vec::new();
 
-    let patterns = [
-        (
-            "contact",
-            vec!["/contact", "/contactez-nous", "/nous-contacter"],
-        ),
-        (
-            "mentions_legales",
-            vec!["/mentions-legales", "/mentions-legales"],
-        ),
-        (
-            "accessibilite",
-            vec![
-                "/accessibilite",
-                "/declaration-accessibilite",
-                "/accessibilite",
-            ],
-        ),
-        ("aide", vec!["/aide", "/help", "/faq"]),
-        ("plan_site", vec!["/plan-du-site", "/sitemap", "/plan-site"]),
-    ];
-
-    for (_name, paths) in patterns {
+    for paths in PAGES_OBLIGATOIRES {
         for path in paths {
             let test_url = format!("{}{}", base, path);
             if client.validate_audit_probe_url(&test_url).await.is_ok() {
@@ -2785,25 +2831,6 @@ async fn discover_rgaa_sample_pages(
                         pages.push(test_url);
                         break;
                     }
-                }
-            }
-        }
-    }
-
-    // 7. Auth - only add if ANY auth path exists
-    let auth_paths = vec![
-        "/connexion",
-        "/login",
-        "/authentification",
-        "/identification",
-    ];
-    for path in auth_paths {
-        let test_url = format!("{}{}", base, path);
-        if client.validate_audit_probe_url(&test_url).await.is_ok() {
-            if let Ok(resp) = client.head(&test_url).send().await {
-                if resp.status().is_success() || resp.status().is_redirection() {
-                    pages.push(test_url);
-                    break;
                 }
             }
         }
@@ -2824,19 +2851,20 @@ async fn discover_rgaa_sample_pages(
             url_blacklist: None,
         };
         if let Ok(output) = SpiderTool::new().call(spider_args).await {
-            for page in output.pages {
+            for page in &output.pages {
                 if pages.len() >= config.max_pages.min(7) {
                     break;
                 }
                 if !pages.contains(&page.url) {
-                    pages.push(page.url);
+                    pages.push(page.url.clone());
                 }
             }
+            explorees = output.pages;
         }
     }
 
     pages.truncate(config.max_pages.min(7));
-    Ok(pages)
+    Ok((pages, explorees))
 }
 
 /// One criterion row supports a legal conformance state only when a human
@@ -3084,7 +3112,8 @@ async fn audit_one(
     on_phase: Arc<dyn Fn(AuditPhase) + Send + Sync>,
     collect_full_seo: bool,
     // `kind:hash` signatures of the transverse blocks another page already
-    // evaluates (#429): axe and the page context leave them out.
+    // evaluates (#429): axe, the page context and the element-local gap-fix
+    // rules leave them out.
     transverse_exclusions: Vec<String>,
     audit_id: Option<String>,
 ) -> Result<AuditResult, String> {
@@ -3133,7 +3162,7 @@ async fn audit_one(
     let exclusions = if transverse_exclusions.is_empty() {
         HashMap::new()
     } else {
-        HashMap::from([(url.clone(), transverse_exclusions)])
+        HashMap::from([(url.clone(), transverse_exclusions.clone())])
     };
     let mut axe_by_url = bridge
         .clone()
@@ -3164,7 +3193,7 @@ async fn audit_one(
     // type-check there with "expected `&HashMap<_, &_>`, found `HashMap<_,
     // &_>`". Keeping the borrow so the real test build stays green.
     #[allow(clippy::needless_borrow)]
-    let mut gap_by_url = ObscuraBridge::run_gap_fix_batch(
+    let mut gap_by_url = ObscuraBridge::run_gap_fix_batch_excluding(
         bridge.binary_path().to_string(),
         urls.clone(),
         gap_snippets
@@ -3172,6 +3201,7 @@ async fn audit_one(
             .map(|(k, v)| (k.clone(), v.to_string()))
             .collect(),
         1,
+        &transverse_exclusions,
     )
     .await?;
     let gap_js_results = gap_by_url.remove(url.as_str()).unwrap_or_default();
@@ -3730,6 +3760,50 @@ mod routing_tests {
             assert_eq!(obs.evidence_sha256.is_some(), !corps.is_empty(), "{nom}");
             assert!(!obs.observed_at.is_empty(), "{nom}");
         }
+    }
+
+    #[test]
+    fn pages_obligatoires_reconnait_accueil_et_chemins_du_referentiel() {
+        let urls: Vec<String> = [
+            "https://e.test/",
+            "https://e.test/contact/",
+            "https://e.test/faq",
+            "https://e.test/produit/1",
+            "https://autre.test/contact",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            pages_obligatoires("https://e.test/", &urls),
+            [
+                "https://e.test/",
+                "https://e.test/contact/",
+                "https://e.test/faq"
+            ]
+        );
+    }
+
+    #[test]
+    fn echantillon_propose_ne_couvre_que_les_pages_auditees() {
+        let page = |url: &str| rgaa_spider::PageSummary {
+            url: url.into(),
+            html: "<main><h1>x</h1></main>".into(),
+            links: Vec::new(),
+            status_code: 200,
+            truncated: false,
+            headers: Default::default(),
+            redirected_to: None,
+        };
+        let explorees = [
+            page("https://e.test/"),
+            page("https://e.test/a/1"),
+            page("https://e.test/hors-plafond"),
+        ];
+        let urls: Vec<String> = explorees.iter().map(|p| p.url.clone()).collect();
+        let e = proposer_echantillon_audite("https://e.test", &urls, &explorees, 2);
+        let proposees: Vec<&str> = e.iter().map(|p| p.url.as_str()).collect();
+        // Accueil obligatoire, puis le représentant du seul gabarit audité.
+        assert_eq!(proposees, ["https://e.test/", "https://e.test/a/1"]);
     }
 
     #[test]

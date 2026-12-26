@@ -51,6 +51,8 @@ impl GapFixRules {
                         || !!next.querySelector('a[href], button'));
                 };
 
+                // #429 : élément d'un bloc transverse déjà évalué sur une autre page, ignoré.
+                const kept = globalThis.__rgaa_kept || (() => true);
                 const fails = [];
                 const reviews = [];
                 // Preuve : sélecteur + extrait HTML, portés par `details` (seul champ relayé).
@@ -68,7 +70,7 @@ impl GapFixRules {
                 const noAlt = new Set([
                     ...document.querySelectorAll('img:not([alt])'),
                     ...document.querySelectorAll('picture img:not([alt])'),
-                ]);
+                ].filter(kept));
                 noAlt.forEach((el) => prove('1.1.1', el));
                 if (noAlt.size > 0) { fails.push(`1.1.1 (<img> sans alt) x${noAlt.size}`); }
 
@@ -78,7 +80,7 @@ impl GapFixRules {
                     ['1.1.8', 'canvas', 'canvas', () => true],
                 ];
                 for (const [test, label, selector, applies] of carriers) {
-                    const found = Array.from(document.querySelectorAll(selector)).filter(applies);
+                    const found = Array.from(document.querySelectorAll(selector)).filter(applies).filter(kept);
                     const declaredImage = found.filter(
                         (el) => el.getAttribute('role') === 'img'
                     );
@@ -103,7 +105,7 @@ impl GapFixRules {
 
                 // 1.1.4 — image réactive côté serveur.
                 const serverMaps = Array.from(document.querySelectorAll('img[ismap]'))
-                    .filter((img) => !!img.closest('a[href]'));
+                    .filter((img) => !!img.closest('a[href]') && kept(img));
                 if (serverMaps.length > 0) {
                     serverMaps.forEach((el) => prove('1.1.4', el));
                     reviews.push(`1.1.4 (image reactive cote serveur : le mecanisme equivalent `
@@ -211,10 +213,12 @@ impl GapFixRules {
                     ['1.2.6', 'embed', imageType, ariaHidden, labelled],
                 ];
 
+                // #429 : élément d'un bloc transverse déjà évalué sur une autre page, ignoré.
+                const kept = globalThis.__rgaa_kept || (() => true);
                 let examined = 0;
                 const hits = [];
                 for (const [test, selector, applies, declared, competing] of carriers) {
-                    const found = Array.from(document.querySelectorAll(selector)).filter(applies);
+                    const found = Array.from(document.querySelectorAll(selector)).filter(applies).filter(kept);
                     examined += found.length;
                     const bad = found.filter((el) => declared(el) && competing(el));
                     if (bad.length > 0) { hits.push(`${test} (<${selector}>) x${bad.length}`); }
@@ -247,9 +251,11 @@ impl GapFixRules {
         // 2.1: iframe without title
         m.insert("2.1".into(), r#"
             (() => {
+                // #429 : élément d'un bloc transverse déjà évalué sur une autre page, ignoré.
+                const kept = globalThis.__rgaa_kept || (() => true);
                 const iframes = document.querySelectorAll('iframe');
                 let bad = 0;
-                iframes.forEach(f => { if (!f.title) bad++; });
+                iframes.forEach(f => { if (!f.title && kept(f)) bad++; });
                 return JSON.stringify({ pass: bad === 0, details: `${bad} iframes without title`, nodes: bad });
             })()
         "#);
@@ -398,11 +404,14 @@ impl GapFixRules {
         // criterion's 6 tests are automatable; this covers the markup ones.
         m.insert("10.1".into(), r#"
             (() => {
-                const tags = document.querySelectorAll('font, center, basefont, big, strike, tt, marquee');
+                // #429 : élément d'un bloc transverse déjà évalué sur une autre page, ignoré.
+                const kept = globalThis.__rgaa_kept || (() => true);
+                const tags = Array.from(document.querySelectorAll('font, center, basefont, big, strike, tt, marquee')).filter(kept);
                 const attrs = ['align','bgcolor','cellpadding','cellspacing','valign','hspace','vspace','background','bordercolor'];
-                const attrHits = document.querySelectorAll(attrs.map(a => '[' + a + ']').join(',')).length;
+                const attrHits = Array.from(document.querySelectorAll(attrs.map(a => '[' + a + ']').join(','))).filter(kept).length;
                 let spacers = 0;
                 document.querySelectorAll('img').forEach(img => {
+                    if (!kept(img)) return;
                     const w = img.getAttribute('width');
                     const h = img.getAttribute('height');
                     const empty = img.getAttribute('alt') === '' || !img.hasAttribute('alt');
@@ -454,9 +463,12 @@ impl GapFixRules {
         // the association ones.
         m.insert("1.9".into(), r#"
             (() => {
+                // #429 : élément d'un bloc transverse déjà évalué sur une autre page, ignoré.
+                const kept = globalThis.__rgaa_kept || (() => true);
                 let bad = 0;
                 const problems = [];
                 document.querySelectorAll('figure').forEach((fig, idx) => {
+                    if (!kept(fig)) return;
                     const cap = fig.querySelector('figcaption');
                     // No legend at all: 1.9 governs the association between a legend
                     // and its image, so a figure carrying none is out of scope, not in

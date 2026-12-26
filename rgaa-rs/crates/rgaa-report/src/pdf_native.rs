@@ -427,6 +427,13 @@ pub fn declaration_fr_blocks(input: &DeclarationFrInput) -> Result<Vec<Block>, R
             environnements_texte,
             pages
         )),
+    ]);
+    if crate::declaration::echantillon_non_valide(input.etat_echantillon) {
+        out.push(Block::Paragraph(
+            crate::declaration::ECHANTILLON_NON_VALIDE_FR.to_string(),
+        ));
+    }
+    out.extend([
         Block::Heading(2, "5. Retour d'information et contact".into()),
         Block::Paragraph(format!("Contact : {destination}.")),
         Block::Heading(2, "6. Voies de recours".into()),
@@ -535,6 +542,7 @@ mod tests {
             date_declaration: "2026-09-19",
             technologies: &technologies,
             pages: &pages,
+            etat_echantillon: None,
             environnements: &[],
             navigateur_audit: Some("Obscura"),
             preuves: &[],
@@ -645,6 +653,7 @@ mod tests {
             date_declaration: "2026-09-19",
             technologies: &tech,
             pages: &pages,
+            etat_echantillon: None,
             environnements: &[],
             navigateur_audit: None,
             preuves: &[],

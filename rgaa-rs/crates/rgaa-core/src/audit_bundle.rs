@@ -696,6 +696,7 @@ mod tests {
 
     fn sample_audit_result() -> crate::AuditResult {
         crate::AuditResult {
+            echantillon_propose: Vec::new(),
             cost: None,
             audit_run: None,
             audit_id: "audit-1".into(),

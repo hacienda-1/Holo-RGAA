@@ -12,6 +12,10 @@
 //! Rust de l'orchestrateur, ou si l'exclusion ne résolvait pas la racine, la
 //! seconde moitié échouerait.
 //!
+//! Le gap-fix suit la même signature : la règle locale 1.1 cesse de voir
+//! l'image de l'en-tête, tandis que 12.7, qui lit toute la page, trouve toujours
+//! le lien d'évitement placé dans l'en-tête exclu (rien n'est retiré du DOM).
+//!
 //! Câblé dans le job CI `E2E (navigateur)` (filtre `criterion_*_coverage`).
 
 use std::collections::HashMap;
@@ -21,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rgaa_obscura::ObscuraBridge;
+use rgaa_rules::GapFixRules;
 
 fn serve(dir: PathBuf) -> std::io::Result<u16> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -122,8 +127,35 @@ async fn sees_header(
     (run["violations"].to_string().contains("logo.png"), contrast)
 }
 
+/// (issue de la règle locale 1.1, `pass` de la règle de page 12.7).
+async fn gap_fix(bridge: &ObscuraBridge, url: &str, excluded: &[String]) -> (String, bool) {
+    let snippets: HashMap<String, String> = GapFixRules::snippets()
+        .iter()
+        .filter(|(id, _)| ["1.1", "12.7"].contains(&id.as_str()))
+        .map(|(id, s)| (id.clone(), (*s).to_string()))
+        .collect();
+    let mut probes = ObscuraBridge::run_gap_fix_batch_excluding(
+        bridge.binary_path().to_string(),
+        vec![url.to_string()],
+        snippets,
+        1,
+        excluded,
+    )
+    .await
+    .expect("run_gap_fix_batch_excluding");
+    let raw = probes.remove(url).expect("résultat gap-fix");
+    eprintln!("gap-fix : {raw:?}");
+    (
+        raw["1.1"]["outcome"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        raw["12.7"]["pass"] == serde_json::json!(true),
+    )
+}
+
 #[tokio::test]
-async fn transverse_header_is_left_out_of_axe_and_contrast() {
+async fn transverse_header_is_left_out_of_axe_contrast_and_local_gap_fix() {
     if !rgaa_test_corpus::e2e::enabled("criterion_429_transverse_coverage") {
         return;
     }
@@ -164,6 +196,17 @@ async fn transverse_header_is_left_out_of_axe_and_contrast() {
         .expect("en-tête décrit par la sonde")
         .clone();
     let exclusions = HashMap::from([(url.clone(), vec![signature(&banner)])]);
+
+    assert_eq!(
+        gap_fix(&bridge, &url, &[]).await,
+        ("fail".to_owned(), true),
+        "le témoin gap-fix doit voir l'image sans alt de l'en-tête"
+    );
+    assert_eq!(
+        gap_fix(&bridge, &url, &exclusions[&url]).await,
+        ("review".to_owned(), true),
+        "1.1 ignore l'en-tête exclu ; 12.7 voit toujours son lien d'évitement"
+    );
 
     assert_eq!(
         sees_header(&bridge, &url, &exclusions).await,

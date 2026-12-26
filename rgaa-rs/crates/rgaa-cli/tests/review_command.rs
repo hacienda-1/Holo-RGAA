@@ -76,6 +76,7 @@ fn audit(page_urls: &[&str], criterion_ids: &[&str]) -> AuditResult {
         })
         .collect();
     AuditResult {
+        echantillon_propose: Vec::new(),
         cost: None,
         audit_run: None,
         audit_id: "audit-1".to_owned(),

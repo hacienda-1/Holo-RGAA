@@ -406,6 +406,7 @@ mod tests {
     #[test]
     fn audit_response_from_audit_result() {
         let result = AuditResult {
+            echantillon_propose: Vec::new(),
             cost: None,
             audit_run: None,
             audit_id: "test-id".to_string(),
@@ -445,6 +446,7 @@ mod tests {
     #[test]
     fn partial_audit_exposes_the_mandatory_notice() {
         let mut result = AuditResult {
+            echantillon_propose: Vec::new(),
             cost: None,
             audit_run: None,
             audit_id: "test-id".to_string(),
