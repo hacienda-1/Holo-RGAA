@@ -5,7 +5,7 @@
 mod jetons;
 pub use jetons::{ErreurJeton, JetonAcces, MagasinJetons};
 
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -100,6 +100,103 @@ pub enum StorageError {
     NoHomeDirectory,
     #[error("research plan not found: {0}")]
     ResearchPlanNotFound(String),
+    #[error("audit cannot be mapped to a bundle: {0}")]
+    InvalidBundle(String),
+}
+
+/// Version of the local schema, kept in `PRAGMA user_version` (NF-U2, #1142).
+/// 0: `audits` holds the `AuditResult` JSON only. 1: adds `findings`, the
+/// findings of each audit's bundle, keyed like the Instance `findings` table.
+pub const SCHEMA_VERSION: i32 = 1;
+
+/// The one `AuditResult` → `AuditBundle` mapping, the one `rgaa-storage` uses
+/// for the Instance: both modes read an audit back as the same bundle.
+fn audit_bundle(audit: &rgaa_core::AuditResult) -> Result<rgaa_core::AuditBundle, StorageError> {
+    rgaa_core::AuditBundle::try_from(audit.clone())
+        .map_err(|e| StorageError::InvalidBundle(e.to_string()))
+}
+
+fn insert_findings(
+    conn: &Connection,
+    audit_id: &str,
+    bundle: &rgaa_core::AuditBundle,
+) -> Result<(), StorageError> {
+    for finding in &bundle.findings {
+        conn.execute(
+            "INSERT OR IGNORE INTO findings (audit_id, finding_id, rule, criterion_id, url, target, component_path, status, severity, fingerprint, source, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![
+                audit_id,
+                &finding.id,
+                &finding.rule,
+                finding
+                    .criterion_id
+                    .as_ref()
+                    .map(|id| id.finding_wire_id().into_owned()),
+                &finding.url,
+                &finding.target,
+                &finding.component_path,
+                format!("{:?}", finding.status),
+                &finding.severity,
+                rgaa_core::FindingFingerprint::from_finding(finding),
+                &finding.source,
+                serde_json::to_string(finding)?,
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// Brings a database to [`SCHEMA_VERSION`]. Version 1 backfills the findings
+/// of audits stored before it; an audit the mapping refuses keeps its
+/// `AuditResult`, readable by `get_audit`, and simply has no findings rows.
+fn migrate(conn: &Connection) -> Result<(), StorageError> {
+    let current =
+        |conn: &Connection| conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0));
+    if current(conn)? >= SCHEMA_VERSION {
+        return Ok(());
+    }
+    // Immediate, and checked again: two processes opening an old file at once
+    // must not both backfill.
+    let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    if current(&tx)? >= SCHEMA_VERSION {
+        return Ok(());
+    }
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS findings (
+            audit_id TEXT NOT NULL,
+            finding_id TEXT NOT NULL,
+            rule TEXT NOT NULL,
+            criterion_id TEXT,
+            url TEXT NOT NULL,
+            target TEXT NOT NULL,
+            component_path TEXT,
+            status TEXT NOT NULL,
+            severity TEXT,
+            fingerprint TEXT NOT NULL,
+            source TEXT NOT NULL,
+            data TEXT NOT NULL,
+            PRIMARY KEY (audit_id, finding_id)
+        )",
+        [],
+    )?;
+    let audits: Vec<(String, String)> = tx
+        .prepare("SELECT id, data FROM audits")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, data) in audits {
+        let bundle = serde_json::from_str(&data)
+            .map_err(StorageError::from)
+            .and_then(|audit| audit_bundle(&audit));
+        match bundle {
+            Ok(bundle) => insert_findings(&tx, &id, &bundle)?,
+            Err(error) => {
+                tracing::warn!(audit_id = %id, %error, "audit kept without findings rows")
+            }
+        }
+    }
+    tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
+    tx.commit()?;
+    Ok(())
 }
 
 fn liste_json(colonne: usize, json: &str) -> rusqlite::Result<Vec<String>> {
@@ -257,6 +354,7 @@ impl Storage {
             )",
             [],
         )?;
+        migrate(&conn)?;
         Ok(Self { conn })
     }
 
@@ -379,8 +477,10 @@ impl Storage {
         }
         let id = audit.audit_id.clone();
         let data = serde_json::to_string(audit)?;
+        let bundle = audit_bundle(audit)?;
         let created_at = chrono::Utc::now().to_rfc3339();
-        let inserted = self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        let inserted = tx.execute(
             "INSERT INTO audits (id, url, data, taux_global, etat_conformite, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(id) DO NOTHING",
             params![
                 id,
@@ -392,7 +492,7 @@ impl Storage {
             ],
         )?;
         if inserted == 0 {
-            let existing: String = self.conn.query_row(
+            let existing: String = tx.query_row(
                 "SELECT data FROM audits WHERE id = ?1",
                 params![id],
                 |row| row.get(0),
@@ -403,7 +503,26 @@ impl Storage {
                 Err(StorageError::Conflict(id))
             };
         }
+        insert_findings(&tx, &id, &bundle)?;
+        tx.commit()?;
         Ok(id)
+    }
+
+    /// The stored audit as an `AuditBundle`, through the same mapping as the
+    /// Instance (`rgaa_storage::Storage::get_bundle_by_audit_id`).
+    pub fn get_bundle(&self, id: &str) -> Result<Option<rgaa_core::AuditBundle>, StorageError> {
+        self.get_audit(id)?
+            .map(|audit| audit_bundle(&audit))
+            .transpose()
+    }
+
+    /// The findings rows of `audit_id`, in the bundle's order.
+    pub fn list_findings(&self, audit_id: &str) -> Result<Vec<rgaa_core::Finding>, StorageError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT data FROM findings WHERE audit_id = ?1 ORDER BY rowid")?;
+        let rows = statement.query_map(params![audit_id], |row| row.get::<_, String>(0))?;
+        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
     }
 
     pub fn get_audit(&self, id: &str) -> Result<Option<rgaa_core::AuditResult>, StorageError> {
@@ -501,6 +620,7 @@ impl Storage {
             "DELETE FROM review_decisions WHERE audit_id = ?1",
             params![id],
         )?;
+        tx.execute("DELETE FROM findings WHERE audit_id = ?1", params![id])?;
         tx.commit()?;
         Ok(())
     }
@@ -1028,6 +1148,123 @@ mod tests {
             audit_complete: false,
             audit_type: rgaa_core::AuditType::Complet,
             domain_observations: Vec::new(),
+        }
+    }
+
+    /// An audit with one failed criterion, so its bundle has one finding.
+    fn audit_with_finding(url: &str) -> rgaa_core::AuditResult {
+        let mut audit = audit(url, 0.0);
+        audit.pages = vec![rgaa_core::PageResult {
+            url: url.to_string(),
+            title: Some("Home".into()),
+            criteria: vec![rgaa_core::CriterionResult {
+                criterion_id: "1.1".into(),
+                title: "Image alt".into(),
+                classification: rgaa_core::Classification::Deterministe,
+                status: rgaa_core::CriterionStatus::Fail,
+                violations: vec![rgaa_core::Violation {
+                    rule_id: "image-alt".into(),
+                    impact: "critical".into(),
+                    description: "Missing alt".into(),
+                    nodes_affected: 2,
+                    nodes: vec![],
+                    targets: vec![],
+                }],
+                confidence: None,
+                raw_confidence: None,
+                justification: None,
+                source: "axe".into(),
+                citations: vec![],
+                considered_sources: vec![],
+                tests: vec![],
+                automated_verdict: None,
+                verdict_basis: Vec::new(),
+                evidence: Vec::new(),
+                confidence_calibration_version: None,
+                review_required: false,
+                review_reason: None,
+                verified_status: None,
+                review_events: Vec::new(),
+            }],
+            compliance_rate: 0.0,
+            crawl_depth: 0,
+        }];
+        audit
+    }
+
+    #[test]
+    fn a_saved_audit_reads_back_as_its_bundle_and_findings() {
+        let (_directory, path) = temp_db();
+        let storage = Storage::new(&path).expect("open");
+        let stored = audit_with_finding("https://e.test/");
+        let expected = rgaa_core::AuditBundle::try_from(stored.clone()).expect("bundle");
+        assert_eq!(expected.findings.len(), 1);
+
+        let id = storage.save_audit(&stored).expect("save");
+        // A repeated identical save is idempotent: no duplicate findings rows.
+        storage.save_audit(&stored).expect("save again");
+        assert_eq!(
+            storage.get_bundle(&id).expect("bundle"),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            storage.list_findings(&id).expect("findings"),
+            expected.findings
+        );
+
+        storage.delete_audit(&id).expect("delete");
+        assert!(storage.list_findings(&id).expect("findings").is_empty());
+        assert_eq!(storage.get_bundle(&id).expect("bundle"), None);
+    }
+
+    #[test]
+    fn a_version_0_database_is_migrated_and_its_findings_backfilled() {
+        let (_directory, path) = temp_db();
+        let stored = audit_with_finding("https://e.test/");
+        {
+            // The schema every `audits.db` had before SCHEMA_VERSION existed.
+            let conn = Connection::open(&path).expect("open raw");
+            conn.execute_batch(
+                "CREATE TABLE audits (id TEXT PRIMARY KEY, url TEXT NOT NULL, data TEXT NOT NULL,
+                 taux_global REAL NOT NULL, etat_conformite TEXT NOT NULL, created_at TEXT NOT NULL);",
+            )
+            .expect("old schema");
+            for (id, data) in [
+                (
+                    stored.audit_id.as_str(),
+                    serde_json::to_string(&stored).unwrap(),
+                ),
+                ("unreadable", "{}".to_string()),
+            ] {
+                conn.execute(
+                    "INSERT INTO audits VALUES (?1, 'https://e.test/', ?2, 0.0, 'partielle', ?3)",
+                    params![id, data, chrono::Utc::now().to_rfc3339()],
+                )
+                .expect("old row");
+            }
+        }
+
+        let expected = rgaa_core::AuditBundle::try_from(stored.clone()).expect("bundle");
+        for _ in 0..2 {
+            // Reopening a migrated file changes nothing.
+            let storage = Storage::new(&path).expect("open old database");
+            let version: i32 = storage
+                .conn
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .expect("version");
+            assert_eq!(version, SCHEMA_VERSION);
+            assert_eq!(
+                storage.get_audit(&stored.audit_id).expect("get"),
+                Some(stored.clone())
+            );
+            assert_eq!(
+                storage.list_findings(&stored.audit_id).expect("findings"),
+                expected.findings
+            );
+            assert!(storage
+                .list_findings("unreadable")
+                .expect("findings")
+                .is_empty());
         }
     }
 

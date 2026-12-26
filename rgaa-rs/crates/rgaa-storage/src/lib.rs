@@ -123,6 +123,8 @@ pub enum StorageError {
     Conflict(String),
     #[error("audit_id is required")]
     InvalidAuditId,
+    #[error("audit cannot be mapped to a bundle: {0}")]
+    InvalidBundle(String),
     #[error("review decisions are not supported by this storage")]
     UnsupportedReviewDecisions,
     #[error("EAA dossier storage is not supported by this backend")]
