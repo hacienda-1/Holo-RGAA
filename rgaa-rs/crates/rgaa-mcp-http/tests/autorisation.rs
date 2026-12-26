@@ -654,3 +654,147 @@ async fn hors_mode_identite_un_audit_stocke_reste_lisible() {
     handle.abort();
     reset_env();
 }
+
+/// Tient lieu du crawl : rend `audit_stocke` sans rattachement, un identifiant par appel.
+struct AuditFactice(std::sync::atomic::AtomicUsize);
+
+impl rgaa_mcp::server::AuditOrchestrationService for AuditFactice {
+    fn run_audit(
+        &self,
+        url: &str,
+        _config: &rgaa_core::CrawlConfig,
+        _audit_type: rgaa_core::AuditType,
+    ) -> Pin<
+        Box<dyn std::future::Future<Output = Result<rgaa_core::AuditResult, String>> + Send + '_>,
+    > {
+        let rang = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let audit = audit_stocke(&format!("audit-url-{rang}"), url, None);
+        Box::pin(async move { Ok(audit) })
+    }
+}
+
+/// Serveur dont `audit_url` enregistre réellement ses audits, sans crawl.
+fn serveur_audit_url() -> (tempfile::TempDir, ToolServer) {
+    let dossier = tempfile::tempdir().expect("temporary directory");
+    let storage = Arc::new(rgaa_mcp::server::LocalAuditStorage::new(
+        dossier.path().join("audits.db"),
+    ));
+    let server = ToolServer::new(
+        Arc::new(StubAnalyze),
+        Arc::new(RemediationServiceImpl::default()),
+        Arc::new(StubGuided),
+        Arc::new(AuditFactice(std::sync::atomic::AtomicUsize::new(0))),
+        storage,
+    )
+    .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()));
+    (dossier, server)
+}
+
+/// #1167 : en mode identité, `audit_url` rattache l'audit au compte que la frontière a
+/// autorisé, si bien que son porteur le relit et qu'un porteur sans accord en est refusé.
+#[tokio::test]
+async fn audit_url_rattache_l_audit_au_compte_autorise() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"collecte"}}]"#),
+    );
+    let (_dossier, server) = serveur_audit_url();
+    let (addr, handle) = spawn_serveur_avec(server, None, Some(IDENTITES)).await;
+
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "a11y.audit_url",
+        json!({"url": "https://a.example/", "compte_id": COMPTE_A.to_uppercase()}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    let resume = &body["result"]["structuredContent"];
+    assert_eq!(resume["stored"], true, "{body}");
+    let audit_id = resume["audit_id"].as_str().expect("audit_id").to_owned();
+
+    // Le même porteur relit l'audit, rattaché au compte sous sa forme canonique.
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "a11y.get_audit_result",
+        json!({"audit_id": audit_id}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert_eq!(
+        body["result"]["structuredContent"]["audit_run"]["account_id"], COMPTE_A,
+        "{body}"
+    );
+
+    // Un autre porteur, sans accord sur le compte, ne relit ni ne lance.
+    let (status, body) = tools_call(
+        addr,
+        JETON_BOB,
+        "a11y.get_audit_result",
+        json!({"audit_id": audit_id}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = tools_call(
+        addr,
+        JETON_BOB,
+        "a11y.audit_url",
+        json!({"url": "https://a.example/", "compte_id": COMPTE_A}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+
+    // Sans compte_id, l'audit serait stocké illisible : refusé avant de lancer quoi que ce soit.
+    for alias in ["a11y.audit_url", "audit_url"] {
+        let (status, body) = tools_call(
+            addr,
+            JETON_ALICE,
+            alias,
+            json!({"url": "https://a.example/"}),
+        )
+        .await;
+        assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{alias}: {body}");
+        assert!(refuse(&body, "requires compte_id"), "{body}");
+    }
+
+    handle.abort();
+    reset_env();
+}
+
+/// #1167 : hors mode identité, `audit_url` sans compte_id reste accepté et relisible.
+#[tokio::test]
+async fn hors_mode_identite_audit_url_reste_sans_compte() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    let (_dossier, server) = serveur_audit_url();
+    let (addr, handle) = spawn_serveur_avec(server, Some("s3cret"), None).await;
+    let (status, body) = tools_call(
+        addr,
+        "s3cret",
+        "a11y.audit_url",
+        json!({"url": "https://libre.example/"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    let audit_id = body["result"]["structuredContent"]["audit_id"]
+        .as_str()
+        .expect("audit_id")
+        .to_owned();
+    let (status, body) = tools_call(
+        addr,
+        "s3cret",
+        "a11y.get_audit_result",
+        json!({"audit_id": audit_id}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert!(
+        body["result"]["structuredContent"]["audit_run"].is_null(),
+        "{body}"
+    );
+    handle.abort();
+    reset_env();
+}

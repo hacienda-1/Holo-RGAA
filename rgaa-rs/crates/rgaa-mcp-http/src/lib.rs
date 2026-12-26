@@ -544,6 +544,8 @@ enum RefusAppel {
     Confirmation,
     /// A targeted audit is not stored or has no client account binding (#1160).
     AuditSansCompte,
+    /// `a11y.audit_url` without `compte_id`: its audit would be stored unreadable (#1167).
+    AuditUrlSansCompte,
     /// The audit storage could not be read to find the audit's account: fail closed.
     Stockage,
 }
@@ -566,6 +568,9 @@ impl RefusAppel {
             Self::AuditSansCompte => {
                 "audit is not stored or not bound to a client account; refused while RGAA_ACCORDS_CLIENTS is configured"
             }
+            Self::AuditUrlSansCompte => {
+                "audit_url requires compte_id while RGAA_ACCORDS_CLIENTS is configured; add the client account to audit"
+            }
             Self::Stockage => "audit storage is unreadable; cannot check the audit's client account",
         }
     }
@@ -576,7 +581,8 @@ impl RefusAppel {
             Self::PasDAccord
             | Self::RoleInsuffisant
             | Self::GestionComptes
-            | Self::AuditSansCompte => StatusCode::FORBIDDEN,
+            | Self::AuditSansCompte
+            | Self::AuditUrlSansCompte => StatusCode::FORBIDDEN,
             Self::Confirmation => StatusCode::PRECONDITION_REQUIRED,
         }
     }
@@ -620,6 +626,9 @@ fn verifier_appel(
     }
     if let Some((compte_id, action)) = cible_compte_outil(tool, arguments) {
         return decider_compte(contexte, &compte_id, action);
+    }
+    if matches!(tool, "audit_url" | "a11y.audit_url") {
+        return Err(RefusAppel::AuditUrlSansCompte);
     }
     if let Some(action) = outil_niveau_agence(tool) {
         if contexte

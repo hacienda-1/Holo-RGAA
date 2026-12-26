@@ -66,7 +66,9 @@ pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(
         | "batch_result"
         | "audit.batch_run"
         | "audit.batch_status"
-        | "audit.batch_result" => "compte_id",
+        | "audit.batch_result"
+        | "audit_url"
+        | "a11y.audit_url" => "compte_id",
         _ => return None,
     };
     let action = match tool {
@@ -75,7 +77,9 @@ pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(
         | "connecteur_importer"
         | "compte.connecteur_importer"
         | "batch_run"
-        | "audit.batch_run" => Action::Collecter,
+        | "audit.batch_run"
+        | "audit_url"
+        | "a11y.audit_url" => Action::Collecter,
         "ajouter_actif" | "compte_add_asset" => Action::GererCompte,
         "connecteur_connecter"
         | "compte.connecteur_connecter"
@@ -88,7 +92,11 @@ pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(
     if compte_id.is_empty() {
         return None;
     }
-    let compte_id = if tool.starts_with("connecteur_") || tool.starts_with("compte.connecteur_") {
+    // L'outil enregistre l'UUID canonique : la frontière décide sur la même forme.
+    let compte_id = if tool.starts_with("connecteur_")
+        || tool.starts_with("compte.connecteur_")
+        || matches!(tool, "audit_url" | "a11y.audit_url")
+    {
         uuid::Uuid::parse_str(compte_id)
             .map(|id| id.to_string())
             .unwrap_or_else(|_| compte_id.to_owned())
