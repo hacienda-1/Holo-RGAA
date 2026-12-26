@@ -1046,7 +1046,23 @@ async fn call_tool(
         }
         "list_audits" => {
             let req: rgaa_mcp::ListAuditsInput = parse_args(name, arguments)?;
-            let McpJson(resp) = server.list_audits(Parameters(req)).await?;
+            // #1160: in identity mode, only the audits of accounts the caller may read.
+            let resp = match contexte {
+                Some(contexte) => {
+                    let visible = |compte: &str| {
+                        matches!(
+                            contexte.accords.decider(
+                                &contexte.identite,
+                                compte,
+                                rgaa_mcp::autorisation::Action::Lire,
+                            ),
+                            rgaa_mcp::autorisation::Decision::Accorde
+                        )
+                    };
+                    server.list_audits_visibles(req, &visible).await?
+                }
+                None => server.list_audits(Parameters(req)).await?.0,
+            };
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize list_audits response: {e}"), None)
             })?
