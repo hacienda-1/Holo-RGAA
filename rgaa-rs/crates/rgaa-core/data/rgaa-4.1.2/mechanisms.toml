@@ -1469,7 +1469,7 @@ coverage  = "partial"
 # release it, the element is a trap. Fail only: silence never proves the absence of a trap.
 tests     = ["1"]
 outcomes  = ["fail"]
-fixtures  = ["12.9-refocus-trap-fail", "12.9-refocus-modal-escape-pass", "12.9-refocus-cycle-pass"]
+fixtures  = ["12.9-refocus-trap-fail", "12.9-refocus-modal-escape-pass", "12.9-refocus-cycle-pass", "12.9-refocus-hidden-neighbours-pass", "12.9-refocus-escape-releases-pass"]
 legacy    = false
 
 [[mechanism]]

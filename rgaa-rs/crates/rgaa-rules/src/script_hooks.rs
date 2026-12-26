@@ -1090,8 +1090,9 @@ pub const REFOCUS_OBSERVATION_MS: u64 = 4_000;
 /// which the synchronous `keydown` sweep cannot see. After `load`, each focusable gets
 /// focus, then focus moves to the next focusable in document order (what Tab would
 /// reach) and, failing that, to the previous one; after a short wait the page has had
-/// time to pull focus back. Only when both moves return to the element and Escape does
-/// not release it is it a trap — a modal that cycles focus inside itself, or closes on
+/// time to pull focus back. A move counts only if focus really left (a hidden or inert
+/// destination is skipped). Only when both moves return to the element, and leaving
+/// after Escape still does, is it a trap — a modal that cycles focus inside itself, or closes on
 /// Escape, is not. Obscura 0.2.4 fires `blur`/`focusout` on `focus()` and runs timers
 /// (measured for #802). The run is capped by time and by number of candidates.
 pub const REFOCUS_HOOK: &str = r#"
@@ -1104,10 +1105,13 @@ pub const REFOCUS_HOOK: &str = r#"
   const run = async () => {
     const deadline = Date.now() + 3000;
     const all = [...document.querySelectorAll(SEL)].filter(e => !e.disabled && e.tabIndex >= 0);
-    const pulledBack = async (e, to) => {
+    // Only a real departure counts: a destination whose focus() is a no-op (hidden,
+    // inert) is skipped, and when none takes focus the element is not evidence.
+    const pulledBack = async (e, dests) => {
       e.focus();
       if (document.activeElement !== e) return false;
-      if (to) to.focus(); else e.blur();
+      const to = dests.find(o => { o.focus(); return document.activeElement !== e; });
+      if (!to) return false;
       await wait(100);
       return document.activeElement === e;
     };
@@ -1116,12 +1120,14 @@ pub const REFOCUS_HOOK: &str = r#"
       if (!document.contains(e)) continue;
       state.candidates++;
       const others = all.filter(o => o !== e && !e.contains(o) && document.contains(o));
-      const next = others.find(o => e.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING) || others[0];
-      const prev = others.filter(o => e.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_PRECEDING).pop() || others[others.length - 1];
+      const after = others.filter(o => e.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const before = others.filter(o => e.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_PRECEDING);
+      const next = after.concat(before), prev = before.reverse().concat(after.reverse());
       if (!(await pulledBack(e, next)) || !(await pulledBack(e, prev))) continue;
       e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       await wait(100);
-      if (document.activeElement === e && document.contains(e)) state.traps.push(name(e));
+      // Escape may release the trap without moving focus: try leaving once more.
+      if (document.contains(e) && (await pulledBack(e, next))) state.traps.push(name(e));
     }
     state.done = true;
   };
@@ -1614,6 +1620,6 @@ mod tests {
     fn the_refocus_sweep_finishes_inside_its_observation_window() {
         // The in-page budget (3000 ms) plus the start delay must fit in the window.
         assert!(REFOCUS_HOOK.contains("Date.now() + 3000"));
-        const { assert!(REFOCUS_OBSERVATION_MS > 3_000 + 50 + 3 * 100) };
+        const { assert!(REFOCUS_OBSERVATION_MS > 3_000 + 50 + 5 * 100) };
     }
 }

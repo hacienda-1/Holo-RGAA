@@ -85,6 +85,8 @@ async fn async_refocus_traps_fail_and_legitimate_modals_do_not() {
         "12.9-refocus-trap-fail",
         "12.9-refocus-modal-escape-pass",
         "12.9-refocus-cycle-pass",
+        "12.9-refocus-hidden-neighbours-pass",
+        "12.9-refocus-escape-releases-pass",
         "12.9-no-trap-pass",
     ] {
         let url = format!("http://127.0.0.1:{port}/{name}.html");
