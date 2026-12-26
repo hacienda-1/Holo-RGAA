@@ -4,7 +4,7 @@
 //! this module and receives neither a signing key nor a decision writer.
 
 use axum::{
-    extract::{Extension, Form, State},
+    extract::{Extension, Form, Path, State},
     http::StatusCode,
     response::{Html, IntoResponse, Response},
 };
@@ -156,6 +156,36 @@ pub(crate) async fn reouverture(
     )))
 }
 
+/// Plugins whose proofs the review page renders (#426, P-09 §3).
+const PLUGINS_REVUE: [&str; 2] = ["contrast", "images"];
+
+/// Keeps the proofs the page knows how to show; any other plugin stays in the bundle only.
+fn preuves_revue(preuves: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+    preuves
+        .into_iter()
+        .filter(|p| {
+            p["plugin"]
+                .as_str()
+                .is_some_and(|id| PLUGINS_REVUE.contains(&id))
+        })
+        .collect()
+}
+
+/// Contrast and image proofs of one audit of the reviewer's organisation (#426).
+pub(crate) async fn preuves(
+    State(state): State<AppState>,
+    Extension(auth): Extension<Reviewer>,
+    Path(audit): Path<String>,
+) -> Result<axum::Json<Vec<serde_json::Value>>, StatusCode> {
+    let bundle = state
+        .storage
+        .get_bundle_for_org(auth.org_id, &audit)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(axum::Json(preuves_revue(bundle.preuves_plugins)))
+}
+
 /// Active offer line of the review page (#440): same wording as `rgaa status`.
 fn mode_line() -> String {
     let text = match ModeStatus::from_env() {
@@ -192,7 +222,7 @@ pub(crate) async fn page(Extension(_auth): Extension<Reviewer>) -> Html<String> 
     input,textarea,select,button { display:block; width:100%; max-width:40rem; border:1px solid var(--line); border-radius:.35rem; padding:.55rem; font:inherit; background:var(--surface) }
     button { margin-top:1rem; width:auto } button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible { outline:3px solid var(--focus); outline-offset:2px }
     .hint { color:var(--muted); background-color:inherit } [aria-live] { min-height:1.5rem; margin-top:.75rem }
-    summary{cursor:pointer;font-weight:bold;padding:.6rem}fieldset{min-width:0;margin:.8rem 0;border:1px solid #52606d}legend,summary,pre,#queue p{overflow-wrap:anywhere}pre{white-space:pre-wrap}input[type=checkbox]{display:inline;width:1.3rem;height:1.3rem}button{margin-top:.6rem}
+    summary{cursor:pointer;font-weight:bold;padding:.6rem}fieldset{min-width:0;margin:.8rem 0;border:1px solid #52606d}legend,summary,pre,#queue p{overflow-wrap:anywhere}pre{white-space:pre-wrap}dl{display:grid;grid-template-columns:minmax(8rem,max-content) 1fr;gap:.2rem .8rem}dt{font-weight:600}dd{margin:0;overflow-wrap:anywhere}figure{margin:.6rem 0}figure img{max-width:100%;height:auto;border:1px solid var(--line)}.swatch{display:inline-block;width:1rem;height:1rem;border:1px solid var(--ink);vertical-align:middle;margin-right:.4rem}article{background:var(--surface);border:1px solid var(--line);border-radius:.5rem;padding:.8rem;margin:.6rem 0}input[type=checkbox]{display:inline;width:1.3rem;height:1.3rem}button{margin-top:.6rem}
   </style>
 </head>
 <body><a href="#contenu">Aller au contenu principal</a><main id="contenu">
@@ -201,6 +231,9 @@ pub(crate) async fn page(Extension(_auth): Extension<Reviewer>) -> Html<String> 
   <section aria-labelledby="seo-title"><h2 id="seo-title">Revue SEO</h2>
   <form id="audit"><label for="audit-id">Identifiant de l’audit enregistré</label><input required id="audit-id"><button>Charger les contrôles</button></form>
   <p role="status" id="pending"></p><div id="queue"></div></section>
+  <section aria-labelledby="preuves-title"><h2 id="preuves-title">Preuves des plugins contraste et images</h2>
+  <p class="hint">Mesures de l'audit chargé ci-dessus. Le plugin ne pose aucun statut : la décision reste au relecteur.</p>
+  <p role="status" id="preuves-status"></p><div id="preuves"></div></section>
   <section aria-labelledby="reo-title"><h2 id="reo-title">Taux de réouverture (équipe)</h2>
   <p class="hint">Rappel de l'outil : part des non-conformités posées par un relecteur là où l'outil n'avait rien signalé. Indicateur interne, absent du rapport client.</p>
   <p role="status" id="reo-status">Chargement…</p><div id="reo"></div></section>
@@ -226,7 +259,7 @@ kind.addEventListener('change',updateRequirements);decision.addEventListener('ch
 form.addEventListener('submit',async event=>{event.preventDefault();const saved=document.getElementById('saved'),error=document.getElementById('reason-error');saved.textContent='';error.textContent='';try{const response=await fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(new FormData(form))});if(!response.ok){saved.textContent=`Échec de l'enregistrement (${response.status}).`;return;}const result=await response.json();saved.textContent=`Décision enregistrée : ${result.id}`;}catch{saved.textContent='Échec de connexion. La décision n’a pas été confirmée.';}});
 </script></body></html>"##
             .replace("<!--MODE-->", &mode_line())
-            .replace("</body>",concat!("<script>",include_str!("review_seo.js"),include_str!("review_reouverture.js"),"</script></body>")),
+            .replace("</body>",concat!("<script>",include_str!("review_seo.js"),include_str!("review_reouverture.js"),include_str!("review_preuves.js"),"</script></body>")),
     )
 }
 
@@ -260,11 +293,25 @@ mod tests {
             "Envoi externe : ",
             "Taux de réouverture",
             "/review/reouverture",
+            "id=\"preuves\"",
+            "/review/preuves/",
         ] {
             assert!(html.contains(marker), "missing {marker}");
         }
         assert!(!html.contains("Bearer"));
         assert!(!html.contains("sha256:exemple-a-remplacer"));
         assert!(!html.contains("ApprovalKey") && !html.contains("ReviewSigningKey"));
+    }
+
+    #[test]
+    fn review_shows_only_contrast_and_image_proofs() {
+        let kept = preuves_revue(vec![
+            serde_json::json!({"plugin": "contrast"}),
+            serde_json::json!({"plugin": "lang"}),
+            serde_json::json!({"plugin": "images"}),
+            serde_json::json!({"mesures": {}}),
+        ]);
+        let ids: Vec<_> = kept.iter().map(|p| p["plugin"].as_str()).collect();
+        assert_eq!(ids, [Some("contrast"), Some("images")]);
     }
 }

@@ -38,6 +38,10 @@ pub struct CrawlConfigInput {
     pub audit_type: AuditType,
     #[serde(default = "default_domains")]
     pub domains: Vec<AuditDomain>,
+    /// P-00 analysis plugins to run on every page (`list_analysis_plugins`);
+    /// their proofs are stored with the audit and never set a status.
+    #[serde(default)]
+    pub plugins: Vec<String>,
 }
 
 impl Default for CrawlConfigInput {
@@ -49,6 +53,7 @@ impl Default for CrawlConfigInput {
             sample_mode: true,
             audit_type: AuditType::Complet,
             domains: default_domains(),
+            plugins: Vec::new(),
         }
     }
 }
@@ -62,6 +67,7 @@ impl From<CrawlConfigInput> for CrawlConfig {
             sample_mode: input.sample_mode,
             audit_type: input.audit_type,
             domains: input.domains,
+            plugins: input.plugins,
         }
     }
 }
