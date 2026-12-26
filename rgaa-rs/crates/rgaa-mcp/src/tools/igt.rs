@@ -373,6 +373,7 @@ mod tests {
                 complete: true,
                 evidence_sha256: Some("b".repeat(64)),
             }],
+            preuves_plugins: Vec::new(),
         };
         let mut result = result;
         result.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(

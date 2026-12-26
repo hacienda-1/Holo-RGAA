@@ -1,3 +1,4 @@
+pub mod analysis_plugins;
 pub mod eaa_dossier;
 pub mod eaa_journey;
 pub mod eaa_pdf;

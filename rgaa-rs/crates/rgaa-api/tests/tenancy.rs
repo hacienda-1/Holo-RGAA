@@ -920,6 +920,67 @@ async fn v1_audit_result_contract_is_idempotent_and_tenant_scoped() {
 }
 
 #[tokio::test]
+async fn audit_proofs_are_read_back_by_plugin_within_the_tenant() {
+    let app = app();
+    let mut audit = audit_body("00000000-0000-0000-0000-000000000417", 0.0);
+    let echo = serde_json::to_value(rgaa_analysis::plugin::echo_proof(
+        "https://example.test",
+        &Default::default(),
+    ))
+    .expect("proof");
+    audit["preuves_plugins"] = json!([echo.clone(), {"plugin": "contrast"}]);
+    let stored = send(&app, Method::POST, "/v1/audits", Some("key-a"), Some(audit)).await;
+    assert_eq!(stored.status(), StatusCode::OK);
+
+    let read = |path: &'static str, key: &'static str| {
+        let app = app.clone();
+        async move {
+            let response = send(&app, Method::GET, path, Some(key), None).await;
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body");
+            (status, serde_json::from_slice::<Value>(&body).ok())
+        }
+    };
+    let (status, body) = read(
+        "/audit/00000000-0000-0000-0000-000000000417/preuves?plugin=echo",
+        "key-a",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let body = body.expect("JSON");
+    assert_eq!(body, json!([echo]));
+    assert!(body[0]["artefacts"][0]["sha256"].is_string());
+    assert!(body[0]["empreinte_entree"].is_string());
+    let (_, all) = read(
+        "/audit/00000000-0000-0000-0000-000000000417/preuves",
+        "key-a",
+    )
+    .await;
+    assert_eq!(all.expect("JSON").as_array().map(Vec::len), Some(2));
+    let (foreign, _) = read(
+        "/audit/00000000-0000-0000-0000-000000000417/preuves",
+        "key-b",
+    )
+    .await;
+    assert_eq!(foreign, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_audit_naming_an_unknown_plugin_is_refused_before_any_crawl() {
+    let response = send(
+        &app(),
+        Method::POST,
+        "/audit",
+        Some("key-a"),
+        Some(json!({"url": "https://example.test", "plugins": ["plugin-inexistant"]})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn legacy_audit_routes_are_not_anonymous() {
     let app = app();
     assert_eq!(

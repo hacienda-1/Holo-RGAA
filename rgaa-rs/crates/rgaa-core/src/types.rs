@@ -536,6 +536,10 @@ pub struct AuditResult {
     /// SEO/AEO evidence, kept independent from RGAA criteria and rates.
     #[serde(default)]
     pub domain_observations: Vec<DomainObservation>,
+    /// P-00 plugin proofs (`rgaa_analysis::Preuve` as raw JSON, artefacts inline
+    /// in base64), copied into `AuditBundle::preuves_plugins`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preuves_plugins: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
@@ -621,6 +625,9 @@ pub struct CrawlConfig {
     /// Domains to evaluate; omitted requests retain the historical RGAA-only behavior.
     #[serde(default = "default_audit_domains")]
     pub domains: Vec<AuditDomain>,
+    /// P-00 analysis plugins to run on every page; empty keeps the audit unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<String>,
 }
 
 fn default_audit_domains() -> Vec<AuditDomain> {
@@ -636,6 +643,7 @@ impl Default for CrawlConfig {
             sample_mode: true,
             audit_type: AuditType::Complet,
             domains: default_audit_domains(),
+            plugins: Vec::new(),
         }
     }
 }

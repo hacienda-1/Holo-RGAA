@@ -5,7 +5,24 @@ name = "rgaa-orchestrator"
 version = "0.1.0"
 edition = "2021"
 
+# Plugins d'analyse P-00 : aucun par défaut ; le binaire (cli, api) les choisit.
+[features]
+default = []
+plugin-echo = ["rgaa-plugins/plugin-echo"]
+plugin-contrast = ["rgaa-plugins/plugin-contrast"]
+plugin-colorvision = ["rgaa-plugins/plugin-colorvision"]
+plugin-images = ["rgaa-plugins/plugin-images"]
+plugin-media = ["rgaa-plugins/plugin-media"]
+plugin-motion = ["rgaa-plugins/plugin-motion"]
+plugin-lang = ["rgaa-plugins/plugin-lang"]
+plugin-layout = ["rgaa-plugins/plugin-layout"]
+plugin-text = ["rgaa-plugins/plugin-text"]
+plugin-research = ["rgaa-plugins/plugin-research"]
+plugins-all = ["plugin-echo", "plugin-contrast", "plugin-colorvision", "plugin-images", "plugin-media", "plugin-motion", "plugin-lang", "plugin-layout", "plugin-text", "plugin-research"]
+
 [dependencies]
+rgaa-analysis = { path = "../rgaa-analysis", default-features = false }
+rgaa-plugins = { path = "../rgaa-plugins", default-features = false }
 rgaa-seo = { path = "../rgaa-seo" }
 rgaa-core = { path = "../rgaa-core" }
 rgaa-rules = { path = "../rgaa-rules" }
@@ -37,5 +54,8 @@ scraper = "0.27"
 unicode-normalization = "0.1"
 
 [dev-dependencies]
+rgaa-analysis = { path = "../rgaa-analysis", features = ["plugin-echo"] }
+async-trait = { workspace = true }
+tempfile = "3"
 # Politique partagée du garde-fou E2E (`rgaa_test_corpus::e2e::enabled`).
 rgaa-test-corpus = { path = "../rgaa-test-corpus" }

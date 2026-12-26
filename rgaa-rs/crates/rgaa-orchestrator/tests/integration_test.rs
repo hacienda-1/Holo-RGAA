@@ -174,6 +174,7 @@ fn build_audit_result(criteria: Vec<CriterionResult>) -> AuditResult {
         audit_complete: false,
         audit_type: rgaa_core::AuditType::Complet,
         domain_observations: Vec::new(),
+        preuves_plugins: Vec::new(),
     }
 }
 

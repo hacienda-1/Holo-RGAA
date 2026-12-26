@@ -27,6 +27,7 @@ pub async fn audit(
         sample_mode: false,
         audit_type: rgaa_core::AuditType::Complet,
         domains,
+        plugins: Vec::new(),
     };
 
     let orchestrator = rgaa_orchestrator::pipeline::Orchestrator::new();
@@ -284,6 +285,7 @@ mod tests {
                 complete: true,
                 evidence_sha256: None,
             }],
+            preuves_plugins: Vec::new(),
         };
 
         assert!(is_domain_only(&result));

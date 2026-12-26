@@ -45,6 +45,12 @@ pub struct AnalyzeArgs {
         help = "Domains to evaluate: a11y,seo"
     )]
     pub domains: Vec<AuditDomainArg>,
+    #[clap(
+        long = "plugin",
+        value_delimiter = ',',
+        help = "Analysis plugins to run on every page, e.g. contrast,images (see `rgaa plugins list`); their proofs go into the audit, never a verdict"
+    )]
+    pub plugins: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -90,11 +96,14 @@ pub async fn run(args: AnalyzeArgs) -> Result<i32, CliError> {
         eprintln!("Starting audit for: {}", url);
     }
 
-    let crawl_config = crawl_config(
+    let mut crawl_config = crawl_config(
         &config,
         args.audit_type.into(),
         args.domains.into_iter().map(Into::into).collect(),
     )?;
+    rgaa_orchestrator::analysis_plugins::verifier_demandes(&args.plugins)
+        .map_err(CliError::invalid_input)?;
+    crawl_config.plugins = args.plugins;
     let orchestrator = Orchestrator::new();
 
     if args.verbose {
@@ -406,6 +415,7 @@ mod tests {
             audit_complete: false,
             audit_type: AuditType::Complet,
             domain_observations: vec![],
+            preuves_plugins: Vec::new(),
         };
         assert_eq!(audit_exit_code(&result), INCOMPLETE_AUDIT_EXIT_CODE);
         assert_ne!(audit_exit_code(&result), 0);
@@ -447,6 +457,7 @@ mod tests {
                 complete: true,
                 evidence_sha256: None,
             }],
+            preuves_plugins: Vec::new(),
         };
 
         let output = render_table(&result);

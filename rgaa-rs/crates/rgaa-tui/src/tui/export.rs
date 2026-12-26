@@ -272,6 +272,7 @@ mod tests {
                 complete: true,
                 evidence_sha256: Some("c".repeat(64)),
             }],
+            preuves_plugins: Vec::new(),
         };
 
         export_html(&audit, &path).expect("HTML export");

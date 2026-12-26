@@ -79,6 +79,7 @@ fn audit() -> AuditResult {
         etat_conformite: "non conforme".into(),
         duration_ms: 0,
         audit_complete: false,
+        preuves_plugins: Vec::new(),
     }
 }
 

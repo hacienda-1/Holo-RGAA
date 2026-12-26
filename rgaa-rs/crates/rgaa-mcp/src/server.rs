@@ -1,5 +1,4 @@
 use crate::tools::*;
-use futures_util::StreamExt;
 use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -782,7 +781,8 @@ impl AnalysisService for RegistryAnalysisService {
                 }
             }
             let dom_snapshot = rgaa_analysis::DomSnapshot::new(dom_json.to_string());
-            let resource_fetcher = SameOriginResourceFetcher::new(&url)?;
+            let resource_fetcher =
+                rgaa_obscura::SameOriginResourceFetcher::new(&url).map_err(McpFailure::invalid)?;
             run_analysis_on_capture(
                 plugin,
                 &url,
@@ -800,80 +800,6 @@ impl AnalysisService for RegistryAnalysisService {
     }
 }
 
-const MAX_PAGE_RESOURCE_BYTES: u64 = 20 * 1024 * 1024;
-
-struct SameOriginResourceFetcher {
-    client: reqwest::Client,
-    page: reqwest::Url,
-}
-
-impl SameOriginResourceFetcher {
-    fn new(page: &str) -> Result<Self, McpFailure> {
-        let page = reqwest::Url::parse(page)
-            .map_err(|error| McpFailure::invalid(format!("invalid page URL: {error}")))?;
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|error| {
-                McpFailure::execution(format!("resource client unavailable: {error}"))
-            })?;
-        Ok(Self { client, page })
-    }
-}
-
-#[async_trait::async_trait]
-impl rgaa_analysis::ResourceFetcher for SameOriginResourceFetcher {
-    async fn fetch(&self, url: &str) -> rgaa_analysis::Result<Vec<u8>> {
-        let resource = self.page.join(url).map_err(|error| {
-            rgaa_analysis::analysis_error("resources", format!("invalid resource URL: {error}"))
-        })?;
-        if resource.scheme() != self.page.scheme()
-            || resource.host_str() != self.page.host_str()
-            || resource.port_or_known_default() != self.page.port_or_known_default()
-            || !resource.username().is_empty()
-            || resource.password().is_some()
-        {
-            return Err(rgaa_analysis::analysis_error(
-                "resources",
-                "resource is outside the audited page origin",
-            ));
-        }
-        let response = self.client.get(resource).send().await.map_err(|error| {
-            rgaa_analysis::analysis_error("resources", format!("resource request failed: {error}"))
-        })?;
-        if !response.status().is_success() {
-            return Err(rgaa_analysis::analysis_error(
-                "resources",
-                format!("resource returned {}", response.status()),
-            ));
-        }
-        if response
-            .content_length()
-            .is_some_and(|size| size > MAX_PAGE_RESOURCE_BYTES)
-        {
-            return Err(rgaa_analysis::analysis_error(
-                "resources",
-                "resource exceeds 20 MiB",
-            ));
-        }
-        let mut stream = response.bytes_stream();
-        let mut bytes = Vec::new();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|error| {
-                rgaa_analysis::analysis_error("resources", format!("resource read failed: {error}"))
-            })?;
-            if bytes.len() as u64 + chunk.len() as u64 > MAX_PAGE_RESOURCE_BYTES {
-                return Err(rgaa_analysis::analysis_error(
-                    "resources",
-                    "resource exceeds 20 MiB",
-                ));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(bytes)
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 async fn run_analysis_on_capture(
     plugin: &dyn rgaa_analysis::AnalysisPlugin,
@@ -886,18 +812,6 @@ async fn run_analysis_on_capture(
     lang_declared: Option<&str>,
     resources: &dyn rgaa_analysis::ResourceFetcher,
 ) -> rgaa_analysis::Result<Vec<rgaa_analysis::Preuve>> {
-    if !plugin.models_optional() {
-        for model in plugin.models() {
-            rgaa_analysis::models::ensure_present(plugin.id(), model)?;
-        }
-    }
-    let options: rgaa_analysis::PluginOptions =
-        serde_json::from_value(options.clone()).map_err(|error| {
-            rgaa_analysis::analysis_error(
-                plugin.id(),
-                format!("options de plugin invalides : {error}"),
-            )
-        })?;
     let capture = rgaa_analysis::PageCapture {
         url,
         dom_snapshot,
@@ -907,7 +821,7 @@ async fn run_analysis_on_capture(
         resources,
         lang_declared,
     };
-    plugin.analyze(&capture, &options).await
+    rgaa_analysis::run_plugin_on_capture(plugin, &capture, options).await
 }
 
 pub struct LazyObscuraBridge {
@@ -2229,6 +2143,10 @@ macro_rules! tool_router_impl {
                             tracing::info!(feature = feature.as_str(), tier = %denial.tier, "licence refused audit domain");
                             return Err(denial_error_data_for_tool("a11y.audit_url", &denial));
                         }
+                    }
+                    if let Some(config) = &input.config {
+                        rgaa_orchestrator::analysis_plugins::verifier_demandes(&config.plugins)
+                            .map_err(|error| McpFailure::invalid(error).into_error_data())?;
                     }
                     self.admit("a11y.audit_url")?;
                     let timeout_ms = resolve_audit_url_timeout(input.timeout_ms)

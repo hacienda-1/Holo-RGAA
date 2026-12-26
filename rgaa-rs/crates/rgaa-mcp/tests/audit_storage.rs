@@ -54,6 +54,7 @@ impl AuditOrchestrationService for FixedAudit {
                 audit_complete: false,
                 audit_type,
                 domain_observations: Vec::new(),
+                preuves_plugins: Vec::new(),
             })
         })
     }
