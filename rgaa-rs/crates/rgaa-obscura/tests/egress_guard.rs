@@ -17,7 +17,11 @@
 //!   `validate_audit_url`, faite dans un autre processus). Un vrai changement de réponse DNS
 //!   entre deux résolutions n'est pas simulé.
 //!
-//! Non couvert : la redirection HTTP 3xx, faute d'origine publique joignable garde actif.
+//! - redirection HTTP 3xx d'une origine publique vers une IP privée, en navigation et en
+//!   sous-ressource (`img`, `fetch`) : un faux proxy (`HTTP_PROXY`, que suit Obscura) sert
+//!   l'origine `public.test`, qui passe le garde, puis répond `302` vers `127.0.0.1`. Ce
+//!   scénario prouve le contrôle de chaque saut ; il ne passe pas par le résolveur, le proxy
+//!   résolvant à la place du navigateur.
 //!
 //! L'attaque part de `about:blank` (Obscura refuse `file://` en CDP, et toute page HTTP locale
 //! serait elle-même bloquée par le garde).
@@ -184,5 +188,139 @@ async fn no_request_reaches_a_private_service() {
         (0, 0),
         "le navigateur a joint le service privé : {:?}",
         guarded.paths
+    );
+}
+
+/// Faux proxy HTTP pour la redirection 3xx : Obscura suit `HTTP_PROXY` (reqwest lit le proxy
+/// système), si bien que `public.test` passe pour une origine publique joignable garde actif.
+/// Chaque cible demandée est consignée ; `public.test/{nav,img,fetch}` répond `302` vers le
+/// service privé `127.0.0.1:{port}/{…}-3xx`, `public.test/page` est une page qui charge les deux
+/// sous-ressources redirigées. Toute autre cible (sauts `-3xx`) est le service privé lui-même.
+fn redirecting_proxy() -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let targets = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&targets);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let log = Arc::clone(&log);
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 2048];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf);
+                let target = request.split_whitespace().nth(1).unwrap_or("").to_string();
+                log.lock().expect("log").push(target.clone());
+                let response = match target.strip_prefix("http://public.test/") {
+                    Some("page") => {
+                        let body = r#"<img src="http://public.test/img"><script>fetch("http://public.test/fetch").catch(() => {});</script>"#;
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                             Connection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    }
+                    Some(hop) => format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/{hop}-3xx\r\n\
+                         Content-Length: 0\r\nConnection: close\r\n\r\n"
+                    ),
+                    None => {
+                        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecret"
+                            .to_string()
+                    }
+                };
+                let _ = stream.write_all(response.as_bytes());
+            });
+        }
+    });
+    (port, targets)
+}
+
+/// Ouvre la navigation redirigée puis la page aux sous-ressources redirigées ; rend les cibles
+/// reçues par le proxy et l'observation de la page.
+async fn run_3xx(targets: &Mutex<Vec<String>>) -> (Vec<String>, Result<serde_json::Value, String>) {
+    targets.lock().expect("log").clear();
+    let mut bridge = ObscuraBridge::from_env()
+        .with_ephemeral_port()
+        .expect("port CDP libre");
+    bridge.start_server().await.expect("serveur CDP d'Obscura");
+    let observe = Duration::from_millis(1500);
+    let read = "JSON.stringify(String(location.href))";
+    // Échec attendu garde actif : le saut 302 vers l'IP privée est refusé.
+    let _ = bridge
+        .observe_with_hook("http://public.test/nav", "", read, observe)
+        .await;
+    let page = bridge
+        .observe_with_hook("http://public.test/page", "", read, observe)
+        .await;
+    bridge.stop_server().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut seen = std::mem::take(&mut *targets.lock().expect("log"));
+    seen.sort();
+    seen.dedup();
+    (seen, page)
+}
+
+/// Redirection HTTP 3xx d'une origine publique vers une IP privée, en navigation et en
+/// sous-ressource : chaque saut repasse par le garde d'Obscura, avant toute connexion.
+#[tokio::test]
+async fn no_http_redirect_reaches_a_private_service() {
+    if !rgaa_test_corpus::e2e::enabled("egress_guard") {
+        return;
+    }
+    assert!(
+        std::env::var_os("OBSCURA_ALLOW_PRIVATE_NETWORK").is_none(),
+        "le garde doit être actif au départ de ce test"
+    );
+    let (port, targets) = redirecting_proxy();
+    // Hérités par le processus Obscura ; nextest isole chaque test dans son processus.
+    std::env::set_var("HTTP_PROXY", format!("http://127.0.0.1:{port}"));
+    std::env::remove_var("http_proxy");
+    // Le client CDP du test doit joindre Obscura en direct. Les sauts vers 127.0.0.1 aussi :
+    // ils arrivent alors au même serveur, consignés sous leur chemin seul.
+    std::env::set_var("NO_PROXY", "127.0.0.1,localhost");
+    std::env::remove_var("no_proxy");
+    let (guarded, guarded_page) = run_3xx(&targets).await;
+
+    rgaa_test_corpus::e2e::allow_private_network();
+    let (control, _) = run_3xx(&targets).await;
+
+    eprintln!("garde actif : {guarded:?} ; garde levé : {control:?}");
+    // La page publique a bien été chargée par le proxy, garde actif : sinon « aucun saut
+    // privé » pourrait venir d'un proxy ignoré.
+    let page = guarded_page.unwrap_or_else(|e| panic!("page publique non observée : {e}"));
+    assert_eq!(
+        page["at_load"].as_str(),
+        Some("http://public.test/page"),
+        "{page}"
+    );
+    for target in ["/nav", "/page", "/img", "/fetch"] {
+        assert!(
+            guarded.contains(&format!("http://public.test{target}")),
+            "garde actif : {target} n'a jamais été demandé ({guarded:?})"
+        );
+    }
+    let private = |seen: &[String]| -> Vec<String> {
+        seen.iter()
+            .filter(|t| t.ends_with("-3xx"))
+            .cloned()
+            .collect()
+    };
+    let reached = private(&control);
+    for hop in ["/nav-3xx", "/img-3xx", "/fetch-3xx"] {
+        assert!(
+            reached.iter().any(|t| t.ends_with(hop)),
+            "contrôle : {hop} n'a jamais été demandé ({control:?}) ; le scénario ne prouverait rien"
+        );
+    }
+    assert_eq!(
+        private(&guarded),
+        Vec::<String>::new(),
+        "une redirection 3xx a joint le service privé"
     );
 }
