@@ -3,7 +3,8 @@
 //! La page de revue est servie par `rgaa-api` ; la file SEO n'existe qu'après le chargement
 //! d'un audit. Le test reconstruit donc la page depuis ses sources réelles (`review.rs`,
 //! `review_seo.js`, `review_reouverture.js`), remplace l'API par une réponse simulée qui
-//! couvre les cas de la file (non conforme, « à revoir » non relu, décision reprise), puis
+//! couvre les cas de la file (non conforme, « à revoir » non relu, décision reprise) et
+//! les preuves des plugins contrast et images (`review_preuves.js`, #426), puis
 //! passe la page rendue aux moteurs déterministes de l'outil : axe-core (via `AxeMapper`) et
 //! toutes les sondes gap-fix. Aucun critère ne doit sortir en `Fail`.
 //!
@@ -26,6 +27,25 @@ const FILE: &str = r#"{
  "e2":{"controle":"T04","titre":"Balise title présente et unique","page":"https://exemple.fr/contact","version":"1","verdict":"a_revoir","valeurs":{"titres":2},"reprise":["retenir","relectrice@agence.fr","2026-12-20T10:00:00Z"]},
  "e3":{"controle":"S16","titre":"Date d’événement valide","page":"https://exemple.fr/agenda","version":"1","verdict":"a_revoir","valeurs":{"startDate":"bientôt"},"reprise":null}}"#;
 
+/// Preuves simulées au format `rgaa_analysis::Preuve` : un contraste suspect avec sa vignette,
+/// une image sans OCR ni CLIP (modèle absent).
+const PREUVES: &str = r##"[
+ {"plugin":"contrast","version_plugin":"0.1.0","version_modele":null,"tests":["3.2.1"],
+  "sujet":{"Element":{"selecteur":"a.plus","xpath":"/html/body/a","bbox":{"x":0,"y":0,"width":120,"height":20}}},
+  "portee":"Mesuree","mesures":{"etape":"A","etat":"repos","ratio":3.1,"seuil":4.5,"texte_grand":false,
+  "couleur_avant":"#888888","couleur_fond":"#ffffff","fond_p5":null,"fond_p95":null,"taille_px":16.0,"graisse":400},
+  "indice":{"Suspect":{"raison":"ratio sous le seuil"}},
+  "artefacts":[{"nom":"crop.png","media_type":"image/png","chemin_bundle":"analysis/contrast/ab.png","sha256":"ab",
+  "contenu_base64":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}],
+  "empreinte_entree":"e1"},
+ {"plugin":"images","version_plugin":"0.1.0","version_modele":null,"tests":["1.2.1","1.3.1"],
+  "sujet":{"Media":{"url":"https://exemple.fr/soldes.png"}},"portee":"Estimee",
+  "mesures":{"type_noeud":"img","nom_accessible":"soldes.png","dans_lien":true,"occurrences_site":3,
+  "regles":["alt_nom_fichier"],"ocr":{"moteur":"oar-ocr","preuve_manquante":"modèle absent"},
+  "clip":{"moteur":"clip","preuve_manquante":"modèle absent"}},
+  "indice":"Neutre","artefacts":[],"empreinte_entree":"e2"},
+ {"plugin":"lang","tests":["8.4.1"],"sujet":"Page","portee":"Mesuree","mesures":{},"indice":null,"artefacts":[],"empreinte_entree":"e3"}]"##;
+
 const REOUVERTURE: &str = r#"{"global":{"taux_reouverture_percent":12.5,"rouvertes":1,"signalees":8,"indeterminables":0},"top_10_criteres":[{"critere_id":"3.2","taux_reouverture_percent":50.0,"rouvertes":1,"signalees":2}]}"#;
 
 /// La page telle que `review::page` la sert, file SEO chargée et dépliée.
@@ -43,11 +63,14 @@ fn page() -> String {
         "window.fetch=async u=>{{const json=b=>new Response(b,{{headers:{{'Content-Type':'application/json'}}}});\
          if(String(u).startsWith('/review/seo/'))return json({FILE:?});\
          if(String(u).startsWith('/review/reouverture'))return json({REOUVERTURE:?});\
+         if(String(u).startsWith('/review/preuves/'))return json({PREUVES:?});\
          return new Response('',{{status:404}})}};"
     );
     // Les `<details>` fermés masquent leurs pages aux moteurs : on les ouvre à l'insertion.
     let go = "new MutationObserver(()=>document.querySelectorAll('#queue details').forEach(d=>d.open=true))\
               .observe(document.querySelector('#queue'),{childList:true});\
+              new MutationObserver(()=>document.querySelectorAll('#preuves details').forEach(d=>d.open=true))\
+              .observe(document.querySelector('#preuves'),{childList:true});\
               document.querySelector('#audit-id').value='audit-1';\
               document.querySelector('#audit').requestSubmit();";
     html.replace(
@@ -57,9 +80,10 @@ fn page() -> String {
     .replace(
         "</body>",
         &format!(
-            "<script>{mock}</script><script>{}{}</script><script>{go}</script></body>",
+            "<script>{mock}</script><script>{}{}{}</script><script>{go}</script></body>",
             read("review_seo.js"),
-            read("review_reouverture.js")
+            read("review_reouverture.js"),
+            read("review_preuves.js")
         ),
     )
 }
@@ -109,15 +133,21 @@ async fn revue_seo_page_has_no_detected_non_conformity() {
             std::time::Duration::from_secs(2),
             "JSON.stringify([document.querySelectorAll('#queue fieldset').length,\
              document.querySelector('#pending').textContent,\
-             document.querySelector('#queue').textContent.includes('Retenu par relectrice@agence.fr')])",
+             document.querySelector('#queue').textContent.includes('Retenu par relectrice@agence.fr'),\
+             document.querySelectorAll('#preuves article').length,\
+             document.querySelector('#preuves img')?.getAttribute('alt') ?? ''])",
         )
         .await
         .expect("lecture de la file rendue");
     eprintln!("file rendue : {rendu}");
     let rendu = rendu["result"]["value"].as_str().unwrap_or_default();
     assert!(
-        rendu.starts_with("[3,") && rendu.contains("non relus : 1") && rendu.contains("true"),
+        rendu.starts_with("[3,") && rendu.contains("non relus : 1") && rendu.contains("true,2,"),
         "la file SEO simulée doit être rendue (3 pages, 1 « à revoir » non relu, décision reprise) : {rendu}"
+    );
+    assert!(
+        rendu.contains("Capture de l’élément mesuré a.plus"),
+        "les preuves contrast et images doivent être rendues, la vignette avec son alternative : {rendu}"
     );
 
     let bridge = Arc::new(server);

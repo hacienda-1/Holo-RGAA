@@ -355,6 +355,7 @@ pub fn build_app_with_api_keys(
         .layer(axum::Extension(review_seo::pdf::Previews::default()))
         .route("/review/decisions", post(review::submit))
         .route("/review/reouverture", get(review::reouverture))
+        .route("/review/preuves/:audit", get(review::preuves))
         .route(
             "/review/seo/:audit",
             get(review_seo::queue).post(review_seo::decide),
