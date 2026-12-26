@@ -6,7 +6,7 @@
 //! au journal du stockage local. Les deux passent par `rgaa_core::decider_echantillon`.
 
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use fs2::FileExt;
@@ -138,6 +138,24 @@ fn verifier_chemins_distincts(
     Ok(())
 }
 
+fn erreur_append_journal(
+    file: &std::fs::File,
+    prior_len: u64,
+    journal: &Path,
+    error: io::Error,
+) -> CliError {
+    match file.set_len(prior_len) {
+        Ok(()) => CliError::execution(format!(
+            "failed to append decision to '{}': {error}",
+            journal.display()
+        )),
+        Err(truncate) => CliError::execution(format!(
+            "failed to append decision to '{}': {error}; failed to restore its length: {truncate}",
+            journal.display()
+        )),
+    }
+}
+
 /// Reads an audit, appends the auditor's sample decision to its log, and prints
 /// the sample now in force.
 pub fn run(args: EchantillonArgs) -> Result<i32, CliError> {
@@ -197,21 +215,16 @@ pub fn run(args: EchantillonArgs) -> Result<i32, CliError> {
             journal.display()
         ))
     })?;
+    let prior_len = existing.len() as u64;
     let mut decisions = lire_journal_contenu(&existing, &journal)?;
     if !existing.is_empty() && !existing.ends_with('\n') {
-        file.write_all(b"\n").map_err(|error| {
-            CliError::execution(format!(
-                "failed to append decision to '{}': {error}",
-                journal.display()
-            ))
-        })?;
+        if let Err(error) = file.write_all(b"\n") {
+            return Err(erreur_append_journal(&file, prior_len, &journal, error));
+        }
     }
-    file.write_all(line.as_bytes()).map_err(|error| {
-        CliError::execution(format!(
-            "failed to append decision to '{}': {error}",
-            journal.display()
-        ))
-    })?;
+    if let Err(error) = file.write_all(line.as_bytes()) {
+        return Err(erreur_append_journal(&file, prior_len, &journal, error));
+    }
     decisions.push(decision);
     drop(file);
 
@@ -227,4 +240,33 @@ pub fn run(args: EchantillonArgs) -> Result<i32, CliError> {
         );
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn echec_append_restaure_la_taille_du_journal() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let journal = directory.path().join("decisions.jsonl");
+        let mut file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(true)
+            .open(&journal)
+            .expect("journal");
+        file.write_all(b"recorde").expect("record");
+
+        let error = erreur_append_journal(
+            &file,
+            0,
+            &journal,
+            io::Error::other("simulated append failure"),
+        );
+
+        assert!(error.to_string().contains("simulated append failure"));
+        assert!(std::fs::read(&journal).expect("journal lisible").is_empty());
+    }
 }

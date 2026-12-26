@@ -62,7 +62,16 @@ impl EchantillonRetenu {
     pub fn non_auditees(&self, audit: &AuditResult) -> Vec<String> {
         self.pages
             .iter()
-            .filter(|p| !audit.pages.iter().any(|page| page.url == p.url))
+            .filter(|p| {
+                !audit.pages.iter().any(|page| {
+                    page.url == p.url
+                        && (page.criteria.is_empty()
+                            || !page
+                                .criteria
+                                .iter()
+                                .all(|criterion| criterion.source == "audit-error"))
+                })
+            })
             .map(|p| p.url.clone())
             .collect()
     }
@@ -335,6 +344,29 @@ mod tests {
         assert_eq!(e.pages[1].id, "P02");
         assert_eq!(e.pages[1].justification, "gabarit panier oublié");
         assert_eq!(e.non_auditees(&a), ["https://e.test/panier"]);
+    }
+
+    #[test]
+    fn une_page_en_echec_reste_signalee_non_auditee() {
+        let mut a = audit();
+        a.pages[0].criteria = vec![serde_json::from_value(serde_json::json!({
+            "criterion_id": "1.1",
+            "title": "Images",
+            "classification": "Deterministe",
+            "status": "not_tested",
+            "violations": [],
+            "confidence": null,
+            "justification": "Page audit failed: timeout",
+            "source": "audit-error"
+        }))
+        .expect("critère en échec")];
+        let decision = decider_echantillon(&a, &DecisionEchantillon::Accepter, "Alice", "t")
+            .expect("decision");
+
+        assert_eq!(
+            echantillon_retenu(&a, &[decision]).non_auditees(&a),
+            ["https://e.test/"]
+        );
     }
 
     #[test]
