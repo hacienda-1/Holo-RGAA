@@ -1,4 +1,4 @@
-import { TIERS, analyzeUrl, byCriterion, parseContract, persistedAudit, storeAudit, preview, clearPreview } from './lib.js';
+import { TIERS, analyzeUrl, auditScope, byCriterion, markKey, normalizeMark, parseContract, persistedAudit, storeAudit, preview, clearPreview } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
 const say = (t) => { $('status').textContent = t; };
@@ -9,6 +9,8 @@ let i = 0; // index du critère courant
 let userMarkedProposals = new Set(); // IDs des propositions marquées par l'utilisateur (stockage session)
 let currentTierFilter = 'all'; // filtre : all/automatique/assist/irreductible
 let currentSpec = null;
+let markScope = null; // clé storage.session des marques de l'audit chargé
+const saveMarks = () => chrome.storage.session.set({ [markScope]: [...userMarkedProposals] });
 
 async function savedAudits() { return (await chrome.storage.local.get('savedAudits')).savedAudits ?? []; }
 
@@ -67,11 +69,13 @@ function renderFinding(f) { // userMarkedProposals et currentTierFilter sont cap
   const snap = h('button', { textContent: 'Capturer' });
   snap.onclick = () => capture(img, dl);
   const props = (f.proposals ?? []).map((p, n) => {
-    const isMarked = userMarkedProposals.has(`${f.id}-${n}`);
+    const key = markKey(f.id, n);
+    const isMarked = userMarkedProposals.has(key);
     const markedCtx = isMarked ? ' (marquée)' : '';
     const markBtn = h('button', { className: 'mark-btn small', textContent: isMarked ? '✓ retenue' : '⟳ marquer', title: 'Marquer cette proposition comme retenue' });
     markBtn.onclick = async () => {
-      userMarkedProposals.has(`${f.id}-${n}`) ? userMarkedProposals.delete(`${f.id}-${n}`) : userMarkedProposals.add(`${f.id}-${n}`);
+      userMarkedProposals.has(key) ? userMarkedProposals.delete(key) : userMarkedProposals.add(key);
+      await saveMarks();
       await show();
     };
     const b = h('button', { textContent: `Aperçu ${n + 1} : ${p.label}` });
@@ -120,15 +124,20 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 });
 
-async function load(spec, tabId, marked = []) {
+// marked absent : on reprend les marques de session de ce même audit (URL + contrat).
+async function load(spec, tabId, marked, scope) {
     await run(clearPreview, []); // annule l'aperçu de l'audit précédent, dans son onglet
     auditTabId = tabId ?? (await targetTab())?.id ?? null;
     currentSpec = persistedAudit(spec);
     auditSpec = spec;
     criteria = byCriterion(spec.findings);
+    markScope = scope ?? await auditScope(spec); // scope : celui de l'audit restauré, calculé sur son URL complète
+    marked ??= (await chrome.storage.session.get(markScope))[markScope];
     userMarkedProposals.clear();
-    const validMarks = new Set(spec.findings.flatMap((f) => (f.proposals ?? []).map((_, n) => `${f.id}-${n}`)));
-    for (const mark of Array.isArray(marked) ? marked : []) if (validMarks.has(mark)) userMarkedProposals.add(mark);
+    const validMarks = new Set(spec.findings.flatMap((f) => (f.proposals ?? []).map((_, n) => markKey(f.id, n))));
+    for (const mark of Array.isArray(marked) ? marked : []) if (validMarks.has(normalizeMark(mark))) userMarkedProposals.add(normalizeMark(mark));
+    await chrome.storage.session.set({ currentAudit: { spec: currentSpec, scope: markScope, tabId: auditTabId } });
+    await saveMarks();
     if (!criteria.length) {
       i = 0;
       $('export').hidden = true; $('export').disabled = true;
@@ -173,6 +182,13 @@ $('delete-audit').onclick = async () => {
   say('Sauvegarde supprimée.');
 };
 refreshSavedAudits();
+// Réouverture du panneau : l'audit de la session revient avec ses marques.
+// L'onglet audité n'est repris que s'il existe encore, sinon load() prend l'onglet actif.
+chrome.storage.session.get('currentAudit').then(async ({ currentAudit: a }) => {
+  if (!a) return;
+  const tab = a.tabId == null ? null : await chrome.tabs.get(a.tabId).catch(() => null);
+  await load(a.spec, tab?.id, undefined, a.scope);
+});
 
 // Navigation clavier (flèches directionnelles)
 document.addEventListener('keydown', (e) => {
@@ -182,7 +198,10 @@ document.addEventListener('keydown', (e) => {
 });
 
 $('file').onchange = async (e) => {
-  try { await load(parseContract(await e.target.files[0].text())); }
+  try {
+    const spec = parseContract(await e.target.files[0].text());
+    await load(spec, undefined, spec.user_marked_proposals); // un export relu garde ses marques
+  }
   catch (err) { say(`Fichier invalide : ${err.message}`); }
 };
 

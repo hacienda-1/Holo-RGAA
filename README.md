@@ -164,9 +164,9 @@ rgaa config show                      # current configuration
 rgaa config set api-key "your-key"    # MyIA API key
 rgaa config set base-url "https://api.example.com"
 
-# Policy gate — block CI if non-compliant
-rgaa audit --url https://example.com --export audit-bundle.json
-rgaa-cli policy --input audit-bundle.json --threshold 85
+# Policy gate — block CI if non-compliant (threshold: policy.min_compliance in .rgaa/config.yaml)
+rgaa-cli audit analyze --url https://example.com --format json --output audit-bundle.json
+rgaa-cli audit policy --input audit-bundle.json
 ```
 
 ### Claude Code (MCP)
@@ -233,8 +233,9 @@ print(f"Status: {result['etat_conformite']}")
 - **Rust Library** — direct integration via `rgaa-core`
 
 ### Browser Automation
-- Headless Chromium via CDP; clicks, form fills, wait-for states before scan
-- Cookie injection **before** navigation (catches auth redirects); secrets via `RGAA_COOKIE_<NAME>`
+- Pinned Obscura headless browser via CDP; clicks, form fills, wait-for states before scan
+- Cookies are set **after** the first page load, before pre-scan actions: the initial request carries none, so they only reach requests made afterwards (pre-scan navigations, fetches). Secrets via `RGAA_COOKIE_<NAME>`
+- Secure defaults: MCP `analyze` and the REST API refuse private and special-purpose network targets (`audit URL is not public`), and Obscura's own SSRF guard blocks them in the browser; a fill on `<input type=file>` is refused with an explicit error, since Obscura only accepts uploads with `--allow-file-access`, which rgaa never enables
 - Keyboard IGT with stable DOM-path focus identity and trap detection
 - Screenshots (PNG/JPEG) with configurable policy
 
@@ -305,14 +306,14 @@ print(f"Status: {result['etat_conformite']}")
 | `rgaa-api` | Axum HTTP API server |
 | `rgaa-storage` | PostgreSQL persistence layer |
 | `rgaa-remediation` | Fix proposal generation, approval workflow |
-| `rgaa-spider` | Polite streaming crawler |
+| `rgaa-spider` | Polite streaming crawler; honours `robots.txt` by default (`respect_robots_txt`, default `true`) |
 | `rgaa-data` | Shared static data (catalog, rule maps) |
 | `rgaa-test-corpus` | Fixtures for regression tests |
 
 ### How Evaluation Works
 
-1. **CDP Launch** — headless Chromium via Chrome DevTools Protocol
-2. **Navigation** — cookies injected first, then page load
+1. **CDP Launch** — pinned Obscura binary via Chrome DevTools Protocol
+2. **Navigation** — page load, then cookies are set (the first request goes without them)
 3. **Pre-scan Actions** — clicks, fills, wait-for states
 4. **axe-core Run** — in-page violations + gap-fix patches for RGAA false negatives
 5. **MyIA Evaluation** — judgment-required criteria with page context
@@ -431,21 +432,25 @@ OpenAI-compatible, so there is no `anthropic` provider.
 ### Policy Configuration
 
 ```yaml
-# .rgaa/config.yaml
+# .rgaa/config.yaml (read by rgaa-cli; --config PATH overrides the location)
+url_profiles:
+  default:
+    url: https://example.com
+    viewport: desktop
+viewport_profiles:
+  desktop:
+    width: 1280
+    height: 720
 policy:
-  threshold: 85
-  fail_on_needs_review: true
-  allowed_domains:
-    - "*.example.com"
-browser:
-  timeout_ms: 30000
-  viewport_width: 1280
-  viewport_height: 720
-llm:
-  enabled: true
-  model: "swift-1.5-27b"
-  timeout_ms: 60000
+  min_compliance: 85        # percent, 0-100 (default 80); `audit policy` fails below it
+  required_criteria: ["1.1", "3.2"]
+evidence_dir: .rgaa/evidence
 ```
+
+Unknown keys are ignored without an error, so check spelling against this list:
+`url_profiles`, `viewport_profiles`, `guided_tests`, `standards`, `policy`
+(`min_compliance`, `required_criteria`), `evidence_dir`, `remote_endpoint`,
+`upload_consent`. Browser and LLM settings come from the environment variables above.
 
 ---
 

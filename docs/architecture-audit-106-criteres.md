@@ -112,7 +112,7 @@ le contenu masqué par `overflow: hidden` et le défilement vertical de **10.11.
 mesure la fréquence des flashs et la durée des mouvements sur les captures disponibles. Le fonctionnement des
 commandes de pause reste à vérifier.
 
-Les critères **12.9** et **4.12** disposent également d’un balayage des événements `keydown` annulables. Cette sonde peut signaler un piège explicite, sans établir de conformité ; les pièges par refocus asynchrone restent une limite connue.
+Les critères **12.9** et **4.12** disposent également d’un balayage des événements `keydown` annulables. Cette sonde peut signaler un piège explicite, sans établir de conformité ; pour 12.9, une sonde dédiée (`probe-12-9-refocus-trap`, #802) repère en plus les pièges par refocus asynchrone, toujours sans établir de conformité ; pour 4.12, ils restent une limite connue.
 
 Détail des répartitions : [docs/research/couverture-repartition-106.md](research/couverture-repartition-106.md)
 (répartition portée dans `rgaa-core/data/rgaa-4.1.2/engine_plan.json`, API `EnginePlan`, PR [#280](https://github.com/jamon8888/Holo-RGAA/pull/280)).

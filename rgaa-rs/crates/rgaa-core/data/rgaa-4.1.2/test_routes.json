@@ -255,70 +255,90 @@
   {
     "criterion_id": "1.6",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-1-6-long-description-candidates"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "1.6",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-1-6-long-description-candidates"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "1.6",
     "test_key": "3",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-1-6-long-description-candidates"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "1.6",
     "test_key": "4",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-1-6-long-description-candidates"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "1.6",
     "test_key": "5",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-1-6-long-description-candidates"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "1.6",
     "test_key": "6",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-1-6-long-description-candidates"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "1.6",
     "test_key": "7",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-1-6-long-description-candidates"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "1.6",
     "test_key": "8",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-1-6-long-description-candidates"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "1.6",
     "test_key": "9",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-1-6-long-description-candidates"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "1.6",
     "test_key": "10",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-1-6-long-description-candidates"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -550,28 +570,40 @@
   {
     "criterion_id": "3.3",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "axe-3-3",
+      "probe-3-3-graphic-contrast"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "3.3",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "axe-3-3",
+      "probe-3-3-graphic-contrast"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "3.3",
     "test_key": "3",
-    "mechanisms": [],
+    "mechanisms": [
+      "axe-3-3",
+      "probe-3-3-graphic-contrast"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "3.3",
     "test_key": "4",
-    "mechanisms": [],
+    "mechanisms": [
+      "axe-3-3",
+      "probe-3-3-graphic-contrast"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -731,28 +763,38 @@
   {
     "criterion_id": "4.12",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-4-12-nontemporal-keyboard-control",
+      "probe-4-12-keydown-sweep"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "4.12",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-4-12-nontemporal-keyboard-control",
+      "probe-4-12-keydown-sweep"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "4.13",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-4-13-media-accessibility-inventory"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "4.13",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-4-13-media-accessibility-inventory"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1076,7 +1118,9 @@
   {
     "criterion_id": "8.7",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-8-7-language-change-candidates"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1298,28 +1342,36 @@
   {
     "criterion_id": "10.9",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-10-9-visual-cue-inventory"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "10.9",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-10-9-visual-cue-inventory"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "10.9",
     "test_key": "3",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-10-9-visual-cue-inventory"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "10.9",
     "test_key": "4",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-10-9-visual-cue-inventory"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1380,21 +1432,27 @@
   {
     "criterion_id": "10.13",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-10-13-focus-hover-disclosure"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "10.13",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-10-13-focus-hover-disclosure"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "10.13",
     "test_key": "3",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-10-13-focus-hover-disclosure"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1493,14 +1551,18 @@
   {
     "criterion_id": "11.3",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-11-3-visible-accessible-labels"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "11.3",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-11-3-visible-accessible-labels"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1559,21 +1621,27 @@
   {
     "criterion_id": "11.8",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-11-8-list-grouping"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "11.8",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-11-8-list-grouping"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "11.8",
     "test_key": "3",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-11-8-list-grouping"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1686,7 +1754,9 @@
   {
     "criterion_id": "12.1",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "axe-12-1"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1721,21 +1791,27 @@
   {
     "criterion_id": "12.4",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "axe-12-4"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "12.4",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "axe-12-4"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "12.4",
     "test_key": "3",
-    "mechanisms": [],
+    "mechanisms": [
+      "axe-12-4"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1787,21 +1863,31 @@
   {
     "criterion_id": "12.8",
     "test_key": "1",
-    "mechanisms": ["probe-12-8-tab-order"],
+    "mechanisms": [
+      "axe-12-8",
+      "probe-12-8-tab-order"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "12.8",
     "test_key": "2",
-    "mechanisms": ["probe-12-8-tab-order"],
+    "mechanisms": [
+      "axe-12-8",
+      "probe-12-8-tab-order"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "12.9",
     "test_key": "1",
-    "mechanisms": ["probe-12-9-keyboard-trap"],
+    "mechanisms": [
+      "probe-12-9-keyboard-trap",
+      "probe-12-9-keydown-sweep",
+      "probe-12-9-refocus-trap"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1809,7 +1895,8 @@
     "criterion_id": "12.10",
     "test_key": "1",
     "mechanisms": [
-      "probe-12-10-listener-inventory"
+      "probe-12-10-listener-inventory",
+      "probe-12-10-single-key-shortcuts"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1817,7 +1904,9 @@
   {
     "criterion_id": "12.11",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-12-11-supplemental-keyboard-access"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1868,7 +1957,9 @@
   {
     "criterion_id": "13.3",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-13-3-document-download-inventory"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1953,7 +2044,8 @@
     "criterion_id": "13.10",
     "test_key": "1",
     "mechanisms": [
-      "probe-13-10-listener-inventory"
+      "probe-13-10-listener-inventory",
+      "probe-13-10-gesture-alternatives"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1962,7 +2054,8 @@
     "criterion_id": "13.10",
     "test_key": "2",
     "mechanisms": [
-      "probe-13-10-listener-inventory"
+      "probe-13-10-listener-inventory",
+      "probe-13-10-gesture-alternatives"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1971,7 +2064,8 @@
     "criterion_id": "13.11",
     "test_key": "1",
     "mechanisms": [
-      "probe-13-11-listener-inventory"
+      "probe-13-11-listener-inventory",
+      "probe-13-11-pointer-cancellation"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1980,7 +2074,8 @@
     "criterion_id": "13.12",
     "test_key": "1",
     "mechanisms": [
-      "probe-13-12-listener-inventory"
+      "probe-13-12-listener-inventory",
+      "probe-13-12-motion-alternative"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1989,7 +2084,8 @@
     "criterion_id": "13.12",
     "test_key": "2",
     "mechanisms": [
-      "probe-13-12-listener-inventory"
+      "probe-13-12-listener-inventory",
+      "probe-13-12-motion-alternative"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1998,7 +2094,8 @@
     "criterion_id": "13.12",
     "test_key": "3",
     "mechanisms": [
-      "probe-13-12-listener-inventory"
+      "probe-13-12-listener-inventory",
+      "probe-13-12-motion-alternative"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"

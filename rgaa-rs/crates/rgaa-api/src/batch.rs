@@ -1437,6 +1437,14 @@ pub async fn create_batch(
     if let Err(message) = payload.validate() {
         return bad_request(&message).into_response();
     }
+    // #1181: without an account, the batch would be stored unreadable (`load` refuses it).
+    if payload.compte_id.is_none() {
+        match crate::autorisation::accords_clients_configures() {
+            Ok(false) => {}
+            Ok(true) => return StatusCode::FORBIDDEN.into_response(),
+            Err(status) => return status.into_response(),
+        }
+    }
     if auth.is_some() && !all_urls_allowed(&payload.urls).await {
         return bad_request("url is not an allowed audit target").into_response();
     }
