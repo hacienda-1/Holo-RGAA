@@ -6,6 +6,7 @@ pub mod fallback;
 pub mod ollama;
 pub mod prompts;
 pub mod transport;
+pub mod trial;
 
 pub use backend::{BackendConfig, LlmBackend, Tier};
 pub use cassette::{Cassette, CassetteBackend, CassetteEntry};
@@ -14,7 +15,10 @@ pub use client::HoloClient;
 pub use fallback::{BenchmarkResult, FallbackBackend};
 pub use ollama::OllamaClient;
 pub use prompts::{format_page_context, PageContext, PromptBuilder, TableInfo};
-pub use transport::HoloResponse;
+pub use transport::{HoloResponse, TokenUsage, TracedCompletion};
+pub use trial::{
+    run_trial, ThinkingDiagnostic, TrialCase, TrialPlan, TrialRecord, TrialReport, TrialVariant,
+};
 
 #[cfg(test)]
 pub(crate) mod test_util {

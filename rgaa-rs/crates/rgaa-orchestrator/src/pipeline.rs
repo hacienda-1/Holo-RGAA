@@ -3361,6 +3361,32 @@ async fn audit_one(
         HashMap::new()
     };
 
+    // 13.7 flashes in media (#273): GIF/APNG fetched inside Obscura (its SSRF guard applies),
+    // decoded here; CSS/script animation is only detected (review), never measured.
+    let flash_is_routed = mechanism_is_routed_for_audit(audit_type, "13.7", "media-13-7-flash");
+    let flash_results = if flash_is_routed {
+        match bridge
+            .observe_with_hook_snapshot_limit(
+                &url,
+                rgaa_obscura::flash_probe::FLASH_HOOK,
+                rgaa_obscura::flash_probe::FLASH_READ,
+                std::time::Duration::from_millis(rgaa_obscura::flash_probe::FLASH_OBSERVATION_MS),
+                Some(rgaa_obscura::flash_probe::MAX_FLASH_SNAPSHOT_BYTES),
+            )
+            .await
+        {
+            Ok(observation) => rgaa_rules::script_hooks::flash_results(
+                rgaa_obscura::flash_probe::flash_finding(&observation).as_ref(),
+            ),
+            Err(error) => {
+                tracing::warn!(url, error = %error, "Obscura flash probe failed; 13.7 keeps its fallback");
+                HashMap::new()
+            }
+        }
+    } else {
+        HashMap::new()
+    };
+
     // 3. Extract page context for LLM evaluation prompts
     on_phase(AuditPhase::PageContext);
     info!("Extracting page context");
@@ -3398,6 +3424,7 @@ async fn audit_one(
         .chain(listener_results.values())
         .chain(orientation_results.values())
         .chain(motion_results.values())
+        .chain(flash_results.values())
         .cloned()
         .collect();
     let estimate_results = request_holo_estimates(
@@ -3431,6 +3458,7 @@ async fn audit_one(
         .chain(listener_results)
         .chain(orientation_results)
         .chain(motion_results)
+        .chain(flash_results)
         .chain(estimate_results);
     let mut result = assemble_page_audit(
         url,
@@ -4663,6 +4691,7 @@ mod routing_tests {
             "13.2",
             "probe-13-2-popup-hook"
         ));
+        assert!(criterion_has_routed_mechanism("13.7", "media-13-7-flash"));
     }
 
     #[test]
