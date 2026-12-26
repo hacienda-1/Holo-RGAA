@@ -9278,6 +9278,7 @@ dependencies = [
  "chrono",
  "clap",
  "dotenvy",
+ "fs2",
  "futures",
  "getrandom 0.2.17",
  "indexmap 2.14.2",
@@ -9310,6 +9311,7 @@ dependencies = [
  "rgaa-rgesn-agent",
  "rgaa-seo",
  "rgaa-spider",
+ "same-file",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -9434,6 +9436,7 @@ dependencies = [
  "subtle",
  "thiserror 2.0.21",
  "toml",
+ "uuid",
 ]
 
 [[package]]
@@ -9636,6 +9639,7 @@ dependencies = [
  "obscura",
  "reqwest 0.12.28",
  "rgaa-analysis",
+ "rgaa-analysis-contrast",
  "rgaa-core",
  "rgaa-holo",
  "rgaa-rules",

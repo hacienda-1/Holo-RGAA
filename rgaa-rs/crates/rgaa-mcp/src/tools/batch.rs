@@ -176,10 +176,20 @@ async fn run(
                     let Some((item_id, outcome)) = received else { break };
                     // Un audit introuvable par son `audit_id` n'est pas un résultat.
                     let outcome = match outcome {
-                        Ok(result) => match storage.save_audit(&result).await {
+                        Ok(mut result) => {
+                            // #1160: the campaign's account owns each of its stored audits.
+                            if let Some(compte_id) = record.compte_id {
+                                result.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(
+                                    &result,
+                                    crate::server::ORGANISATION_MONO_AGENCE,
+                                    compte_id.to_string(),
+                                ).with_campaign(&record.batch_id));
+                            }
+                            match storage.save_audit(&result).await {
                             Ok(()) => Ok(result),
-                            Err(e) => Err(format!("audit not stored: {e}")),
-                        },
+                                Err(e) => Err(format!("audit not stored: {e}")),
+                            }
+                        }
                         Err(e) => Err(e),
                     };
                     record.record_outcome(item_id, outcome.as_ref().map_err(String::as_str));
