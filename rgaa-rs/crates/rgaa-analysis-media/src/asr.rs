@@ -59,14 +59,17 @@ pub fn transcribe(mono: &[f32]) -> Result<AsrOutput> {
         }
     }
 
-    // `full_lang_id_from_state` returns a numeric id; turning it into a stable
-    // code requires whisper.cpp's token table, so P-06 gets the detected id
-    // through the model metadata instead of a guessed string here.
-    let langue_detectee = None;
+    let langue_detectee = code_langue(state.full_lang_id_from_state());
     Ok(AsrOutput {
         segments,
         langue_detectee,
     })
+}
+
+/// ISO 639-1 code of a whisper.cpp language id (`6` -> `"fr"`); `None` when
+/// the id is unknown (e.g. `-1`, no language detected).
+fn code_langue(id: i32) -> Option<String> {
+    whisper_rs::get_lang_str(id).map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -74,6 +77,13 @@ mod tests {
     use super::*;
     use crate::audio;
     use crate::testing::model_test_enabled;
+
+    #[test]
+    fn whisper_language_ids_become_iso_codes() {
+        assert_eq!(code_langue(0).as_deref(), Some("en"));
+        assert_eq!(code_langue(6).as_deref(), Some("fr"));
+        assert_eq!(code_langue(-1), None);
+    }
 
     #[tokio::test]
     async fn whisper_transcribes_when_the_model_is_present() {
@@ -96,5 +106,6 @@ mod tests {
             .segments
             .iter()
             .all(|segment| segment.end_s >= segment.start_s));
+        assert_eq!(result.langue_detectee.as_deref(), Some("en"), "{result:?}");
     }
 }
