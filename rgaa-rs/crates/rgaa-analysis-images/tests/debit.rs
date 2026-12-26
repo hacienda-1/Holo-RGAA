@@ -49,16 +49,16 @@ fn les_images_du_banc_de_debit_font_au_plus_768_px() {
 #[test]
 #[ignore = "débit : --release, modèles OCR installés"]
 fn l_ocr_par_defaut_depasse_20_images_par_seconde() {
-    if !images_models::OCR_MODELS.iter().all(models::is_present) {
-        panic!("modèles OCR absents : lancez `rgaa models pull images`");
-    }
+    // Le constructeur du moteur vérifie ses propres modèles (OAR_MODELS ou OCR_MODELS).
     let repertoire = models::models_dir();
-    let moteur: Box<dyn OcrBackend> = match DEFAULT_OCR_ENGINE {
-        OcrEngine::OarOcr => {
-            Box::new(OarOcrBackend::from_models_dir(&repertoire).expect("oar-ocr"))
+    let moteur: Box<dyn OcrBackend> =
+        match DEFAULT_OCR_ENGINE {
+            OcrEngine::OarOcr => OarOcrBackend::from_models_dir(&repertoire)
+                .map(|m| Box::new(m) as Box<dyn OcrBackend>),
+            OcrEngine::Ocrs => OcrsBackend::from_models_dir(&repertoire)
+                .map(|m| Box::new(m) as Box<dyn OcrBackend>),
         }
-        OcrEngine::Ocrs => Box::new(OcrsBackend::from_models_dir(&repertoire).expect("ocrs")),
-    };
+        .unwrap_or_else(|e| panic!("{e} : lancez `rgaa models pull images`"));
     let mesure = debit(&images(), |image| {
         moteur.analyze(image).expect("inférence OCR");
     });
