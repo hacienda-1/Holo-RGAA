@@ -519,7 +519,15 @@ pub fn assemble_page_audit_with_missing_proofs(
         }
     }
 
-    let mut criteria: Vec<CriterionResult> = all_results.into_values().collect();
+    // Catalog order, not `HashMap` order: repeated audits of the same page
+    // must yield byte-identical findings (#43).
+    let mut criteria: Vec<CriterionResult> = RgaaCriteria::all()
+        .iter()
+        .filter_map(|criterion| all_results.remove(criterion.id))
+        .collect();
+    let mut leftovers: Vec<CriterionResult> = all_results.into_values().collect();
+    leftovers.sort_by(|a, b| a.criterion_id.cmp(&b.criterion_id));
+    criteria.extend(leftovers);
     for criterion in &mut criteria {
         if let Some(&false) = na_map.get(criterion.criterion_id.as_str()) {
             mark_deterministically_not_applicable(criterion);
@@ -774,12 +782,42 @@ fn transverse_target_selectors_by_url(
     targets_by_url
 }
 
+/// Plan snippets registered under a `probe-*` id rather than `gapfix-<criterion>`
+/// (#1140). The dedicated-path probes of the same criteria (Tab observation,
+/// listener inventory) are not snippets and stay out of this list.
+const SNIPPET_PROBES: [&str; 17] = [
+    "probe-1-6-long-description-candidates",
+    "probe-3-3-graphic-contrast",
+    "probe-4-12-nontemporal-keyboard-control",
+    "probe-4-12-keydown-sweep",
+    "probe-4-13-media-accessibility-inventory",
+    "probe-8-7-language-change-candidates",
+    "probe-10-9-visual-cue-inventory",
+    "probe-10-13-focus-hover-disclosure",
+    "probe-11-3-visible-accessible-labels",
+    "probe-11-8-list-grouping",
+    "probe-12-9-keydown-sweep",
+    "probe-12-10-single-key-shortcuts",
+    "probe-12-11-supplemental-keyboard-access",
+    "probe-13-3-document-download-inventory",
+    "probe-13-10-gesture-alternatives",
+    "probe-13-11-pointer-cancellation",
+    "probe-13-12-motion-alternative",
+];
+
+/// Whether the criterion's gap-fix snippet runs and its result is admitted: a
+/// route cites `gapfix-<criterion>` or one of the snippet's `probe-*` ids.
+fn gap_fix_is_routed(criterion_id: &str) -> bool {
+    criterion_has_routed_mechanism(criterion_id, &mechanism_id("gapfix", criterion_id))
+        || SNIPPET_PROBES
+            .iter()
+            .any(|id| criterion_has_routed_mechanism(criterion_id, id))
+}
+
 fn routed_gap_fix_snippets() -> HashMap<String, String> {
     GapFixRules::snippets()
         .iter()
-        .filter(|(criterion_id, _)| {
-            criterion_has_routed_mechanism(criterion_id, &mechanism_id("gapfix", criterion_id))
-        })
+        .filter(|(criterion_id, _)| gap_fix_is_routed(criterion_id))
         .map(|(criterion_id, snippet)| (criterion_id.clone(), (*snippet).to_owned()))
         .collect()
 }
@@ -987,7 +1025,7 @@ fn attach_complete_mechanism_passes<'a>(
         let Some(test_map) = RgaaCatalog::tests(&result.criterion_id) else {
             continue;
         };
-        for test_key in test_map.keys() {
+        for test_key in test_keys_in_order(test_map) {
             let Some(route) = EnginePlan::route_test(&result.criterion_id, test_key) else {
                 continue;
             };
@@ -1020,6 +1058,14 @@ fn attach_complete_mechanism_passes<'a>(
     }
 }
 
+/// Catalog test keys in numeric order ("1", "2", …, "10"): the catalog keeps
+/// them in a `HashMap`, whose order changes between processes (#43).
+fn test_keys_in_order(test_map: &HashMap<String, Vec<String>>) -> Vec<&String> {
+    let mut keys: Vec<&String> = test_map.keys().collect();
+    keys.sort_by_key(|key| (key.parse::<u32>().unwrap_or(u32::MAX), key.as_str()));
+    keys
+}
+
 fn mark_deterministically_not_applicable(result: &mut CriterionResult) {
     // An applicability detector only adds evidence: it must never erase a
     // failure, nor a decision a human already recorded on this criterion.
@@ -1044,7 +1090,7 @@ fn mark_deterministically_not_applicable(result: &mut CriterionResult) {
         result.verdict_basis.push(VerdictBasis::Deterministic);
     }
     if let Some(test_map) = RgaaCatalog::tests(&result.criterion_id) {
-        for test_key in test_map.keys() {
+        for test_key in test_keys_in_order(test_map) {
             if !result.tests.iter().any(|test| {
                 test.test_key == *test_key
                     && test.status == CriterionStatus::NotApplicable
@@ -3234,11 +3280,10 @@ async fn audit_one(
     )
     .await?;
     let gap_js_results = gap_by_url.remove(url.as_str()).unwrap_or_default();
-    let mut gap_results: HashMap<_, _> =
-        admit_routed_results(GapFixRules::parse_results(&gap_js_results), "gapfix")
-            .into_iter()
-            .filter(|(id, _)| audit_type.contains(id))
-            .collect();
+    let mut gap_results: HashMap<_, _> = GapFixRules::parse_results(&gap_js_results)
+        .into_iter()
+        .filter(|(id, _)| gap_fix_is_routed(id) && audit_type.contains(id))
+        .collect();
     attach_complete_mechanism_passes(gap_results.values_mut());
 
     // Obscura keyboard actions are limited to Tab key-down/up events. The
@@ -4351,6 +4396,57 @@ mod routing_tests {
         results
     }
 
+    /// Page criteria come out in catalog order on every run, so repeated
+    /// audits of the same page serialize byte-identically (#43).
+    #[test]
+    fn page_criteria_follow_catalog_order_on_every_run() {
+        let catalog: Vec<&str> = RgaaCriteria::all().iter().map(|c| c.id).collect();
+        let runs: Vec<String> = (0..5)
+            .map(|_| {
+                let audit = assemble_page_audit(
+                    "https://example.test".to_owned(),
+                    None,
+                    complete_decision_set()
+                        .into_iter()
+                        .rev()
+                        .map(|result| (result.criterion_id.clone(), result)),
+                    &HashMap::new(),
+                    0,
+                    AuditType::Complet,
+                );
+                let ids: Vec<&str> = audit.pages[0]
+                    .criteria
+                    .iter()
+                    .map(|c| c.criterion_id.as_str())
+                    .collect();
+                let mut in_catalog_order = ids.clone();
+                in_catalog_order.sort_by_key(|id| catalog.iter().position(|known| known == id));
+                assert_eq!(ids, in_catalog_order);
+                serde_json::to_string(&audit.pages[0]).expect("page serializes")
+            })
+            .collect();
+        assert!(runs.windows(2).all(|pair| pair[0] == pair[1]));
+    }
+
+    /// Outcomes appended per catalog test follow the numeric test order, not
+    /// the catalog `HashMap` order, which changes between processes (#43).
+    #[test]
+    fn inapplicable_criterion_lists_its_tests_in_numeric_order() {
+        let mut result = complete_prediction_set()
+            .into_iter()
+            .find(|result| result.criterion_id == "1.1")
+            .expect("1.1 is in the catalog");
+        result.tests.clear();
+        mark_deterministically_not_applicable(&mut result);
+        let keys: Vec<u32> = result
+            .tests
+            .iter()
+            .map(|test| test.test_key.parse().expect("numeric test key"))
+            .collect();
+        assert!(keys.len() > 1);
+        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]), "{keys:?}");
+    }
+
     /// The plan routing must not shadow the manual / partially-automatable
     /// handling: a silent criterion stays `NeedsReview`, never `NotTested`.
     #[test]
@@ -4828,6 +4924,90 @@ mod routing_tests {
             ));
             assert!(routed_gap_fix_snippets().contains_key(criterion));
         }
+    }
+
+    /// #1140: a mechanism declared in `mechanisms.toml` but cited by no route never
+    /// runs (or its result is dropped). Every active non-`site` mechanism must be
+    /// routed, or be listed here as a known exception.
+    #[test]
+    fn every_registered_mechanism_is_routed_or_a_listed_exception() {
+        // Not routed on master either, and outside the #1140 inventory: each needs
+        // its own routing decision, not a silent drop. Remove an id once routed.
+        const UNROUTED: [&str; 29] = [
+            "axe-1-2",
+            "axe-5-6",
+            "axe-7-1",
+            "axe-7-3",
+            "axe-8-2",
+            "axe-8-4",
+            "axe-10-11",
+            "axe-12-6",
+            "gapfix-1-9",
+            "probe-1-7-description-relevance",
+            "probe-4-1",
+            "probe-4-5",
+            "probe-4-7",
+            "probe-4-8",
+            "probe-4-11",
+            "probe-5-8",
+            "probe-7-2-script-alternative",
+            "probe-7-3",
+            "probe-7-4",
+            "probe-8-10",
+            "probe-10-5",
+            "probe-10-7",
+            "probe-10-11",
+            "probe-13-1",
+            "probe-13-2",
+            "probe-13-5",
+            "probe-13-7",
+            "probe-13-8",
+            "probe-13-9",
+        ];
+        let mut unrouted = Vec::new();
+        for mechanism in rgaa_core::MechanismRegistry::builtin().mechanisms() {
+            if mechanism.kind == rgaa_core::MechanismKind::Site {
+                continue;
+            }
+            let routed = criterion_has_routed_mechanism(&mechanism.criterion, &mechanism.id);
+            let listed = UNROUTED.contains(&mechanism.id.as_str());
+            assert!(
+                !(routed && listed),
+                "{} is routed: drop it from UNROUTED",
+                mechanism.id
+            );
+            if !routed && !listed {
+                unrouted.push(mechanism.id.clone());
+            }
+        }
+        assert!(
+            unrouted.is_empty(),
+            "mechanisms cited by no route: {unrouted:?}"
+        );
+
+        let snippets = routed_gap_fix_snippets();
+        for id in SNIPPET_PROBES {
+            let criterion = rgaa_core::MechanismRegistry::builtin()
+                .mechanisms()
+                .iter()
+                .find(|mechanism| mechanism.id == id)
+                .map(|mechanism| mechanism.criterion.as_str())
+                .unwrap_or_else(|| panic!("{id} is not registered"));
+            assert!(
+                snippets.contains_key(criterion),
+                "{criterion} snippet ({id}) does not run"
+            );
+        }
+        let admitted = admit_routed_results(
+            ["3.3", "12.1", "12.4", "12.8"].map(|criterion| {
+                (
+                    criterion.to_string(),
+                    deterministic_result(criterion, CriterionStatus::Fail, "axe-core"),
+                )
+            }),
+            "axe",
+        );
+        assert_eq!(admitted.len(), 4);
     }
 
     #[test]

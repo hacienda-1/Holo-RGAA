@@ -32,6 +32,8 @@ gif = "0.14"
 [dev-dependencies]
 # Politique partagée du garde-fou E2E (`rgaa_test_corpus::e2e::enabled`).
 rgaa-test-corpus = { path = "../rgaa-test-corpus" }
+# #418 critère 1 : le plugin `contrast` sur une vraie capture, face à l'oracle axe.
+rgaa-analysis-contrast = { path = "../rgaa-analysis-contrast" }
 # Client modèle réel, face à un serveur factice : la preuve que l'image rendue part bien (#354).
 rgaa-holo = { path = "../rgaa-holo" }
 tokio = { workspace = true, features = ["full"] }

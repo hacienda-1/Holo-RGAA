@@ -1176,12 +1176,23 @@ impl AuditStorageService for NoOpStorageService {
 /// already use, so an audit run from an agent shows up there too.
 pub struct LocalAuditStorage {
     db_path: Result<std::path::PathBuf, String>,
+    read_only: bool,
 }
 
 impl LocalAuditStorage {
     pub fn new(db_path: std::path::PathBuf) -> Self {
         Self {
             db_path: Ok(db_path),
+            read_only: false,
+        }
+    }
+
+    /// `~/.rgaa/audits.db` opened for reading only (migration source): the
+    /// database is never created, initialised or written.
+    pub fn read_only_from_home() -> Self {
+        Self {
+            read_only: true,
+            ..Self::from_home()
         }
     }
 
@@ -1190,6 +1201,7 @@ impl LocalAuditStorage {
     pub fn from_home() -> Self {
         Self {
             db_path: rgaa_local_store::default_db_path().map_err(|e| e.to_string()),
+            read_only: false,
         }
     }
 
@@ -1202,8 +1214,13 @@ impl LocalAuditStorage {
             + 'static,
     ) -> Result<T, String> {
         let path = self.db_path.clone()?;
+        let read_only = self.read_only;
         tokio::task::spawn_blocking(move || {
-            let store = rgaa_local_store::Storage::new(&path)?;
+            let store = if read_only {
+                rgaa_local_store::Storage::open_read_only(&path)?
+            } else {
+                rgaa_local_store::Storage::new(&path)?
+            };
             op(&store)
         })
         .await
@@ -1645,6 +1662,60 @@ impl ToolServer {
             }
         }
         Ok(Some(cibles))
+    }
+
+    /// #1160: `a11y.list_audits` in identity mode. Only audits bound to an account that
+    /// `visible` admits are listed, newest first; `limit` and `offset` count those audits
+    /// only. An audit without an `audit_run` binding is never listed.
+    pub async fn list_audits_visibles(
+        &self,
+        input: ListAuditsInput,
+        visible: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<Vec<AuditSummaryDto>, ErrorData> {
+        // shortcut: reads every stored audit to find its account; add the account to the
+        // summaries if a history grows past a few thousand audits.
+        const PAGE: usize = 200;
+        self.admit("a11y.list_audits")?;
+        let storage = self.storage_service.as_ref();
+        let failure = |e: String| McpFailure::execution(e).into_error_data();
+        let limit = input.limit.clamp(1, 200);
+        let mut skipped = 0;
+        let mut listed = Vec::new();
+        let mut offset = 0;
+        // Sort key of the last scanned row: a save between two pages shifts OFFSET and
+        // replays rows already scanned, which this skips (same rule as `previous_audit_id`).
+        let mut last: Option<(chrono::DateTime<chrono::Utc>, String)> = None;
+        loop {
+            let page = storage.list_audits(PAGE, offset).await.map_err(failure)?;
+            let full = page.len() == PAGE;
+            for summary in page {
+                let key = (summary.created_at, summary.id.clone());
+                if last.as_ref().is_some_and(|last| &key >= last) {
+                    continue;
+                }
+                last = Some(key);
+                let audit = storage.get_audit(&summary.id).await.map_err(failure)?;
+                if !audit
+                    .as_ref()
+                    .and_then(crate::autorisation::compte_de_l_audit)
+                    .is_some_and(visible)
+                {
+                    continue;
+                }
+                if skipped < input.offset {
+                    skipped += 1;
+                    continue;
+                }
+                listed.push(AuditSummaryDto::from(summary));
+                if listed.len() == limit {
+                    return Ok(listed);
+                }
+            }
+            if !full {
+                return Ok(listed);
+            }
+            offset += PAGE;
+        }
     }
 
     /// Canonical names declared in the unique registry (#1036).
