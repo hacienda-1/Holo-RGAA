@@ -66,10 +66,13 @@ pub fn transcribe(mono: &[f32]) -> Result<AsrOutput> {
     })
 }
 
-/// ISO 639-1 code of a whisper.cpp language id (`6` -> `"fr"`); `None` when
-/// the id is unknown (e.g. `-1`, no language detected).
+/// Language code of a whisper.cpp language id (`6` -> `"fr"`): ISO 639-1,
+/// or ISO 639-2/3 where Whisper has no two-letter code (`"haw"`, `"yue"`).
+/// `None` when the id is unknown (e.g. `-1`, no language detected).
 fn code_langue(id: i32) -> Option<String> {
-    whisper_rs::get_lang_str(id).map(str::to_owned)
+    let code = whisper_rs::get_lang_str(id)?;
+    // whisper.cpp keeps the withdrawn `jw` for Javanese; ISO 639-1 is `jv`.
+    Some(if code == "jw" { "jv" } else { code }.to_owned())
 }
 
 #[cfg(test)]
@@ -82,6 +85,8 @@ mod tests {
     fn whisper_language_ids_become_iso_codes() {
         assert_eq!(code_langue(0).as_deref(), Some("en"));
         assert_eq!(code_langue(6).as_deref(), Some("fr"));
+        assert_eq!(code_langue(97).as_deref(), Some("jv"));
+        assert_eq!(code_langue(93).as_deref(), Some("haw"));
         assert_eq!(code_langue(-1), None);
     }
 
