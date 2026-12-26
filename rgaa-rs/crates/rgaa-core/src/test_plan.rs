@@ -208,7 +208,8 @@ mod tests {
             .iter()
             .filter(|route| route.requires_human_review())
             .count();
-        assert_eq!(human, 167);
+        // 167 before #1140 routed 37 tests to their declared partial probes.
+        assert_eq!(human, 130);
         assert!(plan
             .routes()
             .iter()
