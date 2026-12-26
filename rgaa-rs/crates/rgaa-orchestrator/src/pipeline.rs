@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
-use tracing::info;
+use tracing::{info, Instrument};
 
 use rgaa_obscura::ObscuraBridge;
 
@@ -1313,10 +1313,12 @@ impl Orchestrator {
                             Arc::new(|_| {}),
                             collect_full_seo,
                             excluded,
+                            item_audit_id.clone(),
                         ))
                         .await
                         .map(|mut audit| {
                             audit.navigateur_audit = navigateur_audit;
+                            // audit_one's SEO-only early return keeps its own id.
                             if let Some(id) = &item_audit_id {
                                 audit.audit_id = id.clone();
                             }
@@ -1466,6 +1468,7 @@ impl Orchestrator {
                     on_phase,
                     true,
                     Vec::new(),
+                    None,
                 )
                 .await?;
                 audit.navigateur_audit = navigateur_audit;
@@ -3001,9 +3004,6 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
 /// This is the single source of truth for the audit logic; both [`Orchestrator::run`]
 /// and [`Orchestrator::run_batch`] route through it so a single URL produces
 /// identical results regardless of entry point.
-/// This is the single source of truth for the audit logic; both [`Orchestrator::run`]
-/// and [`Orchestrator::run_batch`] route through it so a single URL produces
-/// identical results regardless of entry point.
 ///
 /// Takes owned values (not references) so the returned future is `Send` for
 /// all lifetimes — required by `tokio::spawn` and `buffer_unordered`.
@@ -3074,6 +3074,8 @@ async fn measured_session(
     Ok(audit)
 }
 
+// Keep per-page audit identifiers explicit so concurrent pages stay isolated.
+#[allow(clippy::too_many_arguments)]
 async fn audit_one(
     agent: Arc<RgaaAgent>,
     tool_ctx: ToolContext,
@@ -3084,6 +3086,7 @@ async fn audit_one(
     // `kind:hash` signatures of the transverse blocks another page already
     // evaluates (#429): axe and the page context leave them out.
     transverse_exclusions: Vec<String>,
+    audit_id: Option<String>,
 ) -> Result<AuditResult, String> {
     let seo_only = est_seo_uniquement(&config.domains);
     let mut timer = PhaseTimer::start(if seo_only { SEO_PHASE } else { SETUP_PHASE });
@@ -3103,6 +3106,8 @@ async fn audit_one(
         observations.push(llms_txt_observation(&url).await);
         return Ok(seo_only_audit(&url, observations, audit_type));
     }
+    let audit_id = audit_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let page_id = uuid::Uuid::new_v4().to_string();
     let start = std::time::Instant::now();
     info!(url, audit_type = audit_type.as_str(), "Starting audit");
 
@@ -3456,6 +3461,7 @@ async fn audit_one(
         &prior_results,
         LlmCoverage::from_env(),
     )
+    .instrument(tracing::info_span!("page_estimates", audit_id, page_id))
     .await;
 
     // Retain the progress event for consumers expecting six ordered phases;
@@ -3489,6 +3495,7 @@ async fn audit_one(
         start.elapsed().as_millis() as u64,
         audit_type,
     );
+    result.audit_id = audit_id;
     if config.domains.contains(&AuditDomain::Seo) {
         if collect_full_seo {
             let urls = [result.url.clone()];
