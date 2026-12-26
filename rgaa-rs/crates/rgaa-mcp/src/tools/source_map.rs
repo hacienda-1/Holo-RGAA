@@ -17,8 +17,13 @@
 //! than admitting the tool cannot tell.
 
 use crate::server::McpFailure;
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+#[cfg(unix)]
+use cap_std::fs::OpenOptionsExt;
+use cap_std::fs::{Dir, OpenOptions};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -274,31 +279,26 @@ fn read_source_text(reader: impl Read, total_bytes: &mut u64) -> Result<String, 
     String::from_utf8(bytes).map_err(|error| format!("not readable as UTF-8 text: {error}"))
 }
 
-fn read_source(path: &Path, total_bytes: &mut u64) -> Result<String, String> {
+// The entry's listed type only guides the walk: the open handle is what the
+// type, size and read are checked on, since the entry can change in between.
+fn read_source(dir: &Dir, name: &OsStr, total_bytes: &mut u64) -> Result<String, String> {
     let remaining = MAX_TOTAL_BYTES - *total_bytes;
     if remaining == 0 {
         return Err(total_budget_reason());
     }
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    // Opening a FIFO swapped in before the open must not wait for a writer.
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // The entry can change between symlink_metadata and open. In
-        // particular, opening a FIFO must not wait for a writer.
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = options
-        .open(path)
+    options.custom_flags(libc::O_NONBLOCK);
+    let file = dir
+        .open_with(name, &options)
         .map_err(|error| format!("unreadable: {error}"))?;
     let meta = file
         .metadata()
         .map_err(|error| format!("unreadable: {error}"))?;
+    #[cfg(windows)]
+    refuse_reparse_point(&meta).map_err(|error| format!("unreadable: {error}"))?;
     if !meta.is_file() {
         return Err("not a regular file".into());
     }
@@ -311,88 +311,139 @@ fn read_source(path: &Path, total_bytes: &mut u64) -> Result<String, String> {
     read_source_text(file, total_bytes)
 }
 
+#[cfg(windows)]
+fn refuse_reparse_point(meta: &cap_std::fs::Metadata) -> std::io::Result<()> {
+    use cap_std::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    // Junctions are reparse points too, which the system does not report as symlinks.
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "reparse point not followed",
+        ));
+    }
+    Ok(())
+}
+
+/// Opens the confined `root` relative to the allowed `base` it sits in (#603).
+///
+/// `root` was canonicalised and checked by path, so a process of the same user
+/// could swap one of its components for a symlink before the scan reads it.
+/// `cap-std` re-resolves every component beneath `base`'s descriptor and
+/// refuses any way out.
+fn open_root(base: &Dir, base_path: &Path, root: &Path) -> std::io::Result<Dir> {
+    let relative = root.strip_prefix(base_path).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "source root is outside its allowed base",
+        )
+    })?;
+    if relative.as_os_str().is_empty() {
+        base.try_clone()
+    } else {
+        base.open_dir(relative)
+    }
+}
+
 /// Collect the candidate templates under `root`.
 ///
 /// Symlinks are skipped outright rather than resolved: a link inside the
 /// project pointing at `/etc` or at a sibling checkout would otherwise let the
 /// scan read, and report line numbers from, files the caller never offered.
-fn collect_sources(root: &Path) -> std::io::Result<SourceTree> {
+/// Every directory and file is opened relative to its parent's descriptor,
+/// without following links, so a component swapped during the walk cannot
+/// lead it out of the tree either (#603).
+fn collect_sources(root: Dir) -> SourceTree {
     let mut files = Vec::new();
     let mut skipped = Vec::new();
     let mut total_bytes = 0u64;
-    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    let mut stack = vec![(root, PathBuf::new(), 0usize)];
 
-    while let Some((dir, depth)) = stack.pop() {
+    while let Some((dir, prefix, depth)) = stack.pop() {
         if depth > MAX_DEPTH {
             skipped.push(SkippedFile {
-                file: relative_to(root, &dir),
+                file: shown(&prefix),
                 reason: format!("directory nesting exceeds {MAX_DEPTH} levels"),
             });
             continue;
         }
-        let entries = match std::fs::read_dir(&dir) {
+        let entries = match dir.entries() {
             Ok(entries) => entries,
             Err(error) => {
                 skipped.push(SkippedFile {
-                    file: relative_to(root, &dir),
+                    file: shown(&prefix),
                     reason: format!("unreadable directory: {error}"),
                 });
                 continue;
             }
         };
         for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().to_string();
-            let meta = match std::fs::symlink_metadata(&path) {
-                Ok(meta) => meta,
+            let raw_name = entry.file_name();
+            let name = raw_name.to_string_lossy().to_string();
+            let path = prefix.join(&raw_name);
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
                 Err(error) => {
                     skipped.push(SkippedFile {
-                        file: relative_to(root, &path),
+                        file: shown(&path),
                         reason: format!("unreadable: {error}"),
                     });
                     continue;
                 }
             };
-            if meta.file_type().is_symlink() {
+            if kind.is_symlink() {
                 skipped.push(SkippedFile {
-                    file: relative_to(root, &path),
+                    file: shown(&path),
                     reason: "symlink not followed".into(),
                 });
                 continue;
             }
-            if meta.is_dir() {
+            if kind.is_dir() {
                 if !SKIPPED_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
-                    stack.push((path, depth + 1));
+                    let opened = dir.open_dir_nofollow(&raw_name);
+                    #[cfg(windows)]
+                    let opened = opened.and_then(|sub| {
+                        refuse_reparse_point(&sub.dir_metadata()?)?;
+                        Ok(sub)
+                    });
+                    match opened {
+                        Ok(sub) => stack.push((sub, path, depth + 1)),
+                        Err(error) => skipped.push(SkippedFile {
+                            file: shown(&path),
+                            reason: format!("unreadable directory: {error}"),
+                        }),
+                    }
                 }
                 continue;
             }
             let Some(flavor) = flavor_for(&name) else {
                 continue;
             };
-            if !meta.is_file() {
+            if !kind.is_file() {
                 skipped.push(SkippedFile {
-                    file: relative_to(root, &path),
+                    file: shown(&path),
                     reason: "not a regular file".into(),
                 });
                 continue;
             }
             if files.len() >= MAX_FILES {
                 skipped.push(SkippedFile {
-                    file: relative_to(root, &path),
+                    file: shown(&path),
                     reason: format!("scan limit of {MAX_FILES} files reached"),
                 });
                 continue;
             }
-            match read_source(&path, &mut total_bytes) {
+            match read_source(&dir, &raw_name, &mut total_bytes) {
                 Ok(text) => {
                     files.push(SourceFile {
-                        relative: relative_to(root, &path),
+                        relative: shown(&path),
                         flavor,
                         lines: text.lines().map(str::to_owned).collect(),
                     });
                 }
                 Err(reason) => skipped.push(SkippedFile {
-                    file: relative_to(root, &path),
+                    file: shown(&path),
                     reason,
                 }),
             }
@@ -401,14 +452,11 @@ fn collect_sources(root: &Path) -> std::io::Result<SourceTree> {
 
     files.sort_by(|a, b| a.relative.cmp(&b.relative));
     skipped.sort_by(|a, b| a.file.cmp(&b.file));
-    Ok(SourceTree { files, skipped })
+    SourceTree { files, skipped }
 }
 
-fn relative_to(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/")
+fn shown(relative: &Path) -> String {
+    relative.to_string_lossy().replace('\\', "/")
 }
 
 // ---------------------------------------------------------------------------
@@ -1010,11 +1058,35 @@ pub fn map_findings_within(
     findings: &[SourceMapFindingInput],
     allowed: &[PathBuf],
 ) -> Result<SourceMapResponse, crate::server::McpFailure> {
+    map_findings_racing(source_root, findings, allowed, || {})
+}
+
+/// `between` runs between the path check and the confined open: tests swap a
+/// component in that window.
+fn map_findings_racing(
+    source_root: &str,
+    findings: &[SourceMapFindingInput],
+    allowed: &[PathBuf],
+    between: impl FnOnce(),
+) -> Result<SourceMapResponse, crate::server::McpFailure> {
     SourceMapRequest::validate_finding_count(findings.len())?;
     let root = confine_root_within(source_root, allowed)?;
-    let tree = collect_sources(&root).map_err(|error| {
+    let scan_error = |error: std::io::Error| {
         crate::server::McpFailure::execution(format!("scanning {source_root:?}: {error}"))
-    })?;
+    };
+    // Only the base that holds the root is opened, as in path_guard::read_within.
+    let base_path = allowed
+        .iter()
+        .find(|base| root.starts_with(base))
+        .ok_or_else(|| {
+            crate::server::McpFailure::invalid(format!(
+                "source_root {source_root:?} resolves outside the allowed roots"
+            ))
+        })?;
+    let base =
+        Dir::open_ambient_dir(base_path, cap_std::ambient_authority()).map_err(scan_error)?;
+    between();
+    let tree = collect_sources(open_root(&base, base_path, &root).map_err(scan_error)?);
 
     let mut mapped = Vec::new();
     let mut unmappable = Vec::new();
@@ -1036,6 +1108,39 @@ pub fn map_findings_within(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_source_root_swapped_after_the_check_cannot_escape() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let base = temp.path().canonicalize().expect("canonical base");
+        let allowed = base.join("allowed");
+        let project = allowed.join("project");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&project).expect("project dir");
+        std::fs::create_dir_all(&outside).expect("outside dir");
+        std::fs::write(outside.join("secret.html"), "<img alt=\"Hors racine\">\n")
+            .expect("outside file");
+
+        let result = map_findings_racing(
+            project.to_str().expect("utf-8 path"),
+            &[SourceMapFindingInput {
+                id: "s1".into(),
+                selector: None,
+                html: Some(r#"<img alt="Hors racine">"#.into()),
+            }],
+            std::slice::from_ref(&allowed),
+            || {
+                std::fs::rename(&project, allowed.join("moved")).expect("move project");
+                std::os::unix::fs::symlink(&outside, &project).expect("swap in a symlink");
+            },
+        );
+
+        assert!(
+            result.is_err() || result.as_ref().is_ok_and(|r| r.mapped.is_empty()),
+            "the scan followed the swapped symlink out of the allowed root: {result:?}"
+        );
+    }
 
     #[test]
     fn a_source_at_the_per_file_limit_is_accepted_but_extra_bytes_are_rejected() {
