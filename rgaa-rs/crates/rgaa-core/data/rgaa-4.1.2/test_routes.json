@@ -1894,21 +1894,27 @@
   {
     "criterion_id": "13.7",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "media-13-7-flash"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "13.7",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "media-13-7-flash"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "13.7",
     "test_key": "3",
-    "mechanisms": [],
+    "mechanisms": [
+      "media-13-7-flash"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
