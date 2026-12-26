@@ -9635,6 +9635,7 @@ dependencies = [
  "obscura",
  "reqwest 0.12.28",
  "rgaa-analysis",
+ "rgaa-analysis-contrast",
  "rgaa-core",
  "rgaa-holo",
  "rgaa-rules",
