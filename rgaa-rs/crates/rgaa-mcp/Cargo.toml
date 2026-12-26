@@ -47,6 +47,7 @@ rgaa-brief = { path = "../rgaa-brief" }
 rgaa-catalogue = { path = "../rgaa-catalogue" }
 rgaa-connecteurs = { path = "../rgaa-connecteurs" }
 rgaa-leviers = { path = "../rgaa-leviers" }
+rgaa-holo = { path = "../rgaa-holo" }
 rgaa-research = { path = "../rgaa-research" }
 rgaa-seo = { path = "../rgaa-seo" }
 url = { version = "2" }

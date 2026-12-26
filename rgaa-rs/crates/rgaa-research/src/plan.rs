@@ -90,8 +90,10 @@ pub struct PlanRecherche {
     pub langue: String,
     /// Concurrents déclarés par l'agence, jamais découverts activement (R12, D3).
     pub concurrents: Vec<String>,
-    /// Axes proposés par le modèle, vérifiables et éditables avant estimation.
+    /// Requêtes-amorces proposées par le modèle, vérifiables et éditables avant estimation.
     pub seeds: Vec<String>,
+    /// Angles éditoriaux proposés par le modèle (F-AR-1, #830).
+    pub axes: Vec<String>,
     pub etat: EtatPlan,
 }
 

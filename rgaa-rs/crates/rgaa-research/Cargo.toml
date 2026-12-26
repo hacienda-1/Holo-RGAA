@@ -16,9 +16,11 @@ schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10"
+tokio = { workspace = true }
 thiserror = { workspace = true }
 url = "2"
 
 [dev-dependencies]
 rgaa-brief = { path = "../rgaa-brief" }
 chrono = { workspace = true }
+tempfile = "3"

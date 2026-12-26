@@ -9571,6 +9571,7 @@ dependencies = [
  "rgaa-connecteurs",
  "rgaa-core",
  "rgaa-explore",
+ "rgaa-holo",
  "rgaa-leviers",
  "rgaa-license",
  "rgaa-linter",
@@ -9786,7 +9787,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "url",
 ]
 
