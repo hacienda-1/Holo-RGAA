@@ -1061,6 +1061,11 @@ fn mark_deterministically_not_applicable(result: &mut CriterionResult) {
 
     result.status = CriterionStatus::NotApplicable;
     result.verified_status = Some(CriterionStatus::NotApplicable);
+    // A criterion skipped before the model call (#797) has no prediction yet;
+    // keep any existing one, including an exhaustive-mode model Fail.
+    result
+        .automated_verdict
+        .get_or_insert(rgaa_core::AutomatedVerdict::NotApplicable);
     if !result.verdict_basis.contains(&VerdictBasis::Deterministic) {
         result.verdict_basis.push(VerdictBasis::Deterministic);
     }
@@ -5239,6 +5244,21 @@ mod routing_tests {
         );
         assert!(result.verdict_basis.contains(&VerdictBasis::Deterministic));
         assert_eq!(result.tests.len(), RgaaCatalog::tests("4.2").unwrap().len());
+    }
+
+    /// #797: a criterion never sent to the model still gets an automatic verdict,
+    /// otherwise the coverage check would leave the audit incomplete.
+    #[test]
+    fn deterministic_na_fills_a_missing_automatic_verdict() {
+        let mut result = deterministic_result("11.2", CriterionStatus::NotTested, "none");
+        result.automated_verdict = None;
+
+        mark_deterministically_not_applicable(&mut result);
+
+        assert_eq!(
+            result.automated_verdict,
+            Some(rgaa_core::AutomatedVerdict::NotApplicable)
+        );
     }
 
     #[test]
