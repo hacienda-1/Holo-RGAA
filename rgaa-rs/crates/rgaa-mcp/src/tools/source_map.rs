@@ -23,9 +23,10 @@ use cap_std::fs::OpenOptionsExt;
 use cap_std::fs::{Dir, OpenOptions};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// Files above this size are skipped rather than scanned. A minified bundle or
 /// a checked-in data blob can be tens of megabytes and would both stall the
@@ -358,9 +359,11 @@ fn collect_sources(root: Dir) -> SourceTree {
     let mut files = Vec::new();
     let mut skipped = Vec::new();
     let mut total_bytes = 0u64;
-    let mut stack = vec![(root, PathBuf::new(), 0usize)];
+    // A pending directory is its parent's handle and its name, opened only when
+    // popped: live handles then stay bounded by the depth, not the tree's width.
+    let mut stack = vec![(Rc::new(root), None::<OsString>, PathBuf::new(), 0usize)];
 
-    while let Some((dir, prefix, depth)) = stack.pop() {
+    while let Some((parent, name, prefix, depth)) = stack.pop() {
         if depth > MAX_DEPTH {
             skipped.push(SkippedFile {
                 file: shown(&prefix),
@@ -368,6 +371,28 @@ fn collect_sources(root: Dir) -> SourceTree {
             });
             continue;
         }
+        let dir = match name {
+            None => parent,
+            Some(name) => {
+                let opened = parent.open_dir_nofollow(&name);
+                #[cfg(windows)]
+                let opened = opened.and_then(|sub| {
+                    refuse_reparse_point(&sub.dir_metadata()?)?;
+                    Ok(sub)
+                });
+                drop(parent);
+                match opened {
+                    Ok(sub) => Rc::new(sub),
+                    Err(error) => {
+                        skipped.push(SkippedFile {
+                            file: shown(&prefix),
+                            reason: format!("unreadable directory: {error}"),
+                        });
+                        continue;
+                    }
+                }
+            }
+        };
         let entries = match dir.entries() {
             Ok(entries) => entries,
             Err(error) => {
@@ -401,19 +426,7 @@ fn collect_sources(root: Dir) -> SourceTree {
             }
             if kind.is_dir() {
                 if !SKIPPED_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
-                    let opened = dir.open_dir_nofollow(&raw_name);
-                    #[cfg(windows)]
-                    let opened = opened.and_then(|sub| {
-                        refuse_reparse_point(&sub.dir_metadata()?)?;
-                        Ok(sub)
-                    });
-                    match opened {
-                        Ok(sub) => stack.push((sub, path, depth + 1)),
-                        Err(error) => skipped.push(SkippedFile {
-                            file: shown(&path),
-                            reason: format!("unreadable directory: {error}"),
-                        }),
-                    }
+                    stack.push((Rc::clone(&dir), Some(raw_name), path, depth + 1));
                 }
                 continue;
             }
