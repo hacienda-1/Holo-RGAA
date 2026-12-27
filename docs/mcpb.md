@@ -39,6 +39,8 @@ Ouvrir le `.mcpb` correspondant à la plateforme dans Claude Desktop, choisir ex
 
 `path_guard` rejette les chemins source sortant des racines autorisées ; les fichiers source doivent être réguliers, faire au plus 2 Mio et avoir un type pris en charge. Pour les captures, l’extension ouvre la racine de sortie et écrit relativement à ce descripteur : un remplacement ultérieur d’un sous-dossier par un lien symbolique ne redirige pas l’écriture hors de cette racine. Les destinations symboliques et les fichiers à liens multiples sont refusés.
 
+La lecture des fichiers source reste une validation suivie d’un accès par nom : un processus local du même utilisateur système peut encore remplacer un composant entre ces opérations. Les protections limitent les chemins au moment du contrôle, mais ne rendent pas la lecture atomique. Suivi : [issue #603](https://github.com/jamon8888/Holo-RGAA/issues/603), signalée avec la [PR #597](https://github.com/jamon8888/Holo-RGAA/pull/597).
+
 ## Vérifier et administrer l’installation
 
 Dans les paramètres Extensions de Claude Desktop, importer le fichier local et activer Holo Agency. Aucun runtime ni changement de `claude_desktop_config.json` n’est nécessaire pour démarrer le serveur. Vérifier la présence des outils puis demander « Utilise Holo Agency pour rechercher le critère 1.1 » et vérifier le résultat de `catalog.search`. Pour tester l’import de sources, essayer un fichier pris en charge dans le dossier choisi puis un fichier hors dossier, qui doit être refusé. Une pièce jointe au chat ne vaut pas autorisation de lecture. L’import documentaire du dossier d’audit relève de [#564](https://github.com/hacienda-1/Holo-RGAA/issues/564).
