@@ -9557,6 +9557,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "cap-fs-ext",
  "cap-std",
  "chrono",
  "csv",
@@ -9587,6 +9588,7 @@ dependencies = [
  "rgaa-research",
  "rgaa-seo",
  "rgaa-spider",
+ "rgaa-test-corpus",
  "rmcp",
  "schemars 1.2.3",
  "serde",

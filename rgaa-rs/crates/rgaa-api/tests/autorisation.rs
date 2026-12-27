@@ -910,3 +910,41 @@ fn identite_depuis_auth() {
     };
     assert_eq!(identite_depuis_auth(&bootstrap), "bootstrap");
 }
+
+/// #1181 : avec un répertoire configuré, un batch sans `compte_id` serait stocké
+/// illisible ; sa création est refusée (403). En mode local, rien ne change.
+#[tokio::test]
+async fn un_batch_sans_compte_est_refuse_quand_des_accords_sont_configures() {
+    let _garde = ENV.lock().await;
+    let router = app();
+    let corps = json!({"urls": ["http://127.0.0.1:8080/"]});
+    pose_accords(json!([accord(
+        json!(CLE_ALICE_AUDIT.to_string()),
+        "*",
+        "collecte"
+    )]));
+    assert_eq!(
+        send(
+            &router,
+            Method::POST,
+            "/v1/batches",
+            "cle-alice-audit",
+            Some(corps.clone())
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+    // Mode local : la requête passe et échoue sur l'URL interdite (400).
+    retire_accords();
+    assert_eq!(
+        send(
+            &router,
+            Method::POST,
+            "/v1/batches",
+            "cle-alice-audit",
+            Some(corps)
+        )
+        .await,
+        StatusCode::BAD_REQUEST
+    );
+}

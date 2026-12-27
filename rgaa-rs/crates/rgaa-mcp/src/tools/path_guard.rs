@@ -57,6 +57,9 @@ pub(crate) fn read_file(path: &str) -> Result<(PathBuf, String), crate::server::
     read_within(path, &allowed, || {})
 }
 
+// shortcut: checked by path only, so a same-user process can swap a component before
+// agent-browser writes there (#603); the path goes to an external process, so no descriptor
+// can confine it. Accepted for this dev-explore-only tool, absent from default builds and MCPB.
 #[cfg(feature = "dev-explore")]
 pub(crate) fn directory_path(path: &str) -> Result<PathBuf, crate::server::McpFailure> {
     let allowed = match std::env::var_os("RGAA_OUTPUT_DIR") {

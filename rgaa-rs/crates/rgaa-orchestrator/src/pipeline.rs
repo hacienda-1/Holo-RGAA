@@ -1086,6 +1086,11 @@ fn mark_deterministically_not_applicable(result: &mut CriterionResult) {
 
     result.status = CriterionStatus::NotApplicable;
     result.verified_status = Some(CriterionStatus::NotApplicable);
+    // A criterion skipped before the model call (#797) has no prediction yet;
+    // keep any existing one, including an exhaustive-mode model Fail.
+    result
+        .automated_verdict
+        .get_or_insert(rgaa_core::AutomatedVerdict::NotApplicable);
     if !result.verdict_basis.contains(&VerdictBasis::Deterministic) {
         result.verdict_basis.push(VerdictBasis::Deterministic);
     }
@@ -3355,6 +3360,32 @@ async fn audit_one(
         HashMap::new()
     };
 
+    // 12.9 asynchronous refocus traps (#802): a sweep run in the page after load, which
+    // the synchronous keydown sweep cannot do. Only a trap is reported.
+    let refocus_is_routed =
+        mechanism_is_routed_for_audit(audit_type, "12.9", "probe-12-9-refocus-trap");
+    let refocus_results = if refocus_is_routed {
+        match bridge
+            .observe_with_hook(
+                &url,
+                rgaa_rules::script_hooks::REFOCUS_HOOK,
+                rgaa_rules::script_hooks::REFOCUS_READ,
+                std::time::Duration::from_millis(rgaa_rules::script_hooks::REFOCUS_OBSERVATION_MS),
+            )
+            .await
+        {
+            Ok(observation) => rgaa_rules::script_hooks::refocus_results(
+                rgaa_rules::script_hooks::parse_refocus_observation(&observation).as_ref(),
+            ),
+            Err(error) => {
+                tracing::warn!(url, error = %error, "Obscura refocus probe failed; 12.9 keeps its other mechanisms");
+                HashMap::new()
+            }
+        }
+    } else {
+        HashMap::new()
+    };
+
     // 13.2 popups without user action (#266), same hook infrastructure as 13.1.
     let popup_is_routed =
         mechanism_is_routed_for_audit(audit_type, "13.2", "probe-13-2-popup-hook");
@@ -3473,7 +3504,7 @@ async fn audit_one(
                 &url,
                 rgaa_rules::script_hooks::MOTION_HOOK,
                 rgaa_rules::script_hooks::MOTION_READ,
-                std::time::Duration::from_millis(rgaa_rules::script_hooks::REDIRECT_OBSERVATION_MS),
+                std::time::Duration::from_millis(rgaa_rules::script_hooks::MOTION_OBSERVATION_MS),
                 Some(rgaa_rules::script_hooks::MAX_MOTION_SNAPSHOT_BYTES),
             )
             .await
@@ -3550,6 +3581,7 @@ async fn audit_one(
         .chain(keyboard_results.values())
         .chain(script_hook_results.values())
         .chain(popup_results.values())
+        .chain(refocus_results.values())
         .chain(listener_results.values())
         .chain(orientation_results.values())
         .chain(reflow_results.values())
@@ -3563,6 +3595,7 @@ async fn audit_one(
         audit_type,
         &page_context,
         &prior_results,
+        &na_map,
         LlmCoverage::from_env(),
     )
     .instrument(tracing::info_span!("page_estimates", audit_id, page_id))
@@ -3594,6 +3627,7 @@ async fn audit_one(
         .chain(keyboard_results)
         .chain(script_hook_results)
         .chain(popup_results)
+        .chain(refocus_results)
         .chain(listener_results)
         .chain(orientation_results)
         .chain(reflow_results)
@@ -3701,13 +3735,20 @@ async fn request_holo_estimates(
     audit_type: AuditType,
     page_context: &PageContext,
     prior_results: &[CriterionResult],
+    na_map: &HashMap<&'static str, bool>,
     coverage: LlmCoverage,
 ) -> HashMap<String, CriterionResult> {
     if !agent.allows_model_calls() {
         info!(url, "LLM mode is off: skip model estimates");
         return HashMap::new();
     }
-    let holo_criteria = select_holo_candidates(audit_type, prior_results, coverage);
+    let mut holo_criteria = select_holo_candidates(audit_type, prior_results, coverage);
+    if coverage == LlmCoverage::Owned {
+        // #797: a criterion the page proves inapplicable (no table, form, image…)
+        // is marked NotApplicable after the merge anyway; asking the model costs
+        // tokens and an invented Fail would survive that marking.
+        holo_criteria.retain(|criterion| na_map.get(criterion.id) != Some(&false));
+    }
     info!(
         criteria = holo_criteria.len(),
         coverage = coverage.as_str(),
@@ -4739,6 +4780,7 @@ mod routing_tests {
             AuditType::Complet,
             &empty_page_context(),
             &[],
+            &HashMap::new(),
             LlmCoverage::Owned,
         )
         .await;
@@ -4756,6 +4798,7 @@ mod routing_tests {
             AuditType::Complet,
             &empty_page_context(),
             &settled,
+            &HashMap::new(),
             LlmCoverage::Owned,
         )
         .await;
@@ -4764,6 +4807,48 @@ mod routing_tests {
         assert!(agent.sent()[0]
             .iter()
             .all(|id| EnginePlan::primary(id) == Some(PlanEngine::Holo)));
+    }
+
+    /// #797: in `owned` coverage a criterion the page proves inapplicable is never
+    /// sent to the model; `exhaustive` keeps its second opinion.
+    #[tokio::test]
+    async fn criteria_proved_inapplicable_are_not_sent_to_the_model() {
+        let na_map = rgaa_core::na_detection::detect_na(&serde_json::json!({
+            "images": [], "forms": [], "iframes": [], "media": [], "tables": [], "landmarks": []
+        }));
+        let agent = FakeAgent::new(true);
+        request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &[],
+            &na_map,
+            LlmCoverage::Owned,
+        )
+        .await;
+        let sent = &agent.sent()[0];
+        for id in ["1.3", "2.2", "4.9", "5.2", "11.9"] {
+            assert!(
+                !sent.contains(&id.to_string()),
+                "{id} is inapplicable yet sent"
+            );
+        }
+        assert!(sent.contains(&"8.6".to_string()));
+        assert_eq!(sent.len(), 32 - 18);
+
+        let agent = FakeAgent::new(true);
+        request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &[],
+            &na_map,
+            LlmCoverage::Exhaustive,
+        )
+        .await;
+        assert!(agent.sent()[0].contains(&"5.2".to_string()));
     }
 
     #[tokio::test]
@@ -4776,6 +4861,7 @@ mod routing_tests {
             AuditType::Complet,
             &empty_page_context(),
             &[],
+            &HashMap::new(),
             LlmCoverage::Exhaustive,
         )
         .await;
@@ -5277,6 +5363,21 @@ mod routing_tests {
         );
         assert!(result.verdict_basis.contains(&VerdictBasis::Deterministic));
         assert_eq!(result.tests.len(), RgaaCatalog::tests("4.2").unwrap().len());
+    }
+
+    /// #797: a criterion never sent to the model still gets an automatic verdict,
+    /// otherwise the coverage check would leave the audit incomplete.
+    #[test]
+    fn deterministic_na_fills_a_missing_automatic_verdict() {
+        let mut result = deterministic_result("11.2", CriterionStatus::NotTested, "none");
+        result.automated_verdict = None;
+
+        mark_deterministically_not_applicable(&mut result);
+
+        assert_eq!(
+            result.automated_verdict,
+            Some(rgaa_core::AutomatedVerdict::NotApplicable)
+        );
     }
 
     #[test]

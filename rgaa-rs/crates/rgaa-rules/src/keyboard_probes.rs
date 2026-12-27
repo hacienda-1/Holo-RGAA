@@ -9,8 +9,10 @@
 //! is legitimate.
 //!
 //! The probe is **partial** and can only `fail`: it never emits `pass`. Known limit,
-//! deliberately undetected: a trap built by asynchronous refocus (`trap-refocus` in
-//! the prototype) — so silence here is not evidence of conformance.
+//! deliberately undetected here: a trap built by asynchronous refocus (`trap-refocus`
+//! in the prototype), since this snippet runs synchronously. For 12.9 it is covered by
+//! `script_hooks::REFOCUS_HOOK` (#802); for 4.12 it is not — silence here is not
+//! evidence of conformance.
 
 macro_rules! sweep {
     ($scope:literal, $what:literal) => {

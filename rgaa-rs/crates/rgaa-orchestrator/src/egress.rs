@@ -10,8 +10,8 @@
 //! (redirect hops and subresources included) and re-checks, at connect time, the addresses a name
 //! actually resolves to, so DNS rebinding between this validation and the browser connect is
 //! refused too. `rgaa-obscura/tests/egress_guard.rs` checks it on the pinned binary (#659) for
-//! private subresources, a script redirect and a private name resolved at connect time; HTTP 3xx
-//! hops rely on Obscura's per-hop check and have no test here. Re-run it on every Obscura upgrade.
+//! private subresources, a script redirect, HTTP 3xx redirects (navigation and subresource) and a
+//! private name resolved at connect time. Re-run it on every Obscura upgrade.
 //! Never set `OBSCURA_ALLOW_PRIVATE_NETWORK` in the audit pipeline: outside tests, only
 //! rgaa-explore's explicit `allow_private_network` opt-in enables it.
 

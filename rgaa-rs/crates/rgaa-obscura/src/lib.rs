@@ -196,6 +196,30 @@ const EMBEDDED_AXE_CORE: &str = include_str!("../assets/axe-core-4.9.1.min.js");
 /// `install.sh` / `install.ps1` and the e2e gate in `ci.yml`.
 const OBSCURA_PINNED_VERSION: &str = "obscura 0.2.4";
 
+/// Value a fill snippet returns instead of writing into `<input type=file>`.
+pub(crate) const FILE_UPLOAD_REFUSED: &str = "rgaa:file-upload-refused";
+
+/// JS test, on `el`, for a file input: a fill there would be an upload.
+pub(crate) const IS_FILE_INPUT_JS: &str =
+    "(el.localName === 'input' && String(el.getAttribute('type') || '').trim().toLowerCase() === 'file')";
+
+/// True when a `Runtime.evaluate` / `callFunctionOn` result is the refusal sentinel.
+pub(crate) fn is_file_upload_refused(result: &serde_json::Value) -> bool {
+    result
+        .pointer("/result/value")
+        .and_then(serde_json::Value::as_str)
+        == Some(FILE_UPLOAD_REFUSED)
+}
+
+/// Actionable error for a fill that targets a file input.
+pub(crate) fn file_upload_refused(target: &str) -> String {
+    format!(
+        "file upload refused on {target}: Obscura only accepts uploads when started with \
+         --allow-file-access, which rgaa never enables. Remove the fill on this file input, \
+         or upload the file by hand and audit the resulting page."
+    )
+}
+
 /// Maximum axe selectors retained per crawled page for transverse matching.
 pub const MAX_TRANSVERSE_TARGETS_PER_PAGE: usize = 32;
 /// Maximum selector length accepted for transverse matching.
@@ -1730,8 +1754,11 @@ impl ObscuraBridge {
         // the invariant instead of silently injecting an empty string.
         let selector = serde_json::to_string(selector).expect("selector must serialize as JSON");
         let value = serde_json::to_string(value).expect("value must serialize as JSON");
+        let refused =
+            serde_json::to_string(FILE_UPLOAD_REFUSED).expect("sentinel must serialize as JSON");
         format!(
             "(() => {{ const el = document.querySelector({selector}); if (!el) throw new Error('pre-scan selector not found'); \
+            if ({IS_FILE_INPUT_JS}) return {refused}; \
             if (typeof el.focus === 'function') el.focus(); \
             const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : (el instanceof HTMLInputElement ? HTMLInputElement.prototype : null); \
             const setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value').set : null; \
@@ -1792,6 +1819,11 @@ impl ObscuraBridge {
             .await?;
             if result.get("exceptionDetails").is_some() {
                 return Err("pre-scan action evaluation failed".into());
+            }
+            if let PreScanAction::Fill { selector, .. } = action {
+                if is_file_upload_refused(&result) {
+                    return Err(file_upload_refused(&format!("pre-scan fill '{selector}'")));
+                }
             }
             if settles_navigation {
                 Self::wait_for_load(ws, session_id, Duration::from_secs(15)).await?;
@@ -3627,7 +3659,8 @@ impl ObscuraBridge {
         // en aval et releve d'un autre lot.
         return { src: el.getAttribute('src') || el.getAttribute('data') || el.src || '', carrier, alt, has_alt, is_decorative: !has_alt };
       });
-    const iframes = Array.from(document.querySelectorAll('iframe')).filter(outsideExcluded)
+    // `frame` too: a frameset page has frames to title (2.1, 2.2) but no iframe.
+    const iframes = Array.from(document.querySelectorAll('iframe, frame')).filter(outsideExcluded)
       .map(iframe => ({ src: iframe.src || null, title: iframe.title || null, has_title: iframe.hasAttribute('title') }));
     const media = Array.from(document.querySelectorAll('video, audio')).filter(outsideExcluded)
       .map(m => ({ media_type: m.tagName.toLowerCase(), has_captions: false, has_transcript: false, has_controls: m.hasAttribute('controls') }));
@@ -6082,6 +6115,43 @@ mod tests {
         let snippet = ObscuraBridge::fill_expression("#notes", value);
         // Interpolated as a JSON string literal: safe to embed, intact on read.
         assert!(snippet.contains(&serde_json::to_string(value).expect("value serializes")));
+    }
+
+    /// Runs the fill snippet in node on one stub element of `input_type`.
+    fn fill_on_stub(input_type: &str) -> Option<serde_json::Value> {
+        let stub = format!(
+            "globalThis.HTMLInputElement = function() {{}}; globalThis.HTMLTextAreaElement = function() {{}}; \
+             globalThis.InputEvent = globalThis.Event = function(t) {{ this.type = t; }}; \
+             const el = Object.create(HTMLInputElement.prototype); el.localName = 'input'; \
+             el.getAttribute = () => {input_type}; el.focus = () => {{}}; el.dispatchEvent = () => {{}}; \
+             Object.defineProperty(HTMLInputElement.prototype, 'value', {{ set(v) {{ this.written = v; }}, configurable: true }}); \
+             globalThis.document = {{ querySelector: () => el }}; \
+             JSON.stringify({{ ret: {snippet}, written: el.written ?? null }})",
+            input_type = serde_json::to_string(input_type).expect("type serializes"),
+            snippet = ObscuraBridge::fill_expression("#f", "secret.txt"),
+        );
+        eval_with_node(&stub)
+    }
+
+    #[test]
+    fn fill_snippet_refuses_file_inputs_without_writing() {
+        let Some(out) = fill_on_stub(" FILE ") else {
+            eprintln!("node unavailable; skipping");
+            return;
+        };
+        assert_eq!(out["ret"], FILE_UPLOAD_REFUSED);
+        assert!(
+            out["written"].is_null(),
+            "file input must stay untouched: {out}"
+        );
+        assert!(is_file_upload_refused(
+            &serde_json::json!({"result": {"value": out["ret"]}})
+        ));
+        assert!(file_upload_refused("x").contains("--allow-file-access"));
+
+        let text = fill_on_stub("text").expect("node ran once already");
+        assert_eq!(text["ret"], true);
+        assert_eq!(text["written"], "secret.txt");
     }
 
     /// Evaluates the generated `--eval` script the way the browser would and

@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Test 12.9 - modale qui retient le focus et se ferme par Échap</title>
+</head>
+<body>
+    <main>
+        <h1>Modale légitime</h1>
+        <a href="#avant">Avant</a>
+        <div role="dialog" aria-label="Aide" id="m"><button id="b" type="button">Fermer</button></div>
+    </main>
+    <script>
+var m=document.getElementById('m'),b=document.getElementById('b');
+b.addEventListener('blur',function(){setTimeout(function(){if(document.contains(m))b.focus();},0);});
+document.addEventListener('keydown',function(e){if(e.key==='Escape')m.remove();});
+    </script>
+</body>
+</html>

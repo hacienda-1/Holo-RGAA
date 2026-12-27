@@ -74,6 +74,37 @@ audit, 43 batches, 194 k input + 163 k output tokens, **0.45 €** on Mistral
 Large 4). Measure again before quoting a range for another provider or another
 site size.
 
+Per page, that run gives about 6 batches, 51 k tokens and 0.06 €. An audit of
+N pages on the same provider is therefore in the order of N × 0.06 €
+(0.60 € for 10 pages, 6 € for 100): an extrapolation from one site, not a
+measurement. Pages with fewer images, tables, forms or media cost less since
+the change below.
+
+### Which of the 32 criteria still reach the model
+
+`engine_plan.json` makes Holo the primary engine of 32 criteria. A third lever
+comes from `na_detection::detect_na`: in `owned` coverage, a criterion that
+the page proves inapplicable is no longer sent to the model (it used to be
+sent, then overwritten by `NotApplicable`, and a model `Fail` survived that
+overwrite). `exhaustive` coverage keeps asking, as a second opinion.
+
+| Group | Criteria | Skipped when the page has no |
+|---|---|---|
+| Images | 1.2, 1.3, 1.4, 1.5, 1.7, 1.8 | image or image carrier |
+| Frames | 2.2 | frame |
+| Media | 4.9 | media |
+| Tables | 5.2, 5.3, 5.5, 5.6 | table |
+| Forms | 11.2, 11.7, 11.9, 11.10, 11.11, 11.13 | form, field or button |
+| Every page | 3.1, 6.1, 7.1, 7.2, 8.4, 8.6, 8.8, 9.1, 9.2, 10.3, 10.9, 10.10, 12.3, 13.6 | — |
+
+None of the 32 can move entirely to a deterministic probe: each one keeps a
+relevance or visual judgment (`engine_plan.json`, column `holo`; detail in
+[sondes-partielles.md](sondes-partielles.md)). What a probe can still do is
+narrow the candidates, as above. The next candidates, each needing its own
+detector and fixtures: 7.2 (no script with an alternative), 8.8 (no `lang`
+attribute below `<html>`), 12.3 (no site map page), 13.6 (no cryptic content),
+10.9 and 10.10 (empty visual-cue inventory of `probe-10-9`).
+
 ## NVIDIA NIM (`integrate.api.nvidia.com`)
 
 | Setting | Value | Why |

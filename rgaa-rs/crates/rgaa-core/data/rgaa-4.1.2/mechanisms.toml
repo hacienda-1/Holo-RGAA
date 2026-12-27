@@ -1459,6 +1459,20 @@ fixtures  = ["12.9-no-trap-pass", "12.9-modal-escape-exit-pass", "12.9-escapable
 legacy    = false
 
 [[mechanism]]
+id        = "probe-12-9-refocus-trap"
+criterion = "12.9"
+kind      = "js-behavioural"
+engine    = "obscura"
+coverage  = "partial"
+# Async refocus traps (#802): after load each focusable gets focus, focus moves to the next
+# then the previous focusable; when the page pulls it back both times and Escape does not
+# release it, the element is a trap. Fail only: silence never proves the absence of a trap.
+tests     = ["1"]
+outcomes  = ["fail"]
+fixtures  = ["12.9-refocus-trap-fail", "12.9-refocus-modal-escape-pass", "12.9-refocus-cycle-pass", "12.9-refocus-hidden-neighbours-pass", "12.9-refocus-escape-releases-pass"]
+legacy    = false
+
+[[mechanism]]
 id        = "probe-4-12-keydown-sweep"
 criterion = "4.12"
 kind      = "js-behavioural"
