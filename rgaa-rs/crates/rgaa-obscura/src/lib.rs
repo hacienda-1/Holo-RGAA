@@ -637,7 +637,7 @@ impl ObscuraBridge {
         host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
     ) -> Result<NetworkCapture, String> {
         Ok(self
-            .capture_page(url, host_is_public, None, false)
+            .capture_page(url, host_is_public, None, false, None)
             .await?
             .avant)
     }
@@ -652,7 +652,7 @@ impl ObscuraBridge {
         script: &str,
     ) -> Result<(NetworkCapture, Option<serde_json::Value>), String> {
         let capture = self
-            .capture_page(url, host_is_public, Some(script), true)
+            .capture_page(url, host_is_public, Some(script), true, None)
             .await?;
         Ok((capture.avant, capture.resultat))
     }
@@ -667,7 +667,7 @@ impl ObscuraBridge {
         host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
         script: &str,
     ) -> Result<ActionCapture, String> {
-        self.capture_page(url, host_is_public, Some(script), false)
+        self.capture_page(url, host_is_public, Some(script), false, None)
             .await
     }
 
@@ -677,6 +677,7 @@ impl ObscuraBridge {
         host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
         script: Option<&str>,
         single_shot: bool,
+        analysis: Option<&mut Result<AnalysisPageCapture, ObscuraError>>,
     ) -> Result<ActionCapture, String> {
         let Some(host_is_public) = host_is_public else {
             return Ok(ActionCapture::default());
@@ -1083,6 +1084,15 @@ impl ObscuraBridge {
                     None,
                 )
             };
+            if let Some(output) = analysis {
+                *output = if loaded {
+                    Self::read_analysis_page(&mut ws, &session_id).await
+                } else {
+                    Err(ObscuraError::Navigation(
+                        "page did not finish loading".into(),
+                    ))
+                };
+            }
             Ok::<_, String>(ActionCapture {
                 avant,
                 resultat,
@@ -3222,7 +3232,33 @@ impl ObscuraBridge {
         Self::parse_scrape_results(&stdout)
     }
 
-    /// Captures one live page for a P-00 analysis plugin in one browser target.
+    /// Evaluates each qualified control against the same immutable page, in input order.
+    ///
+    /// # Errors
+    /// Returns the capture error before running any evaluator.
+    pub async fn evaluate_referentials<T>(
+        &self,
+        url: &str,
+        controls: impl IntoIterator<Item = rgaa_core::QualifiedId>,
+        mut evaluate: impl FnMut(&rgaa_core::QualifiedId, &AnalysisPageCapture) -> T,
+    ) -> Result<Vec<(rgaa_core::QualifiedId, T)>, ObscuraError> {
+        let mut controls = controls.into_iter().peekable();
+        if controls.peek().is_none() {
+            return Ok(Vec::new());
+        }
+        let page = self.capture_analysis_page(url).await?;
+        Ok(controls
+            .map(|id| {
+                let result = evaluate(&id, &page);
+                (id, result)
+            })
+            .collect())
+    }
+
+    /// Captures DOM, accessibility tree, screenshot and network in one navigation.
+    ///
+    /// # Errors
+    /// Returns an error for denied URLs, navigation failures or missing evidence.
     pub async fn capture_analysis_page(
         &self,
         url: &str,
@@ -3233,45 +3269,29 @@ impl ObscuraBridge {
         }
         .validate_supported()?;
 
-        let ws_url = self
-            .get_browser_ws_url()
+        let mut analysis = Err(ObscuraError::PolicyDenied("analysis host denied".into()));
+        let capture = self
+            .capture_page(
+                url,
+                Some(&public_capture_host),
+                None,
+                false,
+                Some(&mut analysis),
+            )
             .await
             .map_err(ObscuraError::CdpTransport)?;
-        let (mut ws, _) = connect_async(&ws_url)
-            .await
-            .map_err(|error| ObscuraError::CdpTransport(error.to_string()))?;
-        let target = Self::cdp_send(
-            &mut ws,
-            "Target.createTarget",
-            serde_json::json!({"url": url}),
-        )
-        .await
-        .map_err(ObscuraError::CdpTransport)?;
-        let target_id = target
-            .get("targetId")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| ObscuraError::CdpTransport("missing targetId".into()))?
-            .to_owned();
-        let session = Self::cdp_send(
-            &mut ws,
-            "Target.attachToTarget",
-            serde_json::json!({"targetId": target_id, "flatten": true}),
-        )
-        .await
-        .map_err(ObscuraError::CdpTransport)?;
-        let session_id = session
-            .get("sessionId")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| ObscuraError::CdpTransport("missing sessionId".into()))?
-            .to_owned();
+        let mut page = analysis?;
+        page.network = capture.avant;
+        Ok(page)
+    }
 
-        let captured = async {
-            Self::wait_for_load(&mut ws, &session_id, Duration::from_secs(15))
-                .await
-                .map_err(ObscuraError::Navigation)?;
-            let cdp_snapshot = Self::cdp_send_session(
-                &mut ws,
-                &session_id,
+    async fn read_analysis_page(
+        ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>,
+        session_id: &str,
+    ) -> Result<AnalysisPageCapture, ObscuraError> {
+        let cdp_snapshot = Self::cdp_send_session(
+                ws,
+                session_id,
                 "DOMSnapshot.captureSnapshot",
                 serde_json::json!({
                     "computedStyles": ["color", "backgroundColor", "fontSize", "fontWeight", "display", "visibility", "opacity", "position", "zIndex", "textDecoration", "cursor", "borderColor"],
@@ -3281,9 +3301,9 @@ impl ObscuraBridge {
             )
             .await
             .map_err(ObscuraError::CdpTransport)?;
-            let snapshot = Self::cdp_send_session(
-                &mut ws,
-                &session_id,
+        let snapshot = Self::cdp_send_session(
+                ws,
+                session_id,
                 "Runtime.evaluate",
                 serde_json::json!({
                     "expression": Self::build_page_context_script().replace("__RGAA_SEO_CAPTURE__", "false"),
@@ -3292,141 +3312,123 @@ impl ObscuraBridge {
             )
             .await
             .map_err(ObscuraError::CdpTransport)?;
-            if let Some(error) = snapshot.get("exceptionDetails") {
-                return Err(ObscuraError::Evaluation(error.to_string()));
-            }
-            let snapshot = snapshot
-                .get("result")
-                .and_then(|result| result.get("value"))
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| ObscuraError::Evaluation("DOM capture returned no value".into()))?;
-            let snapshot: serde_json::Value = serde_json::from_str(snapshot)
-                .map_err(|error| ObscuraError::Json(error.to_string()))?;
-            let mut snapshot = snapshot;
-            snapshot["cdp_snapshot"] = cdp_snapshot;
-
-            Self::cdp_send_session(
-                &mut ws,
-                &session_id,
-                "Accessibility.enable",
-                serde_json::json!({}),
-            )
-            .await
-            .map_err(ObscuraError::CdpTransport)?;
-            let ax = Self::cdp_send_session(
-                &mut ws,
-                &session_id,
-                "Accessibility.getFullAXTree",
-                serde_json::json!({}),
-            )
-            .await
-            .map_err(ObscuraError::CdpTransport)?;
-            let nodes = ax
-                .get("nodes")
-                .and_then(serde_json::Value::as_array)
-                .ok_or_else(|| ObscuraError::Json("AX tree has no nodes".into()))?;
-            let ax_tree = rgaa_analysis::AxTree {
-                nodes: nodes
-                    .iter()
-                    .map(|node| rgaa_analysis::AxNode {
-                        role: node
-                            .pointer("/role/value")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                        name: node
-                            .pointer("/name/value")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                    })
-                    .collect(),
-            };
-
-            let metrics = Self::cdp_send_session(
-                &mut ws,
-                &session_id,
-                "Page.getLayoutMetrics",
-                serde_json::json!({}),
-            )
-            .await
-            .map_err(ObscuraError::CdpTransport)?;
-            let content = metrics
-                .get("cssContentSize")
-                .ok_or_else(|| ObscuraError::Evidence("page content bounds unavailable".into()))?;
-            let width = content
-                .get("width")
-                .and_then(serde_json::Value::as_f64)
-                .unwrap_or(0.0);
-            let height = content
-                .get("height")
-                .and_then(serde_json::Value::as_f64)
-                .unwrap_or(0.0);
-            if width <= 0.0 || height <= 0.0 {
-                return Err(ObscuraError::Evidence("page content has no area".into()));
-            }
-            let screenshot = Self::cdp_send_session(
-                &mut ws,
-                &session_id,
-                "Page.captureScreenshot",
-                serde_json::json!({
-                    "format": "png",
-                    "captureBeyondViewport": true,
-                    "clip": {"x": 0, "y": 0, "width": width, "height": height, "scale": 1}
-                }),
-            )
-            .await
-            .map_err(ObscuraError::CdpTransport)?;
-            let encoded = screenshot
-                .get("data")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| ObscuraError::Evidence("screenshot data unavailable".into()))?;
-            let png = base64::engine::general_purpose::STANDARD
-                .decode(encoded)
-                .map_err(|error| {
-                    ObscuraError::Evidence(format!("invalid screenshot data: {error}"))
-                })?;
-            let rgba = image::load_from_memory(&png)
-                .map_err(|error| {
-                    ObscuraError::Evidence(format!("invalid screenshot image: {error}"))
-                })?
-                .to_rgba8();
-            let (width, height) = rgba.dimensions();
-            let dpr = snapshot
-                .get("dpr")
-                .and_then(serde_json::Value::as_f64)
-                .filter(|value| *value > 0.0)
-                .unwrap_or(1.0) as f32;
-            let network = self
-                .capture_network_with_cookies(url, Some(&public_capture_host))
-                .await
-                .map_err(ObscuraError::Evidence)?;
-
-            Ok(AnalysisPageCapture {
-                dom_snapshot: rgaa_analysis::DomSnapshot::new(snapshot.to_string()),
-                ax_tree,
-                screenshot: rgaa_analysis::RgbaImage {
-                    width,
-                    height,
-                    pixels: rgba.into_raw(),
-                },
-                dpr,
-                lang_declared: snapshot
-                    .get("lang")
-                    .and_then(serde_json::Value::as_str)
-                    .filter(|lang| !lang.is_empty())
-                    .map(str::to_owned),
-                network,
-            })
+        if let Some(error) = snapshot.get("exceptionDetails") {
+            return Err(ObscuraError::Evaluation(error.to_string()));
         }
-        .await;
+        let snapshot = snapshot
+            .get("result")
+            .and_then(|result| result.get("value"))
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| ObscuraError::Evaluation("DOM capture returned no value".into()))?;
+        let snapshot: serde_json::Value = serde_json::from_str(snapshot)
+            .map_err(|error| ObscuraError::Json(error.to_string()))?;
+        let mut snapshot = snapshot;
+        snapshot["cdp_snapshot"] = cdp_snapshot;
 
-        let cleanup = Self::cleanup_target(&mut ws, &session_id, &target_id).await;
-        match (captured, cleanup) {
-            (Ok(capture), Ok(())) => Ok(capture),
-            (Ok(_), Err(error)) => Err(ObscuraError::CdpTransport(error)),
-            (Err(error), _) => Err(error),
+        Self::cdp_send_session(
+            ws,
+            session_id,
+            "Accessibility.enable",
+            serde_json::json!({}),
+        )
+        .await
+        .map_err(ObscuraError::CdpTransport)?;
+        let ax = Self::cdp_send_session(
+            ws,
+            session_id,
+            "Accessibility.getFullAXTree",
+            serde_json::json!({}),
+        )
+        .await
+        .map_err(ObscuraError::CdpTransport)?;
+        let nodes = ax
+            .get("nodes")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| ObscuraError::Json("AX tree has no nodes".into()))?;
+        let ax_tree = rgaa_analysis::AxTree {
+            nodes: nodes
+                .iter()
+                .map(|node| rgaa_analysis::AxNode {
+                    role: node
+                        .pointer("/role/value")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    name: node
+                        .pointer("/name/value")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                })
+                .collect(),
+        };
+
+        let metrics = Self::cdp_send_session(
+            ws,
+            session_id,
+            "Page.getLayoutMetrics",
+            serde_json::json!({}),
+        )
+        .await
+        .map_err(ObscuraError::CdpTransport)?;
+        let content = metrics
+            .get("cssContentSize")
+            .ok_or_else(|| ObscuraError::Evidence("page content bounds unavailable".into()))?;
+        let width = content
+            .get("width")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0);
+        let height = content
+            .get("height")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0);
+        if width <= 0.0 || height <= 0.0 {
+            return Err(ObscuraError::Evidence("page content has no area".into()));
         }
+        let screenshot = Self::cdp_send_session(
+            ws,
+            session_id,
+            "Page.captureScreenshot",
+            serde_json::json!({
+                "format": "png",
+                "captureBeyondViewport": true,
+                "clip": {"x": 0, "y": 0, "width": width, "height": height, "scale": 1}
+            }),
+        )
+        .await
+        .map_err(ObscuraError::CdpTransport)?;
+        let encoded = screenshot
+            .get("data")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| ObscuraError::Evidence("screenshot data unavailable".into()))?;
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|error| ObscuraError::Evidence(format!("invalid screenshot data: {error}")))?;
+        let rgba = image::load_from_memory(&png)
+            .map_err(|error| ObscuraError::Evidence(format!("invalid screenshot image: {error}")))?
+            .to_rgba8();
+        let (width, height) = rgba.dimensions();
+        let dpr = snapshot
+            .get("dpr")
+            .and_then(serde_json::Value::as_f64)
+            .filter(|value| *value > 0.0)
+            .unwrap_or(1.0) as f32;
+        Ok(AnalysisPageCapture {
+            dom_snapshot: rgaa_analysis::DomSnapshot::new(snapshot.to_string()),
+            ax_tree,
+            screenshot: rgaa_analysis::RgbaImage {
+                width,
+                height,
+                pixels: rgba.into_raw(),
+            },
+            dpr,
+            lang_declared: snapshot
+                .get("lang")
+                .and_then(serde_json::Value::as_str)
+                .filter(|lang| !lang.is_empty())
+                .map(str::to_owned),
+            network: NetworkCapture::default(),
+        })
     }
 
     /// Parse the real Obscura `scrape` output: a single JSON object containing a
