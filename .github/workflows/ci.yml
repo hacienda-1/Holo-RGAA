@@ -774,6 +774,10 @@ jobs:
             -E 'test(lazy_obscura_restarts_after_server_is_stopped)'
           OBSCURA_WORKERS=4 cargo nextest run -p rgaa-obscura --no-tests=fail --test-threads 1 \
             -E 'test(stop_server_stops_server_and_worker_processes)'
+          # Parcours de remédiation au contrat MCP (#515) : `explore` passe par
+          # agent-browser (npx, version épinglée) sur le même Obscura.
+          RGAA_OBSCURA_BIN="$GITHUB_WORKSPACE/obscura" cargo nextest run -p rgaa-mcp \
+            --features dev-explore --no-tests=fail --test-threads 1 --test remediation_flow
       - name: Run registry fixture classification
         env:
           RUN_E2E: "1"
