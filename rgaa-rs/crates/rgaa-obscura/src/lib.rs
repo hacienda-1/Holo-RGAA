@@ -196,6 +196,30 @@ const EMBEDDED_AXE_CORE: &str = include_str!("../assets/axe-core-4.9.1.min.js");
 /// `install.sh` / `install.ps1` and the e2e gate in `ci.yml`.
 const OBSCURA_PINNED_VERSION: &str = "obscura 0.2.4";
 
+/// Value a fill snippet returns instead of writing into `<input type=file>`.
+pub(crate) const FILE_UPLOAD_REFUSED: &str = "rgaa:file-upload-refused";
+
+/// JS test, on `el`, for a file input: a fill there would be an upload.
+pub(crate) const IS_FILE_INPUT_JS: &str =
+    "(el.localName === 'input' && String(el.getAttribute('type') || '').trim().toLowerCase() === 'file')";
+
+/// True when a `Runtime.evaluate` / `callFunctionOn` result is the refusal sentinel.
+pub(crate) fn is_file_upload_refused(result: &serde_json::Value) -> bool {
+    result
+        .pointer("/result/value")
+        .and_then(serde_json::Value::as_str)
+        == Some(FILE_UPLOAD_REFUSED)
+}
+
+/// Actionable error for a fill that targets a file input.
+pub(crate) fn file_upload_refused(target: &str) -> String {
+    format!(
+        "file upload refused on {target}: Obscura only accepts uploads when started with \
+         --allow-file-access, which rgaa never enables. Remove the fill on this file input, \
+         or upload the file by hand and audit the resulting page."
+    )
+}
+
 /// Maximum axe selectors retained per crawled page for transverse matching.
 pub const MAX_TRANSVERSE_TARGETS_PER_PAGE: usize = 32;
 /// Maximum selector length accepted for transverse matching.
@@ -615,7 +639,7 @@ impl ObscuraBridge {
         host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
     ) -> Result<NetworkCapture, String> {
         Ok(self
-            .capture_page(url, host_is_public, None, false)
+            .capture_page(url, host_is_public, None, false, None)
             .await?
             .avant)
     }
@@ -630,7 +654,7 @@ impl ObscuraBridge {
         script: &str,
     ) -> Result<(NetworkCapture, Option<serde_json::Value>), String> {
         let capture = self
-            .capture_page(url, host_is_public, Some(script), true)
+            .capture_page(url, host_is_public, Some(script), true, None)
             .await?;
         Ok((capture.avant, capture.resultat))
     }
@@ -645,7 +669,7 @@ impl ObscuraBridge {
         host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
         script: &str,
     ) -> Result<ActionCapture, String> {
-        self.capture_page(url, host_is_public, Some(script), false)
+        self.capture_page(url, host_is_public, Some(script), false, None)
             .await
     }
 
@@ -655,6 +679,7 @@ impl ObscuraBridge {
         host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
         script: Option<&str>,
         single_shot: bool,
+        analysis: Option<&mut Result<AnalysisPageCapture, ObscuraError>>,
     ) -> Result<ActionCapture, String> {
         let Some(host_is_public) = host_is_public else {
             return Ok(ActionCapture::default());
@@ -1061,6 +1086,15 @@ impl ObscuraBridge {
                     None,
                 )
             };
+            if let Some(output) = analysis {
+                *output = if loaded {
+                    Self::read_analysis_page(&mut ws, &session_id).await
+                } else {
+                    Err(ObscuraError::Navigation(
+                        "page did not finish loading".into(),
+                    ))
+                };
+            }
             Ok::<_, String>(ActionCapture {
                 avant,
                 resultat,
@@ -1730,8 +1764,11 @@ impl ObscuraBridge {
         // the invariant instead of silently injecting an empty string.
         let selector = serde_json::to_string(selector).expect("selector must serialize as JSON");
         let value = serde_json::to_string(value).expect("value must serialize as JSON");
+        let refused =
+            serde_json::to_string(FILE_UPLOAD_REFUSED).expect("sentinel must serialize as JSON");
         format!(
             "(() => {{ const el = document.querySelector({selector}); if (!el) throw new Error('pre-scan selector not found'); \
+            if ({IS_FILE_INPUT_JS}) return {refused}; \
             if (typeof el.focus === 'function') el.focus(); \
             const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : (el instanceof HTMLInputElement ? HTMLInputElement.prototype : null); \
             const setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value').set : null; \
@@ -1792,6 +1829,11 @@ impl ObscuraBridge {
             .await?;
             if result.get("exceptionDetails").is_some() {
                 return Err("pre-scan action evaluation failed".into());
+            }
+            if let PreScanAction::Fill { selector, .. } = action {
+                if is_file_upload_refused(&result) {
+                    return Err(file_upload_refused(&format!("pre-scan fill '{selector}'")));
+                }
             }
             if settles_navigation {
                 Self::wait_for_load(ws, session_id, Duration::from_secs(15)).await?;
@@ -3192,7 +3234,33 @@ impl ObscuraBridge {
         Self::parse_scrape_results(&stdout)
     }
 
-    /// Captures one live page for a P-00 analysis plugin in one browser target.
+    /// Evaluates each qualified control against the same immutable page, in input order.
+    ///
+    /// # Errors
+    /// Returns the capture error before running any evaluator.
+    pub async fn evaluate_referentials<T>(
+        &self,
+        url: &str,
+        controls: impl IntoIterator<Item = rgaa_core::QualifiedId>,
+        mut evaluate: impl FnMut(&rgaa_core::QualifiedId, &AnalysisPageCapture) -> T,
+    ) -> Result<Vec<(rgaa_core::QualifiedId, T)>, ObscuraError> {
+        let mut controls = controls.into_iter().peekable();
+        if controls.peek().is_none() {
+            return Ok(Vec::new());
+        }
+        let page = self.capture_analysis_page(url).await?;
+        Ok(controls
+            .map(|id| {
+                let result = evaluate(&id, &page);
+                (id, result)
+            })
+            .collect())
+    }
+
+    /// Captures DOM, accessibility tree, screenshot and network in one navigation.
+    ///
+    /// # Errors
+    /// Returns an error for denied URLs, navigation failures or missing evidence.
     pub async fn capture_analysis_page(
         &self,
         url: &str,
@@ -3203,45 +3271,29 @@ impl ObscuraBridge {
         }
         .validate_supported()?;
 
-        let ws_url = self
-            .get_browser_ws_url()
+        let mut analysis = Err(ObscuraError::PolicyDenied("analysis host denied".into()));
+        let capture = self
+            .capture_page(
+                url,
+                Some(&public_capture_host),
+                None,
+                false,
+                Some(&mut analysis),
+            )
             .await
             .map_err(ObscuraError::CdpTransport)?;
-        let (mut ws, _) = connect_async(&ws_url)
-            .await
-            .map_err(|error| ObscuraError::CdpTransport(error.to_string()))?;
-        let target = Self::cdp_send(
-            &mut ws,
-            "Target.createTarget",
-            serde_json::json!({"url": url}),
-        )
-        .await
-        .map_err(ObscuraError::CdpTransport)?;
-        let target_id = target
-            .get("targetId")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| ObscuraError::CdpTransport("missing targetId".into()))?
-            .to_owned();
-        let session = Self::cdp_send(
-            &mut ws,
-            "Target.attachToTarget",
-            serde_json::json!({"targetId": target_id, "flatten": true}),
-        )
-        .await
-        .map_err(ObscuraError::CdpTransport)?;
-        let session_id = session
-            .get("sessionId")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| ObscuraError::CdpTransport("missing sessionId".into()))?
-            .to_owned();
+        let mut page = analysis?;
+        page.network = capture.avant;
+        Ok(page)
+    }
 
-        let captured = async {
-            Self::wait_for_load(&mut ws, &session_id, Duration::from_secs(15))
-                .await
-                .map_err(ObscuraError::Navigation)?;
-            let cdp_snapshot = Self::cdp_send_session(
-                &mut ws,
-                &session_id,
+    async fn read_analysis_page(
+        ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>,
+        session_id: &str,
+    ) -> Result<AnalysisPageCapture, ObscuraError> {
+        let cdp_snapshot = Self::cdp_send_session(
+                ws,
+                session_id,
                 "DOMSnapshot.captureSnapshot",
                 serde_json::json!({
                     "computedStyles": ["color", "backgroundColor", "fontSize", "fontWeight", "display", "visibility", "opacity", "position", "zIndex", "textDecoration", "cursor", "borderColor"],
@@ -3251,9 +3303,9 @@ impl ObscuraBridge {
             )
             .await
             .map_err(ObscuraError::CdpTransport)?;
-            let snapshot = Self::cdp_send_session(
-                &mut ws,
-                &session_id,
+        let snapshot = Self::cdp_send_session(
+                ws,
+                session_id,
                 "Runtime.evaluate",
                 serde_json::json!({
                     "expression": Self::build_page_context_script().replace("__RGAA_SEO_CAPTURE__", "false"),
@@ -3262,141 +3314,123 @@ impl ObscuraBridge {
             )
             .await
             .map_err(ObscuraError::CdpTransport)?;
-            if let Some(error) = snapshot.get("exceptionDetails") {
-                return Err(ObscuraError::Evaluation(error.to_string()));
-            }
-            let snapshot = snapshot
-                .get("result")
-                .and_then(|result| result.get("value"))
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| ObscuraError::Evaluation("DOM capture returned no value".into()))?;
-            let snapshot: serde_json::Value = serde_json::from_str(snapshot)
-                .map_err(|error| ObscuraError::Json(error.to_string()))?;
-            let mut snapshot = snapshot;
-            snapshot["cdp_snapshot"] = cdp_snapshot;
-
-            Self::cdp_send_session(
-                &mut ws,
-                &session_id,
-                "Accessibility.enable",
-                serde_json::json!({}),
-            )
-            .await
-            .map_err(ObscuraError::CdpTransport)?;
-            let ax = Self::cdp_send_session(
-                &mut ws,
-                &session_id,
-                "Accessibility.getFullAXTree",
-                serde_json::json!({}),
-            )
-            .await
-            .map_err(ObscuraError::CdpTransport)?;
-            let nodes = ax
-                .get("nodes")
-                .and_then(serde_json::Value::as_array)
-                .ok_or_else(|| ObscuraError::Json("AX tree has no nodes".into()))?;
-            let ax_tree = rgaa_analysis::AxTree {
-                nodes: nodes
-                    .iter()
-                    .map(|node| rgaa_analysis::AxNode {
-                        role: node
-                            .pointer("/role/value")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                        name: node
-                            .pointer("/name/value")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                    })
-                    .collect(),
-            };
-
-            let metrics = Self::cdp_send_session(
-                &mut ws,
-                &session_id,
-                "Page.getLayoutMetrics",
-                serde_json::json!({}),
-            )
-            .await
-            .map_err(ObscuraError::CdpTransport)?;
-            let content = metrics
-                .get("cssContentSize")
-                .ok_or_else(|| ObscuraError::Evidence("page content bounds unavailable".into()))?;
-            let width = content
-                .get("width")
-                .and_then(serde_json::Value::as_f64)
-                .unwrap_or(0.0);
-            let height = content
-                .get("height")
-                .and_then(serde_json::Value::as_f64)
-                .unwrap_or(0.0);
-            if width <= 0.0 || height <= 0.0 {
-                return Err(ObscuraError::Evidence("page content has no area".into()));
-            }
-            let screenshot = Self::cdp_send_session(
-                &mut ws,
-                &session_id,
-                "Page.captureScreenshot",
-                serde_json::json!({
-                    "format": "png",
-                    "captureBeyondViewport": true,
-                    "clip": {"x": 0, "y": 0, "width": width, "height": height, "scale": 1}
-                }),
-            )
-            .await
-            .map_err(ObscuraError::CdpTransport)?;
-            let encoded = screenshot
-                .get("data")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| ObscuraError::Evidence("screenshot data unavailable".into()))?;
-            let png = base64::engine::general_purpose::STANDARD
-                .decode(encoded)
-                .map_err(|error| {
-                    ObscuraError::Evidence(format!("invalid screenshot data: {error}"))
-                })?;
-            let rgba = image::load_from_memory(&png)
-                .map_err(|error| {
-                    ObscuraError::Evidence(format!("invalid screenshot image: {error}"))
-                })?
-                .to_rgba8();
-            let (width, height) = rgba.dimensions();
-            let dpr = snapshot
-                .get("dpr")
-                .and_then(serde_json::Value::as_f64)
-                .filter(|value| *value > 0.0)
-                .unwrap_or(1.0) as f32;
-            let network = self
-                .capture_network_with_cookies(url, Some(&public_capture_host))
-                .await
-                .map_err(ObscuraError::Evidence)?;
-
-            Ok(AnalysisPageCapture {
-                dom_snapshot: rgaa_analysis::DomSnapshot::new(snapshot.to_string()),
-                ax_tree,
-                screenshot: rgaa_analysis::RgbaImage {
-                    width,
-                    height,
-                    pixels: rgba.into_raw(),
-                },
-                dpr,
-                lang_declared: snapshot
-                    .get("lang")
-                    .and_then(serde_json::Value::as_str)
-                    .filter(|lang| !lang.is_empty())
-                    .map(str::to_owned),
-                network,
-            })
+        if let Some(error) = snapshot.get("exceptionDetails") {
+            return Err(ObscuraError::Evaluation(error.to_string()));
         }
-        .await;
+        let snapshot = snapshot
+            .get("result")
+            .and_then(|result| result.get("value"))
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| ObscuraError::Evaluation("DOM capture returned no value".into()))?;
+        let snapshot: serde_json::Value = serde_json::from_str(snapshot)
+            .map_err(|error| ObscuraError::Json(error.to_string()))?;
+        let mut snapshot = snapshot;
+        snapshot["cdp_snapshot"] = cdp_snapshot;
 
-        let cleanup = Self::cleanup_target(&mut ws, &session_id, &target_id).await;
-        match (captured, cleanup) {
-            (Ok(capture), Ok(())) => Ok(capture),
-            (Ok(_), Err(error)) => Err(ObscuraError::CdpTransport(error)),
-            (Err(error), _) => Err(error),
+        Self::cdp_send_session(
+            ws,
+            session_id,
+            "Accessibility.enable",
+            serde_json::json!({}),
+        )
+        .await
+        .map_err(ObscuraError::CdpTransport)?;
+        let ax = Self::cdp_send_session(
+            ws,
+            session_id,
+            "Accessibility.getFullAXTree",
+            serde_json::json!({}),
+        )
+        .await
+        .map_err(ObscuraError::CdpTransport)?;
+        let nodes = ax
+            .get("nodes")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| ObscuraError::Json("AX tree has no nodes".into()))?;
+        let ax_tree = rgaa_analysis::AxTree {
+            nodes: nodes
+                .iter()
+                .map(|node| rgaa_analysis::AxNode {
+                    role: node
+                        .pointer("/role/value")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    name: node
+                        .pointer("/name/value")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                })
+                .collect(),
+        };
+
+        let metrics = Self::cdp_send_session(
+            ws,
+            session_id,
+            "Page.getLayoutMetrics",
+            serde_json::json!({}),
+        )
+        .await
+        .map_err(ObscuraError::CdpTransport)?;
+        let content = metrics
+            .get("cssContentSize")
+            .ok_or_else(|| ObscuraError::Evidence("page content bounds unavailable".into()))?;
+        let width = content
+            .get("width")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0);
+        let height = content
+            .get("height")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0);
+        if width <= 0.0 || height <= 0.0 {
+            return Err(ObscuraError::Evidence("page content has no area".into()));
         }
+        let screenshot = Self::cdp_send_session(
+            ws,
+            session_id,
+            "Page.captureScreenshot",
+            serde_json::json!({
+                "format": "png",
+                "captureBeyondViewport": true,
+                "clip": {"x": 0, "y": 0, "width": width, "height": height, "scale": 1}
+            }),
+        )
+        .await
+        .map_err(ObscuraError::CdpTransport)?;
+        let encoded = screenshot
+            .get("data")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| ObscuraError::Evidence("screenshot data unavailable".into()))?;
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|error| ObscuraError::Evidence(format!("invalid screenshot data: {error}")))?;
+        let rgba = image::load_from_memory(&png)
+            .map_err(|error| ObscuraError::Evidence(format!("invalid screenshot image: {error}")))?
+            .to_rgba8();
+        let (width, height) = rgba.dimensions();
+        let dpr = snapshot
+            .get("dpr")
+            .and_then(serde_json::Value::as_f64)
+            .filter(|value| *value > 0.0)
+            .unwrap_or(1.0) as f32;
+        Ok(AnalysisPageCapture {
+            dom_snapshot: rgaa_analysis::DomSnapshot::new(snapshot.to_string()),
+            ax_tree,
+            screenshot: rgaa_analysis::RgbaImage {
+                width,
+                height,
+                pixels: rgba.into_raw(),
+            },
+            dpr,
+            lang_declared: snapshot
+                .get("lang")
+                .and_then(serde_json::Value::as_str)
+                .filter(|lang| !lang.is_empty())
+                .map(str::to_owned),
+            network: NetworkCapture::default(),
+        })
     }
 
     /// Parse the real Obscura `scrape` output: a single JSON object containing a
@@ -3627,7 +3661,8 @@ impl ObscuraBridge {
         // en aval et releve d'un autre lot.
         return { src: el.getAttribute('src') || el.getAttribute('data') || el.src || '', carrier, alt, has_alt, is_decorative: !has_alt };
       });
-    const iframes = Array.from(document.querySelectorAll('iframe')).filter(outsideExcluded)
+    // `frame` too: a frameset page has frames to title (2.1, 2.2) but no iframe.
+    const iframes = Array.from(document.querySelectorAll('iframe, frame')).filter(outsideExcluded)
       .map(iframe => ({ src: iframe.src || null, title: iframe.title || null, has_title: iframe.hasAttribute('title') }));
     const media = Array.from(document.querySelectorAll('video, audio')).filter(outsideExcluded)
       .map(m => ({ media_type: m.tagName.toLowerCase(), has_captions: false, has_transcript: false, has_controls: m.hasAttribute('controls') }));
@@ -6082,6 +6117,43 @@ mod tests {
         let snippet = ObscuraBridge::fill_expression("#notes", value);
         // Interpolated as a JSON string literal: safe to embed, intact on read.
         assert!(snippet.contains(&serde_json::to_string(value).expect("value serializes")));
+    }
+
+    /// Runs the fill snippet in node on one stub element of `input_type`.
+    fn fill_on_stub(input_type: &str) -> Option<serde_json::Value> {
+        let stub = format!(
+            "globalThis.HTMLInputElement = function() {{}}; globalThis.HTMLTextAreaElement = function() {{}}; \
+             globalThis.InputEvent = globalThis.Event = function(t) {{ this.type = t; }}; \
+             const el = Object.create(HTMLInputElement.prototype); el.localName = 'input'; \
+             el.getAttribute = () => {input_type}; el.focus = () => {{}}; el.dispatchEvent = () => {{}}; \
+             Object.defineProperty(HTMLInputElement.prototype, 'value', {{ set(v) {{ this.written = v; }}, configurable: true }}); \
+             globalThis.document = {{ querySelector: () => el }}; \
+             JSON.stringify({{ ret: {snippet}, written: el.written ?? null }})",
+            input_type = serde_json::to_string(input_type).expect("type serializes"),
+            snippet = ObscuraBridge::fill_expression("#f", "secret.txt"),
+        );
+        eval_with_node(&stub)
+    }
+
+    #[test]
+    fn fill_snippet_refuses_file_inputs_without_writing() {
+        let Some(out) = fill_on_stub(" FILE ") else {
+            eprintln!("node unavailable; skipping");
+            return;
+        };
+        assert_eq!(out["ret"], FILE_UPLOAD_REFUSED);
+        assert!(
+            out["written"].is_null(),
+            "file input must stay untouched: {out}"
+        );
+        assert!(is_file_upload_refused(
+            &serde_json::json!({"result": {"value": out["ret"]}})
+        ));
+        assert!(file_upload_refused("x").contains("--allow-file-access"));
+
+        let text = fill_on_stub("text").expect("node ran once already");
+        assert_eq!(text["ret"], true);
+        assert_eq!(text["written"], "secret.txt");
     }
 
     /// Evaluates the generated `--eval` script the way the browser would and

@@ -118,7 +118,7 @@ const FORM_ROLES: &[&str] = &[
 const MEDIA_CARRIERS: &[&str] = &[
     "video", "audio", "object", "embed", "iframe", "svg", "canvas",
 ];
-const IFRAME_CARRIERS: &[&str] = &["iframe"];
+const IFRAME_CARRIERS: &[&str] = &["iframe", "frame"];
 
 /// Detect which RGAA criteria are not applicable based on *observed* page context.
 ///
@@ -170,11 +170,12 @@ pub fn detect_na(page_context: &serde_json::Value) -> HashMap<&'static str, bool
         }
     }
 
-    // 2.1 frames.
+    // 2.1-2.2 frames: 2.2 judges the title of a frame, so it needs one too.
     if explicitly_empty(page_context, "iframes")
         && !carrier_present(page_context, IFRAME_CARRIERS, &[])
     {
         mark_na(2, 1);
+        mark_na(2, 2);
     }
 
     // 4.x media criteria 4.1-4.13, temporal (video/audio) and non temporal
@@ -235,8 +236,22 @@ mod tests {
         assert_eq!(na.get("5.1"), Some(&false));
         // iframes absent
         assert_eq!(na.get("2.1"), Some(&false));
+        assert_eq!(na.get("2.2"), Some(&false));
         // media absent
         assert_eq!(na.get("4.1"), Some(&false));
+    }
+
+    /// A frameset page has `<frame>` elements and no `<iframe>`: 2.1 and 2.2
+    /// still apply.
+    #[test]
+    fn legacy_frames_keep_2_1_and_2_2_applicable() {
+        let context = serde_json::json!({
+            "iframes": [],
+            "nodes": [{"tag": "frame"}]
+        });
+        let na = detect_na(&context);
+        assert_eq!(na.get("2.1"), Some(&true));
+        assert_eq!(na.get("2.2"), Some(&true));
     }
 
     #[test]

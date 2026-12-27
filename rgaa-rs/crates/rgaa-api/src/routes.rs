@@ -764,7 +764,7 @@ fn map_storage_error(error: StorageError) -> StatusCode {
     match error {
         StorageError::NotFound(_) => StatusCode::NOT_FOUND,
         StorageError::Conflict(_) => StatusCode::CONFLICT,
-        StorageError::InvalidAuditId => StatusCode::BAD_REQUEST,
+        StorageError::InvalidAuditId | StorageError::InvalidBundle(_) => StatusCode::BAD_REQUEST,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }

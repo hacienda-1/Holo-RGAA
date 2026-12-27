@@ -9437,6 +9437,7 @@ dependencies = [
  "subtle",
  "thiserror 2.0.21",
  "toml",
+ "uuid",
 ]
 
 [[package]]
@@ -9556,6 +9557,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "cap-fs-ext",
  "cap-std",
  "chrono",
  "csv",
@@ -9586,6 +9588,7 @@ dependencies = [
  "rgaa-research",
  "rgaa-seo",
  "rgaa-spider",
+ "rgaa-test-corpus",
  "rmcp",
  "schemars 1.2.3",
  "serde",
@@ -9638,10 +9641,13 @@ dependencies = [
  "libc",
  "obscura",
  "reqwest 0.12.28",
+ "reqwest 0.13.5",
  "rgaa-analysis",
+ "rgaa-analysis-contrast",
  "rgaa-core",
  "rgaa-holo",
  "rgaa-rules",
+ "rgaa-spider",
  "rgaa-test-corpus",
  "serde",
  "serde_json",
