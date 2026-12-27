@@ -12,6 +12,7 @@ use tokio::{
 use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
 
 static E2E_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static DOCUMENT_HITS: AtomicUsize = AtomicUsize::new(0);
 static CACHE_HITS: AtomicUsize = AtomicUsize::new(0);
 
 type BrowserSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -137,6 +138,9 @@ fn serve_on(listener: TcpListener, port: u16) -> std::thread::JoinHandle<()> {
                 .split_whitespace()
                 .nth(1)
                 .and_then(|target| target.strip_prefix('/'));
+            if path == Some("network-capture.html") {
+                DOCUMENT_HITS.fetch_add(1, Ordering::Relaxed);
+            }
             if path == Some("redirect-host") {
                 let response = format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.2:{port}/network-capture-redirected.html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 let _ = stream.write_all(response.as_bytes());
@@ -214,6 +218,37 @@ fn fixture_server_serves_only_known_routes_on_both_loopback_hosts() {
         assert!(unknown.starts_with("HTTP/1.1 404 Not Found\r\n"));
         assert!(unknown.ends_with("\r\n\r\n"));
     }
+}
+
+#[tokio::test]
+async fn one_navigation_for_multiple_referentials() {
+    if !rgaa_test_corpus::e2e::enabled("one_navigation_for_multiple_referentials") {
+        return;
+    }
+    let _guard = E2E_LOCK.lock().await;
+    rgaa_test_corpus::e2e::allow_private_network();
+    let (port, _server) = serve();
+    let mut bridge = ObscuraBridge::new().with_ephemeral_port().unwrap();
+    bridge.start_server().await.unwrap();
+    DOCUMENT_HITS.store(0, Ordering::Relaxed);
+    let url = format!("http://127.0.0.1:{port}/network-capture.html");
+    let ids = ["rgaa:1.1", "rgesn:1.1"].map(|id| id.parse().unwrap());
+    let results = bridge
+        .evaluate_referentials(&url, ids, |id, page| {
+            assert!(!page.screenshot.pixels.is_empty());
+            match id.referential() {
+                "rgaa" => page.lang_declared.as_deref() == Some("fr"),
+                "rgesn" => page.network.requests.iter().any(|r| r.url == url),
+                _ => unreachable!(),
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(DOCUMENT_HITS.load(Ordering::Relaxed), 1);
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].0.to_string(), "rgaa:1.1");
+    assert_eq!(results[1].0.to_string(), "rgesn:1.1");
+    assert!(results.iter().all(|(_, observed)| *observed));
 }
 
 #[tokio::test]
