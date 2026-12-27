@@ -95,6 +95,10 @@ pub struct AuditRequest {
     pub audit_type: AuditType,
     #[serde(default = "default_domains")]
     pub domains: Vec<rgaa_core::AuditDomain>,
+    /// P-00 analysis plugins to run on every page; their proofs are read back
+    /// with `GET /audit/:id/preuves` and never set a status.
+    #[serde(default)]
+    pub plugins: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -166,10 +170,13 @@ pub async fn run_audit(
             rgaa_core::autorisation::Action::Collecter,
         )?;
     }
+    rgaa_orchestrator::analysis_plugins::verifier_demandes(&payload.plugins)
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
     validate_audit_url(&payload.url).await?;
     let config = CrawlConfig {
         audit_type: payload.audit_type,
         domains: payload.domains,
+        plugins: payload.plugins,
         ..CrawlConfig::default()
     };
     let result = state
@@ -214,6 +221,38 @@ pub async fn get_audit(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .map(|r| Json(AuditResponse::from(r)))
         .ok_or(StatusCode::NOT_FOUND)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PreuvesQuery {
+    pub plugin: Option<String>,
+}
+
+/// `GET /audit/:id/preuves?plugin=` — the analysis-plugin proofs stored with
+/// an audit (P-00 §7), optionally for one plugin. Same tenant scope as
+/// `GET /audit/:id`; another tenant's id is a 404.
+pub async fn get_audit_preuves(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(audit_id): Path<String>,
+    Query(query): Query<PreuvesQuery>,
+) -> Result<Json<Vec<serde_json::Value>>, StatusCode> {
+    ensure_audit_read(&state, &auth, &audit_id).await?;
+    let audit = state
+        .storage
+        .get_audit_for_org(auth.org_id, &audit_id)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let preuves = audit
+        .preuves_plugins
+        .into_iter()
+        .filter(|preuve| match query.plugin.as_deref() {
+            Some(plugin) => preuve.get("plugin").and_then(|id| id.as_str()) == Some(plugin),
+            None => true,
+        })
+        .collect();
+    Ok(Json(preuves))
 }
 
 pub async fn list_criteria() -> Json<Vec<CriteriaResponse>> {
@@ -429,6 +468,7 @@ mod tests {
             audit_complete: false,
             audit_type: rgaa_core::AuditType::Complet,
             domain_observations: Vec::new(),
+            preuves_plugins: Vec::new(),
         };
 
         let response = AuditResponse::from(result.clone());
@@ -469,6 +509,7 @@ mod tests {
             audit_complete: true,
             audit_type: rgaa_core::AuditType::Rapide,
             domain_observations: Vec::new(),
+            preuves_plugins: Vec::new(),
         };
         let response = AuditResponse::from(result.clone());
         assert_eq!(

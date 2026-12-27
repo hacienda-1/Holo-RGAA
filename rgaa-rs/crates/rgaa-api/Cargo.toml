@@ -9,6 +9,21 @@ edition = "2021"
 name = "rgaa-api"
 path = "src/main.rs"
 
+# Plugins sans modèle à télécharger par défaut (P-00 §3).
+[features]
+default = ["plugin-echo", "plugin-contrast", "plugin-colorvision", "plugin-lang", "plugin-layout"]
+plugin-echo = ["rgaa-orchestrator/plugin-echo"]
+plugin-contrast = ["rgaa-orchestrator/plugin-contrast"]
+plugin-colorvision = ["rgaa-orchestrator/plugin-colorvision"]
+plugin-images = ["rgaa-orchestrator/plugin-images"]
+plugin-media = ["rgaa-orchestrator/plugin-media"]
+plugin-motion = ["rgaa-orchestrator/plugin-motion"]
+plugin-lang = ["rgaa-orchestrator/plugin-lang"]
+plugin-layout = ["rgaa-orchestrator/plugin-layout"]
+plugin-text = ["rgaa-orchestrator/plugin-text"]
+plugin-research = ["rgaa-orchestrator/plugin-research"]
+plugins-all = ["plugin-echo", "plugin-contrast", "plugin-colorvision", "plugin-images", "plugin-media", "plugin-motion", "plugin-lang", "plugin-layout", "plugin-text", "plugin-research"]
+
 [dependencies]
 dotenvy = { workspace = true }
 rgaa-core = { path = "../rgaa-core" }
@@ -57,6 +72,7 @@ zip = { version = "=9.8.1", default-features = false }
 tempfile = "3"
 
 [dev-dependencies]
+rgaa-analysis = { path = "../rgaa-analysis" }
 rgaa-local-store = { path = "../rgaa-local-store" }
 toml = { workspace = true }
 # Même crate que `reqwest-egress` des dépendances : les tests parlent HTTP brut aux serveurs locaux.

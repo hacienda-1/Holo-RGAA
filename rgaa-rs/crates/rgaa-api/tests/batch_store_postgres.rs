@@ -36,6 +36,7 @@ fn audit(url: &str) -> AuditResult {
         audit_complete: false,
         audit_type: rgaa_core::AuditType::Complet,
         domain_observations: Vec::new(),
+        preuves_plugins: Vec::new(),
     }
 }
 

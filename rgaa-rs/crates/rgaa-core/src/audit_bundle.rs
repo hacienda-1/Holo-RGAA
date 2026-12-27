@@ -460,7 +460,7 @@ impl TryFrom<AuditResult> for AuditBundle {
                 .unwrap_or_default(),
             findings,
             non_conformities,
-            preuves_plugins: Vec::new(),
+            preuves_plugins: result.preuves_plugins,
             checkpoints: Vec::new(),
             summary: AuditSummary {
                 total_pages: page_count,
@@ -753,7 +753,32 @@ mod tests {
             audit_complete: false,
             audit_type: AuditType::Complet,
             domain_observations: Vec::new(),
+            preuves_plugins: Vec::new(),
         }
+    }
+
+    #[test]
+    fn plugin_proofs_of_the_audit_reach_the_bundle() {
+        let mut result = sample_audit_result();
+        let preuve = serde_json::json!({"plugin": "echo", "empreinte_entree": "abc"});
+        result.preuves_plugins = vec![preuve.clone()];
+        let bundle = AuditBundle::try_from(result).unwrap();
+        assert_eq!(bundle.preuves_plugins, vec![preuve]);
+    }
+
+    #[test]
+    fn an_audit_requests_no_plugin_unless_asked() {
+        let config = crate::CrawlConfig::default();
+        assert!(config.plugins.is_empty());
+        let json = serde_json::to_value(&config).unwrap();
+        assert!(json.get("plugins").is_none(), "{json}");
+        let legacy: crate::CrawlConfig = serde_json::from_value(serde_json::json!({
+            "max_pages": 1, "max_depth": 0, "respect_robots": true, "sample_mode": false
+        }))
+        .unwrap();
+        assert!(legacy.plugins.is_empty());
+        let result = serde_json::to_value(sample_audit_result()).unwrap();
+        assert!(result.get("preuves_plugins").is_none(), "{result}");
     }
 
     #[test]
@@ -993,6 +1018,7 @@ mod tests {
             sample_mode: true,
             audit_type: AuditType::Rapide,
             domains: vec![crate::AuditDomain::A11y],
+            plugins: Vec::new(),
         };
         let config = AuditConfig::from(&crawl);
         assert_eq!(config.max_pages, 25);

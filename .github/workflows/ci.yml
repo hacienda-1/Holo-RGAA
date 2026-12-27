@@ -747,6 +747,12 @@ jobs:
           chmod +x obscura obscura-worker
           [ "$(./obscura --version | awk '{print $1" "$2}')" = "obscura 0.2.4" ] || { echo "obscura version drift: $(./obscura --version)"; exit 1; }
           echo "${{ github.workspace }}" >> "$GITHUB_PATH"
+      - name: Rerun the V8 build script if the cache omitted its native archive
+        run: |
+          # Same guard as eaa-pdf-probe.yml: rust-cache drops gn_out/, so cargo never re-downloads the V8 archive.
+          if [ ! -s target/debug/gn_out/obj/librusty_v8.a ]; then
+            cargo clean -p v8
+          fi
       - name: Run browser coverage tests
         env:
           RUN_E2E: "1"

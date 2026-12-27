@@ -56,17 +56,6 @@ pub async fn run_plugin(
     url: &str,
     options: &Value,
 ) -> Result<Vec<Preuve>> {
-    if !plugin.models_optional() {
-        for model in plugin.models() {
-            models::ensure_present(plugin.id(), model)?;
-        }
-    }
-    let options: PluginOptions = serde_json::from_value(options.clone()).map_err(|error| {
-        analysis_error(
-            plugin.id(),
-            format!("options de plugin invalides : {error}"),
-        )
-    })?;
     let dom = DomSnapshot::default();
     let resources = NoopResourceFetcher;
     let page = PageCapture {
@@ -78,5 +67,31 @@ pub async fn run_plugin(
         resources: &resources,
         lang_declared: None,
     };
-    plugin.analyze(&page, &options).await
+    run_plugin_on_capture(plugin, &page, options).await
+}
+
+/// Runs a plugin on a real page capture: required models are checked first
+/// and never downloaded (R-P3), then the options are parsed.
+///
+/// # Errors
+///
+/// Returns [`RgaaError::Analysis`] when a required model is absent, options
+/// cannot be parsed, or the plugin fails.
+pub async fn run_plugin_on_capture(
+    plugin: &dyn AnalysisPlugin,
+    page: &PageCapture<'_>,
+    options: &Value,
+) -> Result<Vec<Preuve>> {
+    if !plugin.models_optional() {
+        for model in plugin.models() {
+            models::ensure_present(plugin.id(), model)?;
+        }
+    }
+    let options: PluginOptions = serde_json::from_value(options.clone()).map_err(|error| {
+        analysis_error(
+            plugin.id(),
+            format!("options de plugin invalides : {error}"),
+        )
+    })?;
+    plugin.analyze(page, &options).await
 }

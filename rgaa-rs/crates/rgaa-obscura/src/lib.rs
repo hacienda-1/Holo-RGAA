@@ -24,9 +24,11 @@ pub mod motion_probe;
 pub mod orientation_probe;
 pub mod popup_probe;
 pub mod redirect_probe;
+pub mod resources;
 pub mod results;
 
 use crate::cdp_pool::CdpSessionPool;
+pub use resources::SameOriginResourceFetcher;
 
 /// Browser data passed to one native analysis plugin.
 #[derive(Debug, Clone)]
