@@ -371,11 +371,40 @@ jobs:
           python3 scripts/pack-mcpb.py --version "$TAG" --release-dir dist --output-dir dist/mcpb
           cd dist/mcpb
           for package in *.mcpb; do sha256sum "$package" > "$package.sha256"; done
+      - name: Validate each staged extension with the official packer
+        run: |
+          for package in dist/mcpb/*.mcpb; do
+            stage="$(mktemp -d)"
+            unzip -q "$package" -d "$stage"
+            npx --yes @anthropic-ai/mcpb@2.1.2 pack "$stage" "$RUNNER_TEMP/check.mcpb"
+            rm "$RUNNER_TEMP/check.mcpb"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: holo-agency-${{ env.TAG }}-mcpb
           path: dist/mcpb/*
           if-no-files-found: error
+
+  smoke-mcpb:
+    needs: package-mcpb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        include:
+          - {os: ubuntu-latest, target: x86_64-unknown-linux-gnu}
+          - {os: macos-15-intel, target: x86_64-apple-darwin}
+          - {os: macos-latest, target: aarch64-apple-darwin}
+          - {os: windows-latest, target: x86_64-pc-windows-msvc}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: holo-agency-${{ env.TAG }}-mcpb
+          path: packages
+      - name: Install extension and list tools over stdio
+        shell: bash
+        run: python3 scripts/smoke-mcpb.py "packages/holo-agency-${TAG}-${{ matrix.target }}.mcpb"
 
   # ─── Smoke test ───────────────────────────────────────────────────────────
 
@@ -679,7 +708,7 @@ jobs:
     # skill-guards et skill-tier2 : porte SkillEvaluator de l'issue #1005
     # (gardes sans clé + Tier 2 catalogue, bloquants dès qu'ils peuvent
     # tourner). skill-tier3 reste volontairement hors de cette liste.
-    needs: [build, smoke, installer-e2e, package-chrome, package-mcpb, skill-guards, skill-tier2]
+    needs: [build, smoke, installer-e2e, package-chrome, package-mcpb, smoke-mcpb, skill-guards, skill-tier2]
     runs-on: ubuntu-latest
     permissions:
       contents: write
