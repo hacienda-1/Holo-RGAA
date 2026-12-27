@@ -1,6 +1,6 @@
 # Holo Agency pour Claude Desktop
 
-Le paquet contient `rgaa-mcp` et les deux exécutables Obscura (`obscura` et `obscura-worker`). Les archives de modèles locaux ne sont pas incluses. Les sources restent locales ; les évaluations configurées avec un fournisseur distant lui transmettent les données envoyées à l’outil.
+Le paquet contient `rgaa-mcp` et les deux exécutables Obscura (`obscura` et `obscura-worker`). Les archives de modèles locaux ne sont pas incluses. Seuls le manifeste et ces trois exécutables sont autorisés dans le paquet.
 
 ## Construire
 
@@ -41,7 +41,20 @@ Ouvrir le `.mcpb` correspondant à la plateforme dans Claude Desktop, choisir ex
 
 La lecture des fichiers source reste une validation suivie d’un accès par nom : un processus local du même utilisateur système peut encore remplacer un composant entre ces opérations. Les protections limitent les chemins au moment du contrôle, mais ne rendent pas la lecture atomique. Suivi : [issue #603](https://github.com/jamon8888/Holo-RGAA/issues/603), signalée avec la [PR #597](https://github.com/jamon8888/Holo-RGAA/pull/597).
 
-## À vérifier manuellement
+## Vérifier et administrer l’installation
 
-- Installation, configuration des dossiers et appel réel des outils dans Claude Desktop sur Windows, macOS Intel et macOS Apple Silicon ; prise en charge Linux Desktop à confirmer.
-- Signature et éventuelles exigences de notarisation par plateforme : les paquets ne sont pas signés.
+Dans les paramètres Extensions de Claude Desktop, importer le fichier local et activer Holo Agency. Aucun runtime ni changement de `claude_desktop_config.json` n’est nécessaire pour démarrer le serveur. Vérifier la présence des outils puis demander « Utilise Holo Agency pour rechercher le critère 1.1 » et vérifier le résultat de `catalog.search`. Pour tester l’import de sources, essayer un fichier pris en charge dans le dossier choisi puis un fichier hors dossier, qui doit être refusé. Une pièce jointe au chat ne vaut pas autorisation de lecture. L’import documentaire du dossier d’audit relève de [#564](https://github.com/hacienda-1/Holo-RGAA/issues/564).
+
+- Avec Ollama sur la machine, les évaluations du serveur nécessitent un modèle installé séparément et restent sur cette instance. Avec un fournisseur distant ou une URL personnalisée distante, le service choisi reçoit les requêtes d’évaluation, qui peuvent contenir du texte, du code et des captures. Vérifier la destination avant un audit client.
+- Claude reçoit les messages et résultats d’outils transmis dans la conversation, même avec Ollama. Les audits web contactent les sites ciblés. Les opérations Compte configurées contactent l’instance indiquée pour lire ou modifier le portefeuille.
+- En cas d’échec, consulter `mcp.log` et `mcp-server-<nom>.log` dans `~/Library/Logs/Claude` sur macOS ou `%LOCALAPPDATA%\Claude\logs` sur Windows. Masquer les secrets et données client avant partage.
+- Pour une mise à jour privée, vérifier la somme du nouveau paquet, le réinstaller et contrôler les dossiers et les outils. Pour désinstaller, supprimer Holo Agency dans Extensions. Gérer les fichiers exportés séparément.
+- En Enterprise, faire vérifier par l’administrateur les règles du poste, prioritaires sur les listes d’autorisation et de blocage de l’organisation. Si les extensions privées sont bloquées, utiliser uniquement un [mode manuel autorisé](rgaa-plugin-install.md). La distribution directe ne publie rien dans l’annuaire Anthropic. Les commandes et skills Claude Code restent séparés.
+
+Voir le [guide Anthropic des serveurs locaux](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop).
+
+## Recette de release
+
+La CI exécute `mcpb pack` sur chaque contenu extrait et conserve le ZIP déterministe pour la publication. Sur chaque cible, `python3 scripts/smoke-mcpb.py chemin/paquet.mcpb` installe le contenu dans un dossier temporaire et vérifie le démarrage et la liste des outils. Utiliser uniquement un paquet de confiance, car ce test exécute le binaire.
+
+Pour chaque version, consigner la version de Desktop, le système, l’architecture et le résultat du parcours ci-dessus sur Windows x64 et les deux architectures macOS. Le test stdio ne valide pas l’interface Desktop. Le support de Desktop sur Linux reste à confirmer. Les paquets ne sont pas signés.
