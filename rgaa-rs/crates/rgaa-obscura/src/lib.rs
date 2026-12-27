@@ -3279,7 +3279,7 @@ impl ObscuraBridge {
                 Some(&mut analysis),
             )
             .await
-            .map_err(ObscuraError::Evidence)?;
+            .map_err(ObscuraError::CdpTransport)?;
         let mut page = analysis?;
         page.network = capture.avant;
         Ok(page)

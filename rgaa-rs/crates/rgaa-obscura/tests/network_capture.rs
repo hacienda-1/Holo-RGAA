@@ -221,6 +221,17 @@ fn fixture_server_serves_only_known_routes_on_both_loopback_hosts() {
 }
 
 #[tokio::test]
+async fn missing_cdp_version_is_a_transport_error() {
+    let (port, _server) = serve();
+    let error = ObscuraBridge::new()
+        .with_port(port)
+        .capture_analysis_page("https://example.org/")
+        .await
+        .unwrap_err();
+    assert!(matches!(error, rgaa_obscura::ObscuraError::CdpTransport(_)));
+}
+
+#[tokio::test]
 async fn one_navigation_for_multiple_referentials() {
     if !rgaa_test_corpus::e2e::enabled("one_navigation_for_multiple_referentials") {
         return;
