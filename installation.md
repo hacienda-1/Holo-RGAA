@@ -603,9 +603,14 @@ portefeuille de comptes Holo et l’envoi de messages ne sont pas automatiques.
 - `RGAA_VERSION=latest` installe la pre-release reconstruite à chaque push sur
   `master` : les verdicts peuvent changer d'un commit à l'autre.
 - `--build` compile `master`, pas un tag.
+- Windows (`rgaa-rs/install.ps1`) suit les mêmes règles : sans `-Version` ni
+  `$env:RGAA_VERSION`, dernière release stable, arrêt si elle n'est pas résolue ;
+  `-Version vX.Y` (ou `$env:RGAA_VERSION='vX.Y'` avant `irm … | iex`) épingle ;
+  `-Version latest` prend la pre-release de `master`.
 
 Seuls les tags `v*` sont considérés stables. Il n'y a pas encore de cadence de
-release ni de politique de support, et pas de LTS. Les binaires n'embarquent
+release ni de politique de support, et pas de LTS (à fixer par le porteur du
+projet). Les binaires n'embarquent
 pas le SHA du commit : pour tracer ce qui tourne, enregistrez le tag installé
 (`RGAA_VERSION`) dans votre gestion de configuration ; le commit correspondant
 se lit avec `git rev-list -n 1 <tag>`.

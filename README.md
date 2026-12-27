@@ -88,6 +88,7 @@ installation. Details are in
   ```bash
   curl -sSL https://raw.githubusercontent.com/jamon8888/Holo-RGAA/master/install.sh | RGAA_VERSION=latest bash
   ```
+- Windows: same defaults; pin with `$env:RGAA_VERSION='v0.3'` before `irm … | iex` (or `.\install.ps1 -Version v0.3`), bleeding edge with `-Version latest`.
 - Versions: only `v*` tags are stable. There is no release cadence, support policy or LTS yet; see [installation.md §9.3](installation.md#93-versions-et-épinglage).
 - Interactive wizard (once `rgaa` is installed): `rgaa install`
 - Build from source (pinned Rust 1.98.1, ~20-40 min first build):
