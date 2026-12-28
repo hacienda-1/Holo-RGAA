@@ -352,6 +352,7 @@ impl RgaaAgent {
             .map(|batch| {
                 let rendered = Arc::clone(&rendered);
                 let prior_results = Arc::clone(&prior_results);
+                let budget = budget.clone();
                 async move {
                     let ids = batch
                         .iter()
