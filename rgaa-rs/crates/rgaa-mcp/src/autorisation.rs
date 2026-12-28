@@ -69,7 +69,8 @@ pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(
         | "audit.batch_result"
         | "audit_url"
         | "a11y.audit_url"
-        | "a11y.verify_replay" | "verify_replay" => "account_id",
+        | "a11y.verify_replay"
+        | "verify_replay" => "account_id",
         _ => return None,
     };
     let action = match tool {
@@ -128,8 +129,9 @@ pub fn audits_cibles_outil(
     arguments: &serde_json::Value,
 ) -> Option<(Vec<String>, Action)> {
     let (champs, action): (&[&str], Action) = match tool {
-        "get_audit_result" | "a11y.get_audit_result" | "verify_replay"
-        | "a11y.verify_replay" => (&["audit_id"], Action::Lire),
+        "get_audit_result" | "a11y.get_audit_result" | "verify_replay" | "a11y.verify_replay" => {
+            (&["audit_id"], Action::Lire)
+        }
         "reaudit" | "a11y.reaudit" => (&["audit_id", "reference_audit_id"], Action::Lire),
         "valider_echantillon" | "a11y.valider_echantillon" => (&["audit_id"], Action::PoserRevue),
         _ => return None,

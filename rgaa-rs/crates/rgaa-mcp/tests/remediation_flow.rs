@@ -176,7 +176,8 @@ fn verify_replay_requires_audit_and_account_binding() {
         let mut request = request;
         request["audit_id"] = json!("audit-1");
         request
-    }).is_err());
+    })
+    .is_err());
 }
 
 fn status(verification: &Value) -> (&str, Option<&str>) {

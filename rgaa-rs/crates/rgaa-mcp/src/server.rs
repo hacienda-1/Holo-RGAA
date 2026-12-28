@@ -1644,8 +1644,12 @@ impl ToolServer {
                 .and_then(crate::autorisation::compte_de_l_audit)
                 .map(str::to_owned);
             let discordant = matches!(tool, "verify_replay" | "a11y.verify_replay")
-                && audit.as_ref().and_then(crate::autorisation::compte_de_l_audit)
-                    != arguments.get("account_id").and_then(serde_json::Value::as_str);
+                && audit
+                    .as_ref()
+                    .and_then(crate::autorisation::compte_de_l_audit)
+                    != arguments
+                        .get("account_id")
+                        .and_then(serde_json::Value::as_str);
             cibles.comptes.push(if discordant { None } else { compte });
             let Some(audit) = audit.filter(|_| implicite && position == 0) else {
                 continue;
