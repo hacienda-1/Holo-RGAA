@@ -617,6 +617,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn rapport_marque_affiche_les_details_du_cabinet() {
+        let bundle = bundle_with_citations();
+        let mut brand =
+            CabinetBrand::new("Agence", None, "#123456", "#234567").expect("marque valide");
+        brand.coordonnees = Some("contact@example.test".into());
+        brand.mentions = Some("SIRET 123".into());
+        brand.police = Some("Avenir Next".into());
+        brand.introduction = Some("Introduction".into());
+        brand.conclusion = Some("Conclusion".into());
+        brand.mention_preparation = true;
+
+        let html = render_with_brand(&bundle, ReportFormat::Html, Some(&brand)).expect("html");
+        for expected in [
+            "contact@example.test",
+            "SIRET 123",
+            "font-family: Avenir Next, sans-serif",
+            "Introduction",
+            "Conclusion",
+            "Préparé avec Holo-RGAA",
+        ] {
+            assert!(
+                html.contains(expected),
+                "{expected} absent du rapport marqué"
+            );
+        }
+        assert!(html.find("Introduction").unwrap() < html.find("Conclusion").unwrap());
+    }
+
     /// Needs a Chromium: `RGAA_CHROMIUM=<bin> cargo nextest run -p rgaa-report
     /// --run-ignored ignored-only` (run by CI).
     #[test]
