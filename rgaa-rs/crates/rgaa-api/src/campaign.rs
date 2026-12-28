@@ -72,7 +72,7 @@ pub fn executive_score_with_weights(
     for (domain, percent) in &weights.domains {
         let weight_bp = (percent * BP_PER_PERCENT).round().max(0.0) as u64;
         total_bp += weight_bp;
-        domain_weights_percent.insert(domain.clone(), weight_bp as f64 / BP_PER_PERCENT);
+        domain_weights_percent.insert(domain.clone(), weight_bp as f64);
         let score = scores
             .get(domain)
             .copied()
@@ -84,7 +84,7 @@ pub fn executive_score_with_weights(
             rgaa_evaluated |= domain == "rgaa";
         }
     }
-    let evaluated_weight_percent = evaluated_bp as f64 / BP_PER_PERCENT;
+    let evaluated_weight_percent = evaluated_bp as f64;
     let available = total_bp > 0
         && rgaa_evaluated
         && evaluated_bp * 100 >= total_bp * MIN_PUBLISHABLE_WEIGHT_PERCENT;
