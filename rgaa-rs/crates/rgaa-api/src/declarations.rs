@@ -111,8 +111,9 @@ pub(crate) async fn signer(
     })?;
 
     // Organisation and asset confirmed: a mandated client owning every audited host.
+    // FOR UPDATE also serialises the version numbers of one account.
     let organisme: String = sqlx::query_scalar(
-        "SELECT nom FROM comptes_clients WHERE org_id = $1 AND id = $2 AND statut = 'client' AND mandat_date IS NOT NULL",
+        "SELECT nom FROM comptes_clients WHERE org_id = $1 AND id = $2 AND statut = 'client' AND mandat_date IS NOT NULL FOR UPDATE",
     )
     .bind(reviewer.org_id)
     .bind(compte_id)
@@ -125,8 +126,8 @@ pub(crate) async fn signer(
             "organisation non confirmée : compte sans mandat",
         )
     })?;
-    let hotes: Vec<String> = sqlx::query_scalar(
-        "SELECT hote FROM actifs WHERE org_id = $1 AND compte_id = $2 AND hote IS NOT NULL",
+    let hotes: Vec<(bool, String)> = sqlx::query_as(
+        "SELECT type = 'domaine', COALESCE(hote, lower(valeur)) FROM actifs WHERE org_id = $1 AND compte_id = $2 AND (hote IS NOT NULL OR type = 'domaine')",
     )
     .bind(reviewer.org_id)
     .bind(compte_id)
@@ -135,10 +136,18 @@ pub(crate) async fn signer(
     .map_err(interne)?;
     let pages: BTreeSet<&str> = bundle.pages.iter().map(|p| p.url.as_str()).collect();
     for url in pages.iter().copied().chain([bundle.url.as_str()]) {
-        let confirme = url::Url::parse(url)
-            .ok()
-            .and_then(|u| u.host_str().map(|h| hotes.iter().any(|hote| hote == h)))
-            .unwrap_or(false);
+        // A domain asset also covers its subdomains, as in the MCP asset check.
+        let confirme = url::Url::parse(url).ok().is_some_and(|u| {
+            u.host_str().is_some_and(|host| {
+                hotes.iter().any(|(domaine, actif)| {
+                    host == actif
+                        || (*domaine
+                            && host
+                                .strip_suffix(actif.as_str())
+                                .is_some_and(|prefix| prefix.ends_with('.')))
+                })
+            })
+        });
         if !confirme {
             return Err(refus(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -147,10 +156,10 @@ pub(crate) async fn signer(
         }
     }
     let declarees: BTreeSet<&str> = demande.pack.pages.iter().map(|p| p.url.as_str()).collect();
-    if declarees != pages {
+    if declarees != pages || declarees.len() != demande.pack.pages.len() {
         return Err(refus(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "l'échantillon déclaré doit être celui des pages auditées",
+            "l'échantillon déclaré doit être celui des pages auditées, sans doublon",
         ));
     }
 
@@ -421,14 +430,14 @@ mod tests {
             .await
             .expect("organisation");
         let compte: Uuid = sqlx::query_scalar(
-            "INSERT INTO comptes_clients (org_id, nom, statut, mandat_date, mandat_signataire, mandat_document) \
-             VALUES ($1, 'Client', 'client', CURRENT_DATE, 'S', 'm.pdf') RETURNING id",
+            "INSERT INTO comptes_clients (org_id, nom, statut, mandat_portees, mandat_date, mandat_signataire, mandat_document) \
+             VALUES ($1, 'Client', 'client', ARRAY['login'], CURRENT_DATE, 'S', 'm.pdf') RETURNING id",
         )
         .bind(org)
         .fetch_one(&pool)
         .await
         .expect("compte");
-        sqlx::query("INSERT INTO actifs (org_id, compte_id, type, valeur, hote) VALUES ($1, $2, 'url', 'https://signe.invalid/', 'signe.invalid')")
+        sqlx::query("INSERT INTO actifs (org_id, compte_id, type, valeur, hote) VALUES ($1, $2, 'domaine', 'signe.invalid', NULL)")
             .bind(org)
             .bind(compte)
             .execute(&pool)

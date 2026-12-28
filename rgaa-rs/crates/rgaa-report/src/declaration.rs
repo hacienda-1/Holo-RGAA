@@ -331,11 +331,10 @@ pub fn gates_declaration_rgaa(
         .chain(&bundle.site_criteria)
         .cloned()
         .collect();
-    let mut non_conformes: IndexSet<&str> = IndexSet::new();
     for critere in &criteres {
-        let Some(statut) = verified_status_for(critere) else {
+        if verified_status_for(critere).is_none() {
             return refus(format!("critère {} non vérifié", critere.criterion_id));
-        };
+        }
         if critere.classification != Classification::Deterministe
             && critere.review_events.is_empty()
         {
@@ -344,31 +343,54 @@ pub fn gates_declaration_rgaa(
                 critere.criterion_id
             ));
         }
-        if statut == CriterionStatus::Fail {
-            non_conformes.insert(&critere.criterion_id);
-        }
     }
-    let mut entrees: IndexMap<&str, NcEntry> = IndexMap::new();
-    let mut listes: HashSet<&str> = HashSet::new();
+    // Each failing page needs its own proof; a site criterion (`None`) has no page.
+    let echoue = |c: &&CriterionResult| verified_status_for(c) == Some(CriterionStatus::Fail);
+    let non_conformes: IndexSet<(Option<&str>, &str)> = bundle
+        .pages
+        .iter()
+        .flat_map(|page| {
+            page.criteria
+                .iter()
+                .filter(echoue)
+                .map(|c| (Some(page.url.as_str()), c.criterion_id.as_str()))
+        })
+        .chain(
+            bundle
+                .site_criteria
+                .iter()
+                .filter(echoue)
+                .map(|c| (None, c.criterion_id.as_str())),
+        )
+        .collect();
+    let mut entrees: IndexMap<(&str, &str), NcEntry> = IndexMap::new();
+    let mut prouvees: HashSet<(Option<&str>, &str)> = HashSet::new();
     for finding in bundle
         .findings
         .iter()
         .chain(bundle.pages.iter().flat_map(|page| &page.findings))
     {
-        let Some(id) = finding.criterion_id.as_ref().map(|q| q.id()) else {
+        let Some(id) = finding
+            .criterion_id
+            .as_ref()
+            .filter(|q| q.referential() == "rgaa")
+            .map(|q| q.id())
+        else {
             continue;
         };
-        if !non_conformes.contains(id) {
+        let cles = [(Some(finding.url.as_str()), id), (None, id)];
+        if !cles.iter().any(|cle| non_conformes.contains(cle)) {
             continue;
         }
         if let Some(entree) = NcEntry::from_finding(finding) {
-            listes.insert(id);
-            entrees.entry(&finding.id).or_insert(entree);
+            prouvees.extend(cles);
+            entrees.entry((&finding.url, &finding.id)).or_insert(entree);
         }
     }
-    if let Some(sans_preuve) = non_conformes.iter().find(|id| !listes.contains(*id)) {
+    if let Some((page, id)) = non_conformes.iter().find(|cle| !prouvees.contains(*cle)) {
         return refus(format!(
-            "non-conformité {sans_preuve} sans intitulé, preuve et recommandation"
+            "non-conformité {id} ({}) sans intitulé, preuve et recommandation",
+            page.unwrap_or("site")
         ));
     }
     Ok((
@@ -775,6 +797,20 @@ mod tests {
         );
         refuse(
             |b| b.pages[0].criteria[0].status = CriterionStatus::Fail,
+            "sans intitulé, preuve",
+        );
+        // A proof from another referential or another page does not count.
+        refuse(
+            |b| {
+                b.pages[0].criteria[0].status = CriterionStatus::Fail;
+                let mut ailleurs = proved_finding();
+                ailleurs.criterion_id = "rgaa:1.1".parse().ok();
+                b.findings.push(ailleurs);
+                let mut eaa = proved_finding();
+                eaa.url = b.pages[0].url.clone();
+                eaa.criterion_id = "eaa:1.1".parse().ok();
+                b.findings.push(eaa);
+            },
             "sans intitulé, preuve",
         );
     }
