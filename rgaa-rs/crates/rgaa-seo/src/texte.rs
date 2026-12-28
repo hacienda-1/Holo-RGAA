@@ -34,8 +34,7 @@ pub(crate) fn phrases(texte: &str) -> Vec<String> {
     let mut chars = texte.chars().peekable();
     while let Some(c) = chars.next() {
         courante.push(c);
-        if matches!(c, '.' | '!' | '?' | '…') && chars.peek().map_or(true, |s| s.is_whitespace())
-        {
+        if matches!(c, '.' | '!' | '?' | '…') && chars.peek().is_none_or(|s| s.is_whitespace()) {
             if !mots(&courante).is_empty() {
                 sortie.push(courante.trim().to_owned());
             }

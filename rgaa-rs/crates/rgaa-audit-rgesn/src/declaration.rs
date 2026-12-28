@@ -156,7 +156,8 @@ pub fn date_valide(value: &str) -> bool {
     if annee == 0 || !(1..=12).contains(&mois) {
         return false;
     }
-    let bissextile = (annee % 4 == 0 && annee % 100 != 0) || annee % 400 == 0;
+    let bissextile =
+        (annee.is_multiple_of(4) && !annee.is_multiple_of(100)) || annee.is_multiple_of(400);
     let fin_de_mois = match mois {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,

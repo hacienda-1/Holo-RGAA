@@ -959,7 +959,7 @@ fn trends(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sortie) {
         {
             s.si(
                 "R03",
-                evo.map_or(true, |e| e > -0.3),
+                evo.is_none_or(|e| e > -0.3),
                 &sujet,
                 json!({ "evolution": evo, "part_clics_page": (part * 1000.0).round() / 1000.0 }),
             );

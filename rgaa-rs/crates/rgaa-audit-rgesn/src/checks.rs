@@ -656,7 +656,7 @@ pub fn compression_texte(
     let fautifs: Vec<_> = connus
         .iter()
         .filter(|r| {
-            header(r, "content-encoding").map_or(true, |value| {
+            header(r, "content-encoding").is_none_or(|value| {
                 let value = value.trim().to_ascii_lowercase();
                 value.is_empty() || value == "identity"
             })

@@ -130,7 +130,7 @@ fn double_cidr(valeur: &str) -> bool {
         None => (valeur, None),
     };
     (v4.is_empty() || v4.strip_prefix('/').is_some_and(|n| cidr(n, 32)))
-        && v6.map_or(true, |n| cidr(n, 128))
+        && v6.is_none_or(|n| cidr(n, 128))
 }
 
 fn est_nom(nom: &str) -> bool {
