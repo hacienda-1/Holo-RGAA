@@ -493,6 +493,7 @@ pub fn render_declaration_fr_with_brand(
     let _ = writeln!(out, "<body><main>");
     if let Some(brand) = brand {
         let _ = writeln!(out, "<header>{}</header>", brand.identity_html());
+        out.push_str(&brand.header_details_html());
     }
     let _ = writeln!(out, "<h1>Déclaration d'accessibilité</h1>");
     let _ = writeln!(
@@ -659,6 +660,9 @@ pub fn render_declaration_fr_with_brand(
         }
     }
 
+    if let Some(brand) = brand {
+        out.push_str(&brand.closing_details_html());
+    }
     let _ = writeln!(out, "</main></body></html>");
     Ok(out)
 }
@@ -864,6 +868,43 @@ mod tests {
         assert!(html.contains("&lt;script&gt;"));
         assert!(!html.contains("<header><script>"));
         assert!(html.contains("linear-gradient(135deg, #123456, #234567)"));
+    }
+
+    #[test]
+    fn declaration_marquee_affiche_les_details_du_cabinet() {
+        let metrics = metrics_80();
+        let ncs: Vec<NcEntry> = Vec::new();
+        let contact = Contact {
+            canal: "email".into(),
+            email: Some("aide@example.test".into()),
+            telephone: None,
+            formulaire: None,
+            delai_reponse: None,
+        };
+        let mut brand =
+            crate::CabinetBrand::new("Agence", None, "#123456", "#234567").expect("marque valide");
+        brand.coordonnees = Some("contact@example.test".into());
+        brand.mentions = Some("SIRET 123".into());
+        brand.police = Some("Avenir Next".into());
+        brand.introduction = Some("Introduction".into());
+        brand.conclusion = Some("Conclusion".into());
+        brand.mention_preparation = true;
+
+        let html = render_declaration_fr_with_brand(&input(&metrics, &ncs, &contact), Some(&brand))
+            .expect("déclaration");
+        for expected in [
+            "contact@example.test",
+            "SIRET 123",
+            "font-family: Avenir Next, sans-serif",
+            "Introduction",
+            "Conclusion",
+            "Préparé avec Holo-RGAA",
+        ] {
+            assert!(
+                html.contains(expected),
+                "{expected} absent de la déclaration"
+            );
+        }
     }
 
     fn metrics_80() -> SiteMetrics {
