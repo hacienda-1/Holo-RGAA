@@ -39,6 +39,8 @@ rgaa-obscura = { path = "../rgaa-obscura" }
 axum = { version = "0.7", features = ["json"] }
 clap = { workspace = true, features = ["env"] }
 futures = { workspace = true }
+jsonwebtoken = "9"
+reqwest = { workspace = true }
 rmcp = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
