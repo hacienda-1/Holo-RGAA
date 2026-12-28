@@ -510,7 +510,8 @@ async fn final_results_aggregate_only_the_urls_that_produced_an_audit() {
     assert_eq!(aggregated["execution_mode"], "fan_out");
     let html = report(addr, &id).await.text().await.unwrap();
     assert!(html.contains("Campagne incomplète"));
-    assert!(html.contains("Déclaration bloquée"));
+    assert!(html.contains("Campagne incomplète — rapport partiel"));
+    assert!(html.contains("ne vaut pas déclaration de conformité"));
     assert!(html.contains("https://c.test"));
     assert_eq!(aggregated["audited"], 2);
     assert_eq!(aggregated["taux_global_moyen_denominator"], 2);
