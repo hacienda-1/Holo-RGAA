@@ -185,6 +185,59 @@ fn reviewed_mapping() -> Vec<Entry> {
         .retain(|rule| rule != "button-name" && rule != "input-button-name");
     assert_eq!(before - entry.axe_rules.len(), 2, "11.1");
 
+    // #460 : align the frame, language and form-label rules with their RGAA tags,
+    // and keep the content/name rule on both criteria it actually informs.
+    let entry = mapping
+        .iter_mut()
+        .find(|entry| entry.criterion_id == "2.1")
+        .expect("2.1 doit être présent dans la table gelée");
+    assert!(entry
+        .axe_rules
+        .iter()
+        .any(|rule| rule == "frame-title-unique"));
+    entry.axe_rules.retain(|rule| rule != "frame-title-unique");
+    mapping.push(Entry {
+        criterion_id: "2.2".into(),
+        coverage: "partial".into(),
+        axe_rules: vec!["frame-title-unique".into()],
+        review_capped: false,
+    });
+
+    let entry = mapping
+        .iter_mut()
+        .find(|entry| entry.criterion_id == "6.1")
+        .expect("6.1 doit être présent dans la table gelée");
+    entry.axe_rules.push("label-content-name-mismatch".into());
+
+    let entry = mapping
+        .iter_mut()
+        .find(|entry| entry.criterion_id == "8.3")
+        .expect("8.3 doit être présent dans la table gelée");
+    entry.axe_rules.push("html-xml-lang-mismatch".into());
+    let entry = mapping
+        .iter_mut()
+        .find(|entry| entry.criterion_id == "8.4")
+        .expect("8.4 doit être présent dans la table gelée");
+    entry
+        .axe_rules
+        .retain(|rule| rule != "html-xml-lang-mismatch");
+    entry.axe_rules.push("html-lang-valid".into());
+
+    let entry = mapping
+        .iter_mut()
+        .find(|entry| entry.criterion_id == "11.1")
+        .expect("11.1 doit être présent dans la table gelée");
+    let before = entry.axe_rules.len();
+    entry
+        .axe_rules
+        .retain(|rule| rule != "form-field-multiple-labels");
+    assert_eq!(before - entry.axe_rules.len(), 1, "11.1");
+    let entry = mapping
+        .iter_mut()
+        .find(|entry| entry.criterion_id == "11.2")
+        .expect("11.2 doit être présent dans la table gelée");
+    entry.axe_rules.push("form-field-multiple-labels".into());
+
     // #280 : titre de page (couverture complète) et noms des boutons (partielle).
     for (id, coverage, rules) in [
         ("8.5", "complete", &["document-title"][..]),
