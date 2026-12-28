@@ -4,16 +4,20 @@
 //! comes from the metrics and the pack. Other countries get their own
 //! template from the UE 2018/1523 core.
 
+use std::collections::HashSet;
 use std::fmt::Write;
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use rgaa_analysis::Preuve;
-use rgaa_core::{AuditType, EtatEchantillon, Finding};
+use rgaa_core::{
+    AuditBundle, AuditType, Classification, CriterionResult, CriterionStatus, EtatEchantillon,
+    Finding,
+};
 use serde_json::Value;
 
 use crate::guard::{Contact, ContenuNonSoumis, Derogation, PageEchantillon};
 use crate::packs::{etat_fr, RECOURS_FR};
-use crate::{ReportError, SiteMetrics};
+use crate::{compute_metrics, verified_status_for, ReportError, SiteMetrics, RGAA_41};
 
 /// One test environment actually used during an audit, mirroring Ara's
 /// `TestEnvironment`. Every field is optional: an environment is declared only
@@ -281,6 +285,96 @@ pub(crate) fn echantillon_non_valide(etat: Option<EtatEchantillon>) -> bool {
         etat,
         Some(EtatEchantillon::Propose | EtatEchantillon::Perime)
     )
+}
+
+/// Gates of a signed RGAA declaration (#1058, decision 30): a complete audit
+/// of every sampled page, no blocking error, every criterion verified and every
+/// non-deterministic one decided by a person. Returns the metrics and the
+/// non-conformities the declaration must list.
+///
+/// # Errors
+///
+/// Returns [`ReportError::InvalidInput`] naming the first gate that fails.
+pub fn gates_declaration_rgaa(
+    bundle: &AuditBundle,
+) -> Result<(SiteMetrics, Vec<NcEntry>), ReportError> {
+    refuse_partial_declaration(bundle.config.audit_type)?;
+    let refus = |motif: String| Err(ReportError::invalid_input(motif));
+    if bundle.audit_complete != Some(true) {
+        return refus("audit incomplet ou sans état de complétude".into());
+    }
+    if bundle.summary.errors > 0
+        || bundle.pages.is_empty()
+        || bundle
+            .pages
+            .iter()
+            .any(|page| !page.completed || !page.errors.is_empty())
+    {
+        return refus("erreurs bloquantes : aucune page ou une page en erreur".into());
+    }
+    let attendus = bundle.config.audit_type.criterion_ids();
+    for page in &bundle.pages {
+        let evalues: HashSet<&str> = page
+            .criteria
+            .iter()
+            .chain(&bundle.site_criteria)
+            .map(|c| c.criterion_id.as_str())
+            .collect();
+        if let Some(absent) = attendus.iter().find(|id| !evalues.contains(id.as_str())) {
+            return refus(format!("critère {absent} non évalué sur {}", page.url));
+        }
+    }
+    let criteres: Vec<CriterionResult> = bundle
+        .pages
+        .iter()
+        .flat_map(|page| &page.criteria)
+        .chain(&bundle.site_criteria)
+        .cloned()
+        .collect();
+    let mut non_conformes: IndexSet<&str> = IndexSet::new();
+    for critere in &criteres {
+        let Some(statut) = verified_status_for(critere) else {
+            return refus(format!("critère {} non vérifié", critere.criterion_id));
+        };
+        if critere.classification != Classification::Deterministe
+            && critere.review_events.is_empty()
+        {
+            return refus(format!(
+                "critère {} sans validation humaine",
+                critere.criterion_id
+            ));
+        }
+        if statut == CriterionStatus::Fail {
+            non_conformes.insert(&critere.criterion_id);
+        }
+    }
+    let mut entrees: IndexMap<&str, NcEntry> = IndexMap::new();
+    let mut listes: HashSet<&str> = HashSet::new();
+    for finding in bundle
+        .findings
+        .iter()
+        .chain(bundle.pages.iter().flat_map(|page| &page.findings))
+    {
+        let Some(id) = finding.criterion_id.as_ref().map(|q| q.id()) else {
+            continue;
+        };
+        if !non_conformes.contains(id) {
+            continue;
+        }
+        if let Some(entree) = NcEntry::from_finding(finding) {
+            listes.insert(id);
+            entrees.entry(&finding.id).or_insert(entree);
+        }
+    }
+    if let Some(sans_preuve) = non_conformes.iter().find(|id| !listes.contains(*id)) {
+        return refus(format!(
+            "non-conformité {sans_preuve} sans intitulé, preuve et recommandation"
+        ));
+    }
+    Ok((
+        compute_metrics(&criteres, &RGAA_41),
+        entrees.into_values().collect(),
+    ))
 }
 
 /// Everything the French template needs, nothing it doesn't.
@@ -615,6 +709,70 @@ mod tests {
             schema_pluriannuel_url: Some("https://example.test/schema"),
             plan_action_url: Some("https://example.test/plan"),
         }
+    }
+
+    fn bundle_complet() -> AuditBundle {
+        let criteres: Vec<Value> = AuditType::Complet
+            .criterion_ids()
+            .into_iter()
+            .map(|id| {
+                serde_json::json!({
+                    "criterion_id": id, "title": "t", "classification": Classification::Deterministe,
+                    "status": CriterionStatus::Pass, "violations": [], "confidence": null,
+                    "justification": null, "source": "axe-core",
+                    "evidence": [rgaa_core::EvidenceRef::new("dom", "abc123")],
+                })
+            })
+            .collect();
+        let mut bundle = AuditBundle::new("a", "https://example.test/", Default::default());
+        bundle.audit_complete = Some(true);
+        bundle.pages.push(rgaa_core::PageAudit {
+            page_id: "P01".into(),
+            url: "https://example.test/".into(),
+            title: None,
+            criteria: serde_json::from_value(Value::Array(criteres)).expect("critères"),
+            findings: Vec::new(),
+            errors: Vec::new(),
+            completed: true,
+            duration_ms: 1,
+        });
+        bundle
+    }
+
+    #[test]
+    fn les_gates_de_la_decision_30_ferment_la_declaration() {
+        let (metrics, ncs) = gates_declaration_rgaa(&bundle_complet()).expect("complet");
+        assert_eq!((metrics.non_testes, ncs.len()), (0, 0));
+
+        let refuse = |modifier: fn(&mut AuditBundle), motif: &str| {
+            let mut bundle = bundle_complet();
+            modifier(&mut bundle);
+            let erreur = gates_declaration_rgaa(&bundle)
+                .err()
+                .expect(motif)
+                .to_string();
+            assert!(erreur.contains(motif), "{erreur}");
+        };
+        refuse(|b| b.audit_complete = None, "incomplet");
+        refuse(|b| b.pages[0].completed = false, "erreurs bloquantes");
+        refuse(
+            |b| {
+                b.pages[0].criteria.pop();
+            },
+            "non évalué",
+        );
+        refuse(
+            |b| b.pages[0].criteria[0].status = CriterionStatus::NeedsReview,
+            "non vérifié",
+        );
+        refuse(
+            |b| b.pages[0].criteria[0].classification = Classification::IaAssiste,
+            "sans validation humaine",
+        );
+        refuse(
+            |b| b.pages[0].criteria[0].status = CriterionStatus::Fail,
+            "sans intitulé, preuve",
+        );
     }
 
     /// A rendered declaration built from the same fixtures the other tests use.
