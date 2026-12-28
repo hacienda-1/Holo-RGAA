@@ -140,5 +140,5 @@ called conforming on the strength of a clean loop. Report them as residue.
 | 13.8 | `Deterministic` | `blink`, `marquee` | **nothing conclusive** — residual judgement |
 | 13.9 | `Deterministic` | `css-orientation-lock` | conforming |
 | 13.10 | `Deterministic` | — | **nothing conclusive** — residual judgement |
-| 13.11 | `Deterministic` | `target-size` | conforming |
+| 13.11 | `Deterministic` | — | conforming |
 | 13.12 | `Deterministic` | — | **nothing conclusive** — residual judgement |

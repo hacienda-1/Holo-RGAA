@@ -597,8 +597,8 @@ mod tests {
     /// `frame-title`, `video-caption` et les règles de nom accessible ne décident pas
     /// tous les tests de leur critère, donc leur silence ne peut plus produire de `Pass`.
     const PARTIAL_COVERAGE_CRITERIA: &[&str] = &[
-        "1.1", "1.2", "2.1", "3.2", "3.3", "4.3", "4.10", "5.4", "5.6", "5.7", "6.1", "7.1", "7.3",
-        "8.2", "8.4", "8.8", "9.1", "9.3", "10.4", "10.6", "10.8", "10.11", "10.12", "11.1",
+        "1.1", "1.2", "2.1", "2.2", "3.2", "3.3", "4.3", "4.10", "5.4", "5.6", "5.7", "6.1", "7.1",
+        "7.3", "8.2", "8.4", "8.8", "9.1", "9.3", "10.4", "10.6", "10.8", "10.11", "10.12", "11.1",
         "11.2", "11.9", "11.13", "12.1", "12.4", "12.6", "12.7", "12.8", "13.1", "13.8", "13.9",
     ];
 
@@ -668,7 +668,7 @@ mod tests {
         ("aria-meter-name", "7.1"),
         ("aria-progressbar-name", "7.1"),
         ("frame-title", "2.1"),
-        ("frame-title-unique", "2.1"),
+        ("frame-title-unique", "2.2"),
         ("frame-focusable-content", "2.1"),
         ("autocomplete-valid", "11.13"),
         ("button-name", "11.9"),
@@ -676,7 +676,8 @@ mod tests {
         ("select-name", "11.1"),
         ("aria-input-field-name", "11.1"),
         ("aria-toggle-field-name", "11.1"),
-        ("form-field-multiple-labels", "11.1"),
+        ("form-field-multiple-labels", "11.2"),
+        ("label-content-name-mismatch", "6.1"),
         ("label-content-name-mismatch", "11.2"),
         ("scrollable-region-focusable", "7.3"),
         ("server-side-image-map", "7.3"),
@@ -688,7 +689,7 @@ mod tests {
         ("meta-viewport", "10.11"),
         ("no-autoplay-audio", "4.10"),
         ("valid-lang", "8.8"),
-        ("html-xml-lang-mismatch", "8.4"),
+        ("html-xml-lang-mismatch", "8.3"),
         ("duplicate-id-aria", "8.2"),
         ("p-as-heading", "9.1"),
         ("definition-list", "9.3"),
@@ -969,18 +970,19 @@ mod tests {
         let mapping = AxeMapper::rgaa_to_axe_map();
         assert_eq!(
             mapping.len(),
-            38,
+            39,
             "43 criteria carried axe rules after #201; the engine plan (#280) removed nine that could not \
              decide their criterion (1.5, 1.6, 10.2, 10.5, 10.9, 11.4, 13.3-13.5) and added document-title \
              to 8.5 and button-name to 11.9, then #263 added 12.8 (tabindex, focus-order-semantics) and avoid-inline-spacing added 10.12 (#252)"
         );
         let rule_refs: usize = mapping.values().map(|m| m.rules.len()).sum();
         assert_eq!(
-            rule_refs, 87,
-            "expected 87 criterion/rule pairs (button-name and input-button-name now live only \
+            rule_refs, 89,
+            "expected 89 criterion/rule pairs (button-name and input-button-name now live only \
              under 11.9, no longer also under 11.1; aria-tab-name left 7.1 in #261: absent from \
              the injected axe-core 4.9.1; #263 added tabindex and focus-order-semantics to 12.8, \
-             while focus-order-semantics was removed from its former 7.3 attribution)"
+             while focus-order-semantics was removed from its former 7.3 attribution; #460 adds \
+             2.2 and the 6.1 label-content-name-mismatch route)"
         );
     }
 
