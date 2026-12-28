@@ -77,44 +77,15 @@ fn propose_for(
         });
     }
 
-    let diff = if issue.rule.contains("image") {
-        // Decorative vs informative intent is a human decision: a generic `alt=""`
-        // must never be guessed when the finding says the role is ambiguous.
-        let summary = issue.summary.to_ascii_lowercase();
-        if summary.contains("ambiguous") || summary.contains("informative or decorative") {
-            return Err(RemediationError::NeedsReview {
-                issue_id: issue.id.clone(),
-                reason: "image meaning is semantic and requires human review".into(),
-            });
-        }
-        let tag = opening_tag(trimmed, "img").ok_or_else(|| RemediationError::NeedsReview {
+    let diff = if issue.rule == "tabindex" {
+        replace_positive_tabindex(source, &issue.id)?
+    } else if issue.rule == "meta-viewport" {
+        relax_viewport(source, &issue.id)?
+    } else if issue.rule.contains("image") {
+        return Err(RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
-            reason: "image source is incomplete".into(),
-        })?;
-        let compact_tag = compact(tag);
-        if compact_tag.contains("[src")
-            || compact_tag.contains(":src")
-            || compact_tag.contains("v-bind:src")
-            || compact_tag.contains("src={")
-            || compact_tag.contains("{{")
-            || compact_tag.contains("bind:src")
-            || compact_tag.contains("bind-src")
-        {
-            return Err(RemediationError::NeedsReview {
-                issue_id: issue.id.clone(),
-                reason: "image source uses a dynamic binding".into(),
-            });
-        }
-        if tag.contains(" alt=")
-            || tag.contains(" aria-label=")
-            || tag.contains(" aria-labelledby=")
-        {
-            return Err(RemediationError::NeedsReview {
-                issue_id: issue.id.clone(),
-                reason: "image already has an accessible name".into(),
-            });
-        }
-        insert_attribute(source, "img", " alt=\"\"", &issue.id)?
+            reason: "image meaning is semantic and requires human review".into(),
+        });
     } else if issue.rule.contains("label")
         || issue.rule.contains("input")
         || issue.rule.contains("control")
@@ -256,6 +227,171 @@ fn propose_for(
         source_hash: source_hash(source),
         confidence: "high".into(),
     }))
+}
+
+/// Byte spans of the opening tags of `source`, outside comments and `<script>`/`<style>` bodies.
+fn opening_tags(source: &str) -> Vec<(usize, usize)> {
+    let lower = source.to_ascii_lowercase();
+    let mut tags = Vec::new();
+    let mut at = 0;
+    while let Some(start) = lower[at..].find('<').map(|offset| at + offset) {
+        let rest = &lower[start + 1..];
+        at = start + 1;
+        if rest.starts_with("!--") {
+            let Some(end) = lower[start + 4..].find("-->") else {
+                break;
+            };
+            at = start + 4 + end + 3;
+        } else if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            let Some(end) = opening_tag_end(source, start) else {
+                break;
+            };
+            tags.push((start, end));
+            at = end + 1;
+            let name = rest.split(|c: char| !c.is_ascii_alphanumeric()).next();
+            if let Some(raw @ ("script" | "style")) = name {
+                let Some(close) = lower[at..].find(&format!("</{raw}")) else {
+                    break;
+                };
+                at += close;
+            }
+        }
+    }
+    tags
+}
+
+/// Attributes of one opening tag: lowercased name and byte span of the value, quotes excluded.
+fn attributes(tag: &str) -> Vec<(String, std::ops::Range<usize>)> {
+    let bytes = tag.as_bytes();
+    let skip = |mut at: usize, keep: &dyn Fn(u8) -> bool| {
+        while bytes.get(at).is_some_and(|byte| keep(*byte)) {
+            at += 1;
+        }
+        at
+    };
+    let blank = |byte: u8| byte.is_ascii_whitespace() || byte == b'/';
+    let in_name = |byte: u8| !blank(byte) && byte != b'=' && byte != b'>';
+    let mut found = Vec::new();
+    // Skip `<` and the element name.
+    let mut at = skip(1, &in_name);
+    loop {
+        at = skip(at, &blank);
+        let name_end = skip(at + 1, &in_name);
+        if bytes.get(at).is_none_or(|byte| *byte == b'>') {
+            return found;
+        }
+        let name = tag[at..name_end].to_ascii_lowercase();
+        at = skip(name_end, &|byte| byte.is_ascii_whitespace());
+        let value = if bytes.get(at) == Some(&b'=') {
+            at = skip(at + 1, &|byte| byte.is_ascii_whitespace());
+            match bytes.get(at).copied() {
+                Some(quote @ (b'\'' | b'"')) => {
+                    let end = skip(at + 1, &|byte| byte != quote);
+                    let value = at + 1..end;
+                    at = end + 1;
+                    value
+                }
+                _ => {
+                    let end = skip(at, &|byte| !byte.is_ascii_whitespace() && byte != b'>');
+                    let value = at..end;
+                    at = end;
+                    value
+                }
+            }
+        } else {
+            name_end..name_end
+        };
+        found.push((name, value));
+    }
+}
+
+/// Source span of the value of attribute `name`, only if the tag declares it once.
+fn attribute_span(source: &str, tag: (usize, usize), name: &str) -> Option<std::ops::Range<usize>> {
+    let mut matches = attributes(&source[tag.0..=tag.1])
+        .into_iter()
+        .filter(|(found, _)| found == name);
+    let (_, value) = matches.next()?;
+    matches
+        .next()
+        .is_none()
+        .then(|| tag.0 + value.start..tag.0 + value.end)
+}
+
+fn replace_positive_tabindex(source: &str, issue_id: &str) -> Result<String, RemediationError> {
+    let positive: Vec<_> = opening_tags(source)
+        .into_iter()
+        .filter_map(|tag| attribute_span(source, tag, "tabindex"))
+        .filter(|span| {
+            let value = &source[span.clone()];
+            value.bytes().all(|byte| byte.is_ascii_digit())
+                && value.bytes().any(|byte| byte != b'0')
+        })
+        .collect();
+    let [span] = positive.as_slice() else {
+        return Err(RemediationError::NeedsReview {
+            issue_id: issue_id.into(),
+            reason: "positive tabindex is missing, dynamic or ambiguous".into(),
+        });
+    };
+    let mut patched = source.to_owned();
+    patched.replace_range(span.clone(), "0");
+    Ok(patched)
+}
+
+fn relax_viewport(source: &str, issue_id: &str) -> Result<String, RemediationError> {
+    let viewports: Vec<_> = opening_tags(source)
+        .into_iter()
+        .filter(|&(start, end)| {
+            source[start..end]
+                .split(|c: char| c.is_whitespace() || c == '/')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case("<meta"))
+                && attribute_span(source, (start, end), "name")
+                    .is_some_and(|span| source[span].eq_ignore_ascii_case("viewport"))
+        })
+        .collect();
+    let [tag] = viewports.as_slice() else {
+        return Err(RemediationError::NeedsReview {
+            issue_id: issue_id.into(),
+            reason: "viewport meta element is missing or ambiguous".into(),
+        });
+    };
+    let Some(span) = attribute_span(source, *tag, "content") else {
+        return Err(RemediationError::NeedsReview {
+            issue_id: issue_id.into(),
+            reason: "viewport content is missing or dynamic".into(),
+        });
+    };
+    let mut kept = Vec::new();
+    let mut removed = false;
+    for directive in source[span.clone()].split(',') {
+        let Some((name, value)) = directive.trim().split_once('=') else {
+            kept.push(directive.trim());
+            continue;
+        };
+        let restrictive = match name.trim().to_ascii_lowercase().as_str() {
+            "user-scalable" => matches!(value.trim().to_ascii_lowercase().as_str(), "no" | "0"),
+            "maximum-scale" => value
+                .trim()
+                .parse::<f32>()
+                .is_ok_and(|scale| scale.is_finite() && scale < 2.0),
+            _ => false,
+        };
+        if restrictive {
+            removed = true;
+        } else {
+            kept.push(directive.trim());
+        }
+    }
+    if !removed {
+        return Err(RemediationError::NeedsReview {
+            issue_id: issue_id.into(),
+            reason: "viewport does not contain a recognized zoom restriction".into(),
+        });
+    }
+    let mut patched = source.to_owned();
+    patched.replace_range(span, &kept.join(", "));
+    Ok(patched)
 }
 
 fn opening_tag<'a>(source: &'a str, name: &str) -> Option<&'a str> {
@@ -667,16 +803,13 @@ mod image_and_anchor_tests {
     }
 
     #[test]
-    fn static_image_alt_fixture_produces_an_alt_proposal() {
+    fn static_image_alt_fixture_still_needs_semantic_review() {
         let mut image = issue("static-image", "image-alt");
         image.element_html = "import React from \"react\";\n<img src=\"hero.png\" />".into();
-        let proposal = ReactAdapter
-            .propose(&image, &image.element_html)
-            .expect("static image-alt fixture should produce a proposal");
-        assert_eq!(
-            proposal.diff,
-            "import React from \"react\";\n<img src=\"hero.png\" alt=\"\" />"
-        );
+        assert!(matches!(
+            ReactAdapter.propose(&image, &image.element_html),
+            Err(RemediationError::NeedsReview { reason, .. }) if reason.contains("semantic")
+        ));
     }
 
     #[test]
@@ -691,12 +824,12 @@ mod image_and_anchor_tests {
     }
 
     #[test]
-    fn dynamic_image_binding_still_needs_review() {
+    fn dynamic_image_binding_still_needs_semantic_review() {
         let mut image = issue("dynamic-image", "image-alt");
         image.element_html = "import React from \"react\"; <img src={hero} />".into();
         assert!(matches!(
             ReactAdapter.propose(&image, &image.element_html),
-            Err(RemediationError::NeedsReview { reason, .. }) if reason.contains("dynamic")
+            Err(RemediationError::NeedsReview { reason, .. }) if reason.contains("semantic")
         ));
     }
 
@@ -715,5 +848,98 @@ mod image_and_anchor_tests {
         assert_eq!(anchor.expected, button.element_html);
         assert_eq!(anchor.replacement, proposal.diff);
         assert!(proposal.validate_source(&button.element_html).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod allowlist_tests {
+    use super::*;
+
+    fn issue(rule: &str) -> RemediationIssue {
+        RemediationIssue {
+            id: format!("finding-{rule}"),
+            rule: rule.into(),
+            element_html: String::new(),
+            page_url: "https://example.test".into(),
+            source_locations: vec![SourceLocation {
+                file: "src/index.html".into(),
+                line: 1,
+                column: None,
+            }],
+            summary: "deterministic finding".into(),
+            remediation: "remove the restriction".into(),
+            criteria: Vec::new(),
+            framework: Some(Framework::Html),
+        }
+    }
+
+    #[test]
+    fn viewport_proposal_removes_only_restrictive_zoom_directives() {
+        let source = r#"<meta name="viewport" content="width=device-width, user-scalable=no, maximum-scale=1.5, initial-scale=1">"#;
+        let proposal = HtmlAdapter
+            .propose(&issue("meta-viewport"), source)
+            .expect("recognized zoom restriction should be removable");
+        assert_eq!(
+            proposal.diff,
+            r#"<meta name="viewport" content="width=device-width, initial-scale=1">"#
+        );
+        assert!(proposal.validate_source(source).is_ok());
+    }
+
+    #[test]
+    fn positive_tabindex_proposal_sets_zero_and_keeps_attribute_quotes() {
+        let source = "<button tabindex='4'>Action</button>";
+        let proposal = HtmlAdapter
+            .propose(&issue("tabindex"), source)
+            .expect("positive tabindex should be replaceable");
+        assert_eq!(proposal.diff, "<button tabindex='0'>Action</button>");
+        assert!(proposal.validate_source(source).is_ok());
+    }
+
+    #[test]
+    fn allowlist_ignores_comments_scripts_text_and_attribute_values() {
+        let decoys = concat!(
+            r#"<!-- <a tabindex="2"><meta name="viewport" content="user-scalable=no"> -->"#,
+            r#"<script>const a = '<a tabindex="3"><meta name="viewport" content="user-scalable=no">';</script>"#,
+            r#"<p data-help="use tabindex=4">tabindex=5</p>"#,
+        );
+        for rule in ["tabindex", "meta-viewport"] {
+            assert!(HtmlAdapter.propose(&issue(rule), decoys).is_err(), "{rule}");
+        }
+        let source = format!(r#"{decoys}<a tabindex="-1"></a><A TabIndex = 7></A>"#);
+        let proposal = HtmlAdapter
+            .propose(&issue("tabindex"), &source)
+            .expect("the only real positive tabindex is replaceable");
+        assert_eq!(
+            proposal.diff,
+            source.replace("TabIndex = 7", "TabIndex = 0")
+        );
+    }
+
+    #[test]
+    fn allowlist_declines_several_positive_tabindex() {
+        let source = "<a tabindex=1></a><a tabindex=2></a>";
+        assert!(HtmlAdapter.propose(&issue("tabindex"), source).is_err());
+    }
+
+    #[test]
+    fn allowlist_proposal_is_refused_once_the_source_changes() {
+        let source = r#"<button tabindex="4">Action</button>"#;
+        let proposal = HtmlAdapter
+            .propose(&issue("tabindex"), source)
+            .expect("positive tabindex should be replaceable");
+        assert!(matches!(
+            proposal.validate_source(r#"<button tabindex="5">Action</button>"#),
+            Err(RemediationError::SourceChanged { .. })
+        ));
+    }
+
+    #[test]
+    fn allowlist_declines_dynamic_viewport_content() {
+        let source = r#"<meta name="viewport" content={viewport}>"#;
+        assert!(matches!(
+            HtmlAdapter.propose(&issue("meta-viewport"), source),
+            Err(RemediationError::NeedsReview { .. })
+        ));
     }
 }
