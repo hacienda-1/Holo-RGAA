@@ -47,8 +47,8 @@ pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(
         | "auditer_compte_client"
         | "compte_demander_validation"
         | "verifier_rapport"
-        | "compte.verifier_rapport"
-        | "ajouter_actif"
+        | "compte.verifier_rapport" => "compte_id",
+        "ajouter_actif"
         | "compte_add_asset"
         | "compte_proposer_recherche"
         | "connecteur_connecter"
