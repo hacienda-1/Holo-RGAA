@@ -45,8 +45,8 @@ called conforming on the strength of a clean loop. Report them as residue.
 | 1.7 | `Holo` | — | **nothing** — not evaluated here |
 | 1.8 | `Holo` | — | **nothing** — not evaluated here |
 | 1.9 | `Deterministic` | — | **nothing conclusive** — residual judgement |
-| 2.1 | `Deterministic` | `frame-title`, `frame-title-unique` | **nothing conclusive** — residual judgement |
-| 2.2 | `Holo` | — | **nothing** — not evaluated here |
+| 2.1 | `Deterministic` | `frame-title` | **nothing conclusive** — residual judgement |
+| 2.2 | `Holo` | `frame-title-unique` | **nothing** — not evaluated here |
 | 3.1 | `Holo` | `link-in-text-block` | **nothing** — not evaluated here |
 | 3.2 | `Deterministic` | `color-contrast` | **nothing conclusive** — residual judgement |
 | 3.3 | `Deterministic` | — | **nothing conclusive** — residual judgement |
@@ -71,7 +71,7 @@ called conforming on the strength of a clean loop. Report them as residue.
 | 5.6 | `Holo` | `th-has-data-cells`, `scope-attr-valid`, `td-has-header` | **nothing** — not evaluated here |
 | 5.7 | `Deterministic` | `td-headers-attr`, `th-has-data-cells`, `scope-attr-valid`, `td-has-header` | conforming |
 | 5.8 | `Deterministic` | — | conforming |
-| 6.1 | `Holo` | `identical-links-same-purpose` | **nothing** — not evaluated here |
+| 6.1 | `Holo` | `identical-links-same-purpose`, `label-content-name-mismatch` | **nothing** — not evaluated here |
 | 6.2 | `AxeCore` | `link-name` | conforming |
 | 7.1 | `Holo` | `aria-allowed-attr`, `aria-valid-attr`, `aria-valid-attr-value`, `aria-required-attr`, `aria-roles`, `aria-hidden-focus`, `nested-interactive` | **nothing** — not evaluated here |
 | 7.2 | `Holo` | — | **nothing** — not evaluated here |
@@ -80,8 +80,8 @@ called conforming on the strength of a clean loop. Report them as residue.
 | 7.5 | `Human` | `aria-allowed-role` | **nothing** — not evaluated here |
 | 8.1 | `Deterministic` | — | conforming |
 | 8.2 | `Deterministic` | `duplicate-id-aria` | conforming |
-| 8.3 | `AxeCore` | `html-has-lang` | conforming |
-| 8.4 | `Holo` | `html-lang-valid`, `html-xml-lang-mismatch` | **nothing** — not evaluated here |
+| 8.3 | `AxeCore` | `html-has-lang`, `html-xml-lang-mismatch` | conforming |
+| 8.4 | `Holo` | `html-lang-valid` | **nothing** — not evaluated here |
 | 8.5 | `AxeCore` | `document-title` | conforming |
 | 8.6 | `Holo` | — | **nothing** — not evaluated here |
 | 8.7 | `Deterministic` | — | **nothing conclusive** — residual judgement |
@@ -106,8 +106,8 @@ called conforming on the strength of a clean loop. Report them as residue.
 | 10.12 | `Deterministic` | `avoid-inline-spacing` | conforming |
 | 10.13 | `Deterministic` | — | **nothing conclusive** — residual judgement |
 | 10.14 | `Deterministic` | — | **nothing conclusive** — residual judgement |
-| 11.1 | `Deterministic` | `label`, `select-name`, `form-field-multiple-labels`, `aria-input-field-name` | **nothing conclusive** — residual judgement |
-| 11.2 | `Holo` | `label-content-name-mismatch`, `label-title-only` | **nothing** — not evaluated here |
+| 11.1 | `Deterministic` | `label`, `select-name`, `aria-input-field-name` | **nothing conclusive** — residual judgement |
+| 11.2 | `Holo` | `form-field-multiple-labels`, `label-content-name-mismatch`, `label-title-only` | **nothing** — not evaluated here |
 | 11.3 | `Deterministic` | — | **nothing conclusive** — residual judgement |
 | 11.4 | `Deterministic` | — | **nothing conclusive** — residual judgement |
 | 11.5 | `Deterministic` | — | **nothing conclusive** — residual judgement |
