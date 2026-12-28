@@ -196,7 +196,7 @@ where
         observations.iter().cloned(),
     )?;
     let by_id: BTreeMap<_, _> = observations.into_iter().collect();
-    let requirements = profile
+    let requirements: Vec<EaaRequirementRecord> = profile
         .requirement
         .iter()
         .map(|requirement| {
