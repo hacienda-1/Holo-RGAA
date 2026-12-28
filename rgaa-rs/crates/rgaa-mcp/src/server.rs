@@ -1,5 +1,5 @@
 use crate::tools::*;
-use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
+use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{env, path::PathBuf, sync::Arc};
@@ -10,8 +10,8 @@ use rgaa_core::{AuditType, CrawlConfig};
 use rgaa_license::LicenseGate;
 use rgaa_orchestrator::Orchestrator;
 
-use crate::groups::{gating_group, GroupGate, LicenseGroups};
-use crate::license::{denial_error_data_for_tool, tool_license, LicenseOutcome, ToolLicense};
+use crate::groups::{GroupGate, LicenseGroups, gating_group};
+use crate::license::{LicenseOutcome, ToolLicense, denial_error_data_for_tool, tool_license};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AnalyzeRequest {
@@ -370,6 +370,38 @@ pub(crate) fn redact(input: &str) -> String {
         }
     }
     output
+}
+
+fn redact_values(input: &str, secrets: &std::collections::BTreeMap<String, String>) -> String {
+    let mut message = input.to_owned();
+    for value in secrets.values().filter(|value| !value.is_empty()) {
+        message = message.replace(value, "[REDACTED]");
+    }
+    redact(&message)
+}
+
+fn redact_json_values(
+    value: &mut serde_json::Value,
+    secrets: &std::collections::BTreeMap<String, String>,
+) {
+    match value {
+        serde_json::Value::String(text) => {
+            for secret in secrets.values().filter(|secret| !secret.is_empty()) {
+                *text = text.replace(secret, "[REDACTED]");
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                redact_json_values(item, secrets);
+            }
+        }
+        serde_json::Value::Object(items) => {
+            for item in items.values_mut() {
+                redact_json_values(item, secrets);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn redact_url_userinfo(input: &str) -> String {
@@ -1209,8 +1241,8 @@ impl LocalAuditStorage {
     async fn with_store<T: Send + 'static>(
         &self,
         op: impl FnOnce(&rgaa_local_store::Storage) -> Result<T, rgaa_local_store::StorageError>
-            + Send
-            + 'static,
+        + Send
+        + 'static,
     ) -> Result<T, String> {
         let path = self.db_path.clone()?;
         let read_only = self.read_only;
@@ -2545,7 +2577,7 @@ macro_rules! tool_router_impl {
 
                 #[tool(
                     name = "a11y.verify_replay",
-                    description = "Verify one fix by replaying the reference state with Obscura: same final URL, viewport and typed actions, then axe-core re-run on the reached state. Returns `target` (fixed, persisting, needs_review, or unverified with its reason) and `new_findings` on the same page and state. Anything the replay cannot reproduce (non-empty configuration, secrets, missing fill value, changed selector, timeout) is unverified, never fixed. `fill_values` are used for this replay only."
+                    description = "Verify one fix by replaying the reference state with Obscura: same final URL, viewport and typed actions, then axe-core re-run on the reached state. Returns `target` (fixed, persisting, needs_review, or unverified with its reason) and `new_findings` on the same page and state. Missing authentication secrets are requested before replay; supplied `secrets` and `fill_values` are used for this call only and never returned or persisted."
                 )]
                 pub async fn verify_replay(
                     &self,
@@ -2553,6 +2585,13 @@ macro_rules! tool_router_impl {
                 ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("a11y.verify_replay")?;
                     let input = request.0;
+                    let private_values = input
+                        .secrets
+                        .values()
+                        .chain(input.fill_values.values())
+                        .enumerate()
+                        .map(|(index, value)| (index.to_string(), value.clone()))
+                        .collect::<std::collections::BTreeMap<_, _>>();
                     let invalid = |what: &str, error: serde_json::Error| {
                         McpFailure::invalid(format!("{what}: {error}")).into_error_data()
                     };
@@ -2569,6 +2608,16 @@ macro_rules! tool_router_impl {
                         .map_err(|e| invalid("reference_findings must be Findings", e))?;
                     check_reference_finding(&reference, &finding)
                         .map_err(|message| McpFailure::invalid(message).into_error_data())?;
+                    let missing = missing_secrets(&reference, &input.secrets);
+                    if !missing.is_empty() {
+                        return Ok(rmcp::handler::server::wrapper::Json(serde_json::json!({
+                            "target": rgaa_remediation::TargetOutcome::Unverified(
+                                rgaa_remediation::UnverifiedReason::AuthMissing
+                            ),
+                            "new_findings": [],
+                            "required_secrets": missing
+                        })));
+                    }
                     for url in navigation_urls(&reference) {
                         validate_analyze_egress(url)
                             .await
@@ -2583,7 +2632,7 @@ macro_rules! tool_router_impl {
                     // The budget is enforced inside the browser session so its tab is
                     // always closed; this outer bound only backstops connect and close.
                     let backstop = budget + std::time::Duration::from_secs(60);
-                    let replay = match replay_request(&reference, &input.fill_values, budget) {
+                    let replay = match replay_request(&reference, &input.fill_values, &input.secrets, budget) {
                         Err(message) => Err(message),
                         Ok(steps) => match tokio::time::timeout(backstop, self.guided_service.replay(steps)).await {
                             Err(_) => Ok(rgaa_obscura::StateReplay {
@@ -2593,7 +2642,7 @@ macro_rules! tool_router_impl {
                                 },
                                 ..Default::default()
                             }),
-                            Ok(Err(failure)) => Err(redact(&failure.message)),
+                            Ok(Err(failure)) => Err(redact_values(&failure.message, &private_values)),
                             Ok(Ok(replay)) => Ok(replay),
                         },
                     };
@@ -2604,7 +2653,14 @@ macro_rules! tool_router_impl {
                             .map_err(McpFailure::into_error_data)?;
                     }
                     let message = replay.as_ref().err().cloned();
-                    let outcome = replay_outcome(&reference, &finding, replay, input.reviewer_resolved);
+                    let supplied_secret_names = reference.required_secrets().to_vec();
+                    let outcome = replay_outcome(
+                        &reference,
+                        &finding,
+                        replay,
+                        supplied_secret_names,
+                        input.reviewer_resolved,
+                    );
                     let verification =
                         rgaa_remediation::verify_replay(&reference, &finding, &page_findings, &outcome);
                     let mut value = serde_json::to_value(verification).map_err(|e| {
@@ -2613,6 +2669,7 @@ macro_rules! tool_router_impl {
                     if let Some(message) = message {
                         value["message"] = serde_json::Value::String(message);
                     }
+                    redact_json_values(&mut value, &private_values);
                     Ok(rmcp::handler::server::wrapper::Json(value))
                 }
 
@@ -3088,7 +3145,8 @@ mod tests {
                 let body = "<!doctype html><html lang=\"en\"><title>Lifecycle</title><main><h1>Pool restart</h1><p>Fixture</p></main></html>";
                 let response = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(), body
+                    body.len(),
+                    body
                 );
                 let _ = stream.write_all(response.as_bytes()).await;
             }
@@ -3355,6 +3413,22 @@ mod tests {
     fn redaction_does_not_touch_plain_text() {
         let input = "the selector did not match any element";
         assert_eq!(redact(input), input);
+    }
+
+    #[test]
+    fn replay_redaction_covers_user_defined_secret_values() {
+        let secrets = std::collections::BTreeMap::from([(
+            "Authorization".into(),
+            "custom-private-value".into(),
+        )]);
+        assert_eq!(
+            redact_values("browser error: custom-private-value", &secrets),
+            "browser error: [REDACTED]"
+        );
+        let mut output =
+            serde_json::json!({"finding": {"html": "input value=custom-private-value"}});
+        redact_json_values(&mut output, &secrets);
+        assert!(!output.to_string().contains("custom-private-value"));
     }
 
     #[test]

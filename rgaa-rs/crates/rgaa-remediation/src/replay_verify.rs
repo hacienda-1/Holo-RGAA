@@ -267,6 +267,11 @@ impl ReplayReference {
     pub fn target(&self) -> &TargetHints {
         &self.target
     }
+
+    #[must_use]
+    pub fn required_secrets(&self) -> &[String] {
+        &self.required_secrets
+    }
 }
 
 /// Fin du rejeu côté Obscura.
