@@ -43,41 +43,66 @@ pub struct ExecutiveScore {
 }
 
 const CAMPAIGN_WEIGHTS: &str = include_str!("campaign-weights.json");
+/// Minimum share of the total weight (percent) required to publish an executive score.
+const MIN_PUBLISHABLE_WEIGHT_PERCENT: u64 = 60;
+const BP_PER_PERCENT: f64 = 100.0;
 
-/// Calculates the weighted score only when RGAA and at least 60% of weight are scored.
+/// Returns the versioned reference weights bundled with this build.
 #[must_use]
-pub fn executive_score(scores: &BTreeMap<String, f64>) -> ExecutiveScore {
-    let weights: CampaignWeights =
-        serde_json::from_str(CAMPAIGN_WEIGHTS).expect("embedded campaign weights must be valid");
-    let mut weighted = 0.0;
-    let mut evaluated_weight = 0.0;
+pub fn default_campaign_weights() -> CampaignWeights {
+    serde_json::from_str(CAMPAIGN_WEIGHTS).expect("embedded campaign weights must be valid")
+}
+
+/// Calculates the weighted score using injectable versioned weights, only when
+/// RGAA and at least 60 % of the total weight are scored.
+///
+/// Weights are accumulated in integer basis points so the published evaluated
+/// share does not drift from floating-point addition (e.g. 40 % + 15 % = 55 %).
+#[must_use]
+pub fn executive_score_with_weights(
+    scores: &BTreeMap<String, f64>,
+    weights: &CampaignWeights,
+) -> ExecutiveScore {
+    let mut weighted_bp = 0.0;
+    let mut evaluated_bp: u64 = 0;
+    let mut total_bp: u64 = 0;
     let mut rgaa_evaluated = false;
     let mut domain_scores = BTreeMap::new();
     let mut domain_weights_percent = BTreeMap::new();
-    for (domain, weight) in &weights.domains {
-        domain_weights_percent.insert(domain.clone(), weight * 100.0);
+    for (domain, percent) in &weights.domains {
+        let weight_bp = (percent * BP_PER_PERCENT).round().max(0.0) as u64;
+        total_bp += weight_bp;
+        domain_weights_percent.insert(domain.clone(), weight_bp as f64 / BP_PER_PERCENT);
         let score = scores
             .get(domain)
             .copied()
             .filter(|score| score.is_finite() && (0.0..=100.0).contains(score));
         domain_scores.insert(domain.clone(), score);
         if let Some(score) = score {
-            weighted += score * weight;
-            evaluated_weight += weight;
+            weighted_bp += score * weight_bp as f64;
+            evaluated_bp += weight_bp;
             rgaa_evaluated |= domain == "rgaa";
         }
     }
-    let evaluated_weight_percent = evaluated_weight * 100.0;
-    let available = rgaa_evaluated && evaluated_weight_percent >= 60.0;
+    let evaluated_weight_percent = evaluated_bp as f64 / BP_PER_PERCENT;
+    let available = total_bp > 0
+        && rgaa_evaluated
+        && evaluated_bp * 100 >= total_bp * MIN_PUBLISHABLE_WEIGHT_PERCENT;
     ExecutiveScore {
         status: if available { "available" } else { "partial" },
-        score: available.then(|| weighted / evaluated_weight),
+        score: available.then(|| weighted_bp / evaluated_bp as f64),
         domain_scores,
         domain_weights_percent,
         evaluated_weight_percent,
         weights_version: weights.version,
         notice: "indicateur interne, pas une déclaration de conformité",
     }
+}
+
+/// Calculates the executive indicator with the bundled versioned weights.
+#[must_use]
+pub fn executive_score(scores: &BTreeMap<String, f64>) -> ExecutiveScore {
+    executive_score_with_weights(scores, &default_campaign_weights())
 }
 
 #[cfg(test)]
@@ -117,6 +142,48 @@ mod executive_score_tests {
         assert_eq!(result.status, "partial");
         assert_eq!(result.evaluated_weight_percent, 0.0);
         assert_eq!(result.score, None);
+        assert_eq!(
+            result.notice,
+            "indicateur interne, pas une déclaration de conformité"
+        );
+    }
+
+    #[test]
+    fn configurable_weights_are_versioned_and_change_the_indicator() {
+        let weights = CampaignWeights {
+            version: 7,
+            domains: [
+                ("rgaa".to_owned(), 40.0),
+                ("securite".to_owned(), 30.0),
+                ("performance".to_owned(), 30.0),
+            ]
+            .into(),
+        };
+        let scores = [("rgaa".to_owned(), 80.0), ("securite".to_owned(), 50.0)].into();
+        let result = executive_score_with_weights(&scores, &weights);
+        assert_eq!(result.weights_version, 7);
+        assert_eq!(result.status, "available");
+        assert_eq!(result.evaluated_weight_percent, 70.0);
+        assert!((result.score.expect("score") - (80.0 * 40.0 + 50.0 * 30.0) / 70.0).abs() < 1e-9);
+        assert_eq!(result.domain_weights_percent["securite"], 30.0);
+    }
+
+    #[test]
+    fn out_of_range_or_non_finite_scores_are_never_published() {
+        let scores = [
+            ("rgaa".to_owned(), 80.0),
+            ("securite".to_owned(), 150.0),
+            ("performance".to_owned(), f64::NAN),
+            ("seo_aeo".to_owned(), -1.0),
+            ("rgesn".to_owned(), 60.0),
+            ("eaa".to_owned(), f64::INFINITY),
+        ]
+        .into();
+        let result = executive_score(&scores);
+        assert_eq!(result.status, "partial");
+        assert_eq!(result.evaluated_weight_percent, 50.0);
+        assert_eq!(result.score, None);
+        assert_eq!(result.domain_scores["securite"], None);
     }
 }
 
