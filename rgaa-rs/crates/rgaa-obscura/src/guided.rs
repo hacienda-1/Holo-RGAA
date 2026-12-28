@@ -1,12 +1,12 @@
-use crate::ObscuraError;
 use crate::evidence::{EvidenceArtifact, EvidenceRef, EvidenceStore};
+use crate::ObscuraError;
 use base64::Engine;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use tokio::net::TcpStream;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message};
+use tokio_tungstenite::{tungstenite::Message, MaybeTlsStream, WebSocketStream};
 
 const MAX_STEP_ATTEMPTS: usize = 3;
 const CDP_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);

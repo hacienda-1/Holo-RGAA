@@ -1,5 +1,5 @@
 use crate::tools::*;
-use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
+use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{env, path::PathBuf, sync::Arc};
@@ -10,8 +10,8 @@ use rgaa_core::{AuditType, CrawlConfig};
 use rgaa_license::LicenseGate;
 use rgaa_orchestrator::Orchestrator;
 
-use crate::groups::{GroupGate, LicenseGroups, gating_group};
-use crate::license::{LicenseOutcome, ToolLicense, denial_error_data_for_tool, tool_license};
+use crate::groups::{gating_group, GroupGate, LicenseGroups};
+use crate::license::{denial_error_data_for_tool, tool_license, LicenseOutcome, ToolLicense};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AnalyzeRequest {
@@ -1241,8 +1241,8 @@ impl LocalAuditStorage {
     async fn with_store<T: Send + 'static>(
         &self,
         op: impl FnOnce(&rgaa_local_store::Storage) -> Result<T, rgaa_local_store::StorageError>
-        + Send
-        + 'static,
+            + Send
+            + 'static,
     ) -> Result<T, String> {
         let path = self.db_path.clone()?;
         let read_only = self.read_only;

@@ -406,7 +406,7 @@ pub fn replay_outcome(
 mod tests {
     use super::*;
     use rgaa_core::CriterionStatus;
-    use rgaa_remediation::{TargetOutcome, UnverifiedReason, verify_replay};
+    use rgaa_remediation::{verify_replay, TargetOutcome, UnverifiedReason};
     use serde_json::json;
 
     const URL: &str = "https://example.test/page";
@@ -505,35 +505,29 @@ mod tests {
     #[test]
     fn a_state_the_replay_cannot_reproduce_is_refused_before_the_browser() {
         let fill = json!([{"kind": "fill_ref", "reference": "ax-role=textbox;name=Nom", "requires_value": true}, {"kind": "snapshot"}]);
-        assert!(
-            replay_request(
-                &reference(fill, json!({})),
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                BUDGET
-            )
-            .is_err()
-        );
+        assert!(replay_request(
+            &reference(fill, json!({})),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            BUDGET
+        )
+        .is_err());
         let unknown = json!([{"kind": "drag"}]);
-        assert!(
-            replay_request(
-                &reference(unknown, json!({})),
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                BUDGET
-            )
-            .is_err()
-        );
+        assert!(replay_request(
+            &reference(unknown, json!({})),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            BUDGET
+        )
+        .is_err());
         let config = json!({"selector": "main"});
-        assert!(
-            replay_request(
-                &reference(json!([]), config),
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                BUDGET
-            )
-            .is_err()
-        );
+        assert!(replay_request(
+            &reference(json!([]), config),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            BUDGET
+        )
+        .is_err());
     }
 
     #[test]
@@ -547,7 +541,8 @@ mod tests {
                 &BTreeMap::new(),
                 BUDGET,
             )
-            .expect_err("session-bound reference");
+            .err()
+            .expect("session-bound reference");
             assert!(error.contains(reference), "{error}");
         }
     }
@@ -699,7 +694,7 @@ mod tests {
             vec!["Authorization".into()],
             false,
         );
-        let serialized = serde_json::to_string(&outcome).expect("serialize outcome");
+        let serialized = format!("{outcome:?}");
         assert!(!serialized.contains("bearer-sensitive"));
         assert!(serialized.contains("Authorization"));
 

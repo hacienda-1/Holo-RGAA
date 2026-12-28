@@ -23,7 +23,7 @@ use rgaa_mcp::{
     VerifyReplayRequest,
 };
 use rmcp::handler::server::wrapper::Parameters;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 #[cfg(feature = "dev-explore")]
 mod browser {
@@ -31,8 +31,8 @@ mod browser {
     use std::net::TcpListener;
     use std::path::PathBuf;
     use std::pin::Pin;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     use rgaa_mcp::{GuidedService, McpFailure, ObscuraGuidedService};
     use rgaa_obscura::{GuidedStep, StateReplay, StateReplayRequest};
@@ -332,7 +332,7 @@ async fn a_replay_without_a_started_browser_is_unverified_never_fixed() {
 #[cfg(feature = "dev-explore")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_menu_button_without_a_name_is_fixed_only_after_the_full_replay() {
-    use browser::{FixtureAlias, serve};
+    use browser::{serve, FixtureAlias};
     use rgaa_mcp::{ExploreRequest, RemediationOutcomeDto, RemediationRequest, SourceMapRequest};
     use rgaa_obscura::{GuidedStep, StateReplayRequest};
     use rgaa_remediation::{
