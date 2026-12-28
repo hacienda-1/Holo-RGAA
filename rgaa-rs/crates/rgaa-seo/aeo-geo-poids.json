@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "assistants_attendus": ["chatgpt", "claude", "copilot", "gemini", "le_chat", "perplexity"],
+  "axes": [
+    {
+      "id": "robots_ia",
+      "intitule": "Accès des robots IA (robots.txt)",
+      "poids": 1,
+      "sources": ["robots.txt / ", "controles-seo:A01", "controles-seo:A02"]
+    },
+    {
+      "id": "llms_txt",
+      "intitule": "llms.txt",
+      "poids": 1,
+      "sources": ["llms.txt", "controles-seo:A03", "controles-seo:A04", "controles-seo:A05"]
+    },
+    {
+      "id": "brut_rendu",
+      "intitule": "Écart entre HTML brut et rendu",
+      "poids": 1,
+      "sources": ["HTML brut/rendu et JSON-LD", "controles-seo:A11", "controles-seo:S18"]
+    },
+    {
+      "id": "json_ld",
+      "intitule": "Données structurées JSON-LD",
+      "poids": 1,
+      "sources": ["controles-seo:S"]
+    },
+    {
+      "id": "sitemap",
+      "intitule": "Sitemap",
+      "poids": 1,
+      "sources": ["sitemap"]
+    }
+  ]
+}

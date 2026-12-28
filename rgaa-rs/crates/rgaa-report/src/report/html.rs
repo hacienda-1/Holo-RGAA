@@ -31,6 +31,9 @@ pub fn generate_html_report_with_brand(
         &super::criteres_indisponibles(bundle).join(", "),
         brand,
     );
+    if let Some(brand) = brand {
+        html.push_str(&brand.header_details_html());
+    }
     write_html_summary(&mut html, bundle);
     if !bundle.pages.is_empty() || !bundle.site_criteria.is_empty() {
         write_html_stats(&mut html, &bundle.summary);
@@ -41,6 +44,9 @@ pub fn generate_html_report_with_brand(
     crate::environnements::write_html_environnements(&mut html, bundle);
     crate::non_conformity::write_html_non_conformities(&mut html, bundle);
     write_html_all_criteria(&mut html, bundle);
+    if let Some(brand) = brand {
+        html.push_str(&brand.closing_details_html());
+    }
     // White label: the vendor name only signs unbranded reports.
     write_html_footer(&mut html, brand.map_or(" par Holo-RGAA", |_| ""));
     html
@@ -323,7 +329,11 @@ fn write_html_provenance(html: &mut String, bundle: &AuditBundle) {
             escape_html(&entry.observed_at),
             entry.status,
             escape_html(entry.evidence_ref.as_deref().unwrap_or("aucune")),
-            if entry.counts_toward_scores() { "oui" } else { "non" },
+            if entry.counts_toward_scores() {
+                "oui"
+            } else {
+                "non"
+            },
             entry
                 .incompleteness_reason
                 .as_deref()

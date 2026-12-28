@@ -37,6 +37,7 @@ Le test `crates/rgaa-seo/tests/couverture.rs` échoue si un contrôle du moteur 
 | MCP `seo.collect_performance` | Sections `psi`, `crux`, `crux_absents` pour une URL (licence `Research`) | PSI + CrUX |
 | `rgaa seo controles` | Référentiel, filtrable par `--famille` | non |
 | `rgaa seo evaluer <fichier>` | Rapport texte ou `--json` ; code de sortie 1 s'il y a un `non_conforme` | non |
+| `rgaa seo score-ia --audit <résultat.json> --observations <fichier.csv\|json> [--marque] [--json]` | Score AEO/GEO du site (voir plus bas) | non |
 | `rgaa seo collecter-perf <url>` | Comme `seo.collect_performance` | PSI + CrUX |
 | `rgaa seo cle definir` / `etat` | Range la clé d'API (trousseau ; sous Linux `~/.rgaa/google_api_key` en 0600) / dit où elle est trouvée | non |
 | `rgaa seo verifier [--url]` | Diagnostic d'onboarding | PSI + CrUX avec `--url` |
@@ -97,6 +98,19 @@ Google Trends n'a pas de connecteur : l'API officielle est en alpha et son accè
 5. **Diagnostic.** `rgaa seo verifier --url https://site-du-client/` doit afficher OK partout. Un 404 CrUX signifie « pas assez de trafic » : `non_evalue`, pas un échec.
 
 Les fichiers JSON de compte de service ne sont pas pris en charge : l'accès passe par l'OAuth de chaque client.
+
+## Score AEO/GEO (#1052)
+
+`rgaa seo score-ia` pose côte à côte deux scores, jamais fusionnés et sans effet sur le score RGAA :
+
+- **`technical_readiness`** : part des observations SEO de l'audit à l'état `observed`, par axe (robots IA, llms.txt, écart brut/rendu, JSON-LD, sitemap), puis moyenne des axes évalués à poids égaux. Les axes, leurs sources et leurs poids sont dans `crates/rgaa-seo/aeo-geo-poids.json`, dont la version figure dans chaque résultat. Une observation `unknown` sort du dénominateur ; un axe sans mesure vaut `non_evalue`.
+- **`observed_visibility`** : part des prompts importés où une URL du site est citée comme source (`urls_citees`), avec la part des mentions (domaine ou `--marque` dans la réponse) à côté. La position est enregistrée, hors score. Ventilation par assistant, modèle, version du modèle, langue, pays, région, intention et date ; un champ absent va sous `non_evalue`.
+
+Chaque score dit sa couverture, par exemple « 62/100 sur 4 assistants évalués sur 6 » (les assistants attendus sont dans le fichier de poids).
+
+Import, schéma v1 : `{ "version_schema": 1, "observations": [ { "assistant", "modele", "version_modele", "langue", "pays", "region", "intention", "date", "prompt", "reponse", "urls_citees": [], "position" } ] }`, ou le CSV équivalent (en-tête aux mêmes noms, URLs séparées par des espaces ou `|`). Une ligne sans assistant, date, prompt ou réponse, ou d'intention hors de la liste fermée (`informationnelle`, `navigationnelle`, `transactionnelle`, `locale`, `non_classee`), est rejetée et listée. Le résultat `--json` contient le snapshot figé (réponses brutes et leur SHA-256, empreinte de l'ensemble) : le rejouer redonne le même score, et une nouvelle observation donne une autre empreinte.
+
+Le fichier d'import reste sur le poste de qui l'a importé ; aucune interrogation active des assistants n'est faite.
 
 ## Limites connues
 

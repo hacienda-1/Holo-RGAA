@@ -1,0 +1,8 @@
+{
+  "name": "agence-exemple",
+  "version": "0.1.0",
+  "description": "Plugin d'agence fictif : modèle de publication au catalogue (skills et sidecars).",
+  "author": { "name": "Agence Exemple (fictive)" },
+  "license": "MIT",
+  "keywords": ["agence", "exemple", "rgaa"]
+}
