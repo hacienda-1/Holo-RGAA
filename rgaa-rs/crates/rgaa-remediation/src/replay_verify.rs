@@ -25,6 +25,7 @@ const SECRET_KEY_MARKERS: &[&str] = &[
     "secret",
     "api_key",
     "apikey",
+    "api-key",
     "bearer",
     "credential",
     "session",

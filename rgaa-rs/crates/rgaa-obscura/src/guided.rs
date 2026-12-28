@@ -386,7 +386,7 @@ pub struct StateReplayRequest {
     pub target_role: Option<String>,
     pub target_name: Option<String>,
     /// Request headers used only for requests to the reference origin.
-    pub auth_origin: Option<String>,
+    pub auth_origins: Vec<String>,
     pub auth_headers: HashMap<String, String>,
     /// Budget du rejeu, borné dans la session pour que l'onglet soit toujours
     /// fermé ; au-delà, le rejeu se termine en `Timeout`. `None` : sans borne.
@@ -421,7 +421,7 @@ pub(crate) struct ObscuraGuidedExecutor<'a> {
     current_url: Option<String>,
     accessibility_refs: HashMap<String, u64>,
     eaa_probes: bool,
-    auth_origin: Option<String>,
+    auth_origins: Vec<String>,
     auth_headers: HashMap<String, String>,
 }
 
@@ -432,7 +432,11 @@ impl<'a> ObscuraGuidedExecutor<'a> {
         &mut self,
         request: &StateReplayRequest,
     ) -> Result<StateReplay, ObscuraError> {
-        self.auth_origin = request.auth_origin.as_deref().and_then(url_origin);
+        self.auth_origins = request
+            .auth_origins
+            .iter()
+            .filter_map(|url| url_origin(url))
+            .collect();
         self.auth_headers.clone_from(&request.auth_headers);
         if !self.auth_headers.is_empty() {
             self.send(
@@ -659,7 +663,7 @@ impl<'a> ObscuraGuidedExecutor<'a> {
             current_url: None,
             accessibility_refs: HashMap::new(),
             eaa_probes,
-            auth_origin: None,
+            auth_origins: Vec::new(),
             auth_headers: HashMap::new(),
         })
     }
@@ -727,9 +731,9 @@ impl<'a> ObscuraGuidedExecutor<'a> {
                     })
                     .unwrap_or_default();
                 if self
-                    .auth_origin
-                    .as_deref()
-                    .is_some_and(|origin| same_origin(url, origin))
+                    .auth_origins
+                    .iter()
+                    .any(|origin| same_origin(url, origin))
                 {
                     for (name, value) in &self.auth_headers {
                         headers.retain(|header| {

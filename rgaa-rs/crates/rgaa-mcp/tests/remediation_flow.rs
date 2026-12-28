@@ -210,7 +210,7 @@ impl GuidedService for SecretGuided {
                     terminated_reason: rgaa_obscura::TerminationReason::Completed,
                     ..Default::default()
                 },
-                final_url: request.auth_origin,
+                final_url: request.auth_origins.first().cloned(),
                 target_matches: 1,
                 ..Default::default()
             })
@@ -462,7 +462,7 @@ async fn a_menu_button_without_a_name_is_fixed_only_after_the_full_replay() {
             target_selector: Some("#search".into()),
             target_role: None,
             target_name: None,
-            auth_origin: None,
+            auth_origins: Vec::new(),
             auth_headers: Default::default(),
             timeout: Some(std::time::Duration::from_secs(60)),
         })

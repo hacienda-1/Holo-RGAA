@@ -71,7 +71,7 @@ fn request(url: &str, click: bool) -> StateReplayRequest {
         target_selector: Some("#logo".into()),
         target_role: None,
         target_name: None,
-        auth_origin: None,
+        auth_origins: Vec::new(),
         auth_headers: Default::default(),
         timeout: Some(std::time::Duration::from_secs(60)),
     }

@@ -178,19 +178,11 @@ pub fn replay_request(
     if !config_reproduced(reference.config()) {
         return Err("the reference configuration cannot be reproduced by the replay".into());
     }
-    let fill_refs = reference
-        .actions()
+    if let Some(slot) = reference
+        .required_secrets()
         .iter()
-        .filter(|action| action["kind"] == "fill_ref")
-        .filter_map(|action| action["reference"].as_str())
-        .collect::<Vec<_>>();
-    if let Some(slot) = reference.required_secrets().iter().find(|slot| {
-        !slot.to_ascii_lowercase().contains("cookie")
-            && !slot.eq_ignore_ascii_case("api_key")
-            && !slot.eq_ignore_ascii_case("apikey")
-            && !slot.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            && !fill_refs.contains(&slot.as_str())
-    }) {
+        .find(|slot| !reference_secret_slot_supported(reference, slot))
+    {
         return Err(format!("secret slot '{slot}' cannot be replayed safely"));
     }
     let mut fill_values = fill_values.clone();
@@ -249,7 +241,10 @@ pub fn replay_request(
         target_selector: reference.target().selector.clone(),
         target_role: reference.target().role.clone(),
         target_name: reference.target().name.clone(),
-        auth_origin: Some(reference.final_url().to_owned()),
+        auth_origins: navigation_urls(reference)
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         auth_headers: replay_auth_headers(reference, secrets)
             .into_iter()
             .collect(),
@@ -261,24 +256,49 @@ fn replay_auth_headers(
     reference: &ReplayReference,
     secrets: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
+    let header_names = reference
+        .config()
+        .get("headers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|header| header.get("name").and_then(Value::as_str))
+        .collect::<Vec<_>>();
     reference
         .required_secrets()
         .iter()
         .filter_map(|slot| {
             let name = if slot.to_ascii_lowercase().contains("cookie") {
                 "Cookie"
-            } else if slot.eq_ignore_ascii_case("api_key") || slot.eq_ignore_ascii_case("apikey") {
-                "X-API-Key"
-            } else if slot.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-                slot
             } else {
-                return None;
+                header_names
+                    .iter()
+                    .find(|name| name.eq_ignore_ascii_case(slot))?
             };
             secrets
                 .get(slot)
                 .map(|value| (name.to_owned(), value.clone()))
         })
         .collect()
+}
+
+fn reference_secret_slot_supported(reference: &ReplayReference, slot: &str) -> bool {
+    slot.to_ascii_lowercase().contains("cookie")
+        || reference
+            .config()
+            .get("headers")
+            .and_then(Value::as_array)
+            .is_some_and(|headers| {
+                headers.iter().any(|header| {
+                    header
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| name.eq_ignore_ascii_case(slot))
+                })
+            })
+        || reference.actions().iter().any(|action| {
+            action["kind"] == "fill_ref" && action["reference"].as_str() == Some(slot)
+        })
 }
 
 fn termination(reason: &TerminationReason) -> ReplayTermination {
@@ -674,5 +694,20 @@ mod tests {
         let serialized = serde_json::to_string(&outcome).expect("serialize outcome");
         assert!(!serialized.contains("bearer-sensitive"));
         assert!(serialized.contains("Authorization"));
+
+        let cookie_reference: ReplayReference = serde_json::from_value(json!({
+            "finding_id": "f1", "final_url": URL, "viewport": [1280, 800],
+            "config": {}, "required_secrets": ["cookie_references"], "actions": [],
+            "test_id": "rgaa:1.1", "target": {"selector": "#logo"},
+            "provenance": [], "complete": true
+        }))
+        .expect("cookie reference");
+        let cookies = BTreeMap::from([("cookie_references".into(), "sid=cookie-value".into())]);
+        let request = replay_request(&cookie_reference, &BTreeMap::new(), &cookies, BUDGET)
+            .expect("cookie request");
+        assert_eq!(
+            request.auth_headers.get("Cookie").map(String::as_str),
+            Some("sid=cookie-value")
+        );
     }
 }
