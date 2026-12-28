@@ -16,6 +16,26 @@ and naked `git log`/`blame`. Full routing table, memory policy, and rescan autom
 [CLAUDE.md](CLAUDE.md#basemind--prefer-it-over-grep--read--git); kept there, not duplicated
 here, so one place stays authoritative.
 
+### basemind runs on its own, do not route around it
+
+- **In a worktree** (any Orca worker): the basemind MCP tools work with no setup. The daemon
+  indexes the worktree on the first call. If a result says `empty_index` or `building_index`,
+  run `index_rescan {}` once (or wait for `indexing: false`), then retry. Do not fall back to
+  `grep`/`cat` just because the first call came back empty.
+- **In the Orca coordinator folder** (`/srv/pierre/orca/workspaces/Holo-RGAA`): it is not a
+  repository but a folder holding the worktrees. Its `basemind.toml` indexes none of them,
+  only the reference copy of `origin/master`, `/srv/pierre/.cache/holo-rgaa-master`, so the
+  MCP tools there answer about current master. For a specific branch, query its worktree:
+  `basemind --root <worktree> code outline …`. Never run `basemind scan` on that folder with
+  another config: it would index ~200 worktrees.
+- **Errors `FjallError: Poisoned` / `host_build_failed`**: the daemon store broke after a
+  failed write (full disk). `/srv/pierre/.local/bin/holo-bm-guard.sh` probes it every 10 min
+  and restarts the daemon. To repair right away: kill the `basemind comms daemon` process
+  (`basemind comms stop` refuses while sessions are connected), then
+  `basemind daemon ensure -q`, then reconnect the MCP server in the client.
+- The same guard keeps the reference copy on `origin/master` and reindexes the coordinator
+  folder whenever master moves.
+
 ### Live code map
 
 `docs/CODEMAP.md` is a generated snapshot of the current tree and basemind index — read it
