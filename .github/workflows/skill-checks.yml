@@ -125,6 +125,9 @@ jobs:
       paths: ${{ steps.paths.outputs.paths }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Même révision que celle que le Tier 1 épinglé évalue (head de la PR, pas le merge).
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - id: paths
         run: |
           {
@@ -163,20 +166,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Même révision que celle que le Tier 1 épinglé évalue (head de la PR, pas le merge).
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # « Re-run failed jobs » garde un producteur réussi à sa tentative d'origine : on prend
+      # tous les essais et on retient le rapport de la tentative la plus récente.
       - uses: actions/download-artifact@v4
         if: needs.agency-tier1.result != 'skipped'
         with:
-          name: agency-tier1-attempt-${{ github.run_attempt }}
+          pattern: agency-tier1-attempt-*
           path: ${{ runner.temp }}/agency-tier1
       - name: Refuser toute entrée du catalogue sans Tier 1 vert
-        run: python3 scripts/check-agency-catalogue.py --tier1 "$RUNNER_TEMP/agency-tier1"
+        run: |
+          summary=$(find "$RUNNER_TEMP/agency-tier1" -maxdepth 2 -name summary.json 2>/dev/null | sort -V | tail -1)
+          python3 scripts/check-agency-catalogue.py --tier1 "$(dirname "${summary:-$RUNNER_TEMP/agency-tier1/x}")"
       - uses: actions/download-artifact@v4
         with:
-          name: agency-tier1-rouge-attempt-${{ github.run_attempt }}
+          pattern: agency-tier1-rouge-attempt-*
           path: ${{ runner.temp }}/agency-tier1-rouge
       - name: La porte refuse un Tier 1 rouge réel
         run: |
-          python3 -I - "$RUNNER_TEMP/agency-tier1-rouge" <<'PY'
+          summary=$(find "$RUNNER_TEMP/agency-tier1-rouge" -maxdepth 2 -name summary.json | sort -V | tail -1)
+          python3 -I - "$(dirname "$summary")" <<'PY'
           import importlib.util, pathlib, sys
           spec = importlib.util.spec_from_file_location("gate", "scripts/check-agency-catalogue.py")
           gate = importlib.util.module_from_spec(spec)
