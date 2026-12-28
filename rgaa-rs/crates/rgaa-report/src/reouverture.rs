@@ -374,7 +374,7 @@ pub fn export_reouverture_json(
 mod tests {
     use super::*;
     use crate::{render, ReportFormat};
-    use rgaa_core::{AuditConfig, EvidenceRef, Finding};
+    use rgaa_core::{AuditConfig, EvidenceRef, Finding, NonConformity};
 
     fn result(criterion_id: &str, status: CriterionStatus) -> CriterionResult {
         CriterionResult {
