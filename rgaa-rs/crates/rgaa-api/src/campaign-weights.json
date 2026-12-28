@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "domains": {
+    "rgaa": 0.40,
+    "securite": 0.15,
+    "performance": 0.15,
+    "seo_aeo": 0.15,
+    "rgesn": 0.10,
+    "eaa": 0.05
+  }
+}

@@ -11,7 +11,7 @@
 //! restent dans leur propre liste et ne touchent ni `taux_global` ni le gate.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
 use rgaa_core::{
@@ -22,6 +22,103 @@ use rgaa_core::{
 /// Version du contrat de campagne (forme de [`CampaignConfig`] et de la réponse
 /// d'agrégation). À incrémenter à tout changement non rétrocompatible.
 pub const CAMPAIGN_CONTRACT_VERSION: u32 = 1;
+
+/// Versioned reference weights for an executive campaign indicator.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct CampaignWeights {
+    pub version: u32,
+    pub domains: BTreeMap<String, f64>,
+}
+
+/// Executive score and its evaluated weight share. Missing domain scores stay unscored.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ExecutiveScore {
+    pub status: &'static str,
+    pub score: Option<f64>,
+    pub domain_scores: BTreeMap<String, Option<f64>>,
+    pub domain_weights_percent: BTreeMap<String, f64>,
+    pub evaluated_weight_percent: f64,
+    pub weights_version: u32,
+    pub notice: &'static str,
+}
+
+const CAMPAIGN_WEIGHTS: &str = include_str!("campaign-weights.json");
+
+/// Calculates the weighted score only when RGAA and at least 60% of weight are scored.
+#[must_use]
+pub fn executive_score(scores: &BTreeMap<String, f64>) -> ExecutiveScore {
+    let weights: CampaignWeights =
+        serde_json::from_str(CAMPAIGN_WEIGHTS).expect("embedded campaign weights must be valid");
+    let mut weighted = 0.0;
+    let mut evaluated_weight = 0.0;
+    let mut rgaa_evaluated = false;
+    let mut domain_scores = BTreeMap::new();
+    let mut domain_weights_percent = BTreeMap::new();
+    for (domain, weight) in &weights.domains {
+        domain_weights_percent.insert(domain.clone(), weight * 100.0);
+        let score = scores
+            .get(domain)
+            .copied()
+            .filter(|score| score.is_finite() && (0.0..=100.0).contains(score));
+        domain_scores.insert(domain.clone(), score);
+        if let Some(score) = score {
+            weighted += score * weight;
+            evaluated_weight += weight;
+            rgaa_evaluated |= domain == "rgaa";
+        }
+    }
+    let evaluated_weight_percent = evaluated_weight * 100.0;
+    let available = rgaa_evaluated && evaluated_weight_percent >= 60.0;
+    ExecutiveScore {
+        status: if available { "available" } else { "partial" },
+        score: available.then(|| weighted / evaluated_weight),
+        domain_scores,
+        domain_weights_percent,
+        evaluated_weight_percent,
+        weights_version: weights.version,
+        notice: "indicateur interne, pas une déclaration de conformité",
+    }
+}
+
+#[cfg(test)]
+mod executive_score_tests {
+    use super::*;
+
+    #[test]
+    fn executive_score_reports_all_scored_domains_and_partial_coverage() {
+        let scores = [
+            ("rgaa".to_owned(), 80.0),
+            ("securite".to_owned(), 60.0),
+            ("performance".to_owned(), 70.0),
+            ("seo_aeo".to_owned(), 90.0),
+            ("rgesn".to_owned(), 50.0),
+            ("eaa".to_owned(), 100.0),
+        ]
+        .into();
+        let result = executive_score(&scores);
+        assert_eq!(result.status, "available");
+        assert_eq!(result.evaluated_weight_percent, 100.0);
+        assert_eq!(result.score, Some(75.0));
+    }
+
+    #[test]
+    fn an_unscored_domain_is_excluded_and_its_weight_is_visible() {
+        let scores = [("rgaa".to_owned(), 80.0), ("securite".to_owned(), 60.0)].into();
+        let result = executive_score(&scores);
+        assert_eq!(result.status, "partial");
+        assert_eq!(result.evaluated_weight_percent, 55.0);
+        assert_eq!(result.score, None, "under the 60% publication gate");
+        assert_eq!(result.domain_scores["performance"], None);
+    }
+
+    #[test]
+    fn no_scored_domains_produces_only_a_partial_indicator() {
+        let result = executive_score(&BTreeMap::new());
+        assert_eq!(result.status, "partial");
+        assert_eq!(result.evaluated_weight_percent, 0.0);
+        assert_eq!(result.score, None);
+    }
+}
 
 fn current_contract_version() -> u32 {
     CAMPAIGN_CONTRACT_VERSION

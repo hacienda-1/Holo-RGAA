@@ -630,6 +630,19 @@ async fn campaign_results_group_findings_once_per_site_and_keep_seo_out_of_the_s
         r["taux_global_moyen"], 70.0,
         "SEO observations never move the RGAA score"
     );
+    assert_eq!(r["score_executif"]["status"], "partial");
+    assert_eq!(r["score_executif"]["score"], Value::Null);
+    assert_eq!(r["score_executif"]["evaluated_weight_percent"], 40.0);
+    assert_eq!(r["score_executif"]["domain_scores"]["rgaa"], 70.0);
+    assert_eq!(
+        r["score_executif"]["domain_scores"]["securite"],
+        Value::Null
+    );
+    assert_eq!(r["score_executif"]["domain_weights_percent"]["rgaa"], 40.0);
+    assert_eq!(
+        r["score_executif"]["notice"],
+        "indicateur interne, pas une déclaration de conformité"
+    );
     assert_eq!(r["campaign_id"], id);
     assert_eq!(r["contract_version"], 1);
 }

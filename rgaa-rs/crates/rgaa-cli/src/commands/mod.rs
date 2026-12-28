@@ -1,5 +1,6 @@
 pub mod analyze;
 pub mod approve;
+pub mod campaign;
 pub mod deliver;
 pub mod echantillon;
 #[cfg(feature = "dev-explore")]

@@ -27,8 +27,8 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
 
 use crate::campaign::{
-    aggregate, CampaignAggregate, CampaignConfig, ExcludedPage, SamplingDeclaration, UrlDigest,
-    CAMPAIGN_CONTRACT_VERSION,
+    aggregate, executive_score, CampaignAggregate, CampaignConfig, ExcludedPage, ExecutiveScore,
+    SamplingDeclaration, UrlDigest, CAMPAIGN_CONTRACT_VERSION,
 };
 use rgaa_core::{AuditResult, AuditType, CrawlConfig};
 use rgaa_license::{Feature, LicenseGate};
@@ -1309,6 +1309,8 @@ pub struct BatchResultsResponse {
     /// Mean `taux_global` over the URLs that produced a result. `None` when
     /// every URL failed — an average of nothing is not zero conformity.
     pub taux_global_moyen: Option<f64>,
+    /// Internal weighted indicator; missing domain scores are excluded.
+    pub score_executif: ExecutiveScore,
     pub error: Option<String>,
     pub urls: Vec<UrlProgress>,
 }
@@ -1914,6 +1916,8 @@ async fn get_batch_report(
             completion,
             results.declaration_allowed,
             results.coverage_percent,
+            results.score_executif.score,
+            results.score_executif.evaluated_weight_percent,
             pages,
         ),
     ))
@@ -1988,6 +1992,11 @@ impl BatchRecord {
         } else {
             Some(scores.iter().sum::<f64>() / scores.len() as f64)
         };
+        let score_executif = executive_score(
+            &taux_global_moyen
+                .map(|score| [("rgaa".to_owned(), score)].into())
+                .unwrap_or_default(),
+        );
 
         let audited = count_state(&self, UrlState::Completed);
         let failed = count_state(&self, UrlState::Failed);
@@ -2045,6 +2054,7 @@ impl BatchRecord {
                 .map(|u| u.url.clone())
                 .collect(),
             taux_global_moyen,
+            score_executif,
             error: self.error,
             urls: self.urls,
         }
