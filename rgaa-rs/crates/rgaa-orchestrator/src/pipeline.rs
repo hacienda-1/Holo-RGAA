@@ -262,13 +262,14 @@ pub fn assemble_page_audit(
         na_map,
         duration_ms,
         audit_type,
-        &[],
+        &crate::analysis_plugins::ResultatPlugins::default(),
     )
 }
 
-/// [`assemble_page_audit`], after which the criteria served by a failed
-/// analysis plugin go to review « preuve manquante » (P-00 §8, criterion 5),
-/// before the page and site metrics are computed.
+/// [`assemble_page_audit`], after which the plugins' proofs set statuses
+/// (P-00 §5, `analysis_plugins::appliquer_preuves`) and the criteria served by
+/// a failed analysis plugin go to review « preuve manquante » (P-00 §8,
+/// criterion 5), before the page and site metrics are computed.
 pub fn assemble_page_audit_with_missing_proofs(
     url: String,
     title: Option<String>,
@@ -276,7 +277,7 @@ pub fn assemble_page_audit_with_missing_proofs(
     na_map: &HashMap<&'static str, bool>,
     duration_ms: u64,
     audit_type: AuditType,
-    missing_proofs: &[crate::analysis_plugins::PreuveManquante],
+    plugins: &crate::analysis_plugins::ResultatPlugins,
 ) -> AuditResult {
     // Only the criteria in the requested scope are audited. An out-of-scope
     // candidate is evidence produced for a criterion nobody asked about; it
@@ -533,7 +534,10 @@ pub fn assemble_page_audit_with_missing_proofs(
             mark_deterministically_not_applicable(criterion);
         }
     }
-    crate::analysis_plugins::marquer_preuves_manquantes(&mut criteria, missing_proofs);
+    // Proofs first, so a deterministic pass is judged before a missing proof
+    // puts it in review.
+    crate::analysis_plugins::appliquer_preuves(&mut criteria, &plugins.preuves);
+    crate::analysis_plugins::marquer_preuves_manquantes(&mut criteria, &plugins.manquantes);
 
     let coverage_result = validate_automatic_verdict_coverage(&criteria, audit_type);
     if let Err(error) = &coverage_result {
@@ -3611,7 +3615,8 @@ async fn audit_one(
     on_phase(AuditPhase::AgentPartial);
 
     // P-00 §7: the requested analysis plugins run after axe and the
-    // deterministic probes. Their proofs never set a status.
+    // deterministic probes. Their proofs set a status only through
+    // `analysis_plugins::appliquer_preuves`.
     let plugins = if config.plugins.is_empty() {
         crate::analysis_plugins::ResultatPlugins::default()
     } else {
@@ -3646,7 +3651,7 @@ async fn audit_one(
         &na_map,
         start.elapsed().as_millis() as u64,
         audit_type,
-        &plugins.manquantes,
+        &plugins,
     );
     result.audit_id = audit_id;
     result.preuves_plugins = plugins.preuves;
@@ -4270,7 +4275,10 @@ mod routing_tests {
             &HashMap::new(),
             0,
             AuditType::Complet,
-            &[manquante],
+            &crate::analysis_plugins::ResultatPlugins {
+                preuves: Vec::new(),
+                manquantes: vec![manquante],
+            },
         );
 
         let statut = |audit: &AuditResult| {
