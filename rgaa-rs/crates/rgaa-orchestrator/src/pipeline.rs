@@ -3756,6 +3756,7 @@ impl EstimateAgent for RgaaAgent {
 }
 
 /// Step 4 of a page audit: ask the agent for estimates on Holo's unresolved routes only.
+#[allow(clippy::too_many_arguments)]
 async fn request_holo_estimates(
     agent: &impl EstimateAgent,
     url: &str,
