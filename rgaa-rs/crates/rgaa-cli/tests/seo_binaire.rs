@@ -91,3 +91,44 @@ fn evaluer_est_deterministe_et_collecter_refuse_une_url_privee() {
     assert_ne!(refus.status.code(), Some(0));
     assert!(stderr.contains("publique"), "{stderr}");
 }
+
+#[test]
+fn score_ia_pose_les_deux_scores_cote_a_cote() {
+    let dossier = tempfile::tempdir().unwrap();
+    let issuer = LicenseIssuer::generate().unwrap();
+    let audit = dossier.path().join("audit.json");
+    std::fs::write(
+        &audit,
+        r#"{"audit_id":"a","url":"https://ex.fr/","pages":[],"total_criteria":0,"passed":0,"failed":0,"na":0,"overall_compliance":0.0,"taux_global":0.0,"coverage_percent":0.0,"etat_conformite":"non conforme","duration_ms":0,
+          "domain_observations":[{"domain":"seo","subject_url":"https://ex.fr/","source":"llms.txt","state":"observed","detail":{},"observed_at":"2026-12-01T00:00:00Z","complete":true,"evidence_sha256":null}]}"#,
+    )
+    .unwrap();
+    let observations = dossier.path().join("obs.csv");
+    std::fs::write(
+        &observations,
+        "assistant,date,prompt,reponse,urls_citees\nclaude,2026-12-01,audit,Voir ex.fr,https://ex.fr/a\n",
+    )
+    .unwrap();
+    let sortie = rgaa(
+        dossier.path(),
+        &issuer,
+        &[
+            "seo",
+            "score-ia",
+            "--json",
+            "--audit",
+            audit.to_str().unwrap(),
+            "--observations",
+            observations.to_str().unwrap(),
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&sortie.stderr);
+    assert_eq!(sortie.status.code(), Some(0), "{stderr}");
+    let score: serde_json::Value = serde_json::from_slice(&sortie.stdout).unwrap();
+    assert_eq!(score["technical_readiness"]["score"], 100.0);
+    assert_eq!(score["observed_visibility"]["score"], 100.0);
+    assert_eq!(
+        score["observed_visibility"]["couverture"],
+        "100/100 sur 1 assistants évalués sur 6"
+    );
+}
