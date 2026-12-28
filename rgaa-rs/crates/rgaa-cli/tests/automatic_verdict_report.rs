@@ -47,12 +47,16 @@ impl MockProvider {
         let requests = Arc::new(AtomicUsize::new(0));
         let thread_stop = Arc::clone(&stop);
         let thread_requests = Arc::clone(&requests);
+        let content = Arc::new(content);
         let server = thread::spawn(move || {
             while !thread_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
                         thread_requests.fetch_add(1, Ordering::Relaxed);
-                        let _ = serve_completion(stream, &content, status);
+                        let content = Arc::clone(&content);
+                        thread::spawn(move || {
+                            let _ = serve_completion(stream, &content, status);
+                        });
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(2));
