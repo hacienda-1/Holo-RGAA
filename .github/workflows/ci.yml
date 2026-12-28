@@ -111,12 +111,15 @@ jobs:
       - run: python3 rgaa-rs/plugins/acces-accessibility/scripts/generate-coverage-map.py --check
   ts-types:
     name: TypeScript types
+    needs: [changes, fmt]
+    if: needs.changes.outputs.ts_types == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rgaa-rs
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: mozilla-actions/sccache-action@054db53350805f83040bf3e6e9b8cf5a139aa7c9 # v0.0.7
       - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
@@ -247,6 +250,7 @@ jobs:
       catalogue: ${{ steps.select.outputs.catalogue }}
       approval: ${{ steps.select.outputs.approval }}
       intel_macos: ${{ steps.select.outputs.intel_macos }}
+      ts_types: ${{ steps.select.outputs.ts_types }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -273,7 +277,7 @@ jobs:
               paths = {os.fsdecode(path) for path in diff.split(b"\0") if path}
           shared = {"Cargo.toml", "Cargo.lock", "rgaa-rs/Cargo.toml", "rgaa-rs/Cargo.lock", "rgaa-rs/rust-toolchain.toml"}
           full |= bool(paths & shared) or any(path.startswith(("rgaa-rs/crates/rgaa-core/", "rgaa-rs/.cargo/", ".cargo/")) for path in paths)
-          windows = full or any(path.startswith(".github/workflows/") for path in paths)
+          windows = full or ".github/workflows/ci.yml" in paths
           crates = {path.split("/")[2] for path in paths if path.startswith("rgaa-rs/crates/")}
           packages = ["--workspace"] if full or not pr else []
           if pr and crates and not full:
@@ -290,6 +294,11 @@ jobs:
               print("catalogue=" + str(windows or bool(crates & {"rgaa-mcp", "rgaa-catalogue"})).lower(), file=out)
               print("approval=" + str(windows or "rgaa-cli" in crates).lower(), file=out)
               print("intel_macos=" + str(windows or "rgaa-agent" in crates).lower(), file=out)
+          tools = windows or not pr or bool(crates & {"rgaa-mcp", "rgaa-analysis"}) or any(
+              path.startswith(("types/", "examples/codex-client/")) or path == "scripts/generate-ts-types.py"
+              for path in paths)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("ts_types=" + str(tools).lower(), file=out)
 
   windows-catalogue:
     needs: changes
@@ -303,6 +312,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rgaa-rs
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Install protoc (for lance-encoding)
         run: |
           $v = "28.3"
@@ -329,6 +342,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rgaa-rs
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Install Perl and NASM (for aws-lc-sys)
         run: choco install nasm strawberryperl -y
         shell: bash
@@ -370,6 +384,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rgaa-rs
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       # Prebuilt protoc (for lance): `brew install protobuf` took 34 min on this runner.
       - name: Install protoc (for lance)
         shell: bash
@@ -388,7 +403,7 @@ jobs:
           cargo test -p rgaa-agent --lib "$filter" -- --exact
 
   build-and-test:
-    needs: changes
+    needs: [changes, fmt]
     name: Build & Test
     runs-on: ubuntu-24.04
     defaults:
@@ -419,6 +434,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rgaa-rs
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: mozilla-actions/sccache-action@054db53350805f83040bf3e6e9b8cf5a139aa7c9 # v0.0.7
       - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
@@ -503,9 +519,24 @@ jobs:
           env -u MYIA_API_KEY cargo nextest run "${args[@]}"
           kill "$heartbeat" 2>/dev/null || true
       - name: Run doc tests
+        if: needs.changes.outputs.packages != '[]'
         env:
+          PACKAGES: ${{ needs.changes.outputs.packages }}
           RUSTC_WRAPPER: sccache
-        run: cargo test --workspace --doc
+        run: |
+          # Seuls les crates avec une bibliothèque ont des doctests (`-p` sur un binaire seul échoue).
+          mapfile -t args < <(jq -r '.[]' <<< "$PACKAGES")
+          if [ "${args[0]}" != "--workspace" ]; then
+            libs=$(cargo metadata --no-deps --format-version 1 \
+              | jq -r '.packages[] | select(any(.targets[]; .kind | index("lib") or index("rlib"))) | .name')
+            selected=()
+            for ((i = 1; i < ${#args[@]}; i += 2)); do
+              grep -qxF "${args[i]}" <<< "$libs" && selected+=(-p "${args[i]}")
+            done
+            [ ${#selected[@]} -eq 0 ] && exit 0
+            args=("${selected[@]}")
+          fi
+          cargo test "${args[@]}" --doc
       # Les budgets de temps de P-01 et P-02 sont `#[ignore]` en debug, celui de
       # P-07 (§6.2, 500 ms) et P-06 §5.1 (lang, 300 ms) n'assertent qu'en
       # `--release` : le pas « Run tests » ci-dessus ne les vérifie pas.
@@ -524,13 +555,15 @@ jobs:
             -E 'test(=a_2000_word_page_is_analysed_within_the_budget)'
       - name: Tests PostgreSQL PRD Compte
         env:
+          PACKAGES: ${{ needs.changes.outputs.packages }}
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/rgaa
           RUSTC_WRAPPER: sccache
         run: |
-          cargo nextest run -p rgaa-api --test-threads 1 --run-ignored ignored-only \
-            -E 'test(foreign_account_is_hidden_as_not_found) or test(imports_thirty_accounts_in_under_two_minutes) or test(active_account_routes_refuse_a_prospect_without_mandate) or test(research_plan_est_relisible_et_isole_par_tenant) or test(approbation_et_review_d_un_plan_sur_le_schema_reel)'
-          cargo nextest run -p rgaa-storage --run-ignored ignored-only \
-            -E 'test(org_isolation_stale_children_hash_and_cascade)'
+          # Même portée que « Run tests » sur un run complet, donc pas de recompilation.
+          scope=(-p rgaa-api -p rgaa-storage)
+          [ "$(jq -r '.[0]' <<< "$PACKAGES")" = "--workspace" ] && scope=(--workspace)
+          cargo nextest run "${scope[@]}" --test-threads 1 --run-ignored ignored-only --no-tests=fail \
+            -E '(package(rgaa-api) & (test(foreign_account_is_hidden_as_not_found) or test(imports_thirty_accounts_in_under_two_minutes) or test(active_account_routes_refuse_a_prospect_without_mandate) or test(research_plan_est_relisible_et_isole_par_tenant) or test(approbation_et_review_d_un_plan_sur_le_schema_reel))) + (package(rgaa-storage) & test(org_isolation_stale_children_hash_and_cascade))'
       # F-VEI-3: the white-label PDF is tagged and keeps the logo's alternative.
       - name: PDF marque blanche (Chrome)
         if: contains(fromJSON(needs.changes.outputs.packages), '--workspace') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-report')
@@ -570,6 +603,7 @@ jobs:
 
   clippy:
     name: Clippy
+    needs: fmt
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -579,6 +613,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rgaa-rs
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
@@ -695,6 +730,7 @@ jobs:
 
   e2e-browser:
     name: E2E (navigateur)
+    needs: fmt
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -714,6 +750,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rgaa-rs
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: mozilla-actions/sccache-action@054db53350805f83040bf3e6e9b8cf5a139aa7c9 # v0.0.7
       - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
@@ -817,6 +854,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rgaa-rs
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: mozilla-actions/sccache-action@054db53350805f83040bf3e6e9b8cf5a139aa7c9 # v0.0.7
       - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
