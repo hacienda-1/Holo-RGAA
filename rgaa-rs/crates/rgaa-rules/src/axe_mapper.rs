@@ -41,18 +41,15 @@ impl AxeMapper {
         // below, but their silence proves nothing, so it is left to the pipeline's
         // fallback instead of being initialised to a Pass no rule could contradict
         // (#199, #201).
-        // Collect complete-coverage criterion IDs once to avoid cloning per insertion.
-        let complete_ids: Vec<&str> = mapping
+        for rgaa_id in mapping
             .iter()
             .filter(|(_, m)| m.coverage == AxeCoverage::Complete)
-            .map(|(id, _)| *id)
-            .collect();
-
-        for rgaa_id in &complete_ids {
+            .map(|(id, _)| id)
+        {
             results.insert(
-                rgaa_id.to_string(),
+                rgaa_id.clone(),
                 CriterionResult {
-                    criterion_id: rgaa_id.to_string(),
+                    criterion_id: rgaa_id.clone(),
                     title: String::new(),
                     classification: Classification::Deterministe,
                     status: CriterionStatus::Pass,
@@ -83,19 +80,15 @@ impl AxeMapper {
         // `NeedsReview` instead of `Fail`: the evidence is real, but the verdict
         // ceiling forbids a hard failure.
         for violation in &violations {
-            // Clone violation fields once to avoid cloning per mechanism match.
-            let violation_id = violation.id.clone();
-            let violation_impact = violation.impact.clone();
-            let violation_description = violation.description.clone();
             for (rgaa_id, mechanism) in mapping {
-                if !mechanism.rules.iter().any(|rule| rule == &violation_id) {
+                if !mechanism.rules.iter().any(|rule| rule == &violation.id) {
                     continue;
                 }
                 let capped = mechanism.review_only;
                 let result = results
-                    .entry(rgaa_id.to_string())
+                    .entry(rgaa_id.clone())
                     .or_insert_with(|| CriterionResult {
-                        criterion_id: rgaa_id.to_string(),
+                        criterion_id: rgaa_id.clone(),
                         title: String::new(),
                         classification: Classification::Deterministe,
                         status: if capped {
@@ -132,11 +125,11 @@ impl AxeMapper {
                     if !result
                         .violations
                         .iter()
-                        .any(|existing| existing.rule_id == violation_id)
+                        .any(|existing| existing.rule_id == violation.id)
                     {
                         let reason = format!(
                             "{} : indice suspect, non concluant à lui seul (plafond review)",
-                            violation_id
+                            violation.id
                         );
                         result.review_reason = Some(match result.review_reason.take() {
                             Some(previous) => format!("{previous} ; {reason}"),
@@ -147,9 +140,9 @@ impl AxeMapper {
                     result.status = CriterionStatus::Fail;
                 }
                 result.violations.push(Violation {
-                    rule_id: violation_id.clone(),
-                    impact: violation_impact.clone(),
-                    description: violation_description.clone(),
+                    rule_id: violation.id.clone(),
+                    impact: violation.impact.clone(),
+                    description: violation.description.clone(),
                     nodes_affected: violation.nodes.len(),
                     // A capped finding is sent to human review, so it must keep the
                     // affected nodes as evidence. Uncapped findings keep their
