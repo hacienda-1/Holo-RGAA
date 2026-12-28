@@ -595,7 +595,11 @@ pub fn compute_metrics(criteria: &[CriterionResult], referentiel: &Referentiel) 
     let new_metrics = compute_audit_metrics(&one_page);
     let etat_conformite = if !referentiel.taux_juridique {
         String::new()
-    } else if referentiel.retrograde_si_non_teste && non_testes > 0 {
+    } else if referentiel.retrograde_si_non_teste
+        && criteria
+            .iter()
+            .any(|criterion| criterion.status == CriterionStatus::NotTested)
+    {
         "non conforme".to_string()
     } else if audit_incomplet {
         "incomplet".to_string()
