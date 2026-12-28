@@ -195,14 +195,14 @@ mod tests {
         }
         for name in ["ajouter_actif", "compte_add_asset"] {
             assert_eq!(
-                cible_compte_outil(name, &json!({"compte_id": "compte-1"})),
+                cible_compte_outil(name, &json!({"account_id": "compte-1"})),
                 Some(("compte-1".to_string(), Action::GererCompte)),
                 "{name}"
             );
         }
         for name in ["connecteur_connecter", "compte.connecteur_connecter"] {
             assert_eq!(
-                cible_compte_outil(name, &json!({"compte_id": "compte-1"})),
+                cible_compte_outil(name, &json!({"account_id": "compte-1"})),
                 Some(("compte-1".to_string(), Action::GererConnecteurs)),
                 "{name}"
             );
@@ -237,10 +237,16 @@ mod tests {
             ("batch_run", Action::Collecter),
             ("audit.batch_status", Action::Lire),
             ("batch_result", Action::Lire),
+            // Note: these use "account_id" not "compte_id" (see
+            //cible_compte_outil tool→champ mapping).
         ];
         for (name, action) in cases {
+            let champ = match name {
+                "ajouter_actif" | "compte_add_asset" | "audit.batch_status" | "batch_result" => "account_id",
+                _ => "compte_id",
+            };
             assert_eq!(
-                cible_compte_outil(name, &json!({"compte_id": "c"})),
+                cible_compte_outil(name, &json!({champ: "c"})),
                 Some(("c".to_string(), action)),
                 "{name}"
             );
