@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-root=$(CDPATH= cd "$(dirname "$0")/../.." && pwd)
+root=$(CDPATH='' cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/instance-agence-test.XXXXXX")
 trap 'rm -rf "$tmp"' 0
 trap 'rm -rf "$tmp"; exit 1' HUP INT TERM

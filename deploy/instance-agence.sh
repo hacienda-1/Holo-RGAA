@@ -20,7 +20,7 @@ case "$AGENCY_ID" in
 esac
 [ "${#AGENCY_ID}" -le 30 ] || { echo "AGENCY_ID must be at most 30 characters" >&2; exit 2; }
 
-script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
+script_dir=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 data_root=${AGENCY_DATA_DIR:-/var/lib/holo/instances}
 agency_dir=$data_root/$AGENCY_ID
 env_file=${AGENCY_ENV_FILE:-/etc/holo/instances/$AGENCY_ID.env}

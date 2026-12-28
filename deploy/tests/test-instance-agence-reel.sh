@@ -3,7 +3,7 @@
 # Root requis : montage tmpfs, et données PostgreSQL détenues par l'UID du conteneur.
 set -eu
 
-root=$(CDPATH= cd "$(dirname "$0")/../.." && pwd)
+root=$(CDPATH='' cd "$(dirname "$0")/../.." && pwd)
 script=$root/deploy/instance-agence.sh
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/instance-agence-reel.XXXXXX")
 suffix=$$
