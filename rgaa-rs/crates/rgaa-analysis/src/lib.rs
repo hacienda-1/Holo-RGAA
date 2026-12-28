@@ -21,6 +21,7 @@ pub mod types;
 pub use actions::{action_interdite, est_action_interdite, FORBIDDEN_ACTION_WORDS};
 pub use capture::{
     AxNode, AxTree, DomSnapshot, NoopResourceFetcher, PageCapture, ResourceFetcher, RgbaImage,
+    TimedImage,
 };
 pub use error::{analysis_error, missing_proof, Result, RgaaError};
 #[cfg(feature = "plugin-echo")]
