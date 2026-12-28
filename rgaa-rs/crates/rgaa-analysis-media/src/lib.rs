@@ -515,6 +515,7 @@ mod tests {
             dpr: 1.0,
             resources: &fetcher,
             lang_declared: Some("fr"),
+            timed_images: &[],
         };
         MediaPlugin.analyze(&page, options).await
     }

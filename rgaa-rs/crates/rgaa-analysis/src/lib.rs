@@ -66,6 +66,7 @@ pub async fn run_plugin(
         dpr: 1.0,
         resources: &resources,
         lang_declared: None,
+        timed_images: &[],
     };
     run_plugin_on_capture(plugin, &page, options).await
 }

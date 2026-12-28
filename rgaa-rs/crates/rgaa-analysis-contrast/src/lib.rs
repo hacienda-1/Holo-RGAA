@@ -205,6 +205,7 @@ mod tests {
             dpr: 1.0,
             resources: &resources,
             lang_declared: None,
+            timed_images: &[],
         };
         let baseline = analyze_snapshot(&snapshot, &page, &mut pixels::PixelBudget::default())
             .expect("baseline proofs");
@@ -243,6 +244,7 @@ mod tests {
             dpr: 1.0,
             resources: &resources,
             lang_declared: None,
+            timed_images: &[],
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

@@ -44,6 +44,14 @@ pub struct RgbaImage {
     pub pixels: Vec<u8>,
 }
 
+/// A page image captured during a temporal observation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TimedImage {
+    pub target_id: String,
+    pub t_ms: u64,
+    pub image: RgbaImage,
+}
+
 /// Downloads a page resource (image, media) before a plugin is called.
 #[async_trait]
 pub trait ResourceFetcher: Send + Sync {
@@ -73,4 +81,5 @@ pub struct PageCapture<'a> {
     pub dpr: f32,
     pub resources: &'a dyn ResourceFetcher,
     pub lang_declared: Option<&'a str>,
+    pub timed_images: &'a [TimedImage],
 }

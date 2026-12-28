@@ -34,6 +34,7 @@ fn page<'a>(parts: &'a PageParts, screenshot: Option<&'a RgbaImage>) -> PageCapt
         dpr: 1.0,
         resources: &parts.resources,
         lang_declared: Some("fr"),
+        timed_images: &[],
     }
 }
 

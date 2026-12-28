@@ -228,6 +228,7 @@ async fn le_rapport_porte_l_avertissement_et_aucun_statut() {
         dpr: 1.0,
         resources: &resources,
         lang_declared: Some("fr"),
+        timed_images: &[],
     };
     let preuves = MotionPlugin
         .analyze(&page, &PluginOptions::default())
@@ -297,6 +298,7 @@ async fn le_plugin_rend_une_preuve_estimee_pour_un_gif_sans_controle() {
         dpr: 1.0,
         resources: &fetcher,
         lang_declared: None,
+        timed_images: &[],
     };
     let preuves = MotionPlugin
         .analyze(&page, &PluginOptions::default())
@@ -322,6 +324,45 @@ async fn le_plugin_rend_une_preuve_estimee_pour_un_gif_sans_controle() {
     assert_eq!(preuve.mesures["source"], format!("gif:{GIF_URL}"));
     assert_eq!(preuve.mesures["flash_general"]["max_par_s"], 5);
     assert_eq!(preuve.mesures["avertissement"], AVERTISSEMENT);
+}
+
+#[tokio::test]
+async fn des_trames_temporelles_de_page_produisent_une_preuve_motion() {
+    let dom = DomSnapshot::default();
+    let resources = NoopResourceFetcher;
+    let pixels = |value| rgaa_analysis::RgbaImage {
+        width: 32,
+        height: 32,
+        pixels: [value, value, value, 255].repeat(32 * 32),
+    };
+    let frames = [0, 100, 200, 300, 400]
+        .into_iter()
+        .enumerate()
+        .map(|(i, t_ms)| rgaa_analysis::TimedImage {
+            target_id: "page-target".into(),
+            t_ms,
+            image: pixels(if i % 2 == 0 { 0 } else { 255 }),
+        })
+        .collect::<Vec<_>>();
+    let page = PageCapture {
+        url: "https://example.test/animated",
+        dom_snapshot: &dom,
+        ax_tree: None,
+        screenshot: None,
+        dpr: 1.0,
+        resources: &resources,
+        lang_declared: None,
+        timed_images: &frames,
+    };
+    let proofs = MotionPlugin
+        .analyze(&page, &PluginOptions::default())
+        .await
+        .expect("page frames");
+    assert_eq!(proofs.len(), 1);
+    assert_eq!(
+        proofs[0].tests,
+        vec!["13.7".parse().unwrap(), "13.8".parse().unwrap()]
+    );
 }
 
 #[test]

@@ -112,6 +112,12 @@ fn plugins_a_lancer<'r>(
     retenus
 }
 
+fn motion_est_demande(registry: &Registry, demandes: &[String], audit_type: AuditType) -> bool {
+    plugins_a_lancer(registry, demandes, audit_type)
+        .iter()
+        .any(|plugin| plugin.id() == "motion")
+}
+
 /// Every plugin that would have run is reported missing for `raison`, used
 /// when the page could not even be captured.
 #[must_use]
@@ -213,7 +219,14 @@ pub async fn lancer_sur_la_page(
             return ResultatPlugins::default();
         }
     };
-    let capture = match bridge.capture_analysis_page(url).await {
+    let observe_motion = motion_est_demande(&registry, demandes, audit_type);
+    let capture = match bridge
+        .capture_analysis_page_observed(
+            url,
+            observe_motion.then_some(std::time::Duration::from_secs(10)),
+        )
+        .await
+    {
         Ok(capture) => capture,
         Err(error) => {
             let raison = format!("capture de la page impossible : {error}");
@@ -245,6 +258,7 @@ pub async fn lancer_sur_la_page(
         dpr: capture.dpr,
         resources,
         lang_declared: capture.lang_declared.as_deref(),
+        timed_images: &capture.timed_images,
     })
     .await
 }
@@ -477,6 +491,11 @@ mod tests {
             .expect("registry")
     }
 
+    #[test]
+    fn aucune_observation_sans_motion_demande() {
+        assert!(!motion_est_demande(&registre(), &[], AuditType::Complet));
+    }
+
     fn critere(id: &str, status: CriterionStatus) -> CriterionResult {
         let mut critere: CriterionResult = serde_json::from_value(serde_json::json!({
             "criterion_id": id, "title": id, "classification": "Deterministe",
@@ -512,6 +531,7 @@ mod tests {
             dpr: 1.0,
             resources: &resources,
             lang_declared: None,
+            timed_images: &[],
         })
         .await;
 

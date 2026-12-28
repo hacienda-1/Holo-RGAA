@@ -33,12 +33,14 @@ pub use resources::SameOriginResourceFetcher;
 /// Browser data passed to one native analysis plugin.
 #[derive(Debug, Clone)]
 pub struct AnalysisPageCapture {
+    pub target_id: String,
     pub dom_snapshot: rgaa_analysis::DomSnapshot,
     pub ax_tree: rgaa_analysis::AxTree,
     pub screenshot: rgaa_analysis::RgbaImage,
     pub dpr: f32,
     pub lang_declared: Option<String>,
     pub network: NetworkCapture,
+    pub timed_images: Vec<rgaa_analysis::TimedImage>,
 }
 
 fn public_capture_host(host: &str) -> bool {
@@ -639,7 +641,7 @@ impl ObscuraBridge {
         host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
     ) -> Result<NetworkCapture, String> {
         Ok(self
-            .capture_page(url, host_is_public, None, false, None)
+            .capture_page(url, host_is_public, None, false, None, None)
             .await?
             .avant)
     }
@@ -654,7 +656,7 @@ impl ObscuraBridge {
         script: &str,
     ) -> Result<(NetworkCapture, Option<serde_json::Value>), String> {
         let capture = self
-            .capture_page(url, host_is_public, Some(script), true, None)
+            .capture_page(url, host_is_public, Some(script), true, None, None)
             .await?;
         Ok((capture.avant, capture.resultat))
     }
@@ -669,7 +671,7 @@ impl ObscuraBridge {
         host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
         script: &str,
     ) -> Result<ActionCapture, String> {
-        self.capture_page(url, host_is_public, Some(script), false, None)
+        self.capture_page(url, host_is_public, Some(script), false, None, None)
             .await
     }
 
@@ -680,6 +682,7 @@ impl ObscuraBridge {
         script: Option<&str>,
         single_shot: bool,
         analysis: Option<&mut Result<AnalysisPageCapture, ObscuraError>>,
+        observation: Option<Duration>,
     ) -> Result<ActionCapture, String> {
         let Some(host_is_public) = host_is_public else {
             return Ok(ActionCapture::default());
@@ -761,6 +764,9 @@ impl ObscuraBridge {
             let mut script_deadline = None;
             let mut resultat = None;
             let mut acted = false;
+            let mut observation_started = None;
+            let mut next_frame = None;
+            let mut timed_images = Vec::new();
             loop {
                 if Instant::now() >= deadline {
                     deadline_reached = true;
@@ -772,7 +778,47 @@ impl ObscuraBridge {
                     && quiet_until.is_some_and(|until| Instant::now() >= until)
                 {
                     let Some(script) = script.filter(|_| !acted) else {
-                        break;
+                        let Some(duration) = observation else { break };
+                        let start = *observation_started.get_or_insert_with(Instant::now);
+                        if next_frame.is_none() {
+                            deadline = start + duration + Duration::from_secs(2);
+                        }
+                        let next = *next_frame.get_or_insert(start);
+                        if start.elapsed() >= duration {
+                            break;
+                        }
+                        if Instant::now() >= next {
+                            let shot = Self::cdp_send_session(
+                                &mut ws,
+                                &session_id,
+                                "Page.captureScreenshot",
+                                serde_json::json!({"format":"png"}),
+                            )
+                            .await?;
+                            if let Some(data) = shot.get("data").and_then(serde_json::Value::as_str)
+                            {
+                                let bytes = base64::engine::general_purpose::STANDARD
+                                    .decode(data)
+                                    .map_err(|error| error.to_string())?;
+                                let image = image::load_from_memory(&bytes)
+                                    .map_err(|error| error.to_string())?
+                                    .thumbnail(1024, 768)
+                                    .to_rgba8();
+                                let (width, height) = image.dimensions();
+                                timed_images.push(rgaa_analysis::TimedImage {
+                                    target_id: target_id.clone(),
+                                    t_ms: start.elapsed().as_millis() as u64,
+                                    image: rgaa_analysis::RgbaImage {
+                                        width,
+                                        height,
+                                        pixels: image.into_raw(),
+                                    },
+                                });
+                            }
+                            next_frame = Some(Instant::now() + Duration::from_millis(100));
+                        }
+                        quiet_until = Some(next_frame.unwrap_or_else(Instant::now));
+                        continue;
                     };
                     let now = Instant::now();
                     if now >= *script_deadline.get_or_insert(now + ACTION_WAIT) {
@@ -1088,7 +1134,13 @@ impl ObscuraBridge {
             };
             if let Some(output) = analysis {
                 *output = if loaded {
-                    Self::read_analysis_page(&mut ws, &session_id).await
+                    Self::read_analysis_page(&mut ws, &session_id)
+                        .await
+                        .map(|mut page| {
+                            page.target_id = target_id.clone();
+                            page.timed_images = timed_images;
+                            page
+                        })
                 } else {
                     Err(ObscuraError::Navigation(
                         "page did not finish loading".into(),
@@ -3265,6 +3317,14 @@ impl ObscuraBridge {
         &self,
         url: &str,
     ) -> Result<AnalysisPageCapture, ObscuraError> {
+        self.capture_analysis_page_observed(url, None).await
+    }
+
+    pub async fn capture_analysis_page_observed(
+        &self,
+        url: &str,
+        observation: Option<Duration>,
+    ) -> Result<AnalysisPageCapture, ObscuraError> {
         AnalyzeRequest {
             url: url.to_owned(),
             config: AnalyzeConfig::default(),
@@ -3279,6 +3339,7 @@ impl ObscuraBridge {
                 None,
                 false,
                 Some(&mut analysis),
+                observation,
             )
             .await
             .map_err(ObscuraError::CdpTransport)?;
@@ -3416,6 +3477,7 @@ impl ObscuraBridge {
             .filter(|value| *value > 0.0)
             .unwrap_or(1.0) as f32;
         Ok(AnalysisPageCapture {
+            target_id: String::new(),
             dom_snapshot: rgaa_analysis::DomSnapshot::new(snapshot.to_string()),
             ax_tree,
             screenshot: rgaa_analysis::RgbaImage {
@@ -3430,6 +3492,7 @@ impl ObscuraBridge {
                 .filter(|lang| !lang.is_empty())
                 .map(str::to_owned),
             network: NetworkCapture::default(),
+            timed_images: Vec::new(),
         })
     }
 

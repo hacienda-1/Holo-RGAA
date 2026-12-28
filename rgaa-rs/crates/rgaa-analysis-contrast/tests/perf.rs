@@ -57,6 +57,7 @@ async fn five_hundred_text_nodes_are_analysed_within_the_budget() {
         dpr: 1.0,
         resources: &resources,
         lang_declared: Some("fr"),
+        timed_images: &[],
     };
 
     // Meilleur de trois passes : une pause de l'ordonnanceur sur un runner

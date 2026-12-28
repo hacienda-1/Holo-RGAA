@@ -117,6 +117,7 @@ async fn every_axe_contrast_fail_stays_fail_with_the_contrast_plugin() {
                     dpr: capture.dpr,
                     resources: &resources,
                     lang_declared: capture.lang_declared.as_deref(),
+                    timed_images: &[],
                 },
                 &PluginOptions::default(),
             )

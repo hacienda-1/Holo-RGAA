@@ -84,4 +84,31 @@ async fn script_motion_is_observed_without_interaction() {
         .await
         .expect("page statique");
     assert!(still.repeating(1).is_empty(), "{still:?}");
+
+    let single = server
+        .capture_analysis_page(&url("motion-static.html"))
+        .await
+        .expect("capture simple");
+    assert!(single.timed_images.is_empty());
+    let observed = server
+        .capture_analysis_page_observed(
+            &url("motion-static.html"),
+            Some(Duration::from_millis(350)),
+        )
+        .await
+        .expect("capture observée");
+    assert!(
+        (2..=4).contains(&observed.timed_images.len()),
+        "{} frames",
+        observed.timed_images.len()
+    );
+    assert!(observed
+        .timed_images
+        .windows(2)
+        .all(|frames| frames[1].t_ms - frames[0].t_ms >= 90));
+    assert!(!observed.target_id.is_empty());
+    assert!(observed
+        .timed_images
+        .iter()
+        .all(|frame| frame.target_id == observed.target_id));
 }

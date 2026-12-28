@@ -76,6 +76,7 @@ fn page<'a>(dom: &'a DomSnapshot, resources: &'a NoopResourceFetcher) -> PageCap
         dpr: 1.0,
         resources,
         lang_declared: Some("fr"),
+        timed_images: &[],
     }
 }
 

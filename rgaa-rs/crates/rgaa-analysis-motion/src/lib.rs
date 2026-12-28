@@ -4,8 +4,7 @@
 //! Le plugin rend des **preuves**, jamais de statut (R-P1). Le rapport porte
 //! l'avertissement « analyse indicative » : la surface réelle dépend de la
 //! distance de vision et c'est le relecteur qui conclut. L'observation
-//! dynamique de la page (screencast CDP, `prefers-reduced-motion`) fait l'objet
-//! d'une seconde PR.
+//! dynamique de la page est fournie par les captures temporelles de P-00.
 
 pub mod flash;
 pub mod frames;
@@ -144,6 +143,40 @@ impl AnalysisPlugin for MotionPlugin {
                 Portee::Estimee,
                 to_value(&mesures)?,
                 indice,
+                &empreinte,
+            ));
+        }
+        if page.timed_images.len() > 1 {
+            let frames: Vec<Frame> = page
+                .timed_images
+                .iter()
+                .map(|frame| Frame {
+                    largeur: frame.image.width,
+                    hauteur: frame.image.height,
+                    rgba: frame.image.pixels.clone(),
+                    t_s: frame.t_ms as f64 / 1000.0,
+                })
+                .collect();
+            let (general, rouge) = detect_flashs(&frames);
+            let mouvement = analyse_mouvement(&frames, page.ax_tree, page.url);
+            let mesures = Mesures {
+                source: "page".to_owned(),
+                fps_analyse: frames.len() as f64 / (frames.last().map_or(0.0, |f| f.t_s) + 0.1),
+                avertissement: AVERTISSEMENT.to_owned(),
+                note_luminance: NOTE_LUMINANCE.to_owned(),
+                flash_general: general,
+                flash_rouge: rouge,
+                mouvement: mouvement.clone(),
+                limites_temps: Vec::new(),
+                oracle_iris: None,
+            };
+            let empreinte = sha256_hex(format!("page\0{}\0{}", page.url, frames.len()).as_bytes());
+            preuves.push(nouvelle_preuve(
+                &["13.7", "13.8"],
+                Subject::Page,
+                Portee::Estimee,
+                to_value(&mesures)?,
+                indice(&general, &rouge, &mouvement),
                 &empreinte,
             ));
         }

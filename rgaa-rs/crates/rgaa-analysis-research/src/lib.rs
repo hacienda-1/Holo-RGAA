@@ -389,6 +389,7 @@ mod integration_tests {
             dpr: 1.0,
             resources: &NoopResourceFetcher,
             lang_declared: None,
+            timed_images: &[],
         };
         let options = PluginOptions {
             extra: None,
@@ -429,6 +430,7 @@ mod integration_tests {
             dpr: 1.0,
             resources: &NoopResourceFetcher,
             lang_declared: None,
+            timed_images: &[],
         };
 
         let preuves = ResearchPlugin

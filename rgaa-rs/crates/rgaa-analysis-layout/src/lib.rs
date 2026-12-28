@@ -176,6 +176,7 @@ mod tests {
             dpr: 1.0,
             resources: &rgaa_analysis::NoopResourceFetcher,
             lang_declared: None,
+            timed_images: &[],
         };
         LayoutPlugin::default()
             .analyze(&page, &PluginOptions::default())
@@ -310,6 +311,7 @@ mod tests {
             dpr: 1.0,
             resources: &resources,
             lang_declared: None,
+            timed_images: &[],
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
