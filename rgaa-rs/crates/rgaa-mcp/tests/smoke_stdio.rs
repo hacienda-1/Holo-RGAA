@@ -36,20 +36,22 @@ fn stdio_install_list_audit_result_then_auth_error() {
             }
         }
     });
-    let mut call = |id: u64, method: &str, params: Value| -> Value {
-        let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        writeln!(stdin, "{msg}").expect("write");
-        loop {
-            let reply = rx
-                .recv_timeout(Duration::from_secs(60))
-                .expect("rgaa-mcp answered in time");
-            if reply["id"] == id {
-                return reply;
+    let call =
+        |stdin: &mut std::process::ChildStdin, id: u64, method: &str, params: Value| -> Value {
+            let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+            writeln!(stdin, "{msg}").expect("write");
+            loop {
+                let reply = rx
+                    .recv_timeout(Duration::from_secs(60))
+                    .expect("rgaa-mcp answered in time");
+                if reply["id"] == id {
+                    return reply;
+                }
             }
-        }
-    };
+        };
 
     let init = call(
+        &mut stdin,
         1,
         "initialize",
         json!({"protocolVersion": "2025-06-18", "capabilities": {},
@@ -66,7 +68,7 @@ fn stdio_install_list_audit_result_then_auth_error() {
     )
     .expect("write");
 
-    let list = call(2, "tools/list", json!({}));
+    let list = call(&mut stdin, 2, "tools/list", json!({}));
     let names: Vec<&str> = list["result"]["tools"]
         .as_array()
         .expect("tools")
@@ -79,6 +81,7 @@ fn stdio_install_list_audit_result_then_auth_error() {
 
     // Audit statique, ouvert au palier gratuit : un résultat, avec un constat.
     let audit = call(
+        &mut stdin,
         3,
         "tools/call",
         json!({"name": "a11y.lint_static", "arguments": {
@@ -95,6 +98,7 @@ fn stdio_install_list_audit_result_then_auth_error() {
 
     // Audit complet sans licence : refus JSON-RPC typé, avant tout navigateur.
     let refused = call(
+        &mut stdin,
         4,
         "tools/call",
         json!({"name": "a11y.analyze", "arguments": {"url": "http://127.0.0.1:9/"}}),
