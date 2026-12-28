@@ -1,13 +1,15 @@
 //! Runs the P-00 analysis plugins requested in `CrawlConfig::plugins` on one
 //! audited page (P-00 §7, « Orchestrateur »).
 //!
-//! A proof never decides a status here: a plugin that fails (missing model,
+//! A plugin that fails (missing model,
 //! sidecar timeout, invalid output) only puts the criteria it serves in
-//! review « preuve manquante », and the audit goes on. Turning a measured
-//! proof into `fail` is tracked separately.
+//! review « preuve manquante », and the audit goes on. A proof decides `fail`
+//! only through [`appliquer_preuves`] (P-00 §5, #1175).
 
 use rgaa_analysis::{AnalysisPlugin, PageCapture, Registry};
-use rgaa_core::{AuditType, CriterionResult, CriterionStatus};
+use rgaa_analysis::{Portee, Preuve};
+use rgaa_core::{is_deterministic_source, AuditType, CriterionResult, CriterionStatus};
+use rgaa_core::{EnginePlan, EvidenceRef, Violation};
 
 /// Plugins run concurrently on one page (P-00 §7).
 const PLUGINS_EN_PARALLELE: usize = 2;
@@ -247,6 +249,153 @@ pub async fn lancer_sur_la_page(
     .await
 }
 
+/// The threshold a plugin declares in `mesures.seuil` (P-00 §5): the measured
+/// `valeur` and the limit it must respect, `min` and/or `max`. The plugin
+/// states the rule; only the orchestrator compares, so a proof never carries
+/// a status (R-P1).
+#[derive(Debug, serde::Deserialize)]
+struct Seuil {
+    valeur: f64,
+    #[serde(default)]
+    min: Option<f64>,
+    #[serde(default)]
+    max: Option<f64>,
+}
+
+impl Seuil {
+    fn de(preuve: &Preuve) -> Option<Self> {
+        serde_json::from_value(preuve.mesures.get("seuil")?.clone()).ok()
+    }
+
+    fn franchi(&self) -> bool {
+        self.min.is_some_and(|min| self.valeur < min)
+            || self.max.is_some_and(|max| self.valeur > max)
+    }
+
+    fn decrire(&self) -> String {
+        match (self.min, self.max) {
+            (Some(min), Some(max)) => format!("{} hors de [{min}, {max}]", self.valeur),
+            (Some(min), None) => format!("{} < {min}", self.valeur),
+            (None, Some(max)) => format!("{} > {max}", self.valeur),
+            (None, None) => self.valeur.to_string(),
+        }
+    }
+}
+
+/// A catalog test (`3.2.1`) is Automatique when its `rgaa-core` test route
+/// names a non-model mechanism; a bare criterion id (`4.2`) never is.
+fn test_automatique(test: &str) -> bool {
+    let critere = critere_du_test(test);
+    test.len() > critere.len()
+        && EnginePlan::route_test(critere, &test[critere.len() + 1..])
+            .is_some_and(rgaa_core::TestRoute::has_mechanism)
+}
+
+/// The served tests on which this proof crosses its declared threshold.
+/// `indice` is never read (R3).
+fn tests_en_echec<'p>(preuve: &'p Preuve, criterion_id: &str) -> Vec<&'p str> {
+    if preuve.portee != Portee::Mesuree || !Seuil::de(preuve).is_some_and(|s| s.franchi()) {
+        return Vec::new();
+    }
+    preuve
+        .tests
+        .iter()
+        .filter(|test| test.referential() == "rgaa")
+        .map(|test| test.id())
+        .filter(|test| critere_du_test(test) == criterion_id && test_automatique(test))
+        .collect()
+}
+
+/// Turns the plugins' proofs into statuses (P-00 §5, #1175).
+///
+/// A `Mesuree` proof crossing its declared threshold on an Automatique test
+/// gives `fail`, citing the proof. Any other proof (estimated, under the
+/// threshold, on a test that is not Automatique) gives `review`, proof
+/// attached. A deterministic verdict keeps precedence: a criterion that
+/// already fails, is not applicable, or passes on a deterministic source is
+/// never changed.
+pub fn appliquer_preuves(criteria: &mut [CriterionResult], preuves: &[serde_json::Value]) {
+    let preuves: Vec<Preuve> = preuves
+        .iter()
+        .filter_map(|preuve| serde_json::from_value(preuve.clone()).ok())
+        .collect();
+    for criterion in criteria.iter_mut() {
+        let servies: Vec<&Preuve> = preuves
+            .iter()
+            .filter(|preuve| {
+                preuve.tests.iter().any(|test| {
+                    test.referential() == "rgaa"
+                        && critere_du_test(test.id()) == criterion.criterion_id
+                })
+            })
+            .collect();
+        let deja_decide = match criterion.status {
+            CriterionStatus::Fail | CriterionStatus::NotApplicable => true,
+            CriterionStatus::Pass => is_deterministic_source(&criterion.source),
+            _ => false,
+        };
+        if servies.is_empty() || deja_decide {
+            continue;
+        }
+        let mut echec = false;
+        for preuve in &servies {
+            criterion.evidence.push(EvidenceRef {
+                kind: format!("preuve:{}", preuve.plugin),
+                hash: preuve.empreinte_entree.clone(),
+                location: Some(
+                    preuve
+                        .tests
+                        .iter()
+                        .map(|test| test.id())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+            });
+            let tests = tests_en_echec(preuve, &criterion.criterion_id);
+            if tests.is_empty() {
+                continue;
+            }
+            echec = true;
+            let seuil = Seuil::de(preuve).map(|s| s.decrire()).unwrap_or_default();
+            criterion.violations.push(Violation {
+                rule_id: format!("preuve:{}", preuve.plugin),
+                impact: "serious".to_owned(),
+                description: format!(
+                    "{} {} : mesure {seuil} (seuil franchi, preuve {})",
+                    preuve.plugin,
+                    tests.join(", "),
+                    preuve.empreinte_entree
+                ),
+                nodes_affected: 1,
+                nodes: vec![serde_json::to_value(&preuve.sujet).unwrap_or_default()],
+                targets: Vec::new(),
+            });
+        }
+        if echec {
+            criterion.status = CriterionStatus::Fail;
+            criterion.source = "analysis-plugin".to_owned();
+            if !criterion
+                .considered_sources
+                .iter()
+                .any(|s| s == "analysis-plugin")
+            {
+                criterion
+                    .considered_sources
+                    .push("analysis-plugin".to_owned());
+            }
+        } else {
+            criterion.status = CriterionStatus::NeedsReview;
+            criterion.review_required = true;
+            let motif = "preuve jointe (plugin d'analyse)";
+            criterion.review_reason = Some(match criterion.review_reason.take() {
+                Some(avant) if avant.contains(motif) => avant,
+                Some(avant) => format!("{avant} ; {motif}"),
+                None => motif.to_owned(),
+            });
+        }
+    }
+}
+
 /// Puts the criteria served by a failed plugin in review « preuve manquante »,
 /// unless they already fail (a missing proof never hides a found defect) or
 /// were found not applicable (a missing proof cannot contradict that).
@@ -421,6 +570,122 @@ mod tests {
         assert_eq!(sidecar[0].review_reason, Some(label));
         assert_eq!(criteria[2].status, CriterionStatus::Pass);
         assert_eq!(criteria[3].status, CriterionStatus::NotApplicable);
+    }
+
+    fn preuve(
+        test: &str,
+        portee: Portee,
+        valeur: f64,
+        indice: Option<rgaa_analysis::Indice>,
+    ) -> serde_json::Value {
+        serde_json::to_value(Preuve {
+            plugin: "contrast".into(),
+            version_plugin: "0.0.0".into(),
+            version_modele: None,
+            tests: vec![test.parse().expect("id")],
+            sujet: rgaa_analysis::Subject::Page,
+            portee,
+            mesures: serde_json::json!({"seuil": {"valeur": valeur, "min": 4.5}}),
+            indice,
+            artefacts: Vec::new(),
+            empreinte_entree: "sha-1175".into(),
+        })
+        .expect("proof")
+    }
+
+    fn agent(id: &str) -> CriterionResult {
+        let mut c = critere(id, CriterionStatus::NeedsReview);
+        c.source = "agent".into();
+        c
+    }
+
+    #[test]
+    fn a_measured_proof_over_threshold_on_an_automatic_test_fails_citing_it() {
+        let mut criteria = vec![agent("3.2")];
+        appliquer_preuves(
+            &mut criteria,
+            &[preuve("3.2.1", Portee::Mesuree, 3.1, None)],
+        );
+
+        let c = &criteria[0];
+        assert_eq!(c.status, CriterionStatus::Fail);
+        assert_eq!(c.source, "analysis-plugin");
+        assert_eq!(c.violations[0].rule_id, "preuve:contrast");
+        assert!(
+            c.violations[0].description.contains("3.2.1"),
+            "{}",
+            c.violations[0].description
+        );
+        assert!(c.violations[0].description.contains("3.1 < 4.5"));
+        assert_eq!(c.evidence[0].hash, "sha-1175");
+    }
+
+    #[test]
+    fn an_estimate_a_non_automatic_test_or_an_unmet_threshold_only_reviews() {
+        // 1.3.1 has no mechanism in the catalog's test routes: not Automatique.
+        for (critere_id, preuve) in [
+            ("3.2", preuve("3.2.1", Portee::Estimee, 3.1, None)),
+            ("1.3", preuve("1.3.1", Portee::Mesuree, 3.1, None)),
+            ("3.2", preuve("3.2.1", Portee::Mesuree, 7.0, None)),
+            ("4.2", preuve("4.2", Portee::Mesuree, 3.1, None)),
+        ] {
+            let mut criteria = vec![agent(critere_id)];
+            criteria[0].status = CriterionStatus::Pass;
+            appliquer_preuves(&mut criteria, &[preuve]);
+            let c = &criteria[0];
+            assert_eq!(c.status, CriterionStatus::NeedsReview, "{critere_id}");
+            assert!(c.review_required);
+            assert!(c.violations.is_empty());
+            assert_eq!(c.evidence.len(), 1, "the proof is attached");
+            assert_eq!(
+                c.review_reason.as_deref(),
+                Some("preuve jointe (plugin d'analyse)")
+            );
+        }
+    }
+
+    #[test]
+    fn indice_never_changes_a_status() {
+        use rgaa_analysis::Indice;
+        for (test, portee, valeur) in [
+            ("3.2.1", Portee::Mesuree, 3.1),
+            ("3.2.1", Portee::Mesuree, 7.0),
+            ("3.2.1", Portee::Estimee, 3.1),
+        ] {
+            let statuts: Vec<_> = [
+                None,
+                Some(Indice::Neutre),
+                Some(Indice::Suspect { raison: "x".into() }),
+                Some(Indice::Rassurant { raison: "x".into() }),
+            ]
+            .into_iter()
+            .map(|indice| {
+                let mut criteria = vec![agent("3.2")];
+                appliquer_preuves(&mut criteria, &[preuve(test, portee, valeur, indice)]);
+                criteria[0].status.clone()
+            })
+            .collect();
+            assert!(statuts.windows(2).all(|w| w[0] == w[1]), "{statuts:?}");
+        }
+    }
+
+    #[test]
+    fn a_proof_never_contradicts_a_deterministic_verdict() {
+        let mut criteria = vec![
+            critere("3.2", CriterionStatus::Pass),
+            critere("3.3", CriterionStatus::Fail),
+            critere("3.1", CriterionStatus::NotApplicable),
+        ];
+        let avant = format!("{criteria:?}");
+        appliquer_preuves(
+            &mut criteria,
+            &[
+                preuve("3.2.1", Portee::Mesuree, 3.1, None),
+                preuve("3.3.1", Portee::Mesuree, 7.0, None),
+                preuve("3.1.1", Portee::Mesuree, 3.1, None),
+            ],
+        );
+        assert_eq!(format!("{criteria:?}"), avant);
     }
 
     #[test]
