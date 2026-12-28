@@ -1,5 +1,5 @@
 use crate::ToolContext;
-use rig_core::tool::{Tool, ToolContext};
+use rig_core::tool::{Tool, ToolContext as RigToolContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -51,7 +51,7 @@ impl Tool for NavigateTool {
 
     async fn call(
         &self,
-        _context: &mut ToolContext,
+        _context: &mut RigToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
         // The session is cloned because the lock is synchronous and cannot be

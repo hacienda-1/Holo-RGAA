@@ -93,7 +93,7 @@ impl CrawlBodyLimit {
                     io::Error::other("decoded response exceeds crawler byte limit")
                 })?;
                 crawl_remaining
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |budget| {
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |budget| {
                         budget.checked_sub(chunk.len())
                     })
                     .map_err(|_| io::Error::other("crawl exceeds decoded byte budget"))?;

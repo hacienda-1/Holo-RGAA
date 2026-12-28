@@ -86,11 +86,11 @@ fn agents_and_ci_no_longer_reference_the_180_msrv() {
 #[test]
 fn rig_lancedb_and_arrow_dependencies_are_aligned() {
     let root = workspace_toml();
-    for crate in ["rig-core", "rig-agent"] {
-        let version = toml_value(&root, crate);
+    for package in ["rig-core", "rig-agent"] {
+        let version = toml_value(&root, package);
         assert!(
             at_least(&version, "0.45"),
-            "{crate} = {version} is below 0.45"
+            "{package} = {version} is below 0.45"
         );
     }
     let lancedb = toml_value(&root, "lancedb");

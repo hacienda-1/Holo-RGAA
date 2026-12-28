@@ -1,5 +1,5 @@
 use crate::ToolContext;
-use rig_core::tool::{Tool, ToolContext};
+use rig_core::tool::{Tool, ToolContext as RigToolContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -49,7 +49,7 @@ impl Tool for ScreenshotTool {
 
     async fn call(
         &self,
-        _context: &mut ToolContext,
+        _context: &mut RigToolContext,
         _args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
         let session = self.ctx.session().lock().clone();

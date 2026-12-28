@@ -1,6 +1,6 @@
 use rgaa_core::provider::{LlmMode, LlmSettings};
 use rgaa_core::{CompletionParams, LlmProvenance};
-use rig_core::http_client::ReqwestClient;
+use rig_core::http_client::DynHttpClient;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -348,10 +348,8 @@ impl AgentConfig {
     /// so without this a slow local backend would hang past the configured
     /// limit and a hung remote one would never be cut off.
     ///
-    /// Built from `rig`'s own re-exported reqwest (`ReqwestClient`), not the
-    /// workspace's: the workspace is on reqwest 0.12 and rig on 0.13, and
-    /// only rig's own type implements the `HttpClientExt` its client builder
-    /// requires.
+    /// Built from rig's reqwest 0.13 client; the workspace's reqwest 0.12
+    /// client does not implement rig's `HttpClientExt`.
     ///
     /// # Errors
     /// Returns [`crate::error::AgentError::Config`] if the HTTP client cannot
@@ -359,11 +357,15 @@ impl AgentConfig {
     /// Wrapped in [`crate::http::LlmHttpClient`] so Mistral Large 4's
     /// list-shaped `message.content` decodes (strategy note B.3).
     pub fn http_client(&self) -> Result<crate::http::LlmHttpClient, crate::error::AgentError> {
-        ReqwestClient::builder()
+        let inner = rig_reqwest::reqwest::Client::builder()
             .timeout(self.timeout)
             .build()
-            .map(|inner| crate::http::LlmHttpClient::new(inner, self.mode))
-            .map_err(|e| crate::error::AgentError::Config(format!("HTTP client init failed: {e}")))
+            .map(rig_reqwest::ReqwestClient::from)
+            .map(DynHttpClient::new)
+            .map_err(|e| {
+                crate::error::AgentError::Config(format!("HTTP client init failed: {e}"))
+            })?;
+        Ok(crate::http::LlmHttpClient::new(inner, self.mode))
     }
 
     /// What a call on `model` through this configuration records as having

@@ -9,10 +9,8 @@ use rgaa_audit_rgesn::checks::{self, url_publique};
 use rgaa_audit_rgesn::page::PageEvidence;
 use rgaa_core::{BlocFiche, CriterionStatus, Exigence, LlmMode, ReferentielOfficiel};
 use rgaa_obscura::NetworkCapture;
-use rig_agent::agent::Agent;
-use rig_agent::client::AgentClientExt;
-use rig_agent::completion::Prompt;
-use rig_core::providers::openai;
+use rig_agent::agent::{Agent, AgentBuilder};
+use rig_core::providers::openai::OpenAIConfig;
 use rig_core::tool::{Tool, ToolContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -619,21 +617,16 @@ impl RgesnAgent {
         if matches!(config.mode, LlmMode::Off) {
             return Err(RgesnAgentError::Disabled);
         }
-        let client = openai::Client::builder()
-            .base_url(&config.base_url)
-            .api_key(&config.api_key)
-            .http_client(
+        let client = OpenAIConfig::new(config.api_key.clone())
+            .with_base_url(&config.base_url)
+            .connect(
                 config
                     .http_client()
                     .map_err(|error| RgesnAgentError::Agent(format!("client HTTP : {error}")))?,
-            )
-            .build()
-            .map_err(|error| RgesnAgentError::Agent(format!("client LLM : {error}")))?
-            .completions_api();
+            );
         let capture = Arc::new(capture);
         let page_evidence = Arc::new(page_evidence);
-        let agent = client
-            .agent(&config.model_tactical)
+        let agent = AgentBuilder::new(client.completion(&config.model_tactical))
             .preamble(
                 "You are an RGESN éco-conception auditor. Use read_rgesn_fiche, \
                  read_capture, read_page_evidence and run_check to gather evidence. \
@@ -683,9 +676,11 @@ impl RgesnAgent {
         let reponse = self
             .agent
             .prompt(&prompt)
+            .run()
             .await
             .map_err(|error| RgesnAgentError::Agent(format!("appel LLM : {error}")))?;
-        let json = extraire_json(&reponse)
+        let output = reponse.output();
+        let json = extraire_json(&output)
             .ok_or_else(|| RgesnAgentError::Invalid("réponse sans objet JSON".to_owned()))?;
         let proposition: PropositionIa = serde_json::from_str(json)
             .map_err(|error| RgesnAgentError::Invalid(format!("JSON invalide : {error}")))?;

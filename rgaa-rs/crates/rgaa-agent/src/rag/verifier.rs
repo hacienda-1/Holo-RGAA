@@ -23,8 +23,7 @@ use crate::error::AgentError;
 use crate::ratelimit::{ModelTier, Ratelimiter};
 use rgaa_core::{Citation, Criterion, CriterionResult};
 use rig_agent::agent::Agent;
-use rig_agent::client::AgentClientExt;
-use rig_core::providers::openai;
+use rig_agent::agent::AgentBuilder;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -80,21 +79,16 @@ impl Verifier {
     /// Returns [`AgentError`] if the OpenAI-compatible client fails to
     /// initialize.
     pub async fn new(config: &AgentConfig) -> Result<Self, AgentError> {
-        let client = openai::Client::builder()
-            .base_url(&config.base_url)
-            .api_key(&config.api_key)
-            .http_client(config.http_client()?)
-            .build()
-            .map_err(|e| AgentError::RigAgent(e.to_string()))?
-            .completions_api();
+        let client = rig_core::providers::openai::OpenAIConfig::new(config.api_key.clone())
+            .with_base_url(&config.base_url)
+            .connect(config.http_client()?.clone());
 
         let rate_limiter = Arc::new(Ratelimiter::new(config.tactical_rpm, config.reasoning_rpm));
 
         // Verification is the hard-judgement half of the loop, so it runs on
         // the reasoning tier's model — the same one as `config.model` unless
         // the operator pointed RGAA_LLM_MODEL_REASONING somewhere better.
-        let agent = client
-            .agent(config.model_reasoning())
+        let agent = AgentBuilder::new(client.completion(config.model_reasoning()))
             .preamble(
                 "Tu es un vérificateur RGAA indépendant. Tu juges uniquement sur les \
                  éléments déjà fournis dans ce message (contexte de page déjà extrait, \

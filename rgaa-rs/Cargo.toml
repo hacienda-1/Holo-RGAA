@@ -83,7 +83,7 @@ clap = { version = "4.0", features = ["derive"] }
 thiserror = "2"
 rig-core = "0.45"
 rig-agent = "0.45"
-lancedb = "0.40"
+lancedb = { version = "0.40", features = ["remote"] }
 fastembed = "7.7"
 futures = "0.3"
 indexmap = "2"

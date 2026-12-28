@@ -17,6 +17,7 @@ required-features = ["vector-store"]
 [dependencies]
 dotenvy = { workspace = true }
 rig-core = { workspace = true, features = ["derive"] }
+rig-reqwest = "0.45"
 rig-agent = { workspace = true }
 rgaa-core = { path = "../rgaa-core" }
 rgaa-holo = { path = "../rgaa-holo" }
@@ -35,7 +36,7 @@ chrono = { version = "0.4", features = ["serde"] }
 futures = { workspace = true }
 
 # Optional: LanceDB vector storage (heavy dependencies)
-lancedb = { workspace = true, optional = true }
+lancedb = { workspace = true, optional = true, features = ["remote"] }
 fastembed = { workspace = true, optional = true }
 arrow = { workspace = true, optional = true }
 url = { version = "2.5.9", optional = true }
