@@ -886,7 +886,9 @@ mod tests {
     #[test]
     fn a_landmark_violation_never_fails_a_page_set_criterion() {
         for rule in ["region", "landmark-one-main"] {
-            let axe_json = format!(r#"[{{"id":"{rule}","nodes":[{{"html":"<p>x</p>"}}]}}]"#);
+            let axe_json = format!(
+                r#"[{{"id":"{rule}","impact":"moderate","description":"landmark issue","nodes":[{{"html":"<p>x</p>"}}]}}]"#
+            );
             let results = AxeMapper::map(&axe_json).unwrap();
             for id in ["12.1", "12.4"] {
                 assert_eq!(
