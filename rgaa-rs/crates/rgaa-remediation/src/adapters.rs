@@ -1,5 +1,5 @@
 use crate::{
-    PatchProposal, RemediationError, RemediationIssue, SourceAnchor, SourceLocation, source_hash,
+    source_hash, PatchProposal, RemediationError, RemediationIssue, SourceAnchor, SourceLocation,
 };
 use serde::{Deserialize, Serialize};
 
