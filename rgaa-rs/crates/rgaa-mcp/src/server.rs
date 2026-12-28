@@ -849,6 +849,7 @@ async fn run_analysis_on_capture(
         dpr,
         resources,
         lang_declared,
+        timed_images: &[],
     };
     rgaa_analysis::run_plugin_on_capture(plugin, &capture, options).await
 }
@@ -3289,6 +3290,7 @@ mod tests {
                     "screenshot": page.screenshot.map(|image| [image.width, image.height]),
                     "dpr": page.dpr,
                     "lang": page.lang_declared,
+                    "timed_images": page.timed_images.len(),
                 }),
                 indice: None,
                 artefacts: Vec::new(),
@@ -3332,6 +3334,7 @@ mod tests {
         assert_eq!(proofs[0].mesures["screenshot"], serde_json::json!([2, 1]));
         assert_eq!(proofs[0].mesures["dpr"], 2.0);
         assert_eq!(proofs[0].mesures["lang"], "fr");
+        assert_eq!(proofs[0].mesures["timed_images"], 0);
     }
 
     #[test]

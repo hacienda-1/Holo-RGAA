@@ -328,7 +328,7 @@ async fn le_plugin_rend_une_preuve_estimee_pour_un_gif_sans_controle() {
 
 #[tokio::test]
 async fn des_trames_temporelles_de_page_produisent_une_preuve_motion() {
-    let dom = DomSnapshot::default();
+    let dom = DomSnapshot::new(r#"{}"#);
     let resources = NoopResourceFetcher;
     let pixels = |value| rgaa_analysis::RgbaImage {
         width: 32,
