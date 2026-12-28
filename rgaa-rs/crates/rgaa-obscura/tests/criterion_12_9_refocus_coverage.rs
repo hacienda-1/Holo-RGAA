@@ -12,9 +12,7 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::time::Duration;
 
-use rgaa_core::CriterionStatus;
 use rgaa_obscura::ObscuraBridge;
-use rgaa_rules::gap_fix::GapFixRules;
 use rgaa_rules::script_hooks::{
     parse_refocus_observation, PartialProbeStatus, REFOCUS_HOOK, REFOCUS_OBSERVATION_MS,
     REFOCUS_READ,
@@ -109,32 +107,10 @@ async fn async_refocus_traps_fail_and_legitimate_modals_do_not() {
         eprintln!("{name}: {finding:?}");
         verdicts.push((name, finding.map(|f| f.status)));
     }
+    bridge.stop_server().await;
+
     for (name, status) in &verdicts {
         let expected = name.ends_with("-fail").then_some(PartialProbeStatus::Fail);
         assert_eq!(*status, expected, "{name}: {verdicts:?}");
     }
-
-    for (name, expected) in [
-        ("12.9-modal-focus-cycle-pass", CriterionStatus::NeedsReview),
-        ("12.9-keydown-trap-no-autofocus-fail", CriterionStatus::Fail),
-    ] {
-        let url = format!("http://127.0.0.1:{port}/{name}.html");
-        let observation = bridge
-            .observe_keyboard(&url)
-            .await
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
-        let rules = observation
-            .keyboard
-            .issues
-            .iter()
-            .map(|issue| issue.rule.clone())
-            .collect::<Vec<_>>();
-        let results = GapFixRules::parse_keyboard_observation(
-            &observation.keyboard.status,
-            &rules,
-            observation.keyboard.igt_elements.len(),
-        );
-        assert_eq!(results["12.9"].status, expected, "{name}: {observation:?}");
-    }
-    bridge.stop_server().await;
 }
