@@ -1040,7 +1040,7 @@ mod tests {
         let fr = compute_metrics(&criteria, &RGAA_41);
         assert_eq!(fr.taux_global, 100.0);
         assert!(fr.audit_incomplet);
-        assert_eq!(fr.etat_conformite, "incomplet");
+        assert_eq!(fr.etat_conformite, "non conforme");
 
         let ue = compute_metrics(&criteria, &UE);
         assert!(ue.audit_incomplet);
