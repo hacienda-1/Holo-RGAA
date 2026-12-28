@@ -473,7 +473,7 @@ mod tests {
             Some(std::time::Duration::from_secs(10))
         );
         assert_eq!(avec(&[], AuditType::Complet), None);
-        assert_eq!(avec(&["images"], AuditType::Complet), None);
+        assert_eq!(avec(&["contrast"], AuditType::Complet), None);
         // L'audit rapide ne couvre aucun critère 13.x.
         assert_eq!(avec(&["motion"], AuditType::Rapide), None);
     }
