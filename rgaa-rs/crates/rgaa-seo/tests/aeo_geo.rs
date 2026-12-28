@@ -253,3 +253,25 @@ fn le_rapport_explique_chaque_score() {
     assert!(md.contains("### Par assistant"));
     assert!(md.contains(&s.snapshot.empreinte));
 }
+
+/// Revue : une réponse sur plusieurs lignes garde le bon numéro de ligne, une ligne JSON mal
+/// typée est rejetée seule, et un domaine n'est pas « mentionné » dans un autre mot.
+#[test]
+fn import_robuste_et_mention_en_mot_entier() {
+    let csv = "assistant,date,prompt,reponse\nclaude,2026-12-01,p,\"ligne 1\nligne 2\"\n,2026-12-01,p,r\n";
+    let c = importer_csv(SITE, csv.as_bytes()).unwrap();
+    assert_eq!(c.observations[0].reponse, "ligne 1\nligne 2");
+    assert_eq!(c.rejets[0].ligne, 4);
+
+    let json = br#"{"version_schema":1,"observations":[
+        {"assistant":"claude","date":"2026-12-01","prompt":"p","reponse":"r","position":"haut"},
+        {"assistant":"claude","date":"2026-12-01","prompt":"p","reponse":"Voir www.exemple.fr."}]}"#;
+    let s = importer_json(SITE, json).unwrap();
+    assert_eq!((s.observations.len(), s.rejets[0].ligne), (1, 1));
+    assert_eq!(observed_visibility(&s, None).mentions, 1);
+
+    let faux = br#"{"version_schema":1,"observations":[
+        {"assistant":"claude","date":"2026-12-01","prompt":"p","reponse":"Voir monexemple.fr ou exemplesite"}]}"#;
+    let s = importer_json(SITE, faux).unwrap();
+    assert_eq!(observed_visibility(&s, Some("Exemple")).mentions, 0);
+}

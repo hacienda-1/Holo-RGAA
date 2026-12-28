@@ -122,7 +122,8 @@ pub struct LigneImport {
 #[serde(deny_unknown_fields)]
 struct FichierImport {
     version_schema: u32,
-    observations: Vec<LigneImport>,
+    /// Lues une à une : une ligne mal typée est rejetée seule.
+    observations: Vec<serde_json::Value>,
 }
 
 /// Une observation acceptée.
@@ -265,15 +266,18 @@ pub fn importer_json(site: &str, octets: &[u8]) -> Result<Snapshot, String> {
             f.version_schema
         ));
     }
-    Ok(figer(
-        site,
-        f.observations
-            .into_iter()
-            .enumerate()
-            .map(|(i, l)| (i + 1, l))
-            .collect(),
-        Vec::new(),
-    ))
+    let mut lignes = Vec::new();
+    let mut rejets = Vec::new();
+    for (i, v) in f.observations.into_iter().enumerate() {
+        match serde_json::from_value(v) {
+            Ok(l) => lignes.push((i + 1, l)),
+            Err(e) => rejets.push(Rejet {
+                ligne: i + 1,
+                motif: e.to_string(),
+            }),
+        }
+    }
+    Ok(figer(site, lignes, rejets))
 }
 
 /// Lit l'équivalent CSV : une ligne d'en-tête aux noms des champs JSON ; `urls_citees`
@@ -289,7 +293,13 @@ pub fn importer_csv(site: &str, octets: &[u8]) -> Result<Snapshot, String> {
     let mut lignes = Vec::new();
     let mut rejets = Vec::new();
     for (i, r) in lecteur.records().enumerate() {
-        let n = i + 2;
+        // Ligne de début de l'enregistrement : une réponse peut tenir sur plusieurs lignes.
+        let n = match &r {
+            Ok(record) => record.position().map(csv::Position::line),
+            Err(e) => e.position().map(csv::Position::line),
+        }
+        .and_then(|l| usize::try_from(l).ok())
+        .unwrap_or(i + 2);
         let record = match r {
             Ok(record) => record,
             Err(e) => {
@@ -357,10 +367,19 @@ fn cite_le_site(o: &ObservationIa, site: &str) -> bool {
         .any(|h| h == site || h.ends_with(&format!(".{site}")))
 }
 
+/// `motif` présent comme mot entier : « ex.fr » ne se trouve pas dans « index.fr ».
+fn contient_mot(texte: &str, motif: &str) -> bool {
+    let mot = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '-');
+    texte.match_indices(motif).any(|(i, m)| {
+        !mot(texte[..i].chars().next_back()) && !mot(texte[i + m.len()..].chars().next())
+    })
+}
+
 fn mentionne_le_site(o: &ObservationIa, site: &str, marque: Option<&str>) -> bool {
     let texte = o.reponse.to_lowercase();
-    texte.contains(site)
-        || marque.is_some_and(|m| !m.trim().is_empty() && texte.contains(&m.trim().to_lowercase()))
+    contient_mot(&texte, site)
+        || marque
+            .is_some_and(|m| !m.trim().is_empty() && contient_mot(&texte, &m.trim().to_lowercase()))
 }
 
 /// Comptes d'une tranche de la ventilation.
