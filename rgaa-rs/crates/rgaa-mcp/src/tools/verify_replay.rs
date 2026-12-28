@@ -152,7 +152,7 @@ pub fn replay_request(
                 let value = match fill_values.get(&reference) {
                     Some(value) => value.clone(),
                     None if action["requires_value"] == true => {
-                        return Err(format!("no fill value supplied for '{reference}'"))
+                        return Err(format!("no fill value supplied for '{reference}'"));
                     }
                     None => String::new(),
                 };
@@ -183,6 +183,8 @@ pub fn replay_request(
         steps,
         viewport: reference.viewport(),
         target_selector: reference.target().selector.clone(),
+        target_role: reference.target().role.clone(),
+        target_name: reference.target().name.clone(),
         timeout: Some(timeout),
     })
 }
@@ -227,24 +229,35 @@ pub fn replay_outcome(
     } else {
         Vec::new()
     };
-    // shortcut: the target is matched by its reference selector only (role and
-    // name are not read back), so a changed selector is `target_not_found`;
-    // read the AX node behind each match to support role/name hints.
-    let elements = reference
-        .target()
-        .selector
-        .iter()
-        .flat_map(|selector| {
-            std::iter::repeat_n(
-                ObservedElement {
-                    selector: selector.clone(),
-                    role: None,
-                    name: None,
-                },
-                replay.target_matches,
-            )
-        })
-        .collect();
+    let mut elements = if reference.target().role.is_none() && reference.target().name.is_none() {
+        reference
+            .target()
+            .selector
+            .iter()
+            .flat_map(|selector| {
+                std::iter::repeat_n(
+                    ObservedElement {
+                        selector: selector.clone(),
+                        role: None,
+                        name: None,
+                    },
+                    replay.target_matches,
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    elements.extend(
+        replay
+            .target_elements
+            .into_iter()
+            .map(|target| ObservedElement {
+                selector: target.selector,
+                role: target.role,
+                name: target.name,
+            }),
+    );
     ReplayOutcome {
         final_url: replay
             .final_url
@@ -272,7 +285,7 @@ pub fn replay_outcome(
 mod tests {
     use super::*;
     use rgaa_core::CriterionStatus;
-    use rgaa_remediation::{verify_replay, TargetOutcome, UnverifiedReason};
+    use rgaa_remediation::{TargetOutcome, UnverifiedReason, verify_replay};
     use serde_json::json;
 
     const URL: &str = "https://example.test/page";
@@ -282,7 +295,7 @@ mod tests {
         serde_json::from_value(json!({
             "finding_id": "f1", "final_url": URL, "viewport": [1280, 800],
             "config": config, "actions": actions, "test_id": "rgaa:1.1",
-            "target": {"selector": "#logo", "role": null, "name": null},
+            "target": {"selector": "#logo", "role": "img", "name": "Logo"},
             "provenance": ["test"], "complete": true
         }))
         .expect("reference")
@@ -308,6 +321,14 @@ mod tests {
             final_url: Some(URL.into()),
             findings,
             target_matches: matches,
+            target_elements: (matches == 1)
+                .then(|| rgaa_obscura::StateReplayTarget {
+                    selector: "#logo".into(),
+                    role: Some("img".into()),
+                    name: Some("Logo".into()),
+                })
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -355,6 +376,8 @@ mod tests {
         );
         assert_eq!(request.viewport, Some((1280, 800)));
         assert_eq!(request.target_selector.as_deref(), Some("#logo"));
+        assert_eq!(request.target_role.as_deref(), Some("img"));
+        assert_eq!(request.target_name.as_deref(), Some("Logo"));
     }
 
     #[test]

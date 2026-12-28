@@ -383,17 +383,18 @@ fn state_error(reference: &ReplayReference, outcome: &ReplayOutcome) -> Option<U
     })
 }
 
-/// Rôle et nom connus des deux côtés ne doivent pas se contredire.
+/// Chaque indice fourni doit être présent et concordant dans l'élément observé.
 fn concordant(element: &ObservedElement, hints: &TargetHints) -> bool {
     let agrees = |a: &Option<String>, b: &Option<String>| match (a, b) {
+        (_, None) => true,
+        (_, Some(expected)) if expected.trim().is_empty() => true,
         (Some(a), Some(b)) => a.trim().eq_ignore_ascii_case(b.trim()),
-        _ => true,
+        (None, Some(_)) => false,
     };
     agrees(&element.role, &hints.role) && agrees(&element.name, &hints.name)
 }
 
-/// Retrouve la cible : sélecteur d'origine d'abord, puis indices concordants
-/// (rôle **et** nom) à condition qu'ils désignent un élément unique.
+/// Retrouve la cible par sélecteur ou indices fournis, uniquement si elle est unique.
 fn resolve_target<'a>(
     hints: &TargetHints,
     elements: &'a [ObservedElement],
@@ -413,32 +414,8 @@ fn resolve_target<'a>(
         }
     }
     let known = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.trim().is_empty());
-    if known(&hints.role) && known(&hints.name) {
-        let by_hints = elements
-            .iter()
-            .filter(|e| {
-                known(&e.role)
-                    && known(&e.name)
-                    && e.role
-                        .as_deref()
-                        .map(str::trim)
-                        .map(str::to_ascii_lowercase)
-                        == hints
-                            .role
-                            .as_deref()
-                            .map(str::trim)
-                            .map(str::to_ascii_lowercase)
-                    && e.name
-                        .as_deref()
-                        .map(str::trim)
-                        .map(str::to_ascii_lowercase)
-                        == hints
-                            .name
-                            .as_deref()
-                            .map(str::trim)
-                            .map(str::to_ascii_lowercase)
-            })
-            .collect();
+    if known(&hints.role) || known(&hints.name) {
+        let by_hints = elements.iter().filter(|e| concordant(e, hints)).collect();
         if let Some(found) = pick(by_hints) {
             return found;
         }
@@ -668,6 +645,44 @@ mod tests {
         );
         assert_eq!(
             check(vec![element("#other")], vec![]).target,
+            TargetOutcome::Unverified(UnverifiedReason::TargetNotFound)
+        );
+    }
+
+    #[test]
+    fn every_supplied_ax_hint_must_match_and_a_partial_hint_must_be_unique() {
+        let mut reference = reference();
+        reference.target = TargetHints {
+            selector: Some("#old".into()),
+            role: Some("button".into()),
+            name: None,
+        };
+        let open = finding("f1", "#old", CriterionStatus::Fail);
+        let check = |elements: Vec<ObservedElement>| {
+            let mut out = outcome(vec![]);
+            out.elements = elements;
+            verify_replay(&reference, &open, std::slice::from_ref(&open), &out).target
+        };
+        let named = |selector: &str, role: &str| ObservedElement {
+            selector: selector.into(),
+            role: Some(role.into()),
+            name: None,
+        };
+        assert_eq!(check(vec![named("#new", "button")]), TargetOutcome::Fixed);
+        assert_eq!(
+            check(vec![named("#a", "button"), named("#b", "button")]),
+            TargetOutcome::Unverified(UnverifiedReason::TargetAmbiguous)
+        );
+        assert_eq!(
+            check(vec![named("#new", "link")]),
+            TargetOutcome::Unverified(UnverifiedReason::TargetNotFound)
+        );
+        assert_eq!(
+            check(vec![ObservedElement {
+                selector: "#new".into(),
+                role: None,
+                name: None
+            }]),
             TargetOutcome::Unverified(UnverifiedReason::TargetNotFound)
         );
     }

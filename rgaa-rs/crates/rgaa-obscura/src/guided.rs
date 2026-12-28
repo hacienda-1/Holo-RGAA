@@ -1,5 +1,5 @@
-use crate::evidence::{EvidenceArtifact, EvidenceRef, EvidenceStore};
 use crate::ObscuraError;
+use crate::evidence::{EvidenceArtifact, EvidenceRef, EvidenceStore};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -365,6 +365,9 @@ pub struct StateReplayRequest {
     pub viewport: Option<(u32, u32)>,
     /// Sélecteur de la cible, compté dans l'état rejoué.
     pub target_selector: Option<String>,
+    /// Indices d'accessibilité utilisés si le sélecteur a changé.
+    pub target_role: Option<String>,
+    pub target_name: Option<String>,
     /// Budget du rejeu, borné dans la session pour que l'onglet soit toujours
     /// fermé ; au-delà, le rejeu se termine en `Timeout`. `None` : sans borne.
     pub timeout: Option<std::time::Duration>,
@@ -379,6 +382,15 @@ pub struct StateReplay {
     pub findings: Vec<rgaa_core::Finding>,
     /// Éléments de l'état rejoué qui répondent à `target_selector`.
     pub target_matches: usize,
+    /// Candidats AX uniques, reliés à un sélecteur CSS dans l'état rejoué.
+    pub target_elements: Vec<StateReplayTarget>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct StateReplayTarget {
+    pub selector: String,
+    pub role: Option<String>,
+    pub name: Option<String>,
 }
 
 pub(crate) struct ObscuraGuidedExecutor<'a> {
@@ -432,12 +444,86 @@ impl<'a> ObscuraGuidedExecutor<'a> {
             Some(selector) => self.count_matches(selector).await?,
             None => 0,
         };
+        let target_elements = self
+            .target_elements(
+                request.target_role.as_deref(),
+                request.target_name.as_deref(),
+            )
+            .await?;
         Ok(StateReplay {
             run,
             final_url: Some(final_url),
             findings,
             target_matches,
+            target_elements,
         })
+    }
+
+    async fn target_elements(
+        &mut self,
+        role: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<Vec<StateReplayTarget>, ObscuraError> {
+        if role.is_none_or(str::is_empty) && name.is_none_or(str::is_empty) {
+            return Ok(Vec::new());
+        }
+        self.send("Accessibility.enable", serde_json::json!({}))
+            .await?;
+        self.send("DOM.enable", serde_json::json!({})).await?;
+        let tree = self
+            .send("Accessibility.getFullAXTree", serde_json::json!({}))
+            .await?;
+        let nodes = tree.get("nodes").and_then(serde_json::Value::as_array);
+        let mut targets = Vec::new();
+        for node in nodes.into_iter().flatten() {
+            let node_role = node
+                .pointer("/role/value")
+                .and_then(serde_json::Value::as_str);
+            let node_name = node
+                .pointer("/name/value")
+                .and_then(serde_json::Value::as_str);
+            let matches = role.is_none_or(|wanted| {
+                node_role.is_some_and(|value| value.trim().eq_ignore_ascii_case(wanted.trim()))
+            }) && name.is_none_or(|wanted| {
+                node_name.is_some_and(|value| value.trim().eq_ignore_ascii_case(wanted.trim()))
+            });
+            let Some(backend_id) = node
+                .get("backendDOMNodeId")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|_| matches)
+            else {
+                continue;
+            };
+            let resolved = self
+                .send(
+                    "DOM.resolveNode",
+                    serde_json::json!({"backendNodeId": backend_id}),
+                )
+                .await?;
+            let Some(object_id) = resolved
+                .pointer("/object/objectId")
+                .and_then(serde_json::Value::as_str)
+            else {
+                continue;
+            };
+            let result = self.send("Runtime.callFunctionOn", serde_json::json!({
+                "objectId": object_id,
+                "functionDeclaration": "function(){let e=this,p=[];while(e&&e.nodeType===1){let n=e.tagName.toLowerCase(),i=1;for(let s=e;s=s.previousElementSibling;)if(s.tagName===e.tagName)i++;p.unshift(n+':nth-of-type('+i+')');e=e.parentElement}let s=p.join(' > ');return document.querySelectorAll(s).length===1&&document.querySelector(s)===this?s:null}",
+                "returnByValue": true
+            })).await?;
+            if let Some(selector) = result
+                .pointer("/result/value")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                targets.push(StateReplayTarget {
+                    selector: selector.to_owned(),
+                    role: node_role.map(str::to_owned),
+                    name: node_name.map(str::to_owned),
+                });
+            }
+        }
+        Ok(targets)
     }
 
     async fn apply_viewport(&mut self, viewport: Option<(u32, u32)>) -> Result<(), ObscuraError> {
