@@ -262,91 +262,134 @@ fn propose_for(
     }))
 }
 
+/// Byte spans of the opening tags of `source`, outside comments and `<script>`/`<style>` bodies.
+fn opening_tags(source: &str) -> Vec<(usize, usize)> {
+    let lower = source.to_ascii_lowercase();
+    let mut tags = Vec::new();
+    let mut at = 0;
+    while let Some(start) = lower[at..].find('<').map(|offset| at + offset) {
+        let rest = &lower[start + 1..];
+        at = start + 1;
+        if rest.starts_with("!--") {
+            let Some(end) = lower[start + 4..].find("-->") else {
+                break;
+            };
+            at = start + 4 + end + 3;
+        } else if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            let Some(end) = opening_tag_end(source, start) else {
+                break;
+            };
+            tags.push((start, end));
+            at = end + 1;
+            let name = rest.split(|c: char| !c.is_ascii_alphanumeric()).next();
+            if let Some(raw @ ("script" | "style")) = name {
+                let Some(close) = lower[at..].find(&format!("</{raw}")) else {
+                    break;
+                };
+                at += close;
+            }
+        }
+    }
+    tags
+}
+
+/// Attributes of one opening tag: lowercased name and byte span of the value, quotes excluded.
+fn attributes(tag: &str) -> Vec<(String, std::ops::Range<usize>)> {
+    let bytes = tag.as_bytes();
+    let skip = |mut at: usize, keep: &dyn Fn(u8) -> bool| {
+        while bytes.get(at).is_some_and(|byte| keep(*byte)) {
+            at += 1;
+        }
+        at
+    };
+    let blank = |byte: u8| byte.is_ascii_whitespace() || byte == b'/';
+    let in_name = |byte: u8| !blank(byte) && byte != b'=' && byte != b'>';
+    let mut found = Vec::new();
+    // Skip `<` and the element name.
+    let mut at = skip(1, &in_name);
+    loop {
+        at = skip(at, &blank);
+        let name_end = skip(at + 1, &in_name);
+        if bytes.get(at).is_none_or(|byte| *byte == b'>') {
+            return found;
+        }
+        let name = tag[at..name_end].to_ascii_lowercase();
+        at = skip(name_end, &|byte| byte.is_ascii_whitespace());
+        let value = if bytes.get(at) == Some(&b'=') {
+            at = skip(at + 1, &|byte| byte.is_ascii_whitespace());
+            match bytes.get(at).copied() {
+                Some(quote @ (b'\'' | b'"')) => {
+                    let end = skip(at + 1, &|byte| byte != quote);
+                    let value = at + 1..end;
+                    at = end + 1;
+                    value
+                }
+                _ => {
+                    let end = skip(at, &|byte| !byte.is_ascii_whitespace() && byte != b'>');
+                    let value = at..end;
+                    at = end;
+                    value
+                }
+            }
+        } else {
+            name_end..name_end
+        };
+        found.push((name, value));
+    }
+}
+
+/// Source span of the value of attribute `name`, only if the tag declares it once.
+fn attribute_span(source: &str, tag: (usize, usize), name: &str) -> Option<std::ops::Range<usize>> {
+    let mut matches = attributes(&source[tag.0..=tag.1])
+        .into_iter()
+        .filter(|(found, _)| found == name);
+    let (_, value) = matches.next()?;
+    matches
+        .next()
+        .is_none()
+        .then(|| tag.0 + value.start..tag.0 + value.end)
+}
+
 fn replace_positive_tabindex(source: &str, issue_id: &str) -> Result<String, RemediationError> {
-    let Some(start) = source.match_indices("tabindex=").find_map(|(start, _)| {
-        source[..start]
-            .chars()
-            .next_back()
-            .is_some_and(char::is_whitespace)
-            .then_some(start)
-    }) else {
+    let positive: Vec<_> = opening_tags(source)
+        .into_iter()
+        .filter_map(|tag| attribute_span(source, tag, "tabindex"))
+        .filter(|span| {
+            let value = &source[span.clone()];
+            value.bytes().all(|byte| byte.is_ascii_digit())
+                && value.bytes().any(|byte| byte != b'0')
+        })
+        .collect();
+    let [span] = positive.as_slice() else {
         return Err(RemediationError::NeedsReview {
             issue_id: issue_id.into(),
-            reason: "positive tabindex source is missing".into(),
+            reason: "positive tabindex is missing, dynamic or ambiguous".into(),
         });
     };
-    if source[start + "tabindex=".len()..].contains("tabindex=") {
-        return Err(RemediationError::NeedsReview {
-            issue_id: issue_id.into(),
-            reason: "multiple tabindex attributes are ambiguous".into(),
-        });
-    }
-    let value_start = start + "tabindex=".len();
-    let (value_start, value_end) = match source.as_bytes().get(value_start).copied() {
-        Some(quote @ (b'\'' | b'"')) => {
-            let end = source[value_start + 1..]
-                .find(char::from(quote))
-                .map(|offset| value_start + offset + 1)
-                .ok_or_else(|| RemediationError::NeedsReview {
-                    issue_id: issue_id.into(),
-                    reason: "tabindex value is incomplete".into(),
-                })?;
-            (value_start + 1, end)
-        }
-        _ => {
-            let end = source[value_start..]
-                .find(|character: char| character.is_whitespace() || character == '>')
-                .map_or(source.len(), |offset| value_start + offset);
-            (value_start, end)
-        }
-    };
-    let value = &source[value_start..value_end];
-    if !value.bytes().all(|byte| byte.is_ascii_digit()) || value.parse::<u32>().unwrap_or(0) == 0 {
-        return Err(RemediationError::NeedsReview {
-            issue_id: issue_id.into(),
-            reason: "tabindex value is not a positive integer".into(),
-        });
-    }
-    Ok(format!(
-        "{}0{}",
-        &source[..value_start],
-        &source[value_end..]
-    ))
+    let mut patched = source.to_owned();
+    patched.replace_range(span.clone(), "0");
+    Ok(patched)
 }
 
 fn relax_viewport(source: &str, issue_id: &str) -> Result<String, RemediationError> {
-    let metas: Vec<_> = source
-        .match_indices("<meta")
-        .map(|(start, _)| start)
-        .collect();
-    let viewport_tags: Vec<_> = metas
+    let viewports: Vec<_> = opening_tags(source)
         .into_iter()
-        .filter_map(|start| {
-            if (start > 0 && source.as_bytes().get(start - 1) == Some(&b'/'))
-                || source
-                    .as_bytes()
-                    .get(start + "<meta".len())
-                    .is_some_and(|byte| {
-                        !byte.is_ascii_whitespace() && *byte != b'/' && *byte != b'>'
-                    })
-            {
-                return None;
-            }
-            let end = opening_tag_end(source, start)?;
-            let tag = &source[start..=end];
-            (attribute_value_any_quote(tag, "name")?.eq_ignore_ascii_case("viewport"))
-                .then_some((start, end, tag))
+        .filter(|&(start, end)| {
+            source[start..end]
+                .split(|c: char| c.is_whitespace() || c == '/')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case("<meta"))
+                && attribute_span(source, (start, end), "name")
+                    .is_some_and(|span| source[span].eq_ignore_ascii_case("viewport"))
         })
         .collect();
-    let [(start, _, tag)] = viewport_tags.as_slice() else {
+    let [tag] = viewports.as_slice() else {
         return Err(RemediationError::NeedsReview {
             issue_id: issue_id.into(),
             reason: "viewport meta element is missing or ambiguous".into(),
         });
     };
-    let start = *start;
-    let tag = *tag;
-    let Some((content_start, content_end, content)) = attribute_span(tag, "content") else {
+    let Some(span) = attribute_span(source, *tag, "content") else {
         return Err(RemediationError::NeedsReview {
             issue_id: issue_id.into(),
             reason: "viewport content is missing or dynamic".into(),
@@ -354,7 +397,7 @@ fn relax_viewport(source: &str, issue_id: &str) -> Result<String, RemediationErr
     };
     let mut kept = Vec::new();
     let mut removed = false;
-    for directive in content.split(',') {
+    for directive in source[span.clone()].split(',') {
         let Some((name, value)) = directive.trim().split_once('=') else {
             kept.push(directive.trim());
             continue;
@@ -379,41 +422,9 @@ fn relax_viewport(source: &str, issue_id: &str) -> Result<String, RemediationErr
             reason: "viewport does not contain a recognized zoom restriction".into(),
         });
     }
-    let replacement = kept.join(", ");
-    let absolute_start = start + content_start;
-    let absolute_end = start + content_end;
-    Ok(format!(
-        "{}{}{}",
-        &source[..absolute_start],
-        replacement,
-        &source[absolute_end..]
-    ))
-}
-
-fn attribute_span<'a>(tag: &'a str, name: &str) -> Option<(usize, usize, &'a str)> {
-    let marker = format!("{name}=");
-    let mut matches = tag.match_indices(&marker).filter_map(|(start, _)| {
-        tag[..start]
-            .chars()
-            .next_back()
-            .is_some_and(char::is_whitespace)
-            .then_some(start + marker.len())
-    });
-    let start = matches.next()?;
-    if matches.next().is_some() {
-        return None;
-    }
-    let quote = *tag.as_bytes().get(start)?;
-    if !matches!(quote, b'\'' | b'"') {
-        return None;
-    }
-    let value_start = start + 1;
-    let value_end = tag[value_start..].find(char::from(quote))? + value_start;
-    Some((value_start, value_end, &tag[value_start..value_end]))
-}
-
-fn attribute_value_any_quote<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    attribute_span(tag, name).map(|(_, _, value)| value)
+    let mut patched = source.to_owned();
+    patched.replace_range(span, &kept.join(", "));
+    Ok(patched)
 }
 
 fn opening_tag<'a>(source: &'a str, name: &str) -> Option<&'a str> {
@@ -919,6 +930,44 @@ mod allowlist_tests {
             .expect("positive tabindex should be replaceable");
         assert_eq!(proposal.diff, "<button tabindex='0'>Action</button>");
         assert!(proposal.validate_source(source).is_ok());
+    }
+
+    #[test]
+    fn allowlist_ignores_comments_scripts_text_and_attribute_values() {
+        let decoys = concat!(
+            r#"<!-- <a tabindex="2"><meta name="viewport" content="user-scalable=no"> -->"#,
+            r#"<script>const a = '<a tabindex="3"><meta name="viewport" content="user-scalable=no">';</script>"#,
+            r#"<p data-help="use tabindex=4">tabindex=5</p>"#,
+        );
+        for rule in ["tabindex", "meta-viewport"] {
+            assert!(HtmlAdapter.propose(&issue(rule), decoys).is_err(), "{rule}");
+        }
+        let source = format!(r#"{decoys}<a tabindex="-1"></a><A TabIndex = 7></A>"#);
+        let proposal = HtmlAdapter
+            .propose(&issue("tabindex"), &source)
+            .expect("the only real positive tabindex is replaceable");
+        assert_eq!(
+            proposal.diff,
+            source.replace("TabIndex = 7", "TabIndex = 0")
+        );
+    }
+
+    #[test]
+    fn allowlist_declines_several_positive_tabindex() {
+        let source = "<a tabindex=1></a><a tabindex=2></a>";
+        assert!(HtmlAdapter.propose(&issue("tabindex"), source).is_err());
+    }
+
+    #[test]
+    fn allowlist_proposal_is_refused_once_the_source_changes() {
+        let source = r#"<button tabindex="4">Action</button>"#;
+        let proposal = HtmlAdapter
+            .propose(&issue("tabindex"), source)
+            .expect("positive tabindex should be replaceable");
+        assert!(matches!(
+            proposal.validate_source(r#"<button tabindex="5">Action</button>"#),
+            Err(RemediationError::SourceChanged { .. })
+        ));
     }
 
     #[test]
