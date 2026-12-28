@@ -28,7 +28,7 @@
 use std::collections::BTreeMap;
 
 use indexmap::IndexMap;
-use rgaa_core::{AuditBundle, CriterionResult, CriterionStatus, NonConformity, PageAudit};
+use rgaa_core::{AuditBundle, CriterionResult, CriterionStatus, PageAudit};
 use serde::{Deserialize, Serialize};
 
 use crate::ReportError;
