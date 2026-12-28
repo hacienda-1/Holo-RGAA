@@ -1,5 +1,5 @@
 use rgaa_spider::{CrawlSiteArgs, SpiderError, SpiderTool};
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 
 #[tokio::test]
 async fn crawl_rejects_private_destinations_before_network_access() {
@@ -18,7 +18,7 @@ async fn crawl_rejects_private_destinations_before_network_access() {
     };
 
     assert!(matches!(
-        tool.call(args).await,
+        tool.call(&mut ToolContext::new(), args).await,
         Err(SpiderError::InvalidUrl(_))
     ));
 }

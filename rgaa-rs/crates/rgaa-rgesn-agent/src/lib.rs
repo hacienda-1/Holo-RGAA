@@ -13,7 +13,7 @@ use rig_agent::agent::Agent;
 use rig_agent::client::AgentClientExt;
 use rig_agent::completion::Prompt;
 use rig_core::providers::openai;
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -48,7 +48,7 @@ pub struct ReferentielOutput {
 #[derive(Debug, Clone, Default)]
 pub struct ReferentielTool;
 
-impl PortableTool for ReferentielTool {
+impl Tool for ReferentielTool {
     const NAME: &'static str = "read_rgesn_fiche";
     type Error = RgesnAgentError;
     type Args = ReferentielArgs;
@@ -64,7 +64,11 @@ impl PortableTool for ReferentielTool {
         serde_json::to_value(schemars::schema_for!(ReferentielArgs)).expect("schéma valide")
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let id = args.critere.strip_prefix("rgesn:").unwrap_or(&args.critere);
         let fiche = ReferentielOfficiel::fiche(&format!("rgesn:{id}"))
             .ok_or_else(|| RgesnAgentError::Invalid(format!("critère inconnu : {id}")))?;
@@ -142,7 +146,7 @@ impl CaptureTool {
     }
 }
 
-impl PortableTool for CaptureTool {
+impl Tool for CaptureTool {
     const NAME: &'static str = "read_capture";
     type Error = RgesnAgentError;
     type Args = CaptureArgs;
@@ -158,7 +162,11 @@ impl PortableTool for CaptureTool {
         serde_json::to_value(schemars::schema_for!(CaptureArgs)).expect("schéma valide")
     }
 
-    async fn call(&self, _args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        _args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         Ok(CaptureOutput {
             requetes: self
                 .capture
@@ -208,7 +216,7 @@ impl CheckTool {
     }
 }
 
-impl PortableTool for CheckTool {
+impl Tool for CheckTool {
     const NAME: &'static str = "run_check";
     type Error = RgesnAgentError;
     type Args = CheckArgs;
@@ -224,7 +232,11 @@ impl PortableTool for CheckTool {
         serde_json::to_value(schemars::schema_for!(CheckArgs)).expect("schéma valide")
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let resultat = checks::run(&args.id, &self.capture, &[]).ok_or_else(|| {
             RgesnAgentError::Invalid(format!("contrôle non enregistré : {}", args.id))
         })?;
@@ -337,7 +349,7 @@ impl PageEvidenceTool {
     }
 }
 
-impl PortableTool for PageEvidenceTool {
+impl Tool for PageEvidenceTool {
     const NAME: &'static str = "read_page_evidence";
     type Error = RgesnAgentError;
     type Args = PageEvidenceArgs;
@@ -355,7 +367,11 @@ impl PortableTool for PageEvidenceTool {
         serde_json::to_value(schemars::schema_for!(PageEvidenceArgs)).expect("schéma valide")
     }
 
-    async fn call(&self, _args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        _args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let Some(page) = self.page_evidence.as_ref() else {
             return Ok(PageEvidenceOutput {
                 url: None,
@@ -715,14 +731,17 @@ mod tests {
     async fn outils_ne_revelent_pas_de_secrets() {
         let capture = NetworkCapture::default();
         let out = CaptureTool::new(Arc::new(capture))
-            .call(CaptureArgs {})
+            .call(&mut ToolContext::new(), CaptureArgs {})
             .await
             .expect("outil capture");
         assert!(out.requetes.is_empty());
         let out = ReferentielTool
-            .call(ReferentielArgs {
-                critere: "rgesn:4.8".to_owned(),
-            })
+            .call(
+                &mut ToolContext::new(),
+                ReferentielArgs {
+                    critere: "rgesn:4.8".to_owned(),
+                },
+            )
             .await
             .expect("outil référentiel");
         assert!(out.intitule.contains("polices"));
@@ -733,7 +752,7 @@ mod tests {
             ..Default::default()
         };
         let out = PageEvidenceTool::new(Arc::new(Some(page)))
-            .call(PageEvidenceArgs {})
+            .call(&mut ToolContext::new(), PageEvidenceArgs {})
             .await
             .expect("outil preuve de page");
         let serialized = serde_json::to_string(&out).expect("preuve sérialisable");

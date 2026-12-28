@@ -1,5 +1,5 @@
 use crate::ToolContext;
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -34,7 +34,7 @@ impl A11yTreeTool {
     }
 }
 
-impl PortableTool for A11yTreeTool {
+impl Tool for A11yTreeTool {
     const NAME: &str = "a11y_tree";
     type Error = A11yTreeError;
     type Args = A11yTreeArgs;
@@ -48,7 +48,11 @@ impl PortableTool for A11yTreeTool {
         serde_json::to_value(schemars::schema_for!(A11yTreeArgs)).expect("valid schema")
     }
 
-    async fn call(&self, _args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        _args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let session = self.ctx.session().lock().clone();
         let tree = session
             .get_a11y_tree()

@@ -152,7 +152,7 @@ mod tests {
     #[tokio::test]
     async fn seed_populates_a_queryable_index() {
         use crate::rag::tools::{ReferentielSearchArgs, ReferentielSearchTool};
-        use rig_core::tool::PortableTool;
+        use rig_core::tool::{Tool, ToolContext};
 
         let dir = TempDir::new().unwrap();
         let store = RagStore::open(dir.path().to_str().unwrap()).await.unwrap();
@@ -162,11 +162,14 @@ mod tests {
 
         let tool = ReferentielSearchTool::new(store.reader(), FakeEmbedder);
         let output = tool
-            .call(ReferentielSearchArgs {
-                query: "alternative textuelle image".into(),
-                k: Some(3),
-                test_id: None,
-            })
+            .call(
+                &mut ToolContext::new(),
+                ReferentielSearchArgs {
+                    query: "alternative textuelle image".into(),
+                    k: Some(3),
+                    test_id: None,
+                },
+            )
             .await
             .unwrap();
         assert_eq!(output.documents.len(), 3);

@@ -35,7 +35,10 @@ fn toml_value(manifest: &str, key: &str) -> String {
 fn version_tuple(version: &str) -> Vec<u32> {
     version
         .split('.')
-        .map(|part| part.parse::<u32>().unwrap_or_else(|e| panic!("version {version}: {e}")))
+        .map(|part| {
+            part.parse::<u32>()
+                .unwrap_or_else(|e| panic!("version {version}: {e}"))
+        })
         .collect()
 }
 
@@ -85,16 +88,31 @@ fn rig_lancedb_and_arrow_dependencies_are_aligned() {
     let root = workspace_toml();
     for crate in ["rig-core", "rig-agent"] {
         let version = toml_value(&root, crate);
-        assert!(at_least(&version, "0.45"), "{crate} = {version} is below 0.45");
+        assert!(
+            at_least(&version, "0.45"),
+            "{crate} = {version} is below 0.45"
+        );
     }
     let lancedb = toml_value(&root, "lancedb");
-    assert!(at_least(&lancedb, "0.40"), "lancedb = {lancedb} is below 0.40");
+    assert!(
+        at_least(&lancedb, "0.40"),
+        "lancedb = {lancedb} is below 0.40"
+    );
     let arrow = toml_value(&root, "arrow");
-    assert!(at_least(&arrow, "58.4.2"), "arrow = {arrow} is below 58.4.2");
+    assert!(
+        at_least(&arrow, "58.4.2"),
+        "arrow = {arrow} is below 58.4.2"
+    );
     // rig-lancedb 0.45 still pins lancedb ^0.30 / arrow ^58; our code does not
     // use it, so keeping it would force an old duplicate LanceDB tree.
-    assert!(!root.contains("rig-lancedb"), "unused rig-lancedb pin remains");
-    assert!(!root.contains("rig-memory"), "unused rig-memory pin remains");
+    assert!(
+        !root.contains("rig-lancedb"),
+        "unused rig-lancedb pin remains"
+    );
+    assert!(
+        !root.contains("rig-memory"),
+        "unused rig-memory pin remains"
+    );
 
     let agent = read("rgaa-rs/crates/rgaa-agent/Cargo.toml");
     assert!(

@@ -5,7 +5,7 @@ use rgaa_agent::verify::{map_verdict, CONFIDENCE_THRESHOLD};
 use rgaa_core::CriterionStatus;
 use rgaa_holo::{HoloResponse, PageContext};
 use rgaa_remediation::SourceLocation;
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use std::time::Duration;
 
 fn sample_context() -> PageContext {
@@ -162,7 +162,7 @@ fn unknown_verdict_maps_to_needs_review() {
 
 #[tokio::test]
 async fn remediate_tool_has_correct_name() {
-    assert_eq!(<RemediateTool as PortableTool>::NAME, "remediate");
+    assert_eq!(<RemediateTool as Tool>::NAME, "remediate");
 }
 
 #[tokio::test]
@@ -199,7 +199,7 @@ async fn remediate_tool_returns_review_for_ambiguous_image_issue() {
         criteria: None,
         framework: None,
     };
-    let result = tool.call(args).await;
+    let result = tool.call(&mut ToolContext::new(), args).await;
     assert!(result.is_ok());
     let outcome = result.expect("remediation succeeded");
     assert!(matches!(
@@ -226,7 +226,10 @@ async fn remediate_tool_returns_error_for_empty_source_locations() {
         criteria: None,
         framework: None,
     };
-    let outcome = tool.call(args).await.expect("call should not fail");
+    let outcome = tool
+        .call(&mut ToolContext::new(), args)
+        .await
+        .expect("call should not fail");
     assert!(matches!(
         outcome,
         rgaa_remediation::RemediationOutcome::Error(_)
@@ -252,7 +255,10 @@ async fn remediate_tool_proposal_requires_approval_by_default() {
         criteria: None,
         framework: None,
     };
-    let outcome = tool.call(args).await.expect("remediation succeeded");
+    let outcome = tool
+        .call(&mut ToolContext::new(), args)
+        .await
+        .expect("remediation succeeded");
     if let rgaa_remediation::RemediationOutcome::Ok(guidance) = outcome {
         assert!(guidance.proposal.requires_approval());
     } else {

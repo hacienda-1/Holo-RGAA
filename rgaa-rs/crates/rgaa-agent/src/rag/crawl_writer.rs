@@ -330,7 +330,7 @@ mod tests {
     #[tokio::test]
     async fn write_inserts_into_crawl_index_and_is_queryable() {
         use super::super::tools::{CrawlSearchArgs, CrawlSearchTool};
-        use rig_core::tool::PortableTool;
+        use rig_core::tool::{Tool, ToolContext};
 
         let dir = TempDir::new().unwrap();
         let store = RagStore::open(dir.path().to_str().unwrap()).await.unwrap();
@@ -348,11 +348,14 @@ mod tests {
 
         let tool = CrawlSearchTool::new(store.reader(), FakeEmbedder);
         let output = tool
-            .call(CrawlSearchArgs {
-                query: "Formulaire id contact".into(),
-                k: Some(10),
-                url: None,
-            })
+            .call(
+                &mut ToolContext::new(),
+                CrawlSearchArgs {
+                    query: "Formulaire id contact".into(),
+                    k: Some(10),
+                    url: None,
+                },
+            )
             .await
             .unwrap();
         assert_eq!(output.stats.count, written.min(10));

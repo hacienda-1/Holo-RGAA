@@ -6,7 +6,7 @@ use rgaa_browser_tools::tools::{
 };
 use rgaa_browser_tools::{AXNode, AXTree, BrowserSession, ToolContext};
 use rgaa_obscura::ObscuraBridge;
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use std::collections::HashMap;
 
 #[test]
@@ -183,7 +183,7 @@ async fn navigate_tool_calls_err_when_not_connected() {
     let args: rgaa_browser_tools::tools::NavigateArgs =
         serde_json::from_value(serde_json::json!({"url": "https://example.com"}))
             .expect("valid args");
-    let result = tool.call(args).await;
+    let result = tool.call(&mut ToolContext::new(), args).await;
     assert!(result.is_err());
 }
 
@@ -210,7 +210,7 @@ async fn click_tool_calls_err_when_not_connected() {
     let args = rgaa_browser_tools::tools::ClickArgs {
         selector: "#btn".to_string(),
     };
-    let result = tool.call(args).await;
+    let result = tool.call(&mut ToolContext::new(), args).await;
     assert!(result.is_err());
 }
 
@@ -238,7 +238,7 @@ async fn type_tool_calls_err_when_not_connected() {
         selector: "#input".to_string(),
         text: "hello".to_string(),
     };
-    let result = tool.call(args).await;
+    let result = tool.call(&mut ToolContext::new(), args).await;
     assert!(result.is_err());
 }
 
@@ -265,7 +265,7 @@ async fn press_key_tool_calls_err_when_not_connected() {
     let args = rgaa_browser_tools::tools::PressKeyArgs {
         key: "Tab".to_string(),
     };
-    let result = tool.call(args).await;
+    let result = tool.call(&mut ToolContext::new(), args).await;
     assert!(result.is_err());
 }
 
@@ -290,7 +290,7 @@ async fn tab_order_tool_calls_err_when_not_connected() {
     let ctx = ToolContext::new(BrowserSession::new_placeholder());
     let tool = TabOrderTool::new(ctx);
     let args = rgaa_browser_tools::tools::TabOrderArgs {};
-    let result = tool.call(args).await;
+    let result = tool.call(&mut ToolContext::new(), args).await;
     assert!(result.is_err());
 }
 
@@ -317,7 +317,7 @@ async fn eval_js_tool_calls_err_when_not_connected() {
     let args = rgaa_browser_tools::tools::EvalJsArgs {
         expression: "1+1".to_string(),
     };
-    let result = tool.call(args).await;
+    let result = tool.call(&mut ToolContext::new(), args).await;
     assert!(result.is_err());
 }
 
@@ -344,7 +344,7 @@ async fn assert_state_tool_calls_err_when_not_connected() {
     let args = rgaa_browser_tools::tools::AssertStateArgs {
         predicate: "dialog-visible".to_string(),
     };
-    let result = tool.call(args).await;
+    let result = tool.call(&mut ToolContext::new(), args).await;
     assert!(result.is_err());
 }
 
@@ -614,7 +614,7 @@ async fn screenshot_tool_calls_err_when_not_connected() {
     let ctx = ToolContext::new(BrowserSession::new_placeholder());
     let tool = ScreenshotTool::new(ctx);
     let args = rgaa_browser_tools::tools::ScreenshotArgs {};
-    let result = tool.call(args).await;
+    let result = tool.call(&mut ToolContext::new(), args).await;
     assert!(result.is_err());
 }
 
@@ -639,7 +639,7 @@ async fn a11y_tree_tool_calls_err_when_not_connected() {
     let ctx = ToolContext::new(BrowserSession::new_placeholder());
     let tool = A11yTreeTool::new(ctx);
     let args = rgaa_browser_tools::tools::A11yTreeArgs {};
-    let result = tool.call(args).await;
+    let result = tool.call(&mut ToolContext::new(), args).await;
     assert!(result.is_err());
 }
 
@@ -652,7 +652,7 @@ async fn test_tool_context_creation() {
 
 #[test]
 fn all_tools_have_distinct_names() {
-    use rig_core::tool::PortableTool;
+    use rig_core::tool::{Tool, ToolContext};
 
     let names: Vec<&str> = vec![
         NavigateTool::NAME,

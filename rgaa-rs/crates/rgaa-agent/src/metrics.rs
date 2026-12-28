@@ -287,25 +287,25 @@ mod tests {
 
     #[test]
     fn thinking_capture_is_opt_in_and_separate_from_output() {
-        let response =
-            PromptResponse::new("{\"verdict\":\"pass\"}", rig_core::completion::Usage::new())
-                .with_content(vec![
-                    AssistantContent::Reasoning(rig_core::message::Reasoning {
-                        text: "private draft".into(),
-                        redacted: false,
-                        native: None,
-                    }),
-                    AssistantContent::Reasoning(rig_core::message::Reasoning {
-                        text: "opaque".into(),
-                        redacted: true,
-                        native: None,
-                    }),
-                    AssistantContent::text("{\"verdict\":\"pass\"}"),
-                ]);
+        let mut response =
+            PromptResponse::new("{\"verdict\":\"pass\"}", rig_core::completion::Usage::new());
+        response.content = vec![
+            AssistantContent::Reasoning(rig_core::message::Reasoning {
+                text: "private draft".into(),
+                redacted: false,
+                native: None,
+            }),
+            AssistantContent::Reasoning(rig_core::message::Reasoning {
+                text: "opaque".into(),
+                redacted: true,
+                native: None,
+            }),
+            AssistantContent::text("{\"verdict\":\"pass\"}"),
+        ];
 
         assert!(capture_thinking(&response, false).is_empty());
         assert_eq!(capture_thinking(&response, true), ["private draft"]);
-        assert_eq!(response.output, "{\"verdict\":\"pass\"}");
+        assert_eq!(response.output(), "{\"verdict\":\"pass\"}");
     }
 
     /// Collects every field recorded on spans, by name, as debug text.

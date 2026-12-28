@@ -1,5 +1,5 @@
 use crate::ToolContext;
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -33,7 +33,7 @@ impl ScreenshotTool {
     }
 }
 
-impl PortableTool for ScreenshotTool {
+impl Tool for ScreenshotTool {
     const NAME: &str = "screenshot";
     type Error = ScreenshotError;
     type Args = ScreenshotArgs;
@@ -47,7 +47,11 @@ impl PortableTool for ScreenshotTool {
         serde_json::to_value(schemars::schema_for!(ScreenshotArgs)).expect("valid schema")
     }
 
-    async fn call(&self, _args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        _args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let session = self.ctx.session().lock().clone();
         let (data_base64, width, height) = session
             .screenshot_with_dimensions()

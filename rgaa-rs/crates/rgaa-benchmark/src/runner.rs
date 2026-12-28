@@ -7,7 +7,7 @@
 use crate::metrics::ComparisonReport as MetricsComparisonReport;
 use crate::{BenchmarkConfig, BenchmarkError, SiteBenchmarkResult};
 use chrono::{DateTime, Utc};
-use rig_core::tool::portable::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -268,10 +268,13 @@ async fn crawl_site(
         url_blacklist: None,
     };
 
-    let result: rgaa_spider::types::CrawlSiteOutput =
-        PortableTool::call(&rgaa_spider::SpiderTool::new(), args)
-            .await
-            .map_err(|e| BenchmarkError::Spider(e.to_string()))?;
+    let result: rgaa_spider::types::CrawlSiteOutput = Tool::call(
+        &rgaa_spider::SpiderTool::new(),
+        &mut ToolContext::new(),
+        args,
+    )
+    .await
+    .map_err(|e| BenchmarkError::Spider(e.to_string()))?;
 
     let pages = result
         .pages
