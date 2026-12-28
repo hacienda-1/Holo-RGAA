@@ -47,8 +47,8 @@ pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(
         | "auditer_compte_client"
         | "compte_demander_validation"
         | "verifier_rapport"
-        | "compte.verifier_rapport" => "compte_id",
-        "ajouter_actif"
+        | "compte.verifier_rapport"
+        | "ajouter_actif"
         | "compte_add_asset"
         | "compte_proposer_recherche"
         | "connecteur_connecter"
@@ -68,9 +68,9 @@ pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(
         | "audit.batch_status"
         | "audit.batch_result"
         | "audit_url"
-        | "a11y.audit_url"
-        | "a11y.verify_replay"
-        | "verify_replay" => "account_id",
+        | "a11y.audit_url" => "compte_id",
+        // #1202 : le rejeu porte le compte de l'audit source sous `account_id`.
+        "verify_replay" | "a11y.verify_replay" => "account_id",
         _ => return None,
     };
     let action = match tool {
@@ -195,14 +195,14 @@ mod tests {
         }
         for name in ["ajouter_actif", "compte_add_asset"] {
             assert_eq!(
-                cible_compte_outil(name, &json!({"account_id": "compte-1"})),
+                cible_compte_outil(name, &json!({"compte_id": "compte-1"})),
                 Some(("compte-1".to_string(), Action::GererCompte)),
                 "{name}"
             );
         }
         for name in ["connecteur_connecter", "compte.connecteur_connecter"] {
             assert_eq!(
-                cible_compte_outil(name, &json!({"account_id": "compte-1"})),
+                cible_compte_outil(name, &json!({"compte_id": "compte-1"})),
                 Some(("compte-1".to_string(), Action::GererConnecteurs)),
                 "{name}"
             );
@@ -237,18 +237,10 @@ mod tests {
             ("batch_run", Action::Collecter),
             ("audit.batch_status", Action::Lire),
             ("batch_result", Action::Lire),
-            // Note: these use "account_id" not "compte_id" (see
-            //cible_compte_outil tool→champ mapping).
         ];
         for (name, action) in cases {
-            let champ = match name {
-                "ajouter_actif" | "compte_add_asset" | "audit.batch_status" | "batch_result" => {
-                    "account_id"
-                }
-                _ => "compte_id",
-            };
             assert_eq!(
-                cible_compte_outil(name, &json!({champ: "c"})),
+                cible_compte_outil(name, &json!({"compte_id": "c"})),
                 Some(("c".to_string(), action)),
                 "{name}"
             );
@@ -275,6 +267,28 @@ mod tests {
             cible_compte_outil("auditer_compte_client", &json!({"compte_id": 7})),
             None
         );
+    }
+
+    #[test]
+    fn seul_verify_replay_lit_account_id() {
+        // Un outil compte appelé avec `compte_id` doit rester ciblé : un champ mal
+        // nommé dans la table ferait sauter le contrôle d'accès (`None`).
+        for name in [
+            "ajouter_actif",
+            "connecteur_connecter",
+            "batch_run",
+            "audit_url",
+        ] {
+            assert!(
+                cible_compte_outil(name, &json!({"compte_id": "compte-1"})).is_some(),
+                "{name}"
+            );
+            assert_eq!(
+                cible_compte_outil(name, &json!({"account_id": "compte-1"})),
+                None,
+                "{name}"
+            );
+        }
     }
 
     #[test]
