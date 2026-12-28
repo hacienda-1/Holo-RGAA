@@ -62,7 +62,7 @@ un outil hors persona.
 | Variable | Rôle |
 |---|---|
 | `RGAA_MCP_OIDC_ISSUER` | URL de l'émetteur (https), active le mode hébergé |
-| `RGAA_MCP_OIDC_AUDIENCE` | URL publique de `/mcp`, ex. `https://holo.agence.eu/mcp` |
+| `RGAA_MCP_OIDC_AUDIENCE` | URL publique de `/mcp`, ex. `https://holo.agence.eu/mcp` ; servie à la racine de l'hôte, sans préfixe de proxy, pour que `/.well-known/oauth-protected-resource/mcp` y réponde |
 | `RGAA_MCP_OIDC_ORGANISATION` | organisation servie par l'instance |
 | `RGAA_MCP_OIDC_CLAIM_ORGANISATION` | revendication portant l'organisation (défaut `organization`) |
 
