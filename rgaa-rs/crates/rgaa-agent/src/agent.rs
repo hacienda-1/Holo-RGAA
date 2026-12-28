@@ -219,6 +219,52 @@ fn extract_json_array(text: &str) -> Option<&str> {
 /// Number of criteria to evaluate per batch LLM call.
 /// Default: 5 (balances prompt size vs. number of API calls).
 const BATCH_SIZE: usize = 5;
+const MAX_COMPLETIONS_PER_PAGE: usize = 10;
+const MAX_COMPLETIONS_PER_AUDIT: usize = 70;
+
+/// Shared completion counter for one multi-page audit.
+#[derive(Clone, Default)]
+pub struct AuditEstimateBudget(Arc<Mutex<usize>>);
+
+impl AuditEstimateBudget {
+    /// Creates a completion budget for one audit.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Creates a page counter that also draws from this audit's shared cap.
+    #[must_use]
+    pub fn page(&self) -> PageEstimateBudget {
+        PageEstimateBudget {
+            page_calls: Arc::new(Mutex::new(0)),
+            audit_calls: Arc::clone(&self.0),
+        }
+    }
+}
+
+/// Completion budget for one page within an audit.
+#[derive(Clone)]
+pub struct PageEstimateBudget {
+    page_calls: Arc<Mutex<usize>>,
+    audit_calls: Arc<Mutex<usize>>,
+}
+
+impl PageEstimateBudget {
+    fn try_reserve_completion(&self) -> bool {
+        let mut page_calls = self.page_calls.lock().unwrap_or_else(|e| e.into_inner());
+        if *page_calls >= MAX_COMPLETIONS_PER_PAGE {
+            return false;
+        }
+        let mut audit_calls = self.audit_calls.lock().unwrap_or_else(|e| e.into_inner());
+        if *audit_calls >= MAX_COMPLETIONS_PER_AUDIT {
+            return false;
+        }
+        *page_calls += 1;
+        *audit_calls += 1;
+        true
+    }
+}
 
 /// RGAA agentic evaluator for IA-assistée criteria.
 ///
@@ -275,6 +321,24 @@ impl RgaaAgent {
         page_context: &PageContext,
         prior_results: &[CriterionResult],
     ) -> HashMap<String, CriterionResult> {
+        self.run_automatic_estimates_with_budget(
+            criteria,
+            page_context,
+            prior_results,
+            AuditEstimateBudget::new().page(),
+        )
+        .await
+    }
+
+    /// Like [`Self::run_automatic_estimates`], while sharing per-page and
+    /// per-audit completion limits with the other pages in the same audit.
+    pub async fn run_automatic_estimates_with_budget(
+        &self,
+        criteria: &[Criterion],
+        page_context: &PageContext,
+        prior_results: &[CriterionResult],
+        budget: PageEstimateBudget,
+    ) -> HashMap<String, CriterionResult> {
         use futures::stream::{self, StreamExt};
         let rendered = Arc::new(PromptBuilder::render_context(page_context));
         let prior_results = Arc::new(prior_results.to_vec());
@@ -286,6 +350,7 @@ impl RgaaAgent {
             .map(|batch| {
                 let rendered = Arc::clone(&rendered);
                 let prior_results = Arc::clone(&prior_results);
+                let budget = budget.clone();
                 async move {
                     let ids = batch
                         .iter()
@@ -303,6 +368,10 @@ impl RgaaAgent {
                     }
                     let prompt = PromptBuilder::build_automatic_from_rendered(&batch, &rendered, &prior_results);
                     self.rate_limiter.acquire(tier).await;
+                    if !budget.try_reserve_completion() {
+                        let results = unresolved_automatic_results(&batch, "budget exhausted");
+                        return (results, CallMetrics::default(), true);
+                    }
                     let (reply, metrics) = self.prompt_automatic_measured(tier, &prompt, &ids).await;
                     let results = match reply {
                         Ok(response) => {
@@ -997,6 +1066,38 @@ impl RgaaAgent {
 #[cfg(test)]
 mod batch_tests {
     use super::*;
+
+    #[test]
+    fn page_budget_allows_ten_completions_and_rejects_the_eleventh() {
+        let page = AuditEstimateBudget::new().page();
+        for _ in 0..10 {
+            assert!(page.try_reserve_completion());
+        }
+        assert!(!page.try_reserve_completion());
+    }
+
+    #[test]
+    fn audit_budget_allows_seventy_completions_across_pages() {
+        let audit = AuditEstimateBudget::new();
+        for _ in 0..7 {
+            let page = audit.page();
+            for _ in 0..10 {
+                assert!(page.try_reserve_completion());
+            }
+        }
+        assert!(!audit.page().try_reserve_completion());
+    }
+
+    #[test]
+    fn budget_exhaustion_keeps_criteria_in_needs_review() {
+        let criterion = rgaa_core::RgaaCriteria::find("1.1")
+            .expect("1.1 is in the catalog")
+            .clone();
+        let result = unresolved_automatic_results(&[criterion], "budget exhausted");
+        let result = result.get("1.1").expect("requested criterion is retained");
+        assert_eq!(result.status, CriterionStatus::NeedsReview);
+        assert_eq!(result.justification.as_deref(), Some("budget exhausted"));
+    }
 
     fn parse(text: &str) -> Vec<BatchEvaluationResponse> {
         extract_json_array(text)
