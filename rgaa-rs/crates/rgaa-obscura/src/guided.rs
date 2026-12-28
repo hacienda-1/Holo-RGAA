@@ -1,7 +1,7 @@
 use crate::ObscuraError;
 use crate::evidence::{EvidenceArtifact, EvidenceRef, EvidenceStore};
 use base64::Engine;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -195,7 +195,7 @@ impl GuidedTest {
                 break;
             }
             let action: GuidedAction = step.clone().into();
-            result.action_trace.push(match action {
+            result.action_trace.push(match &action {
                 GuidedAction::FillRef { reference, .. } => GuidedAction::FillRef {
                     reference: reference.clone(),
                     value: "[REDACTED]".into(),
