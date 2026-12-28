@@ -784,7 +784,7 @@ mod tests {
         assert_eq!(
             bundle.preuves_plugins,
             vec![serde_json::json!({
-                "plugin": "echo", "empreinte_entree": "abc", "page_url": "https://example.com"
+                "plugin": "echo", "empreinte_entree": "abc", "page_url": "https://example.test"
             })]
         );
         assert_eq!(preuve.get("page_url"), None);

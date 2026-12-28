@@ -142,10 +142,12 @@ fn plugin_proofs_for(
                 .get("tests")
                 .and_then(serde_json::Value::as_array)
                 .is_some_and(|tests| {
+                    // `Preuve.tests` holds test ids (`3.2.1`), a non-conformity a criterion (`3.2`).
                     tests.iter().any(|test| {
-                        test.as_str().is_some_and(|test| {
-                            test == criterion_id || test.strip_prefix("rgaa:") == Some(criterion_id)
-                        })
+                        test.as_str()
+                            .map(|test| test.strip_prefix("rgaa:").unwrap_or(test))
+                            .and_then(|test| test.rsplit_once('.'))
+                            .is_some_and(|(criterion, _)| criterion == criterion_id)
                     })
                 })
         {
@@ -635,10 +637,10 @@ mod tests {
         });
         bun.non_conformities = vec![nc("nc-1", "3.2", url)];
         bun.preuves_plugins = vec![
-            plugin_proof("contrast", url, "3.2", true),
-            plugin_proof("images", url, "3.2", false),
-            plugin_proof("lang", "https://example.test/b", "3.2", true),
-            plugin_proof("text", url, "3.3", true),
+            plugin_proof("contrast", url, "3.2.1", true),
+            plugin_proof("images", url, "rgaa:3.2.2", false),
+            plugin_proof("lang", "https://example.test/b", "3.2.1", true),
+            plugin_proof("text", url, "3.3.1", true),
         ];
 
         let export = compute_reouverture(&[&bun]);
@@ -674,7 +676,7 @@ mod tests {
         });
         bun.non_conformities = vec![nc("nc-1", "3.2", url)];
         bun.preuves_plugins = vec![serde_json::json!({
-            "plugin": "contrast", "tests": ["3.2"], "indice": "Neutre"
+            "plugin": "contrast", "tests": ["3.2.1"], "indice": "Neutre"
         })];
         let json = serde_json::to_string(&bun).unwrap();
         let loaded: AuditBundle = serde_json::from_str(&json).unwrap();
