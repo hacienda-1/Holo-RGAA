@@ -151,10 +151,9 @@ struct Case {
 fn cases() -> Vec<Case> {
     let mut out = Vec::new();
     for m in MechanismRegistry::builtin().mechanisms() {
-        // Site mechanisms are evaluated by the crawl-level comparator, not by
-        // axe/gap-fix on an isolated page. The comparator's logic is unit-tested on
-        // synthetic observations in `site_comparison`; their fixture files are not
-        // classified anywhere yet (docs/testing-layers.md).
+        // Site fixtures are exercised as multipage sets by
+        // `site_fixtures_are_classified_by_the_multi_page_comparator` in
+        // `site_comparison.rs`; this page-level harness cannot classify them.
         if matches!(m.kind, MechanismKind::Site | MechanismKind::JsBehavioural) {
             continue;
         }

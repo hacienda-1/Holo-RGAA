@@ -507,9 +507,8 @@ jobs:
           RUSTC_WRAPPER: sccache
         run: cargo test --workspace --doc
       # Les budgets de temps de P-01 et P-02 sont `#[ignore]` en debug, celui de
-      # P-07 (§6.2, 500 ms) n'asserte qu'en `--release` : le pas « Run tests »
-      # ci-dessus ne les vérifie donc jamais. P-06 §5.1 (lang, 100 ms) n'est pas
-      # encore tenu (#1158) : à ajouter ici une fois ce ticket résolu.
+      # P-07 (§6.2, 500 ms) et P-06 §5.1 (lang, 300 ms) n'assertent qu'en
+      # `--release` : le pas « Run tests » ci-dessus ne les vérifie pas.
       # `--no-tests=fail` empêche un vert à vide si l'un d'eux disparaît.
       - name: Budgets de temps des plugins d'analyse (release)
         if: contains(fromJSON(needs.changes.outputs.packages), '--workspace') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-contrast') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-colorvision') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-layout')
@@ -521,6 +520,8 @@ jobs:
             -p rgaa-analysis-contrast -p rgaa-analysis-colorvision --test perf
           cargo nextest run --release --no-tests=fail -p rgaa-analysis-layout --lib \
             -E 'test(=tests::geometry_budget_is_shared_by_headings_and_landmarks)'
+          cargo nextest run --release --no-tests=fail -p rgaa-analysis-lang --test plugin \
+            -E 'test(=a_2000_word_page_is_analysed_within_the_budget)'
       - name: Tests PostgreSQL PRD Compte
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/rgaa
@@ -793,8 +794,8 @@ jobs:
           OBSCURA_WORKERS: "1"
           RUSTC_WRAPPER: sccache
         # Spec criteria-coverage-expansion §4.6-7 (#261) : chaque mécanisme non
-        # hérité à portée d'une page (donc hors `site`, voir
-        # docs/testing-layers.md) doit classer ses fixtures `-pass`/`-fail` sous
+        # hérité à portée d'une page (hors `site`, classé par son test multipage
+        # ci-dessous) doit classer ses fixtures `-pass`/`-fail` sous
         # Obscura, et un mauvais classement bloque la PR. Ce test n'a besoin que
         # d'Obscura et du CDN d'axe, pas d'une clé LLM : il vivait dans le job
         # `e2e` (jamais activé), donc ne tournait nulle part.

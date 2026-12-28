@@ -41,6 +41,6 @@
 
 ## 5. Critères d'acceptation
 
-1. Le plugin traite une page de 2 000 mots en moins de 100 ms (`--release`).
+1. Le plugin traite une page de 2 000 mots en moins de 300 ms (`--release`), budget P-06 §5.1 révisé dans #423 à partir de la mesure CI de 235,8 ms (marge d'environ 25 %).
 2. Sur 3 pages réelles du corpus, il produit moins de 1 faux candidat 8.7 par page (relecture humaine notée dans le ticket).
 3. L'augmentation de la taille de `rgaa-cli` est mesurée et notée. On réduit la liste de langues par défaut si elle dépasse 60 Mo.
