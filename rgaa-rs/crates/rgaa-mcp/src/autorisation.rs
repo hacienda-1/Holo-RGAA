@@ -242,7 +242,9 @@ mod tests {
         ];
         for (name, action) in cases {
             let champ = match name {
-                "ajouter_actif" | "compte_add_asset" | "audit.batch_status" | "batch_result" => "account_id",
+                "ajouter_actif" | "compte_add_asset" | "audit.batch_status" | "batch_result" => {
+                    "account_id"
+                }
                 _ => "compte_id",
             };
             assert_eq!(
