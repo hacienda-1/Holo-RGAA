@@ -22,6 +22,10 @@ pub const MAX_REPLAY_TIMEOUT_MS: u64 = 120_000;
 /// No `Debug` or `Serialize`: `fill_values` may carry what a user typed.
 #[derive(Clone, Deserialize, JsonSchema)]
 pub struct VerifyReplayRequest {
+    /// Stored audit that owns this replay reference.
+    pub audit_id: String,
+    /// Client account bound to `audit_id`.
+    pub account_id: String,
     /// Replayable reference without secrets (`ReplayReference`: `finding_id`,
     /// `final_url`, `viewport`, `config`, `actions`, `test_id`, `target`,
     /// `provenance`, `complete`). Actions use the `rgaa_explore` trace form.

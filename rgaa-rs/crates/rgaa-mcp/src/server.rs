@@ -1639,12 +1639,14 @@ impl ToolServer {
         };
         for (position, id) in ids.iter().enumerate() {
             let audit = storage.get_audit(id).await?;
-            cibles.comptes.push(
-                audit
-                    .as_ref()
-                    .and_then(crate::autorisation::compte_de_l_audit)
-                    .map(str::to_owned),
-            );
+            let compte = audit
+                .as_ref()
+                .and_then(crate::autorisation::compte_de_l_audit)
+                .map(str::to_owned);
+            let discordant = matches!(tool, "verify_replay" | "a11y.verify_replay")
+                && audit.as_ref().and_then(crate::autorisation::compte_de_l_audit)
+                    != arguments.get("account_id").and_then(serde_json::Value::as_str);
+            cibles.comptes.push(if discordant { None } else { compte });
             let Some(audit) = audit.filter(|_| implicite && position == 0) else {
                 continue;
             };
@@ -2545,7 +2547,7 @@ macro_rules! tool_router_impl {
 
                 #[tool(
                     name = "a11y.verify_replay",
-                    description = "Verify one fix by replaying the reference state with Obscura: same final URL, viewport and typed actions, then axe-core re-run on the reached state. Returns `target` (fixed, persisting, needs_review, or unverified with its reason) and `new_findings` on the same page and state. Anything the replay cannot reproduce (non-empty configuration, secrets, missing fill value, changed selector, timeout) is unverified, never fixed. `fill_values` are used for this replay only."
+                    description = "Verify one fix by replaying the reference state with Obscura. Requires `audit_id` and its bound `account_id`; identity mode requires a Lire grant on that account before replay. `fill_values` are used for this replay only and never persisted."
                 )]
                 pub async fn verify_replay(
                     &self,

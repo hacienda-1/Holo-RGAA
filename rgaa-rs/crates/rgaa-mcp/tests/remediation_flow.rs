@@ -150,6 +150,8 @@ async fn verify_with(
     timeout_ms: Option<u64>,
 ) -> Value {
     let request: VerifyReplayRequest = serde_json::from_value(json!({
+        "audit_id": "audit-test",
+        "account_id": "account-test",
         "reference": reference,
         "reference_finding": finding,
         "reference_findings": page,
@@ -161,6 +163,20 @@ async fn verify_with(
         .await
         .expect("verify_replay answers")
         .0
+}
+
+#[test]
+fn verify_replay_requires_audit_and_account_binding() {
+    let request = json!({
+        "reference": {},
+        "reference_finding": {},
+    });
+    assert!(serde_json::from_value::<VerifyReplayRequest>(request.clone()).is_err());
+    assert!(serde_json::from_value::<VerifyReplayRequest>({
+        let mut request = request;
+        request["audit_id"] = json!("audit-1");
+        request
+    }).is_err());
 }
 
 fn status(verification: &Value) -> (&str, Option<&str>) {
