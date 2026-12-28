@@ -367,7 +367,9 @@ impl From<&CrawlConfig> for AuditConfig {
 impl TryFrom<AuditResult> for AuditBundle {
     type Error = RgaaError;
 
+    // A legacy multi-page result cannot safely infer which page owns an untagged proof.
     fn try_from(result: AuditResult) -> Result<Self, Self::Error> {
+        let single_page = result.pages.len() == 1;
         let audit_url = result.url.clone();
         let mut findings = Vec::new();
         let mut non_conformities = Vec::new();
@@ -478,7 +480,11 @@ impl TryFrom<AuditResult> for AuditBundle {
                 .unwrap_or_default(),
             findings,
             non_conformities,
-            preuves_plugins: preuves_plugins_pour_page(result.preuves_plugins, &audit_url),
+            preuves_plugins: if single_page {
+                preuves_plugins_pour_page(result.preuves_plugins, &audit_url)
+            } else {
+                result.preuves_plugins
+            },
             checkpoints: Vec::new(),
             summary: AuditSummary {
                 total_pages: page_count,
@@ -800,6 +806,21 @@ mod tests {
         bundle.preuves_plugins = vec![serde_json::json!({"plugin": "echo"})];
         let json = serde_json::to_value(&bundle).unwrap();
         bundle = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            bundle.preuves_plugins,
+            vec![serde_json::json!({"plugin": "echo"})]
+        );
+    }
+
+    #[test]
+    fn legacy_multi_page_plugin_proofs_are_not_assigned_to_the_audit_url() {
+        let mut result = sample_audit_result();
+        let page = result.pages[0].clone();
+        result.pages.push(page);
+        result.preuves_plugins = vec![serde_json::json!({"plugin": "echo"})];
+
+        let bundle = AuditBundle::try_from(result).unwrap();
+
         assert_eq!(
             bundle.preuves_plugins,
             vec![serde_json::json!({"plugin": "echo"})]

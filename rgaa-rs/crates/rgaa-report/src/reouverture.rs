@@ -142,12 +142,11 @@ fn plugin_proofs_for(
                 .get("tests")
                 .and_then(serde_json::Value::as_array)
                 .is_some_and(|tests| {
-                    // `Preuve.tests` holds test ids (`3.2.1`), a non-conformity a criterion (`3.2`).
+                    // `Preuve.tests` may hold a test id (`3.2.1`) or a criterion id (`4.2`).
                     tests.iter().any(|test| {
                         test.as_str()
                             .map(|test| test.strip_prefix("rgaa:").unwrap_or(test))
-                            .and_then(|test| test.rsplit_once('.'))
-                            .is_some_and(|(criterion, _)| criterion == criterion_id)
+                            .is_some_and(|test| critere_du_test(test) == criterion_id)
                     })
                 })
         {
@@ -169,6 +168,13 @@ fn plugin_proofs_for(
         }
     }
     plugins
+}
+
+fn critere_du_test(test: &str) -> &str {
+    match test.match_indices('.').nth(1) {
+        Some((index, _)) => &test[..index],
+        None => test,
+    }
 }
 
 /// Un finding du bundle global est rattaché par URL et critère ; un finding
@@ -688,6 +694,30 @@ mod tests {
             CompteursReouverture::new(1, 0, 0)
         );
         assert!(export.par_plugin.is_empty());
+    }
+
+    #[test]
+    fn plugin_proof_with_criterion_id_is_attributed() {
+        let url = "https://example.test/a";
+        let mut bun = bundle();
+        bun.pages.push(PageAudit {
+            page_id: "page-0".into(),
+            url: url.into(),
+            title: None,
+            criteria: vec![result("4.2", CriterionStatus::Pass)],
+            findings: Vec::new(),
+            errors: Vec::new(),
+            completed: true,
+            duration_ms: 0,
+        });
+        bun.non_conformities = vec![nc("nc-1", "4.2", url)];
+        bun.preuves_plugins = vec![plugin_proof("media", url, "4.2", false)];
+
+        let export = compute_reouverture(&[&bun]);
+        assert_eq!(
+            export.par_plugin["media"],
+            CompteursReouverture::new(1, 0, 0)
+        );
     }
 
     #[test]
