@@ -903,6 +903,25 @@ mod integration_test {
         }
 
         #[test]
+        fn site_aggregation_matches_single_page_policy_when_complete() {
+            let criteria = vec![
+                mock_criterion_result("7.5", CriterionStatus::Pass),
+                mock_criterion_result("7.5", CriterionStatus::Pass),
+            ];
+            let pages = vec![
+                build_page_result("https://example.com/page1", vec![criteria[0].clone()]),
+                build_page_result("https://example.com/page2", vec![criteria[1].clone()]),
+            ];
+            let expected =
+                rgaa_report::compute_metrics(&criteria, &rgaa_report::RGAA_41).etat_conformite;
+
+            let (_, _, actual) = aggregate_site_compliance(&pages);
+
+            assert_eq!(actual, expected);
+            assert_eq!(actual, "totale");
+        }
+
+        #[test]
         fn site_aggregation_mixed_na_and_pass() {
             let page1_criteria = vec![
                 mock_criterion_result("1.1", CriterionStatus::Pass),
@@ -974,7 +993,7 @@ mod integration_test {
         }
 
         #[test]
-        fn site_aggregation_not_tested_excluded_from_taux() {
+        fn site_aggregation_not_tested_is_non_conforme() {
             let page1_criteria = vec![
                 mock_criterion_result("1.1", CriterionStatus::Pass),
                 mock_criterion_result("1.2", CriterionStatus::NotTested),
@@ -990,13 +1009,17 @@ mod integration_test {
             ];
 
             let (taux_global, _coverage, etat) = aggregate_site_compliance(&pages);
+            let flat: Vec<CriterionResult> = pages
+                .iter()
+                .flat_map(|page| page.criteria.clone())
+                .collect();
+            let expected =
+                rgaa_report::compute_metrics(&flat, &rgaa_report::RGAA_41).etat_conformite;
 
-            // 1.2 is NotTested on both (excluded from taux), 1.1 is Pass on both -> 100%
+            // NotTested is retrograded even though the displayed rate remains 100%.
             assert_eq!(taux_global, 100.0);
-            assert_eq!(
-                etat, "incomplet",
-                "a criterion without proof or a human decision keeps the state incomplete"
-            );
+            assert_eq!(etat, expected);
+            assert_eq!(etat, "non conforme");
         }
 
         #[test]
