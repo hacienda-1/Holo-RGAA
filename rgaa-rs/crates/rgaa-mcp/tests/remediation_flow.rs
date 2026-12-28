@@ -204,7 +204,8 @@ impl GuidedService for SecretGuided {
     > {
         let captured = Arc::clone(&self.0);
         Box::pin(async move {
-            *captured.lock().expect("captured headers") = request.auth_headers;
+            *captured.lock().expect("captured headers") =
+                request.auth_headers.into_iter().collect();
             Ok(rgaa_obscura::StateReplay {
                 run: rgaa_obscura::GuidedRunResult {
                     terminated_reason: rgaa_obscura::TerminationReason::Completed,
