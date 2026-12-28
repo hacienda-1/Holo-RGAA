@@ -185,6 +185,14 @@ pub fn replay_request(
     {
         return Err(format!("secret slot '{slot}' cannot be replayed safely"));
     }
+    if reference
+        .required_secrets()
+        .iter()
+        .filter_map(|slot| secrets.get(slot))
+        .any(|value| value.bytes().any(|byte| matches!(byte, b'\r' | b'\n')))
+    {
+        return Err("authentication secret contains an invalid header newline".into());
+    }
     let mut fill_values = fill_values.clone();
     let mut actions = Vec::new();
     if reference.actions().first().map(|a| &a["kind"]) != Some(&Value::from("navigate")) {
@@ -708,6 +716,11 @@ mod tests {
         assert_eq!(
             request.auth_headers.get("Cookie").map(String::as_str),
             Some("sid=cookie-value")
+        );
+        let invalid_header =
+            BTreeMap::from([("cookie_references".into(), "sid=one\r\nX: two".into())]);
+        assert!(
+            replay_request(&cookie_reference, &BTreeMap::new(), &invalid_header, BUDGET).is_err()
         );
     }
 }
