@@ -442,14 +442,13 @@ mod tests {
             final_url: Some(URL.into()),
             findings,
             target_matches: matches,
-            target_elements: (matches == 1)
-                .then(|| rgaa_obscura::StateReplayTarget {
-                    selector: "#logo".into(),
-                    role: Some("img".into()),
-                    name: Some("Logo".into()),
-                })
-                .into_iter()
-                .collect(),
+            target_elements: std::iter::repeat_with(|| rgaa_obscura::StateReplayTarget {
+                selector: "#logo".into(),
+                role: Some("img".into()),
+                name: Some("Logo".into()),
+            })
+            .take(matches)
+            .collect(),
         }
     }
 
