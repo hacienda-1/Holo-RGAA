@@ -9,10 +9,13 @@
 //! couleur_secondaire = "#234567"
 //! logo = "logo.png"                 # optional, relative to this file
 //! logo_alt = "Logo Agence Exemple"  # required with `logo`
+//! coordonnees = "contact@agence.example"
+//! mentions = "SIRET 123 456 789"
+//! police = "Avenir Next"
+//! introduction = "Rapport réalisé pour le service Exemple."
+//! conclusion = "Contactez l’agence pour toute question."
+//! mention_preparation = true
 //! ```
-//!
-//! Only identity and colours are configurable: free text would be an unproven
-//! claim in a client deliverable (F-CTL-1).
 
 use std::{
     io::{Cursor, Read},
@@ -38,6 +41,12 @@ pub struct CabinetBrand {
     pub(crate) logo_alt: Option<String>,
     pub(crate) primary_color: String,
     pub(crate) secondary_color: String,
+    pub(crate) coordonnees: Option<String>,
+    pub(crate) mentions: Option<String>,
+    pub(crate) police: Option<String>,
+    pub(crate) introduction: Option<String>,
+    pub(crate) conclusion: Option<String>,
+    pub(crate) mention_preparation: bool,
 }
 
 /// A logo supplied either as a data URI or as a local file.
@@ -109,6 +118,12 @@ impl CabinetBrand {
             logo_alt,
             primary_color,
             secondary_color,
+            coordonnees: None,
+            mentions: None,
+            police: None,
+            introduction: None,
+            conclusion: None,
+            mention_preparation: false,
         })
     }
 
@@ -127,6 +142,18 @@ impl CabinetBrand {
             couleur_secondaire: String,
             logo: Option<PathBuf>,
             logo_alt: Option<String>,
+            #[serde(default)]
+            coordonnees: Option<String>,
+            #[serde(default)]
+            mentions: Option<String>,
+            #[serde(default)]
+            police: Option<String>,
+            #[serde(default)]
+            introduction: Option<String>,
+            #[serde(default)]
+            conclusion: Option<String>,
+            #[serde(default)]
+            mention_preparation: bool,
         }
 
         let invalid = |error: String| {
@@ -152,22 +179,50 @@ impl CabinetBrand {
             (Some(_), None) => return Err(invalid("logo sans texte alternatif (logo_alt)".into())),
             (None, Some(_)) => return Err(invalid("logo_alt sans logo".into())),
         };
-        Self::new(
+        let mut brand = Self::new(
             fichier.nom,
             logo,
             fichier.couleur_principale,
             fichier.couleur_secondaire,
-        )
+        )?;
+        for (label, value, max) in [
+            ("coordonnées", fichier.coordonnees.as_ref(), 500),
+            ("mentions", fichier.mentions.as_ref(), 2_000),
+            ("introduction", fichier.introduction.as_ref(), 2_000),
+            ("conclusion", fichier.conclusion.as_ref(), 2_000),
+        ] {
+            if value.is_some_and(|text| text.len() > max) {
+                return Err(invalid(format!("{label} trop long (max. {max} octets)")));
+            }
+        }
+        if fichier
+            .police
+            .as_ref()
+            .is_some_and(|font| !valid_font(font))
+        {
+            return Err(invalid("police invalide (lettres, chiffres, espaces, virgules, tirets et soulignés uniquement)".into()));
+        }
+        brand.coordonnees = fichier.coordonnees;
+        brand.mentions = fichier.mentions;
+        brand.introduction = fichier.introduction;
+        brand.conclusion = fichier.conclusion;
+        brand.police = fichier.police;
+        brand.mention_preparation = fichier.mention_preparation;
+        Ok(brand)
     }
 
     /// Header colours; they must survive printing, or white text lands on white paper.
     pub fn style_html(&self) -> String {
         format!(
-            "<style>header {{ background: linear-gradient(135deg, {}, {}); color: #fff; \
+            "<style>{}header {{ background: linear-gradient(135deg, {}, {}); color: #fff; \
              -webkit-print-color-adjust: exact; print-color-adjust: exact; }} \
              header .meta {{ opacity: 1; }} .brand-logo {{ max-height: 3rem; max-width: 12rem; \
              background: #fff; padding: 0.25rem; vertical-align: middle; }}</style>",
-            self.primary_color, self.secondary_color
+            self.police.as_deref().map_or_else(String::new, |font| {
+                format!("body {{ font-family: {font}, sans-serif; }} ")
+            }),
+            self.primary_color,
+            self.secondary_color
         )
     }
 
@@ -181,6 +236,36 @@ impl CabinetBrand {
             _ => String::new(),
         };
         format!("{logo}{}", echappe(&self.name))
+    }
+
+    /// Renders optional header details as escaped HTML text.
+    pub(crate) fn header_details_html(&self) -> String {
+        let mut html = String::new();
+        for (class, value) in [
+            ("brand-introduction", self.introduction.as_deref()),
+            ("brand-coordinates", self.coordonnees.as_deref()),
+            ("brand-legal", self.mentions.as_deref()),
+        ] {
+            if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
+                html.push_str(&format!("<p class=\"{class}\">{}</p>", echappe(value)));
+            }
+        }
+        html
+    }
+
+    /// Renders optional closing details as escaped HTML text.
+    pub(crate) fn closing_details_html(&self) -> String {
+        let mut html = self
+            .conclusion
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .map_or_else(String::new, |value| {
+                format!("<p class=\"brand-conclusion\">{}</p>", echappe(value))
+            });
+        if self.mention_preparation {
+            html.push_str("<p class=\"brand-preparation\">Préparé avec Holo-RGAA</p>");
+        }
+        html
     }
 }
 
@@ -196,13 +281,25 @@ impl<'de> Deserialize<'de> for CabinetBrand {
             logo_alt: Option<String>,
             primary_color: String,
             secondary_color: String,
+            #[serde(default)]
+            coordonnees: Option<String>,
+            #[serde(default)]
+            mentions: Option<String>,
+            #[serde(default)]
+            police: Option<String>,
+            #[serde(default)]
+            introduction: Option<String>,
+            #[serde(default)]
+            conclusion: Option<String>,
+            #[serde(default)]
+            mention_preparation: bool,
         }
 
         let raw = SerializedBrand::deserialize(deserializer)?;
         if raw.logo_data_uri.is_some() && raw.logo_alt.is_none() {
             return Err(serde::de::Error::custom("logo sans texte alternatif"));
         }
-        Self::new(
+        let mut brand = Self::new(
             raw.name,
             raw.logo_data_uri
                 .zip(raw.logo_alt)
@@ -210,12 +307,40 @@ impl<'de> Deserialize<'de> for CabinetBrand {
             raw.primary_color,
             raw.secondary_color,
         )
-        .map_err(serde::de::Error::custom)
+        .map_err(serde::de::Error::custom)?;
+        if raw.police.as_ref().is_some_and(|font| !valid_font(font)) {
+            return Err(serde::de::Error::custom("police invalide"));
+        }
+        for (label, value, max) in [
+            ("coordonnées", raw.coordonnees.as_ref(), 500),
+            ("mentions", raw.mentions.as_ref(), 2_000),
+            ("introduction", raw.introduction.as_ref(), 2_000),
+            ("conclusion", raw.conclusion.as_ref(), 2_000),
+        ] {
+            if value.is_some_and(|text| text.len() > max) {
+                return Err(serde::de::Error::custom(format!("{label} trop long")));
+            }
+        }
+        brand.coordonnees = raw.coordonnees;
+        brand.mentions = raw.mentions;
+        brand.police = raw.police;
+        brand.introduction = raw.introduction;
+        brand.conclusion = raw.conclusion;
+        brand.mention_preparation = raw.mention_preparation;
+        Ok(brand)
     }
 }
 
 fn valid_color(value: &str) -> bool {
     value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn valid_font(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 100
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b" ,_-".contains(&byte))
 }
 
 pub(crate) fn contrast_ratio(foreground: &str, background: &str) -> f64 {
@@ -275,7 +400,7 @@ fn logo_data_uri(logo: BrandLogo) -> Result<String, ReportError> {
         _ => {
             return Err(ReportError::invalid_input(
                 "type de logo non pris en charge",
-            ))
+            ));
         }
     };
     let mut reader = image::ImageReader::with_format(Cursor::new(&bytes), format);
@@ -477,6 +602,63 @@ mod tests {
         assert!(marque
             .identity_html()
             .contains("alt=\"Logo &quot;Agence&quot;\" src=\"data:image/png;base64,"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn marque_toml_charge_les_details_et_la_mention_de_preparation() {
+        let dir = std::env::temp_dir().join(format!("marque-details-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dossier");
+        let fichier = dir.join("marque.toml");
+        std::fs::write(
+            &fichier,
+            r##"nom = "Agence"
+couleur_principale = "#123456"
+couleur_secondaire = "#234567"
+coordonnees = "contact@example.test"
+mentions = "SIRET 123"
+police = "Avenir Next"
+introduction = "Introduction <b>"
+conclusion = "Conclusion"
+mention_preparation = true
+"##,
+        )
+        .expect("marque.toml");
+
+        let brand = CabinetBrand::charger(&fichier).expect("marque valide");
+        assert!(brand
+            .style_html()
+            .contains("font-family: Avenir Next, sans-serif"));
+        let details = format!(
+            "{}{}",
+            brand.header_details_html(),
+            brand.closing_details_html()
+        );
+        for expected in [
+            "contact@example.test",
+            "SIRET 123",
+            "Introduction &lt;b&gt;",
+            "Conclusion",
+            "Préparé avec Holo-RGAA",
+        ] {
+            assert!(details.contains(expected), "{expected} absent : {details}");
+        }
+        assert!(!details.contains("Introduction <b>"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn marque_toml_refuse_une_police_css_injectee() {
+        let dir = std::env::temp_dir().join(format!("marque-police-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dossier");
+        let fichier = dir.join("marque.toml");
+        std::fs::write(
+            &fichier,
+            "nom = \"Agence\"\ncouleur_principale = \"#123456\"\n\
+             couleur_secondaire = \"#234567\"\npolice = \"Avenir; body { color:red }\"\n",
+        )
+        .expect("marque.toml");
+        assert!(CabinetBrand::charger(&fichier).is_err());
         std::fs::remove_dir_all(dir).ok();
     }
 }

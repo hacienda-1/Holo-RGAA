@@ -175,8 +175,21 @@ fn cles(bundle: &AuditBundle) -> HashSet<String> {
         .findings
         .iter()
         .chain(bundle.pages.iter().flat_map(|page| page.findings.iter()))
-        .map(FindingFingerprint::from_finding)
+        .map(cle_reeaudit)
         .collect()
+}
+
+fn cle_reeaudit(finding: &Finding) -> String {
+    let mut finding = finding.clone();
+    finding.target = normaliser_cible(&finding.target);
+    FindingFingerprint::from_finding(&finding)
+}
+
+fn normaliser_cible(cible: &str) -> String {
+    if cible.contains(['[', ']', '\'', '"', '\\']) {
+        return cible.to_owned();
+    }
+    cible.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn pourcentage(partie: usize, total: usize) -> Option<f64> {
@@ -361,6 +374,40 @@ mod tests {
             reaudit(&bundle("a", vec![]), &bundle("b", vec![])).taux_appariement_percent,
             None
         );
+    }
+
+    #[test]
+    fn normalisation_conserve_les_selecteurs_structurels() {
+        use CriterionStatus::Fail;
+        let initial = bundle(
+            "i",
+            vec![
+                finding("1.1", A, "div.card:nth-child(2)   > img#logo", Fail),
+                finding("1.1", A, "div.card:nth-child(3) > img#logo", Fail),
+            ],
+        );
+        let courant = bundle(
+            "r",
+            vec![
+                finding("1.1", A, "div.card:nth-child(2) > img#logo", Fail),
+                finding("1.1", A, "div.card:nth-child(3) > img#logo", Fail),
+            ],
+        );
+
+        let result = reaudit(&initial, &courant);
+
+        assert_eq!((result.apparies, result.total_cles), (2, 2));
+    }
+
+    #[test]
+    fn normalisation_ne_change_pas_les_valeurs_d_attributs() {
+        use CriterionStatus::Fail;
+        let initial = bundle("i", vec![finding("1.1", A, "img[alt=\"a  b\"]", Fail)]);
+        let courant = bundle("r", vec![finding("1.1", A, "img[alt=\"a b\"]", Fail)]);
+
+        let result = reaudit(&initial, &courant);
+
+        assert_eq!((result.apparies, result.total_cles), (0, 2));
     }
 
     #[test]
