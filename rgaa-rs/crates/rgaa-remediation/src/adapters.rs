@@ -1,5 +1,5 @@
 use crate::{
-    source_hash, PatchProposal, RemediationError, RemediationIssue, SourceAnchor, SourceLocation,
+    PatchProposal, RemediationError, RemediationIssue, SourceAnchor, SourceLocation, source_hash,
 };
 use serde::{Deserialize, Serialize};
 
@@ -77,7 +77,11 @@ fn propose_for(
         });
     }
 
-    let diff = if issue.rule.contains("image") {
+    let diff = if issue.rule == "tabindex" {
+        replace_positive_tabindex(source, &issue.id)?
+    } else if issue.rule == "meta-viewport" {
+        relax_viewport(source, &issue.id)?
+    } else if issue.rule.contains("image") {
         // Decorative vs informative intent is a human decision: a generic `alt=""`
         // must never be guessed when the finding says the role is ambiguous.
         let summary = issue.summary.to_ascii_lowercase();
@@ -256,6 +260,160 @@ fn propose_for(
         source_hash: source_hash(source),
         confidence: "high".into(),
     }))
+}
+
+fn replace_positive_tabindex(source: &str, issue_id: &str) -> Result<String, RemediationError> {
+    let Some(start) = source.match_indices("tabindex=").find_map(|(start, _)| {
+        source[..start]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace)
+            .then_some(start)
+    }) else {
+        return Err(RemediationError::NeedsReview {
+            issue_id: issue_id.into(),
+            reason: "positive tabindex source is missing".into(),
+        });
+    };
+    if source[start + "tabindex=".len()..].contains("tabindex=") {
+        return Err(RemediationError::NeedsReview {
+            issue_id: issue_id.into(),
+            reason: "multiple tabindex attributes are ambiguous".into(),
+        });
+    }
+    let value_start = start + "tabindex=".len();
+    let (value_start, value_end) = match source.as_bytes().get(value_start).copied() {
+        Some(quote @ (b'\'' | b'"')) => {
+            let end = source[value_start + 1..]
+                .find(char::from(quote))
+                .map(|offset| value_start + offset + 1)
+                .ok_or_else(|| RemediationError::NeedsReview {
+                    issue_id: issue_id.into(),
+                    reason: "tabindex value is incomplete".into(),
+                })?;
+            (value_start + 1, end)
+        }
+        _ => {
+            let end = source[value_start..]
+                .find(|character: char| character.is_whitespace() || character == '>')
+                .map_or(source.len(), |offset| value_start + offset);
+            (value_start, end)
+        }
+    };
+    let value = &source[value_start..value_end];
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) || value.parse::<u32>().unwrap_or(0) == 0 {
+        return Err(RemediationError::NeedsReview {
+            issue_id: issue_id.into(),
+            reason: "tabindex value is not a positive integer".into(),
+        });
+    }
+    Ok(format!(
+        "{}0{}",
+        &source[..value_start],
+        &source[value_end..]
+    ))
+}
+
+fn relax_viewport(source: &str, issue_id: &str) -> Result<String, RemediationError> {
+    let metas: Vec<_> = source
+        .match_indices("<meta")
+        .map(|(start, _)| start)
+        .collect();
+    let viewport_tags: Vec<_> = metas
+        .into_iter()
+        .filter_map(|start| {
+            if (start > 0 && source.as_bytes().get(start - 1) == Some(&b'/'))
+                || source
+                    .as_bytes()
+                    .get(start + "<meta".len())
+                    .is_some_and(|byte| {
+                        !byte.is_ascii_whitespace() && *byte != b'/' && *byte != b'>'
+                    })
+            {
+                return None;
+            }
+            let end = opening_tag_end(source, start)?;
+            let tag = &source[start..=end];
+            (attribute_value_any_quote(tag, "name")?.eq_ignore_ascii_case("viewport"))
+                .then_some((start, end, tag))
+        })
+        .collect();
+    let [(start, _, tag)] = viewport_tags.as_slice() else {
+        return Err(RemediationError::NeedsReview {
+            issue_id: issue_id.into(),
+            reason: "viewport meta element is missing or ambiguous".into(),
+        });
+    };
+    let start = *start;
+    let tag = *tag;
+    let Some((content_start, content_end, content)) = attribute_span(tag, "content") else {
+        return Err(RemediationError::NeedsReview {
+            issue_id: issue_id.into(),
+            reason: "viewport content is missing or dynamic".into(),
+        });
+    };
+    let mut kept = Vec::new();
+    let mut removed = false;
+    for directive in content.split(',') {
+        let Some((name, value)) = directive.trim().split_once('=') else {
+            kept.push(directive.trim());
+            continue;
+        };
+        let restrictive = match name.trim().to_ascii_lowercase().as_str() {
+            "user-scalable" => matches!(value.trim().to_ascii_lowercase().as_str(), "no" | "0"),
+            "maximum-scale" => value
+                .trim()
+                .parse::<f32>()
+                .is_ok_and(|scale| scale.is_finite() && scale < 2.0),
+            _ => false,
+        };
+        if restrictive {
+            removed = true;
+        } else {
+            kept.push(directive.trim());
+        }
+    }
+    if !removed {
+        return Err(RemediationError::NeedsReview {
+            issue_id: issue_id.into(),
+            reason: "viewport does not contain a recognized zoom restriction".into(),
+        });
+    }
+    let replacement = kept.join(", ");
+    let absolute_start = start + content_start;
+    let absolute_end = start + content_end;
+    Ok(format!(
+        "{}{}{}",
+        &source[..absolute_start],
+        replacement,
+        &source[absolute_end..]
+    ))
+}
+
+fn attribute_span<'a>(tag: &'a str, name: &str) -> Option<(usize, usize, &'a str)> {
+    let marker = format!("{name}=");
+    let mut matches = tag.match_indices(&marker).filter_map(|(start, _)| {
+        tag[..start]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace)
+            .then_some(start + marker.len())
+    });
+    let start = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let quote = *tag.as_bytes().get(start)?;
+    if !matches!(quote, b'\'' | b'"') {
+        return None;
+    }
+    let value_start = start + 1;
+    let value_end = tag[value_start..].find(char::from(quote))? + value_start;
+    Some((value_start, value_end, &tag[value_start..value_end]))
+}
+
+fn attribute_value_any_quote<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    attribute_span(tag, name).map(|(_, _, value)| value)
 }
 
 fn opening_tag<'a>(source: &'a str, name: &str) -> Option<&'a str> {
@@ -715,5 +873,60 @@ mod image_and_anchor_tests {
         assert_eq!(anchor.expected, button.element_html);
         assert_eq!(anchor.replacement, proposal.diff);
         assert!(proposal.validate_source(&button.element_html).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod allowlist_tests {
+    use super::*;
+
+    fn issue(rule: &str) -> RemediationIssue {
+        RemediationIssue {
+            id: format!("finding-{rule}"),
+            rule: rule.into(),
+            element_html: String::new(),
+            page_url: "https://example.test".into(),
+            source_locations: vec![SourceLocation {
+                file: "src/index.html".into(),
+                line: 1,
+                column: None,
+            }],
+            summary: "deterministic finding".into(),
+            remediation: "remove the restriction".into(),
+            criteria: Vec::new(),
+            framework: Some(Framework::Html),
+        }
+    }
+
+    #[test]
+    fn viewport_proposal_removes_only_restrictive_zoom_directives() {
+        let source = r#"<meta name="viewport" content="width=device-width, user-scalable=no, maximum-scale=1.5, initial-scale=1">"#;
+        let proposal = HtmlAdapter
+            .propose(&issue("meta-viewport"), source)
+            .expect("recognized zoom restriction should be removable");
+        assert_eq!(
+            proposal.diff,
+            r#"<meta name="viewport" content="width=device-width, initial-scale=1">"#
+        );
+        assert!(proposal.validate_source(source).is_ok());
+    }
+
+    #[test]
+    fn positive_tabindex_proposal_sets_zero_and_keeps_attribute_quotes() {
+        let source = "<button tabindex='4'>Action</button>";
+        let proposal = HtmlAdapter
+            .propose(&issue("tabindex"), source)
+            .expect("positive tabindex should be replaceable");
+        assert_eq!(proposal.diff, "<button tabindex='0'>Action</button>");
+        assert!(proposal.validate_source(source).is_ok());
+    }
+
+    #[test]
+    fn allowlist_declines_dynamic_viewport_content() {
+        let source = r#"<meta name="viewport" content={viewport}>"#;
+        assert!(matches!(
+            HtmlAdapter.propose(&issue("meta-viewport"), source),
+            Err(RemediationError::NeedsReview { .. })
+        ));
     }
 }
