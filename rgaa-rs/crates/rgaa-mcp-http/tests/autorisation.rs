@@ -655,6 +655,87 @@ async fn hors_mode_identite_un_audit_stocke_reste_lisible() {
     reset_env();
 }
 
+/// #1202 : le rejeu nomme son audit et son compte. La référence est volontairement vide :
+/// l'erreur de l'outil prouve que la frontière a laissé passer l'appel.
+fn rejeu(audit_id: &str, account_id: &str) -> Value {
+    json!({
+        "audit_id": audit_id, "account_id": account_id,
+        "reference": {}, "reference_finding": {}
+    })
+}
+
+#[tokio::test]
+async fn un_rejeu_exige_un_accord_sur_le_compte_de_son_audit() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(
+            r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"revue"}},
+                {{"identite":"alice","compte_id":"{COMPTE_B}","role":"revue"}}]"#
+        ),
+    );
+    let (_dossier, server) = serveur_avec_audits(&[
+        audit_stocke("audit-a", "https://a.example/", Some(COMPTE_A)),
+        audit_stocke("audit-libre", "https://libre.example/", None),
+    ])
+    .await;
+    let (addr, handle) = spawn_serveur_avec(server, None, Some(IDENTITES)).await;
+
+    for outil in ["a11y.verify_replay", "verify_replay"] {
+        // Accordé : l'appel atteint l'outil.
+        let (_, body) = tools_call(addr, JETON_ALICE, outil, rejeu("audit-a", COMPTE_A)).await;
+        assert!(refuse(&body, "not a ReplayReference"), "{outil}: {body}");
+
+        // Sans accord.
+        let (status, body) = tools_call(addr, JETON_BOB, outil, rejeu("audit-a", COMPTE_A)).await;
+        assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{outil}: {body}");
+        assert!(refuse(&body, "not authorized"), "{body}");
+
+        // Audit d'un autre compte que le compte déclaré (même avec les deux accords),
+        // non rattaché ou inconnu.
+        for (audit, compte) in [
+            ("audit-a", COMPTE_B),
+            ("audit-libre", COMPTE_A),
+            ("audit-inconnu", COMPTE_A),
+        ] {
+            let (status, body) = tools_call(addr, JETON_ALICE, outil, rejeu(audit, compte)).await;
+            assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{audit}: {body}");
+            assert!(refuse(&body, "not bound to a client account"), "{body}");
+        }
+
+        // Un identifiant vide n'atteint pas le rejeu.
+        for (audit, compte) in [(" ", COMPTE_A), ("audit-a", " ")] {
+            let (_, body) = tools_call(addr, JETON_ALICE, outil, rejeu(audit, compte)).await;
+            assert!(body.get("error").is_some(), "{body}");
+            assert!(!refuse(&body, "not a ReplayReference"), "{body}");
+        }
+    }
+
+    handle.abort();
+    reset_env();
+}
+
+/// #1202 : jeton partagé ou aucun jeton, aucun contrôle par compte ni par audit stocké.
+#[tokio::test]
+async fn hors_mode_identite_un_rejeu_n_est_pas_controle_par_compte() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    for token in [Some("s3cret"), None] {
+        let (addr, handle) = spawn_serveur(token, None).await;
+        let (_, body) = tools_call(
+            addr,
+            token.unwrap_or_default(),
+            "a11y.verify_replay",
+            rejeu("audit-inconnu", COMPTE_B),
+        )
+        .await;
+        assert!(refuse(&body, "not a ReplayReference"), "{token:?}: {body}");
+        handle.abort();
+    }
+    reset_env();
+}
+
 /// Tient lieu du crawl : rend `audit_stocke` sans rattachement, un identifiant par appel.
 struct AuditFactice(std::sync::atomic::AtomicUsize);
 

@@ -1639,18 +1639,19 @@ impl ToolServer {
         };
         for (position, id) in ids.iter().enumerate() {
             let audit = storage.get_audit(id).await?;
-            let compte = audit
-                .as_ref()
-                .and_then(crate::autorisation::compte_de_l_audit)
-                .map(str::to_owned);
-            let discordant = matches!(tool, "verify_replay" | "a11y.verify_replay")
-                && audit
+            // #1202: a replay also declares its account; an audit of another one is refused.
+            let declare = matches!(tool, "verify_replay" | "a11y.verify_replay").then(|| {
+                arguments
+                    .get("account_id")
+                    .and_then(serde_json::Value::as_str)
+            });
+            cibles.comptes.push(
+                audit
                     .as_ref()
                     .and_then(crate::autorisation::compte_de_l_audit)
-                    != arguments
-                        .get("account_id")
-                        .and_then(serde_json::Value::as_str);
-            cibles.comptes.push(if discordant { None } else { compte });
+                    .filter(|compte| declare.is_none_or(|declare| declare == Some(*compte)))
+                    .map(str::to_owned),
+            );
             let Some(audit) = audit.filter(|_| implicite && position == 0) else {
                 continue;
             };
@@ -2551,7 +2552,7 @@ macro_rules! tool_router_impl {
 
                 #[tool(
                     name = "a11y.verify_replay",
-                    description = "Verify one fix by replaying the reference state with Obscura. Requires `audit_id` and its bound `account_id`; identity mode requires a Lire grant on that account before replay. `fill_values` are used for this replay only and never persisted."
+                    description = "Verify one fix by replaying the reference state with Obscura. Requires `audit_id` and its `account_id`; in HTTP identity mode the audit must be bound to that account and the caller needs a Lire grant on it. `fill_values` are used for this replay only and never persisted."
                 )]
                 pub async fn verify_replay(
                     &self,
@@ -2559,6 +2560,11 @@ macro_rules! tool_router_impl {
                 ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("a11y.verify_replay")?;
                     let input = request.0;
+                    // The HTTP boundary skips blank ids, so they must never reach a replay.
+                    if input.audit_id.trim().is_empty() || input.account_id.trim().is_empty() {
+                        return Err(McpFailure::invalid("audit_id and account_id must not be blank")
+                            .into_error_data());
+                    }
                     let invalid = |what: &str, error: serde_json::Error| {
                         McpFailure::invalid(format!("{what}: {error}")).into_error_data()
                     };
