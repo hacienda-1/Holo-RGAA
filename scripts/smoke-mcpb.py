@@ -1,4 +1,8 @@
-"""Install a release MCPB in isolation and exercise its stdio server."""
+"""Install a release MCPB in isolation and exercise its stdio server.
+
+Parcours #1050 : installation → tools/list → audit statique → résultat →
+refus de licence. Même parcours que `rgaa-mcp/tests/smoke_stdio.rs`.
+"""
 
 import json
 import os
@@ -26,6 +30,9 @@ with tempfile.TemporaryDirectory() as directory:
         folder.mkdir()
         values[key] = str(folder)
     env = os.environ.copy()
+    # Sans licence ni configuration de l'hôte : le refus de licence doit arriver.
+    env.pop("RGAA_LICENSE_KEY", None)
+    env.update(HOME=directory, XDG_CONFIG_HOME=directory, APPDATA=directory)
     for key, value in config["env"].items():
         for name, field in manifest["user_config"].items():
             value = value.replace("${user_config." + name + "}", values.get(name, field.get("default", "")))
@@ -48,6 +55,16 @@ with tempfile.TemporaryDirectory() as directory:
             assert "tools" in json.loads(server.stdout.readline())["result"]["capabilities"]
             send(method="notifications/initialized")
             send(id=2, method="tools/list", params={})
-            assert json.loads(server.stdout.readline())["result"]["tools"]
+            names = {tool["name"] for tool in json.loads(server.stdout.readline())["result"]["tools"]}
+            assert {"a11y.lint_static", "a11y.analyze"} <= names, names
+            send(id=3, method="tools/call", params={"name": "a11y.lint_static", "arguments": {
+                "sources": [{"path": "index.html", "content": '<img src="logo.png">'}]}})
+            audit = json.loads(server.stdout.readline())
+            assert "error" not in audit and not audit["result"].get("isError"), audit
+            assert "img" in audit["result"]["content"][0]["text"], audit
+            send(id=4, method="tools/call", params={"name": "a11y.analyze",
+                                                    "arguments": {"url": "http://127.0.0.1:9/"}})
+            refused = json.loads(server.stdout.readline())
+            assert refused["error"]["code"] == -32002, refused  # JSONRPC_LICENSE_REQUIRED
         finally:
             server.kill()
