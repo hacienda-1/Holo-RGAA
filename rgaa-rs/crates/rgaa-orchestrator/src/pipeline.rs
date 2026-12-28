@@ -3099,8 +3099,8 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
         0.0
     };
 
-    let report_state = rgaa_report::compute_metrics(&raw_criteria, &rgaa_report::RGAA_41)
-        .etat_conformite;
+    let report_state =
+        rgaa_report::compute_metrics(&raw_criteria, &rgaa_report::RGAA_41).etat_conformite;
     let etat_conformite = if rgaa_report::RGAA_41.retrograde_si_non_teste
         && raw_criteria
             .iter()
