@@ -657,7 +657,7 @@ mod tests {
             .collect();
         let mut criteria = ["1.2", "1.3", "1.7", "1.8"]
             .into_iter()
-            .map(|id| agent(id))
+            .map(agent)
             .collect::<Vec<_>>();
 
         appliquer_preuves(&mut criteria, &preuves);
