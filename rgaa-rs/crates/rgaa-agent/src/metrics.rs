@@ -13,7 +13,7 @@
 
 use rig_agent::agent::{Agent, PromptResponse};
 use rig_agent::completion::{Prompt, PromptError};
-use rig_core::message::{AssistantContent, Message, ReasoningContent};
+use rig_core::message::{AssistantContent, Message};
 use std::future::IntoFuture;
 use std::time::{Duration, Instant};
 use tracing::Instrument;
@@ -34,15 +34,10 @@ pub fn capture_thinking(response: &PromptResponse, enabled: bool) -> Vec<String>
         .content
         .iter()
         .filter_map(|content| match content {
-            AssistantContent::Reasoning(reasoning) => Some(reasoning),
-            _ => None,
-        })
-        .flat_map(|reasoning| reasoning.content.iter())
-        .filter_map(|content| match content {
-            ReasoningContent::Text { text, .. } | ReasoningContent::Summary(text) => {
-                Some(text.clone())
+            AssistantContent::Reasoning(reasoning) if !reasoning.redacted => {
+                Some(reasoning.text.clone())
             }
-            ReasoningContent::Encrypted(_) | ReasoningContent::Redacted { .. } => None,
+            _ => None,
         })
         .collect()
 }
@@ -74,7 +69,8 @@ impl CallMetrics {
             .iter()
             .flatten()
             .map(|m| match m {
-                Message::Assistant { content, .. } => content
+                Message::Assistant(assistant) => assistant
+                    .content
                     .iter()
                     .filter(|c| matches!(c, AssistantContent::ToolCall(_)))
                     .count() as u64,
@@ -295,16 +291,14 @@ mod tests {
             PromptResponse::new("{\"verdict\":\"pass\"}", rig_core::completion::Usage::new())
                 .with_content(vec![
                     AssistantContent::Reasoning(rig_core::message::Reasoning {
-                        id: None,
-                        content: vec![
-                            ReasoningContent::Text {
-                                text: "private draft".into(),
-                                signature: None,
-                            },
-                            ReasoningContent::Redacted {
-                                data: "opaque".into(),
-                            },
-                        ],
+                        text: "private draft".into(),
+                        redacted: false,
+                        native: None,
+                    }),
+                    AssistantContent::Reasoning(rig_core::message::Reasoning {
+                        text: "opaque".into(),
+                        redacted: true,
+                        native: None,
                     }),
                     AssistantContent::text("{\"verdict\":\"pass\"}"),
                 ]);

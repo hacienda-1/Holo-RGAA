@@ -608,15 +608,10 @@ jobs:
         uses: taiki-e/install-action@845be2b000116fd92132d5d2e1d6f046b57e0261 # cargo-audit
       - name: Audit dependencies
         working-directory: rgaa-rs
-        run: cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0253 --ignore RUSTSEC-2026-0002 --ignore RUSTSEC-2025-0057 --ignore RUSTSEC-2026-0391 --ignore RUSTSEC-2026-0398 --ignore RUSTSEC-2026-0403 --ignore RUSTSEC-2026-0459
+        run: cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2025-0057 --ignore RUSTSEC-2026-0459
         # RUSTSEC-2023-0071: ReDoS in regex-lite via bstr dependency chain (fastembed).
         # Not introduced by our code; transitive dependency on regex 1.x through fastembed.
         # Tracking: https://github.com/oxalorg/regex/issues/702
-        #
-        # RUSTSEC-2026-0253, RUSTSEC-2026-0002: unsound `lru` 0.12.5 (panic-safety /
-        # Stacked-Borrows issues in LruCache::pop/IterMut), transitive via lancedb's
-        # dependency tree (rgaa-agent's vector-store feature). Not introduced by our
-        # code; upgrading past it means upgrading lancedb, out of scope here.
         #
         # RUSTSEC-2025-0141 (bincode 1.x unmaintained) was dropped with the
         # obscura 0.2.4 bump: obscura's deno_core 0.412 no longer pulls bincode,
@@ -630,38 +625,13 @@ jobs:
         # It is shared by rusqlite 0.32 (the TUI's local audit history) and
         # SQLx 0.8, whose SQLite driver requires ^0.30.1. Cargo cannot link
         # both versions of the native sqlite3 library. SQLx 0.9 supports the
-        # newer binding but requires Rust 1.94, above this workspace's 1.80
-        # MSRV. Track the coordinated SQLx/MSRV upgrade before removing this
-        # temporary exception.
+        # newer binding and now fits this workspace's 1.97.1 MSRV. Track the
+        # coordinated SQLx upgrade before removing this temporary exception.
         #
-        # RUSTSEC-2026-0391 (zstd 0.13.3), RUSTSEC-2026-0398 and RUSTSEC-2026-0403
-        # (zstd-safe 7.3.0): memory-safety defects in the zstd 0.13 / zstd-safe 7
-        # line, transitive via arrow-ipc and lance-encoding (rgaa-agent's
-        # vector-store feature). Same shape as the lru entries above: the fix is on
-        # zstd >= 0.14.3 / zstd-safe >= 8.2.0, but lance 7 (via lancedb 0.30, itself
-        # pinned by rig-lancedb 0.42) requires zstd ^0.13. arrow-ipc 60 and
-        # lance-encoding 14 moved to ^0.14, so the real fix is one coordinated
-        # lancedb 0.30 -> 0.40 / rig 0.42 -> 0.45 / arrow -> 60 migration, not a
-        # lockfile bump. Tracked in #380; DROP THESE IGNORES when that migration lands.
-        #
-        # Reachability, read from the vendored sources (arrow-ipc 58.4.0,
-        # lance-encoding 7.0.0, lance-file 7.0.0, lance 7.0.0) — an analysis, not a proof:
-        #   - 0398 (`Seekable::decompress`): NOT reachable. `Seekable` does not appear in
-        #     any of the four crates.
-        #   - 0391 (abandoned stream leaking into the next on a REUSED context): lance
-        #     reuses the *compressor* context (ZstdBufferCompressor); decompression goes
-        #     through `decompress_to_buffer` / `stream::copy_decode`, which build a fresh
-        #     decoder per call. No reused decoding context was found.
-        #   - 0403 (uninitialised memory when streaming decompression of a legacy frame
-        #     fails): reachable only by feeding `copy_decode` a malformed buffer, i.e. by
-        #     writing a crafted file into the local vector store directory. An attacker
-        #     with that write access already controls the store.
-        # None of this is an argument that the advisories are harmless in general; it is
-        # why ignoring them is a defensible stopgap for THIS use of the crates.
-        #
-        # The reachable half of the same advisories IS fixed: zstd 0.14.3,
-        # zstd-safe 8.2.0 and zstd-sys 2.1.2 (the 0.14 branch, via async-compression)
-        # are in Cargo.lock, so no vulnerable zstd-sys remains.
+        # RUSTSEC-2026-0253 / 0002 (lru) and RUSTSEC-2026-0391 / 0398 / 0403
+        # (zstd / zstd-safe) were dropped in #380: upstream backported the fixes
+        # to lru >= 0.18.2, zstd >= 0.13.4 and zstd-safe >= 7.4.0, versions
+        # already resolved in Cargo.lock alongside the 0.14 / 8.x branches.
         #
         # RUSTSEC-2026-0285 (rustls TLS 1.3 handshake bug) and RUSTSEC-2021-0019
         # (xcb soundness, reached only via clipboard paste in rgaa-tui's now-removed
