@@ -237,7 +237,7 @@ SQL
         find "$backup_dir" -type d -name ".${AGENCY_ID}.backup.*" -mmin +60 -prune -exec rm -rf {} +
       fi
     fi
-    echo "database retention and two-pass capture/DOM pruning require application support; see runbook" >&2
+    echo "database retention is not done here: POST /v1/admin/comptes/purge; capture/DOM pruning is not implemented; see runbook" >&2
     ;;
   revoke)
     if [ "$dry_run" -eq 0 ]; then

@@ -102,7 +102,7 @@ grep -Fx 'registry.test/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 # Verify the case-insensitive detector catches conventional uppercase keys.
 printf '%s=%s\n' POSTGRES_PASSWORD secret-value > "$tmp/secret.fixture"
-secret_pattern='(AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|[-]{5}BEGIN ([A-Z ]+ )?PRIVATE KEY[-]{5}|((PASSWORD|SECRET|API_KEY|TOKEN)([A-Z0-9_]*)|[A-Z0-9_]*(PASSWORD|SECRET|API_KEY|TOKEN))([=][[:space:]]*|:[[:space:]]+)[^$"[:space:]]+)'
+secret_pattern='(AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|[-]{5}BEGIN ([A-Z ]+ )?PRIVATE KEY[-]{5}|(OVH_(APPLICATION|CONSUMER)_KEY|OS_(USERNAME|TENANT_ID|PROJECT_ID))=[^$"[:space:]]+|((PASSWORD|SECRET|API_KEY|TOKEN)([A-Z0-9_]*)|[A-Z0-9_]*(PASSWORD|SECRET|API_KEY|TOKEN))([=][[:space:]]*|:[[:space:]]+)[^$"[:space:]]+)'
 if ! grep -iE "$secret_pattern" "$tmp/secret.fixture" >/dev/null; then
   echo "secret scan missed uppercase credential assignment" >&2
   exit 1
