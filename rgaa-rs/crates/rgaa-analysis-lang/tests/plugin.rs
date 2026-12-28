@@ -51,6 +51,7 @@ fn page<'a>(
         dpr: 1.0,
         resources,
         lang_declared: declared,
+        frames: &[],
     }
 }
 
