@@ -9,6 +9,7 @@ pub mod completion;
 pub mod criteria;
 pub mod domain_observation;
 pub mod eaa;
+pub mod eaa_approbation;
 pub mod echantillon;
 pub mod engine_plan;
 pub mod error;

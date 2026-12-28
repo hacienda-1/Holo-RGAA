@@ -9,9 +9,9 @@ use std::io::{Seek, SeekFrom, Write};
 use rgaa_core::{EaaProfile, QualifiedId};
 use rgaa_obscura::{EvidenceStore, ObscuraError};
 use rgaa_report::eaa::{
-    render_eaa_dossier_html, AnnexVInformation, EaaApplicabilityDecision, EaaDocumentObservation,
-    EaaDossier, EaaMeasurement, EaaPublicInformation, EaaReadinessGate, EaaRequirementRecord,
-    EaaRetentionPolicy,
+    conclusion_du_dossier, render_eaa_dossier_html, AnnexVInformation, EaaApplicabilityDecision,
+    EaaDocumentObservation, EaaDossier, EaaMeasurement, EaaPublicInformation, EaaReadinessGate,
+    EaaRequirementRecord, EaaRetentionPolicy,
 };
 use rgaa_spider::PageSummary;
 use thiserror::Error;
@@ -248,6 +248,7 @@ where
         .collect();
 
     let dossier = EaaDossier {
+        conclusion: conclusion_du_dossier(profile, &context.assessed_at, &requirements),
         service_id: context.service_id,
         profile_id: profile.profile.id.to_string(),
         profile_version: profile.profile.version.clone(),
@@ -339,6 +340,7 @@ mod tests {
             evidence: vec![evidence.into()],
         };
         EaaDossier {
+            conclusion: profile.conclusion_proposee("FR", "2026-12-10", []),
             service_id: "service-fixture".into(),
             profile_id: profile.profile.id.to_string(),
             profile_version: profile.profile.version.clone(),
