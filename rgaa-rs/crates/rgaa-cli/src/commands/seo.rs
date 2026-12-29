@@ -119,25 +119,19 @@ fn lire_instantane(chemin: &PathBuf) -> Result<rgaa_seo::Instantane, CliError> {
     rgaa_seo::lire(&lire_borne(chemin)?).map_err(|e| CliError::invalid_input(e.to_string()))
 }
 
-fn score_ia(
-    audit: &PathBuf,
+fn trop_gros(chemin: &PathBuf) -> CliError {
+    CliError::invalid_input(format!(
+        "{}: au-delà de {} octets",
+        chemin.display(),
+        rgaa_seo::INSTANTANE_OCTETS_MAX
+    ))
+}
+
+/// Fige les observations IA importées (`.csv`, sinon JSON) du site `site`.
+pub(crate) fn snapshot_ia(
+    site: &str,
     observations: &PathBuf,
-    marque: Option<&str>,
-    json: bool,
-) -> Result<String, CliError> {
-    let trop_gros = |c: &PathBuf| {
-        CliError::invalid_input(format!(
-            "{}: au-delà de {} octets",
-            c.display(),
-            rgaa_seo::INSTANTANE_OCTETS_MAX
-        ))
-    };
-    let octets = lire_borne(audit)?;
-    if octets.len() > rgaa_seo::INSTANTANE_OCTETS_MAX {
-        return Err(trop_gros(audit));
-    }
-    let audit: rgaa_core::AuditResult = serde_json::from_slice(&octets)
-        .map_err(|e| CliError::invalid_input(format!("résultat d'audit : {e}")))?;
+) -> Result<rgaa_seo::aeo_geo::Snapshot, CliError> {
     let octets = lire_borne(observations)?;
     if octets.len() > rgaa_seo::INSTANTANE_OCTETS_MAX {
         return Err(trop_gros(observations));
@@ -145,12 +139,27 @@ fn score_ia(
     let csv = observations
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
-    let snapshot = if csv {
-        rgaa_seo::aeo_geo::importer_csv(&audit.url, &octets)
+    if csv {
+        rgaa_seo::aeo_geo::importer_csv(site, &octets)
     } else {
-        rgaa_seo::aeo_geo::importer_json(&audit.url, &octets)
+        rgaa_seo::aeo_geo::importer_json(site, &octets)
     }
-    .map_err(|e| CliError::invalid_input(format!("observations : {e}")))?;
+    .map_err(|e| CliError::invalid_input(format!("observations : {e}")))
+}
+
+fn score_ia(
+    audit: &PathBuf,
+    observations: &PathBuf,
+    marque: Option<&str>,
+    json: bool,
+) -> Result<String, CliError> {
+    let octets = lire_borne(audit)?;
+    if octets.len() > rgaa_seo::INSTANTANE_OCTETS_MAX {
+        return Err(trop_gros(audit));
+    }
+    let audit: rgaa_core::AuditResult = serde_json::from_slice(&octets)
+        .map_err(|e| CliError::invalid_input(format!("résultat d'audit : {e}")))?;
+    let snapshot = snapshot_ia(&audit.url, observations)?;
     let score = rgaa_seo::aeo_geo::score_global(&audit.domain_observations, snapshot, marque);
     if json {
         serde_json::to_string_pretty(&score)

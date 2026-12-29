@@ -17,6 +17,16 @@ pub fn generate_html_report_with_brand(
     bundle: &AuditBundle,
     brand: Option<&CabinetBrand>,
 ) -> String {
+    generate_html_report_with_sections(bundle, brand, &[])
+}
+
+/// Like [`generate_html_report_with_brand`], with extra `<section>` fragments placed after the
+/// SEO / AEO observations. The fragments are inserted as is: their producer escapes them.
+pub fn generate_html_report_with_sections(
+    bundle: &AuditBundle,
+    brand: Option<&CabinetBrand>,
+    sections: &[String],
+) -> String {
     let mut html = String::new();
     write_html_header(
         &mut html,
@@ -39,6 +49,9 @@ pub fn generate_html_report_with_brand(
         write_html_stats(&mut html, &bundle.summary);
     }
     write_html_domain_observations(&mut html, bundle);
+    for section in sections {
+        html.push_str(section);
+    }
     write_html_provenance(&mut html, bundle);
     write_html_findings(&mut html, bundle);
     crate::environnements::write_html_environnements(&mut html, bundle);
@@ -1022,6 +1035,19 @@ mod tests {
         assert!(html.contains("Statut vérifié"));
         assert!(html.contains("Preuve dom"));
         assert!(html.contains("sha256:site"));
+    }
+
+    #[test]
+    fn extra_sections_follow_domain_observations_and_leave_the_default_report_alone() {
+        let bundle = sample_bundle();
+        let section = "<section><h2>Score AEO/GEO</h2></section>\n".to_owned();
+        let html = generate_html_report_with_sections(&bundle, None, &[section]);
+        let at = html
+            .find("<h2>Score AEO/GEO</h2>")
+            .expect("section insérée");
+        assert!(at < html.find("<h2>Provenance").unwrap_or(html.len()));
+        let without = generate_html_report(&bundle);
+        assert!(!without.contains("Score AEO/GEO"));
     }
 
     #[test]
