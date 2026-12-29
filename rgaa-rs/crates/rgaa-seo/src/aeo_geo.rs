@@ -698,3 +698,82 @@ pub fn markdown(s: &ScoreAeoGeo) -> String {
     }
     out
 }
+
+fn echapper(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Section HTML du rapport client : les deux scores côte à côte, chaque texte importé échappé.
+#[must_use]
+pub fn html(s: &ScoreAeoGeo) -> String {
+    let t = &s.technical_readiness;
+    let v = &s.observed_visibility;
+    let n = |x: Option<f64>| x.map_or("non_evalue".to_owned(), |x| format!("{x}/100"));
+    let e = echapper;
+    let mut out = format!(
+        "<section><h2>Score AEO/GEO</h2>\n<p>Deux scores distincts, jamais fusionnés et sans effet sur le score RGAA. Poids v{}, schéma d’import v{}, snapshot <code>{}</code>.</p>\n\
+         <table><caption>Scores AEO/GEO de {}</caption><thead><tr><th scope=\"col\">Score</th><th scope=\"col\">Valeur</th><th scope=\"col\">Couverture</th></tr></thead><tbody>\n\
+         <tr><th scope=\"row\">technical_readiness</th><td>{}</td><td>{}</td></tr>\n\
+         <tr><th scope=\"row\">observed_visibility</th><td>{}</td><td>{}</td></tr>\n</tbody></table>\n\
+         <h3>technical_readiness</h3>\n<table><caption>Préparation technique par axe</caption><thead><tr><th scope=\"col\">Axe</th><th scope=\"col\">Poids</th><th scope=\"col\">Score</th><th scope=\"col\">Évaluées</th><th scope=\"col\">Respectées</th><th scope=\"col\">Non évaluées</th></tr></thead><tbody>\n",
+        s.version_poids,
+        v.version_schema,
+        e(&v.empreinte_snapshot),
+        e(&s.site),
+        n(t.score),
+        e(&t.couverture),
+        n(v.score),
+        e(&v.couverture),
+    );
+    for a in &t.axes {
+        out.push_str(&format!(
+            "<tr><th scope=\"row\">{} ({})</th><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
+            e(&a.intitule),
+            e(&a.id),
+            a.poids,
+            n(a.score),
+            a.evaluees,
+            a.respectees,
+            a.non_evaluees
+        ));
+    }
+    out.push_str("</tbody></table>\n");
+    if !t.manquants.is_empty() {
+        out.push_str(&format!(
+            "<p>Axes non évalués : {}.</p>\n",
+            e(&t.manquants.join(", "))
+        ));
+    }
+    out.push_str(&format!(
+        "<h3>observed_visibility</h3>\n<p>{} prompts évalués : {} citations, {} mentions (part des mentions : {}). Lignes rejetées : {}.</p>\n",
+        v.prompts_evalues, v.citations, v.mentions, n(v.part_mentions), v.lignes_rejetees
+    ));
+    if !v.assistants_non_evalues.is_empty() {
+        out.push_str(&format!(
+            "<p>Assistants non évalués : {}.</p>\n",
+            e(&v.assistants_non_evalues.join(", "))
+        ));
+    }
+    for (axe, tranches) in &v.ventilation {
+        out.push_str(&format!(
+            "<table><caption>Visibilité par {}</caption><thead><tr><th scope=\"col\">Valeur</th><th scope=\"col\">Prompts</th><th scope=\"col\">Citations</th><th scope=\"col\">Mentions</th><th scope=\"col\">Score</th></tr></thead><tbody>\n",
+            e(axe)
+        ));
+        for (valeur, tr) in tranches {
+            out.push_str(&format!(
+                "<tr><th scope=\"row\">{}</th><td>{}</td><td>{}</td><td>{}</td><td>{}/100</td></tr>\n",
+                e(valeur),
+                tr.prompts,
+                tr.citations,
+                tr.mentions,
+                tr.score
+            ));
+        }
+        out.push_str("</tbody></table>\n");
+    }
+    out.push_str("</section>\n");
+    out
+}

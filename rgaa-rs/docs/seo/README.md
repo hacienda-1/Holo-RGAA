@@ -112,6 +112,8 @@ Import, schéma v1 : `{ "version_schema": 1, "observations": [ { "assistant", "m
 
 Le fichier d'import reste sur le poste de qui l'a importé ; aucune interrogation active des assistants n'est faite.
 
+Dans le rapport HTML client (et son PDF), `rgaa audit report --format html --input <bundle> --aeo-observations <fichier> [--aeo-marque <nom>]` ajoute une section « Score AEO/GEO » après les observations SEO / AEO : les deux scores, leur couverture, le détail par axe et la ventilation. Sans `--aeo-observations`, le rapport est inchangé.
+
 ## Limites connues
 
 - Dans le cycle d'audit (crawl), l'instantané reçoit les pages avec leurs en-têtes, le `robots.txt` de l'origine du site, `/sitemap.xml`, `/llms.txt` : fichiers déjà lus par l'audit, aucune requête en plus. Un fichier absent, en erreur, tronqué, redirigé vers l'accueil ou servi en HTML est laissé hors de l'instantané : ses contrôles rendent `non_evalue`. Le journal réseau, les variantes d'origine, la profondeur et le rendu ne sont pas transmis. Le crawl ne garde pas le statut de chaque saut : une page redirigée reste `reponse_inconnue` et aucune chaîne n'est inventée (T12, T13 non évalués). Les audits d'une seule page n'appellent pas `rgaa-seo`.

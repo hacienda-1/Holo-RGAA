@@ -22,6 +22,9 @@ use crate::CliError;
 ///
 /// # White-label PDF with the agency identity (or set RGAA_COMPTE_MARQUE)
 /// rgaa audit report --input bundle.json --marque marque.toml --pdf report.pdf
+///
+/// # Add the AEO/GEO scores from imported assistant answers (#1052)
+/// rgaa audit report --input bundle.json --format html --aeo-observations reponses.csv
 /// ```
 #[derive(Debug, clap::Args)]
 pub struct ReportArgs {
@@ -37,6 +40,12 @@ pub struct ReportArgs {
     /// Print the report to this PDF with Chromium (`RGAA_CHROMIUM`, default `chromium`).
     #[clap(long, value_name = "PDF", conflicts_with_all = ["format", "output"])]
     pub pdf: Option<std::path::PathBuf>,
+    /// Imported assistant answers (`.csv`, otherwise JSON): adds the AEO/GEO section to HTML/PDF.
+    #[clap(long, value_name = "OBSERVATIONS")]
+    pub aeo_observations: Option<std::path::PathBuf>,
+    /// Brand name searched in the answers besides the domain.
+    #[clap(long, value_name = "NOM", requires = "aeo_observations")]
+    pub aeo_marque: Option<String>,
 }
 
 /// Executes the report command.
@@ -58,6 +67,28 @@ pub fn run(args: ReportArgs) -> Result<i32, CliError> {
             "--marque s'applique au HTML (--format html) et au PDF (--pdf)",
         ));
     }
+    if args.aeo_observations.is_some() && !branded {
+        return Err(CliError::invalid_input(
+            "--aeo-observations s'applique au HTML (--format html) et au PDF (--pdf)",
+        ));
+    }
+    if args.aeo_marque.is_some() && args.aeo_observations.is_none() {
+        return Err(CliError::invalid_input(
+            "--aeo-marque nécessite --aeo-observations",
+        ));
+    }
+    let sections = match &args.aeo_observations {
+        Some(observations) => {
+            let snapshot = crate::commands::seo::snapshot_ia(&bundle.url, observations)?;
+            let score = rgaa_seo::aeo_geo::score_global(
+                &bundle.domain_observations,
+                snapshot,
+                args.aeo_marque.as_deref(),
+            );
+            vec![rgaa_seo::aeo_geo::html(&score)]
+        }
+        None => Vec::new(),
+    };
     let brand = args
         .marque
         .or_else(|| {
@@ -69,8 +100,16 @@ pub fn run(args: ReportArgs) -> Result<i32, CliError> {
         .map(|path| CabinetBrand::charger(&path))
         .transpose()
         .map_err(|error| CliError::invalid_input(error.to_string()))?;
-    let rendered = rgaa_report::render_with_brand(&bundle, format, brand.as_ref())
-        .map_err(|error| CliError::execution(error.to_string()))?;
+    let rendered = if sections.is_empty() {
+        rgaa_report::render_with_brand(&bundle, format, brand.as_ref())
+            .map_err(|error| CliError::execution(error.to_string()))?
+    } else {
+        rgaa_report::report::html::generate_html_report_with_sections(
+            &bundle,
+            brand.as_ref(),
+            &sections,
+        )
+    };
     match args.pdf {
         Some(pdf) => print_pdf(&rendered, &pdf)?,
         None => write_output(&args.common.output, &rendered)?,

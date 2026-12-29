@@ -33,6 +33,8 @@ fn le_rapport_marque_est_le_livrable_approuve() {
             input: input.clone(),
             marque: Some(marque),
             pdf: None,
+            aeo_observations: None,
+            aeo_marque: None,
         })
         .map(|_| std::fs::read(output).expect("rapport"))
     };

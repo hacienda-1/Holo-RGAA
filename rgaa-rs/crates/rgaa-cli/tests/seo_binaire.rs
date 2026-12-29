@@ -132,3 +132,52 @@ fn score_ia_pose_les_deux_scores_cote_a_cote() {
         "100/100 sur 1 assistants évalués sur 6"
     );
 }
+
+#[test]
+fn le_rapport_html_client_affiche_les_scores_aeo_geo() {
+    let dossier = tempfile::tempdir().unwrap();
+    let issuer = LicenseIssuer::generate().unwrap();
+    let audit = dossier.path().join("audit.json");
+    std::fs::write(
+        &audit,
+        r#"{"audit_id":"a","url":"https://ex.fr/","pages":[],"total_criteria":0,"passed":0,"failed":0,"na":0,"overall_compliance":0.0,"taux_global":0.0,"coverage_percent":0.0,"etat_conformite":"non conforme","duration_ms":0,
+          "domain_observations":[{"domain":"seo","subject_url":"https://ex.fr/","source":"llms.txt","state":"observed","detail":{},"observed_at":"2026-12-01T00:00:00Z","complete":true,"evidence_sha256":null}]}"#,
+    )
+    .unwrap();
+    let observations = dossier.path().join("obs.csv");
+    std::fs::write(
+        &observations,
+        "assistant,date,prompt,reponse,urls_citees\nclaude,2026-12-01,audit,Voir ex.fr,https://ex.fr/a\n",
+    )
+    .unwrap();
+    let rapport = |extra: &[&str]| {
+        let mut args = vec!["audit", "report", "--format", "html", "--input"];
+        args.push(audit.to_str().unwrap());
+        args.extend_from_slice(extra);
+        let sortie = rgaa(dossier.path(), &issuer, &args);
+        let stderr = String::from_utf8_lossy(&sortie.stderr).into_owned();
+        assert_eq!(sortie.status.code(), Some(0), "{stderr}");
+        String::from_utf8(sortie.stdout).unwrap()
+    };
+    let html = rapport(&["--aeo-observations", observations.to_str().unwrap()]);
+    assert!(html.contains("<h2>Score AEO/GEO</h2>"), "{html}");
+    assert!(html.contains("100/100 sur 1 assistants évalués sur 6"));
+    assert!(html.contains("100/100 sur 1 axes évalués sur 5"));
+    assert!(!rapport(&[]).contains("Score AEO/GEO"));
+
+    let refus = rgaa(
+        dossier.path(),
+        &issuer,
+        &[
+            "audit",
+            "report",
+            "--format",
+            "json",
+            "--input",
+            audit.to_str().unwrap(),
+            "--aeo-observations",
+            observations.to_str().unwrap(),
+        ],
+    );
+    assert_ne!(refus.status.code(), Some(0));
+}

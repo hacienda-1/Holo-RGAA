@@ -111,6 +111,8 @@ fn report_is_gated_with_the_audit_not_with_remediation() {
         input: "bundle.json".into(),
         marque: None,
         pdf: None,
+        aeo_observations: None,
+        aeo_marque: None,
     });
     assert_eq!(feature_for(&report), Feature::FullAudit);
 }
