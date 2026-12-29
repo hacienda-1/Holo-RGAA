@@ -21,7 +21,7 @@ fn issue(id: &str, framework: Framework, rule: &str) -> RemediationIssue {
 }
 
 #[test]
-fn framework_fixtures_produce_deterministic_proposals() {
+fn framework_fixtures_review_semantic_images_and_keep_control_proposals() {
     let fixtures = [
         (Framework::React, include_str!("fixtures/react/src/App.tsx")),
         (
@@ -42,16 +42,20 @@ fn framework_fixtures_produce_deterministic_proposals() {
         } else {
             "image-alt"
         };
-        let proposal = adapter
-            .propose(&issue("fixture", framework, rule), source)
-            .expect("high-confidence fixture proposal");
-        assert_ne!(proposal.diff, source);
-        assert!(proposal.diff.contains(if framework == Framework::Next {
-            "aria-label"
+        if framework == Framework::Next {
+            let proposal = adapter
+                .propose(&issue("fixture", framework, rule), source)
+                .expect("high-confidence control proposal");
+            assert_ne!(proposal.diff, source);
+            assert!(proposal.diff.contains("aria-label"));
+            assert_eq!(proposal.proposal_hash, proposal.compute_hash());
         } else {
-            "alt"
-        }));
-        assert_eq!(proposal.proposal_hash, proposal.compute_hash());
+            assert!(matches!(
+                adapter.propose(&issue("fixture", framework, rule), source),
+                Err(rgaa_remediation::RemediationError::NeedsReview { reason, .. })
+                    if reason.contains("semantic")
+            ));
+        }
     }
 }
 
