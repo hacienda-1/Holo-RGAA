@@ -117,17 +117,17 @@ mod tests {
     fn issue(id: &str) -> RemediationIssue {
         RemediationIssue {
             id: id.into(),
-            rule: "image-alt".into(),
-            element_html: "import React from \"react\";\n<img src=\"hero.png\" />".into(),
+            rule: "button-name".into(),
+            element_html: "import React from \"react\";\n<button></button>".into(),
             page_url: "https://example.test".into(),
             source_locations: vec![rgaa_remediation::SourceLocation {
                 file: "src/App.tsx".into(),
                 line: 1,
                 column: None,
             }],
-            summary: "missing alternative text".into(),
-            remediation: "add alt".into(),
-            criteria: vec!["RGAA-1.1".into()],
+            summary: "Button has no accessible name".into(),
+            remediation: "Add an accessible name".into(),
+            criteria: vec!["RGAA-7.1".into()],
             framework: Some(rgaa_remediation::Framework::React),
         }
     }
