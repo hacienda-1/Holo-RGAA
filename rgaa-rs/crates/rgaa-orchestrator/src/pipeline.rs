@@ -2306,6 +2306,37 @@ fn observation_erreur_domaine(
     }
 }
 
+fn observations_domaines_capture_absente(
+    subject_url: &str,
+    domains: &[AuditDomain],
+) -> Vec<DomainObservation> {
+    [
+        (
+            AuditDomain::Traceurs,
+            "rgaa-audit-traceurs",
+            "capture réseau non disponible dans ce chemin d’audit",
+        ),
+        (
+            AuditDomain::AssistantsIa,
+            "rgaa-audit-assistants-ia",
+            "DOM brut non disponible dans ce chemin d’audit",
+        ),
+    ]
+    .into_iter()
+    .filter(|(domain, _, _)| domains.contains(domain))
+    .map(|(domain, source, detail)| {
+        observation_erreur_domaine(
+            domain,
+            subject_url,
+            source,
+            detail.to_owned(),
+            chrono::Utc::now().to_rfc3339(),
+            None,
+        )
+    })
+    .collect()
+}
+
 async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
     seo_robots_collecte(urls).await.0
 }
@@ -3515,7 +3546,7 @@ async fn audit_one(
     let audit_type = config.audit_type;
     if seo_only {
         let urls = [url.clone()];
-        let observations = if config.domains.contains(&AuditDomain::Seo) {
+        let mut observations = if config.domains.contains(&AuditDomain::Seo) {
             let contexts = capture_seo_contexts(&urls).await;
             let rendered = contexts
                 .get(url.as_str())
@@ -3527,6 +3558,7 @@ async fn audit_one(
         } else {
             Vec::new()
         };
+        observations.extend(observations_domaines_capture_absente(&url, &config.domains));
         return Ok(seo_only_audit(&url, observations, audit_type));
     }
     let audit_id = audit_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -3923,6 +3955,9 @@ async fn audit_one(
     // P-00 §7: the requested analysis plugins run after axe and the
     // deterministic probes. Their proofs set a status only through
     // `analysis_plugins::appliquer_preuves`.
+    // This path has already run multiple Obscura captures but does not retain
+    // their network log or raw DOM. Do not navigate again just for these domains.
+    let domain_observations = observations_domaines_capture_absente(&url, &config.domains);
     let plugins = if config.plugins.is_empty() {
         crate::analysis_plugins::ResultatPlugins::default()
     } else {
@@ -3961,6 +3996,7 @@ async fn audit_one(
     );
     result.audit_id = audit_id;
     result.preuves_plugins = plugins.preuves;
+    result.domain_observations.extend(domain_observations);
     if config.domains.contains(&AuditDomain::Seo) {
         if collect_full_seo {
             let urls = [result.url.clone()];
@@ -4394,9 +4430,8 @@ mod routing_tests {
             evidence_sha256: Some("fixture-sha256".into()),
         };
         let produced = vec![
-            observation(AuditDomain::Securite, "rgaa-audit-securite"),
-            observation(AuditDomain::Delivrabilite, "rgaa-audit-delivrabilite"),
-            observation(AuditDomain::Obsolescence, "rgaa-audit-obsolescence"),
+            observation(AuditDomain::Traceurs, "rgaa-audit-traceurs"),
+            observation(AuditDomain::AssistantsIa, "rgaa-audit-assistants-ia"),
         ];
         let mut audit = seo_only_audit("https://a.test/", Vec::new(), AuditType::Complet);
         audit.total_criteria = 3;
@@ -4413,7 +4448,7 @@ mod routing_tests {
 
         attacher_observations_domaines(
             &mut audit,
-            &[AuditDomain::Securite, AuditDomain::Obsolescence],
+            &[AuditDomain::Traceurs, AuditDomain::AssistantsIa],
             produced,
         );
 
@@ -4423,9 +4458,9 @@ mod routing_tests {
                 .iter()
                 .map(|observation| observation.domain)
                 .collect::<Vec<_>>(),
-            [AuditDomain::Securite, AuditDomain::Obsolescence]
+            [AuditDomain::Traceurs, AuditDomain::AssistantsIa]
         );
-        assert_eq!(audit.domain_observations[0].source, "rgaa-audit-securite");
+        assert_eq!(audit.domain_observations[0].source, "rgaa-audit-traceurs");
         assert!(audit.domain_observations[0].evidence_sha256.is_some());
         assert_eq!(
             (
@@ -4503,6 +4538,34 @@ mod routing_tests {
         attacher_observations_domaines(&mut audit, &[AuditDomain::Seo], vec![observation]);
 
         assert!(audit.domain_observations.is_empty());
+    }
+
+    #[test]
+    fn empty_domains_keep_rgaa_routing() {
+        assert!(!est_audit_domaines_uniquement(&[]));
+    }
+
+    #[test]
+    fn requested_traceur_capture_failure_is_explicitly_reviewable() {
+        let observations = observations_domaines_capture_absente(
+            "https://a.test/",
+            &[AuditDomain::Traceurs, AuditDomain::AssistantsIa],
+        );
+        assert_eq!(observations.len(), 2);
+        assert!(observations.iter().all(|observation| {
+            observation.state == rgaa_core::DomainObservationState::NeedsReview
+                && !observation.complete
+        }));
+        assert!(observations.iter().any(|observation| {
+            observation.domain == AuditDomain::Traceurs
+                && observation.detail["error"]
+                    == "capture réseau non disponible dans ce chemin d’audit"
+        }));
+        assert!(observations.iter().any(|observation| {
+            observation.domain == AuditDomain::AssistantsIa
+                && observation.detail["error"] == "DOM brut non disponible dans ce chemin d’audit"
+        }));
+        assert!(observations_domaines_capture_absente("https://a.test/", &[]).is_empty());
     }
 
     #[test]

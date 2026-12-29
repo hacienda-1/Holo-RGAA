@@ -94,9 +94,11 @@ impl AuditUrlInput {
                 // Covered by `Feature::FullAudit`, checked by `admit`.
                 AuditDomain::A11y => None,
                 AuditDomain::Seo => Some(rgaa_license::Feature::Seo),
-                AuditDomain::Securite | AuditDomain::Delivrabilite | AuditDomain::Obsolescence => {
-                    None
-                }
+                AuditDomain::Securite
+                | AuditDomain::Delivrabilite
+                | AuditDomain::Obsolescence
+                | AuditDomain::Traceurs
+                | AuditDomain::AssistantsIa => None,
             };
             if let Some(feature) = feature.filter(|f| !features.contains(f)) {
                 features.push(feature);
