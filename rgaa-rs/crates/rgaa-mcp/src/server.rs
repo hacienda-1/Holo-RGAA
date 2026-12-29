@@ -831,7 +831,20 @@ impl AnalysisService for RegistryAnalysisService {
             let plugin = registry.get(&plugin_id).ok_or_else(|| {
                 McpFailure::invalid(format!("plugin d'analyse inconnu : {plugin_id}"))
             })?;
-            let capture = bridge.capture_analysis_page(&url).await?;
+            // Only `motion` watches the page over time (`duree_s`, 10 s by default).
+            let observation = (plugin_id == "motion").then(|| {
+                options
+                    .get("duree_s")
+                    .and_then(serde_json::Value::as_u64)
+                    .map_or(
+                        rgaa_obscura::DEFAULT_OBSERVATION,
+                        std::time::Duration::from_secs,
+                    )
+            });
+            let capture = bridge.capture_analysis_page(&url, observation).await?;
+            let frames = capture.frames.map_err(|error| {
+                McpFailure::execution(format!("observation de la page impossible : {error}"))
+            })?;
             let mut dom_json: serde_json::Value = serde_json::from_str(&capture.dom_snapshot.json)
                 .map_err(|error| {
                     McpFailure::execution(format!("capture DOM invalide : {error}"))
@@ -854,6 +867,7 @@ impl AnalysisService for RegistryAnalysisService {
                 capture.dpr,
                 capture.lang_declared.as_deref(),
                 &resource_fetcher,
+                &frames,
             )
             .await
             .map_err(|error| McpFailure::execution(error.to_string()))
@@ -872,6 +886,7 @@ async fn run_analysis_on_capture(
     dpr: f32,
     lang_declared: Option<&str>,
     resources: &dyn rgaa_analysis::ResourceFetcher,
+    frames: &[rgaa_analysis::Frame],
 ) -> rgaa_analysis::Result<Vec<rgaa_analysis::Preuve>> {
     let capture = rgaa_analysis::PageCapture {
         url,
@@ -881,6 +896,7 @@ async fn run_analysis_on_capture(
         dpr,
         resources,
         lang_declared,
+        frames,
     };
     rgaa_analysis::run_plugin_on_capture(plugin, &capture, options).await
 }
@@ -915,10 +931,11 @@ impl LazyObscuraBridge {
     async fn capture_analysis_page(
         &self,
         url: &str,
+        observation: Option<std::time::Duration>,
     ) -> Result<rgaa_obscura::AnalysisPageCapture, McpFailure> {
         self.ensure_started()
             .await?
-            .capture_analysis_page(url)
+            .capture_observed_page(url, observation)
             .await
             .map_err(classify_obscura_error)
     }
@@ -3393,6 +3410,7 @@ mod tests {
             2.0,
             Some("fr"),
             &rgaa_analysis::NoopResourceFetcher,
+            &[],
         )
         .await
         .expect("plugin runs on the supplied capture");
