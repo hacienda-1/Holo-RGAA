@@ -1,5 +1,5 @@
 use crate::{merge, site_comparison, sitemap_links, transverse};
-use rgaa_agent::agent::RgaaAgent;
+use rgaa_agent::agent::{AuditEstimateBudget, PageEstimateBudget, RgaaAgent};
 use rgaa_browser_tools::{BrowserSession, ToolContext};
 use rgaa_core::catalog::Automatable;
 use rgaa_core::na_detection;
@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
-use tracing::info;
+use tracing::{info, Instrument};
 
 use rgaa_obscura::ObscuraBridge;
 
@@ -254,6 +254,30 @@ pub fn assemble_page_audit(
     na_map: &HashMap<&'static str, bool>,
     duration_ms: u64,
     audit_type: AuditType,
+) -> AuditResult {
+    assemble_page_audit_with_missing_proofs(
+        url,
+        title,
+        candidates,
+        na_map,
+        duration_ms,
+        audit_type,
+        &crate::analysis_plugins::ResultatPlugins::default(),
+    )
+}
+
+/// [`assemble_page_audit`], after which the plugins' proofs set statuses
+/// (P-00 §5, `analysis_plugins::appliquer_preuves`) and the criteria served by
+/// a failed analysis plugin go to review « preuve manquante » (P-00 §8,
+/// criterion 5), before the page and site metrics are computed.
+pub fn assemble_page_audit_with_missing_proofs(
+    url: String,
+    title: Option<String>,
+    candidates: impl IntoIterator<Item = (String, CriterionResult)>,
+    na_map: &HashMap<&'static str, bool>,
+    duration_ms: u64,
+    audit_type: AuditType,
+    plugins: &crate::analysis_plugins::ResultatPlugins,
 ) -> AuditResult {
     // Only the criteria in the requested scope are audited. An out-of-scope
     // candidate is evidence produced for a criterion nobody asked about; it
@@ -496,12 +520,24 @@ pub fn assemble_page_audit(
         }
     }
 
-    let mut criteria: Vec<CriterionResult> = all_results.into_values().collect();
+    // Catalog order, not `HashMap` order: repeated audits of the same page
+    // must yield byte-identical findings (#43).
+    let mut criteria: Vec<CriterionResult> = RgaaCriteria::all()
+        .iter()
+        .filter_map(|criterion| all_results.remove(criterion.id))
+        .collect();
+    let mut leftovers: Vec<CriterionResult> = all_results.into_values().collect();
+    leftovers.sort_by(|a, b| a.criterion_id.cmp(&b.criterion_id));
+    criteria.extend(leftovers);
     for criterion in &mut criteria {
         if let Some(&false) = na_map.get(criterion.criterion_id.as_str()) {
             mark_deterministically_not_applicable(criterion);
         }
     }
+    // Proofs first, so a deterministic pass is judged before a missing proof
+    // puts it in review.
+    crate::analysis_plugins::appliquer_preuves(&mut criteria, &plugins.preuves);
+    crate::analysis_plugins::marquer_preuves_manquantes(&mut criteria, &plugins.manquantes);
 
     let coverage_result = validate_automatic_verdict_coverage(&criteria, audit_type);
     if let Err(error) = &coverage_result {
@@ -591,6 +627,7 @@ pub fn assemble_site_audit(
     );
 
     AuditResult {
+        echantillon_propose: Vec::new(),
         cost: None,
         audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
@@ -613,6 +650,7 @@ pub fn assemble_site_audit(
         audit_complete,
         audit_type,
         domain_observations: Vec::new(),
+        preuves_plugins: Vec::new(),
     }
 }
 
@@ -748,12 +786,42 @@ fn transverse_target_selectors_by_url(
     targets_by_url
 }
 
+/// Plan snippets registered under a `probe-*` id rather than `gapfix-<criterion>`
+/// (#1140). The dedicated-path probes of the same criteria (Tab observation,
+/// listener inventory) are not snippets and stay out of this list.
+const SNIPPET_PROBES: [&str; 17] = [
+    "probe-1-6-long-description-candidates",
+    "probe-3-3-graphic-contrast",
+    "probe-4-12-nontemporal-keyboard-control",
+    "probe-4-12-keydown-sweep",
+    "probe-4-13-media-accessibility-inventory",
+    "probe-8-7-language-change-candidates",
+    "probe-10-9-visual-cue-inventory",
+    "probe-10-13-focus-hover-disclosure",
+    "probe-11-3-visible-accessible-labels",
+    "probe-11-8-list-grouping",
+    "probe-12-9-keydown-sweep",
+    "probe-12-10-single-key-shortcuts",
+    "probe-12-11-supplemental-keyboard-access",
+    "probe-13-3-document-download-inventory",
+    "probe-13-10-gesture-alternatives",
+    "probe-13-11-pointer-cancellation",
+    "probe-13-12-motion-alternative",
+];
+
+/// Whether the criterion's gap-fix snippet runs and its result is admitted: a
+/// route cites `gapfix-<criterion>` or one of the snippet's `probe-*` ids.
+fn gap_fix_is_routed(criterion_id: &str) -> bool {
+    criterion_has_routed_mechanism(criterion_id, &mechanism_id("gapfix", criterion_id))
+        || SNIPPET_PROBES
+            .iter()
+            .any(|id| criterion_has_routed_mechanism(criterion_id, id))
+}
+
 fn routed_gap_fix_snippets() -> HashMap<String, String> {
     GapFixRules::snippets()
         .iter()
-        .filter(|(criterion_id, _)| {
-            criterion_has_routed_mechanism(criterion_id, &mechanism_id("gapfix", criterion_id))
-        })
+        .filter(|(criterion_id, _)| gap_fix_is_routed(criterion_id))
         .map(|(criterion_id, snippet)| (criterion_id.clone(), (*snippet).to_owned()))
         .collect()
 }
@@ -961,7 +1029,7 @@ fn attach_complete_mechanism_passes<'a>(
         let Some(test_map) = RgaaCatalog::tests(&result.criterion_id) else {
             continue;
         };
-        for test_key in test_map.keys() {
+        for test_key in test_keys_in_order(test_map) {
             let Some(route) = EnginePlan::route_test(&result.criterion_id, test_key) else {
                 continue;
             };
@@ -994,6 +1062,14 @@ fn attach_complete_mechanism_passes<'a>(
     }
 }
 
+/// Catalog test keys in numeric order ("1", "2", …, "10"): the catalog keeps
+/// them in a `HashMap`, whose order changes between processes (#43).
+fn test_keys_in_order(test_map: &HashMap<String, Vec<String>>) -> Vec<&String> {
+    let mut keys: Vec<&String> = test_map.keys().collect();
+    keys.sort_by_key(|key| (key.parse::<u32>().unwrap_or(u32::MAX), key.as_str()));
+    keys
+}
+
 fn mark_deterministically_not_applicable(result: &mut CriterionResult) {
     // An applicability detector only adds evidence: it must never erase a
     // failure, nor a decision a human already recorded on this criterion.
@@ -1014,11 +1090,16 @@ fn mark_deterministically_not_applicable(result: &mut CriterionResult) {
 
     result.status = CriterionStatus::NotApplicable;
     result.verified_status = Some(CriterionStatus::NotApplicable);
+    // A criterion skipped before the model call (#797) has no prediction yet;
+    // keep any existing one, including an exhaustive-mode model Fail.
+    result
+        .automated_verdict
+        .get_or_insert(rgaa_core::AutomatedVerdict::NotApplicable);
     if !result.verdict_basis.contains(&VerdictBasis::Deterministic) {
         result.verdict_basis.push(VerdictBasis::Deterministic);
     }
     if let Some(test_map) = RgaaCatalog::tests(&result.criterion_id) {
-        for test_key in test_map.keys() {
+        for test_key in test_keys_in_order(test_map) {
             if !result.tests.iter().any(|test| {
                 test.test_key == *test_key
                     && test.status == CriterionStatus::NotApplicable
@@ -1143,7 +1224,16 @@ impl Orchestrator {
         observer: BatchObserver,
     ) -> Result<HashMap<String, AuditResult>, String> {
         let (results, failures, _) = self
-            .run_batch_observed_scoped(urls, config, observer, true, None, None, Arc::default())
+            .run_batch_observed_scoped(
+                urls,
+                config,
+                observer,
+                true,
+                None,
+                None,
+                Arc::default(),
+                None,
+            )
             .await?;
         if !failures.is_empty() {
             return Err(format_persistence_failures(&failures));
@@ -1183,6 +1273,7 @@ impl Orchestrator {
                 Some((org_id, compte_id)),
                 None,
                 Arc::default(),
+                None,
             )
             .await?;
         if failures.is_empty() {
@@ -1219,6 +1310,7 @@ impl Orchestrator {
                 Some((org_id, compte_id)),
                 Some(batch_id),
                 Arc::default(),
+                None,
             )
             .await?;
         if failures.is_empty() {
@@ -1240,6 +1332,7 @@ impl Orchestrator {
         org_id: Option<(uuid::Uuid, Option<uuid::Uuid>)>,
         batch_id: Option<&str>,
         transverse_exclusions: Arc<HashMap<String, Vec<String>>>,
+        audit_budget: Option<AuditEstimateBudget>,
     ) -> Result<
         (
             HashMap<String, AuditResult>,
@@ -1287,6 +1380,7 @@ impl Orchestrator {
                     rgaa_storage::batch_item_audit_id(org, compte, batch_id, &url)
                 });
                 let campaign_id = batch_id.map(str::to_owned);
+                let audit_budget = audit_budget.clone();
                 async move {
                     let _permit = semaphore
                         .acquire()
@@ -1313,10 +1407,13 @@ impl Orchestrator {
                             Arc::new(|_| {}),
                             collect_full_seo,
                             excluded,
+                            item_audit_id.clone(),
+                            audit_budget.unwrap_or_default(),
                         ))
                         .await
                         .map(|mut audit| {
                             audit.navigateur_audit = navigateur_audit;
+                            // audit_one's SEO-only early return keeps its own id.
                             if let Some(id) = &item_audit_id {
                                 audit.audit_id = id.clone();
                             }
@@ -1466,6 +1563,8 @@ impl Orchestrator {
                     on_phase,
                     true,
                     Vec::new(),
+                    None,
+                    AuditEstimateBudget::new(),
                 )
                 .await?;
                 audit.navigateur_audit = navigateur_audit;
@@ -1510,11 +1609,9 @@ pub async fn run_crawl_and_audit(
 ) -> Result<AuditResult, String> {
     let start = std::time::Instant::now();
 
-    let (urls, raw_html) = if config.sample_mode {
-        (
-            discover_rgaa_sample_pages(url, config).await?,
-            HashMap::new(),
-        )
+    let (urls, raw_html, explorees) = if config.sample_mode {
+        let (urls, explorees) = discover_rgaa_sample_pages(url, config).await?;
+        (urls, HashMap::new(), explorees)
     } else {
         let spider_args = CrawlSiteArgs {
             url: url.to_string(),
@@ -1538,10 +1635,39 @@ pub async fn run_crawl_and_audit(
             .cloned()
             .map(|page| (page.url.clone(), page))
             .collect();
-        (output.pages.into_iter().map(|p| p.url).collect(), raw_html)
+        (
+            output.pages.iter().map(|p| p.url.clone()).collect(),
+            raw_html,
+            output.pages,
+        )
     };
 
-    audit_discovered_urls(orchestrator, url, urls, raw_html, config, start).await
+    let proposition = if est_seo_uniquement(&config.domains) {
+        Vec::new()
+    } else {
+        proposer_echantillon_audite(url, &urls, &explorees, config.max_pages)
+    };
+    let mut audit = audit_discovered_urls(orchestrator, url, urls, raw_html, config, start).await?;
+    audit.echantillon_propose = proposition;
+    Ok(audit)
+}
+
+/// Template sample (#452) over the pages this audit will actually cover, so
+/// every proposed page is audited. It stays a proposal until the auditor
+/// records a decision (`rgaa_core::decider_echantillon`).
+fn proposer_echantillon_audite(
+    base_url: &str,
+    urls: &[String],
+    explorees: &[rgaa_spider::PageSummary],
+    max_pages: usize,
+) -> Vec<rgaa_core::PageProposee> {
+    let audites: Vec<String> = urls.iter().take(max_pages).cloned().collect();
+    let explorees: Vec<rgaa_spider::PageSummary> = explorees
+        .iter()
+        .filter(|page| audites.contains(&page.url))
+        .cloned()
+        .collect();
+    crate::gabarits::proposer_echantillon(&explorees, &pages_obligatoires(base_url, &audites))
 }
 
 /// Audits an explicit, already-discovered list of page URLs and aggregates
@@ -1620,6 +1746,7 @@ async fn audit_discovered_urls(
             None,
             None,
             Arc::clone(&transverse_exclusions),
+            Some(AuditEstimateBudget::new()),
         )
         .await?;
     let mut failures = failures
@@ -1636,6 +1763,7 @@ async fn audit_discovered_urls(
     // priority ranking) that report/export consumers rely on.
     let mut all_pages = Vec::new();
     let mut domain_observations = Vec::new();
+    let mut preuves_plugins = Vec::new();
     for page_url in &urls {
         if let Some(error) = failures.get(page_url) {
             all_pages.push(failed_page_result(page_url, error, audit_type));
@@ -1647,6 +1775,7 @@ async fn audit_discovered_urls(
                 }
             }
             domain_observations.extend(page_observations);
+            preuves_plugins.extend(audit.preuves_plugins);
             all_pages.extend(audit.pages);
         } else {
             all_pages.push(failed_page_result(
@@ -1825,6 +1954,7 @@ async fn audit_discovered_urls(
         audit_type,
     );
     audit.navigateur_audit = navigateur_audit;
+    audit.preuves_plugins = preuves_plugins;
     if config.domains.contains(&AuditDomain::Seo) {
         let (robots, mut fichiers) = seo_robots_collecte(&urls).await;
         domain_observations.extend(robots);
@@ -1861,6 +1991,7 @@ fn seo_only_audit(
     audit_type: AuditType,
 ) -> AuditResult {
     AuditResult {
+        echantillon_propose: Vec::new(),
         cost: None,
         audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
@@ -1883,6 +2014,7 @@ fn seo_only_audit(
         audit_complete: false,
         audit_type,
         domain_observations,
+        preuves_plugins: Vec::new(),
     }
 }
 
@@ -2738,12 +2870,49 @@ fn failed_page_result(url: &str, error: &str, audit_type: AuditType) -> PageResu
     }
 }
 
+/// Paths probed for the RGAA mandatory pages besides the home page, one entry
+/// per kind (contact, legal notice, accessibility, help, site map, sign-in):
+/// the first path that answers wins.
+const PAGES_OBLIGATOIRES: [&[&str]; 6] = [
+    &["/contact", "/contactez-nous", "/nous-contacter"],
+    &["/mentions-legales"],
+    &["/accessibilite", "/declaration-accessibilite"],
+    &["/aide", "/help", "/faq"],
+    &["/plan-du-site", "/sitemap", "/plan-site"],
+    &[
+        "/connexion",
+        "/login",
+        "/authentification",
+        "/identification",
+    ],
+];
+
+/// URLs of `urls` that are RGAA mandatory pages of `base_url`: the home page
+/// or one of [`PAGES_OBLIGATOIRES`].
+fn pages_obligatoires(base_url: &str, urls: &[String]) -> Vec<String> {
+    let base = base_url.trim_end_matches('/');
+    urls.iter()
+        .filter(|url| {
+            url.strip_prefix(base).is_some_and(|chemin| {
+                let chemin = chemin.trim_end_matches('/');
+                chemin.is_empty()
+                    || PAGES_OBLIGATOIRES
+                        .iter()
+                        .flat_map(|p| p.iter())
+                        .any(|p| *p == chemin)
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 /// Discover RGAA mandatory 7 sample pages.
-/// Returns URLs for: Accueil, Contact, Mentions légales, Accessibilité, Aide, Plan du site, Authentification (if exists).
+/// Returns URLs for: Accueil, Contact, Mentions légales, Accessibilité, Aide, Plan du site, Authentification (if exists),
+/// plus the pages the fallback crawl fetched (with their HTML, for the template sample).
 async fn discover_rgaa_sample_pages(
     base_url: &str,
     config: &CrawlConfig,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, Vec<rgaa_spider::PageSummary>), String> {
     // Preserve configured proxies; direct and NO_PROXY connections use the
     // public-address resolver, while proxy destinations are checked preflight.
     let client = sitemap_links::audit_link_client_with_timeout(Duration::from_secs(5))
@@ -2751,29 +2920,9 @@ async fn discover_rgaa_sample_pages(
 
     let base = base_url.trim_end_matches('/');
     let mut pages = vec![base.to_string()]; // 1. Accueil
+    let mut explorees = Vec::new();
 
-    let patterns = [
-        (
-            "contact",
-            vec!["/contact", "/contactez-nous", "/nous-contacter"],
-        ),
-        (
-            "mentions_legales",
-            vec!["/mentions-legales", "/mentions-legales"],
-        ),
-        (
-            "accessibilite",
-            vec![
-                "/accessibilite",
-                "/declaration-accessibilite",
-                "/accessibilite",
-            ],
-        ),
-        ("aide", vec!["/aide", "/help", "/faq"]),
-        ("plan_site", vec!["/plan-du-site", "/sitemap", "/plan-site"]),
-    ];
-
-    for (_name, paths) in patterns {
+    for paths in PAGES_OBLIGATOIRES {
         for path in paths {
             let test_url = format!("{}{}", base, path);
             if client.validate_audit_probe_url(&test_url).await.is_ok() {
@@ -2782,25 +2931,6 @@ async fn discover_rgaa_sample_pages(
                         pages.push(test_url);
                         break;
                     }
-                }
-            }
-        }
-    }
-
-    // 7. Auth - only add if ANY auth path exists
-    let auth_paths = vec![
-        "/connexion",
-        "/login",
-        "/authentification",
-        "/identification",
-    ];
-    for path in auth_paths {
-        let test_url = format!("{}{}", base, path);
-        if client.validate_audit_probe_url(&test_url).await.is_ok() {
-            if let Ok(resp) = client.head(&test_url).send().await {
-                if resp.status().is_success() || resp.status().is_redirection() {
-                    pages.push(test_url);
-                    break;
                 }
             }
         }
@@ -2821,19 +2951,20 @@ async fn discover_rgaa_sample_pages(
             url_blacklist: None,
         };
         if let Ok(output) = SpiderTool::new().call(spider_args).await {
-            for page in output.pages {
+            for page in &output.pages {
                 if pages.len() >= config.max_pages.min(7) {
                     break;
                 }
                 if !pages.contains(&page.url) {
-                    pages.push(page.url);
+                    pages.push(page.url.clone());
                 }
             }
+            explorees = output.pages;
         }
     }
 
     pages.truncate(config.max_pages.min(7));
-    Ok(pages)
+    Ok((pages, explorees))
 }
 
 /// One criterion row supports a legal conformance state only when a human
@@ -3001,9 +3132,6 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
 /// This is the single source of truth for the audit logic; both [`Orchestrator::run`]
 /// and [`Orchestrator::run_batch`] route through it so a single URL produces
 /// identical results regardless of entry point.
-/// This is the single source of truth for the audit logic; both [`Orchestrator::run`]
-/// and [`Orchestrator::run_batch`] route through it so a single URL produces
-/// identical results regardless of entry point.
 ///
 /// Takes owned values (not references) so the returned future is `Send` for
 /// all lifetimes — required by `tokio::spawn` and `buffer_unordered`.
@@ -3074,6 +3202,8 @@ async fn measured_session(
     Ok(audit)
 }
 
+// Keep per-page audit identifiers explicit so concurrent pages stay isolated.
+#[allow(clippy::too_many_arguments)]
 async fn audit_one(
     agent: Arc<RgaaAgent>,
     tool_ctx: ToolContext,
@@ -3082,8 +3212,11 @@ async fn audit_one(
     on_phase: Arc<dyn Fn(AuditPhase) + Send + Sync>,
     collect_full_seo: bool,
     // `kind:hash` signatures of the transverse blocks another page already
-    // evaluates (#429): axe and the page context leave them out.
+    // evaluates (#429): axe, the page context and the element-local gap-fix
+    // rules leave them out.
     transverse_exclusions: Vec<String>,
+    audit_id: Option<String>,
+    audit_budget: AuditEstimateBudget,
 ) -> Result<AuditResult, String> {
     let seo_only = est_seo_uniquement(&config.domains);
     let mut timer = PhaseTimer::start(if seo_only { SEO_PHASE } else { SETUP_PHASE });
@@ -3103,6 +3236,8 @@ async fn audit_one(
         observations.push(llms_txt_observation(&url).await);
         return Ok(seo_only_audit(&url, observations, audit_type));
     }
+    let audit_id = audit_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let page_id = uuid::Uuid::new_v4().to_string();
     let start = std::time::Instant::now();
     info!(url, audit_type = audit_type.as_str(), "Starting audit");
 
@@ -3128,7 +3263,7 @@ async fn audit_one(
     let exclusions = if transverse_exclusions.is_empty() {
         HashMap::new()
     } else {
-        HashMap::from([(url.clone(), transverse_exclusions)])
+        HashMap::from([(url.clone(), transverse_exclusions.clone())])
     };
     let mut axe_by_url = bridge
         .clone()
@@ -3159,7 +3294,7 @@ async fn audit_one(
     // type-check there with "expected `&HashMap<_, &_>`, found `HashMap<_,
     // &_>`". Keeping the borrow so the real test build stays green.
     #[allow(clippy::needless_borrow)]
-    let mut gap_by_url = ObscuraBridge::run_gap_fix_batch(
+    let mut gap_by_url = ObscuraBridge::run_gap_fix_batch_excluding(
         bridge.binary_path().to_string(),
         urls.clone(),
         gap_snippets
@@ -3167,14 +3302,14 @@ async fn audit_one(
             .map(|(k, v)| (k.clone(), v.to_string()))
             .collect(),
         1,
+        &transverse_exclusions,
     )
     .await?;
     let gap_js_results = gap_by_url.remove(url.as_str()).unwrap_or_default();
-    let mut gap_results: HashMap<_, _> =
-        admit_routed_results(GapFixRules::parse_results(&gap_js_results), "gapfix")
-            .into_iter()
-            .filter(|(id, _)| audit_type.contains(id))
-            .collect();
+    let mut gap_results: HashMap<_, _> = GapFixRules::parse_results(&gap_js_results)
+        .into_iter()
+        .filter(|(id, _)| gap_fix_is_routed(id) && audit_type.contains(id))
+        .collect();
     attach_complete_mechanism_passes(gap_results.values_mut());
 
     // Obscura keyboard actions are limited to Tab key-down/up events. The
@@ -3239,6 +3374,32 @@ async fn audit_one(
             ),
             Err(error) => {
                 tracing::warn!(url, error = %error, "Obscura redirect probe failed; 13.1 keeps its fallback");
+                HashMap::new()
+            }
+        }
+    } else {
+        HashMap::new()
+    };
+
+    // 12.9 asynchronous refocus traps (#802): a sweep run in the page after load, which
+    // the synchronous keydown sweep cannot do. Only a trap is reported.
+    let refocus_is_routed =
+        mechanism_is_routed_for_audit(audit_type, "12.9", "probe-12-9-refocus-trap");
+    let refocus_results = if refocus_is_routed {
+        match bridge
+            .observe_with_hook(
+                &url,
+                rgaa_rules::script_hooks::REFOCUS_HOOK,
+                rgaa_rules::script_hooks::REFOCUS_READ,
+                std::time::Duration::from_millis(rgaa_rules::script_hooks::REFOCUS_OBSERVATION_MS),
+            )
+            .await
+        {
+            Ok(observation) => rgaa_rules::script_hooks::refocus_results(
+                rgaa_rules::script_hooks::parse_refocus_observation(&observation).as_ref(),
+            ),
+            Err(error) => {
+                tracing::warn!(url, error = %error, "Obscura refocus probe failed; 12.9 keeps its other mechanisms");
                 HashMap::new()
             }
         }
@@ -3329,6 +3490,31 @@ async fn audit_one(
         HashMap::new()
     };
 
+    // 10.11 reflow (#802): re-render at 320x256 and measure horizontal overflow there.
+    let reflow_is_routed =
+        mechanism_is_routed_for_audit(audit_type, "10.11", "probe-10-11-reflow-render");
+    let reflow_results = if reflow_is_routed {
+        match bridge
+            .observe_viewports(
+                &url,
+                "",
+                rgaa_rules::script_hooks::REFLOW_READ,
+                &rgaa_rules::script_hooks::REFLOW_VIEWPORTS,
+            )
+            .await
+        {
+            Ok(snapshots) => rgaa_rules::script_hooks::reflow_results(
+                rgaa_rules::script_hooks::parse_reflow_observation(&snapshots).as_ref(),
+            ),
+            Err(error) => {
+                tracing::warn!(url, error = %error, "Obscura reflow probe failed; 10.11 keeps its fallback");
+                HashMap::new()
+            }
+        }
+    } else {
+        HashMap::new()
+    };
+
     // 13.8 automatic movement by script (#267): DOM mutations without interaction. CSS
     // animations are not detectable on Obscura 0.2.4 and are left to the existing mechanisms.
     let motion_is_routed =
@@ -3339,7 +3525,7 @@ async fn audit_one(
                 &url,
                 rgaa_rules::script_hooks::MOTION_HOOK,
                 rgaa_rules::script_hooks::MOTION_READ,
-                std::time::Duration::from_millis(rgaa_rules::script_hooks::REDIRECT_OBSERVATION_MS),
+                std::time::Duration::from_millis(rgaa_rules::script_hooks::MOTION_OBSERVATION_MS),
                 Some(rgaa_rules::script_hooks::MAX_MOTION_SNAPSHOT_BYTES),
             )
             .await
@@ -3349,6 +3535,32 @@ async fn audit_one(
             ),
             Err(error) => {
                 tracing::warn!(url, error = %error, "Obscura motion probe failed; 13.8 keeps its fallback");
+                HashMap::new()
+            }
+        }
+    } else {
+        HashMap::new()
+    };
+
+    // 13.7 flashes in media (#273): GIF/APNG fetched inside Obscura (its SSRF guard applies),
+    // decoded here; CSS/script animation is only detected (review), never measured.
+    let flash_is_routed = mechanism_is_routed_for_audit(audit_type, "13.7", "media-13-7-flash");
+    let flash_results = if flash_is_routed {
+        match bridge
+            .observe_with_hook_snapshot_limit(
+                &url,
+                rgaa_obscura::flash_probe::FLASH_HOOK,
+                rgaa_obscura::flash_probe::FLASH_READ,
+                std::time::Duration::from_millis(rgaa_obscura::flash_probe::FLASH_OBSERVATION_MS),
+                Some(rgaa_obscura::flash_probe::MAX_FLASH_SNAPSHOT_BYTES),
+            )
+            .await
+        {
+            Ok(observation) => rgaa_rules::script_hooks::flash_results(
+                rgaa_obscura::flash_probe::flash_finding(&observation).as_ref(),
+            ),
+            Err(error) => {
+                tracing::warn!(url, error = %error, "Obscura flash probe failed; 13.7 keeps its fallback");
                 HashMap::new()
             }
         }
@@ -3390,30 +3602,40 @@ async fn audit_one(
         .chain(keyboard_results.values())
         .chain(script_hook_results.values())
         .chain(popup_results.values())
+        .chain(refocus_results.values())
         .chain(listener_results.values())
         .chain(orientation_results.values())
+        .chain(reflow_results.values())
         .chain(motion_results.values())
+        .chain(flash_results.values())
         .cloned()
         .collect();
-    let estimate_results = if !agent.allows_model_calls() {
-        info!(url, "LLM mode is off: skip model estimates");
-        HashMap::new()
-    } else {
-        let coverage = LlmCoverage::from_env();
-        let holo_criteria = select_holo_candidates(audit_type, &prior_results, coverage);
-        info!(
-            criteria = holo_criteria.len(),
-            coverage = coverage.as_str(),
-            "Queueing Holo automatic estimates"
-        );
-        agent
-            .run_automatic_estimates(&holo_criteria, &page_context, &prior_results)
-            .await
-    };
+    let estimate_results = request_holo_estimates(
+        agent.as_ref(),
+        &url,
+        audit_type,
+        &page_context,
+        &prior_results,
+        &na_map,
+        LlmCoverage::from_env(),
+        audit_budget.page(),
+    )
+    .instrument(tracing::info_span!("page_estimates", audit_id, page_id))
+    .await;
 
     // Retain the progress event for consumers expecting six ordered phases;
     // this is bookkeeping only and intentionally issues no second Holo call.
     on_phase(AuditPhase::AgentPartial);
+
+    // P-00 §7: the requested analysis plugins run after axe and the
+    // deterministic probes. Their proofs set a status only through
+    // `analysis_plugins::appliquer_preuves`.
+    let plugins = if config.plugins.is_empty() {
+        crate::analysis_plugins::ResultatPlugins::default()
+    } else {
+        crate::analysis_plugins::lancer_sur_la_page(&bridge, &url, &config.plugins, audit_type)
+            .await
+    };
 
     // 5. Merge results
     //
@@ -3428,18 +3650,24 @@ async fn audit_one(
         .chain(keyboard_results)
         .chain(script_hook_results)
         .chain(popup_results)
+        .chain(refocus_results)
         .chain(listener_results)
         .chain(orientation_results)
+        .chain(reflow_results)
         .chain(motion_results)
+        .chain(flash_results)
         .chain(estimate_results);
-    let mut result = assemble_page_audit(
+    let mut result = assemble_page_audit_with_missing_proofs(
         url,
         page_context.title,
         candidates,
         &na_map,
         start.elapsed().as_millis() as u64,
         audit_type,
+        &plugins,
     );
+    result.audit_id = audit_id;
+    result.preuves_plugins = plugins.preuves;
     if config.domains.contains(&AuditDomain::Seo) {
         if collect_full_seo {
             let urls = [result.url.clone()];
@@ -3496,6 +3724,73 @@ fn transverse_contexts_complete(
             serde_json::from_value::<transverse::PageTransverseContext>(context.clone()).is_ok()
         })
     })
+}
+
+/// The two agent calls the estimate step makes; a seam so a test can count them.
+trait EstimateAgent {
+    fn allows_model_calls(&self) -> bool;
+    async fn run_automatic_estimates(
+        &self,
+        criteria: &[Criterion],
+        page_context: &PageContext,
+        prior_results: &[CriterionResult],
+        budget: PageEstimateBudget,
+    ) -> HashMap<String, CriterionResult>;
+}
+
+impl EstimateAgent for RgaaAgent {
+    fn allows_model_calls(&self) -> bool {
+        RgaaAgent::allows_model_calls(self)
+    }
+    async fn run_automatic_estimates(
+        &self,
+        criteria: &[Criterion],
+        page_context: &PageContext,
+        prior_results: &[CriterionResult],
+        budget: PageEstimateBudget,
+    ) -> HashMap<String, CriterionResult> {
+        RgaaAgent::run_automatic_estimates_with_budget(
+            self,
+            criteria,
+            page_context,
+            prior_results,
+            budget,
+        )
+        .await
+    }
+}
+
+/// Step 4 of a page audit: ask the agent for estimates on Holo's unresolved routes only.
+#[allow(clippy::too_many_arguments)]
+async fn request_holo_estimates(
+    agent: &impl EstimateAgent,
+    url: &str,
+    audit_type: AuditType,
+    page_context: &PageContext,
+    prior_results: &[CriterionResult],
+    na_map: &HashMap<&'static str, bool>,
+    coverage: LlmCoverage,
+    budget: PageEstimateBudget,
+) -> HashMap<String, CriterionResult> {
+    if !agent.allows_model_calls() {
+        info!(url, "LLM mode is off: skip model estimates");
+        return HashMap::new();
+    }
+    let mut holo_criteria = select_holo_candidates(audit_type, prior_results, coverage);
+    if coverage == LlmCoverage::Owned {
+        // #797: a criterion the page proves inapplicable (no table, form, image…)
+        // is marked NotApplicable after the merge anyway; asking the model costs
+        // tokens and an invented Fail would survive that marking.
+        holo_criteria.retain(|criterion| na_map.get(criterion.id) != Some(&false));
+    }
+    info!(
+        criteria = holo_criteria.len(),
+        coverage = coverage.as_str(),
+        "Queueing Holo automatic estimates"
+    );
+    agent
+        .run_automatic_estimates(&holo_criteria, page_context, prior_results, budget)
+        .await
 }
 
 /// Holo may estimate only its own unresolved criterion routes.
@@ -3625,6 +3920,50 @@ mod routing_tests {
             assert_eq!(obs.evidence_sha256.is_some(), !corps.is_empty(), "{nom}");
             assert!(!obs.observed_at.is_empty(), "{nom}");
         }
+    }
+
+    #[test]
+    fn pages_obligatoires_reconnait_accueil_et_chemins_du_referentiel() {
+        let urls: Vec<String> = [
+            "https://e.test/",
+            "https://e.test/contact/",
+            "https://e.test/faq",
+            "https://e.test/produit/1",
+            "https://autre.test/contact",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            pages_obligatoires("https://e.test/", &urls),
+            [
+                "https://e.test/",
+                "https://e.test/contact/",
+                "https://e.test/faq"
+            ]
+        );
+    }
+
+    #[test]
+    fn echantillon_propose_ne_couvre_que_les_pages_auditees() {
+        let page = |url: &str| rgaa_spider::PageSummary {
+            url: url.into(),
+            html: "<main><h1>x</h1></main>".into(),
+            links: Vec::new(),
+            status_code: 200,
+            truncated: false,
+            headers: Default::default(),
+            redirected_to: None,
+        };
+        let explorees = [
+            page("https://e.test/"),
+            page("https://e.test/a/1"),
+            page("https://e.test/hors-plafond"),
+        ];
+        let urls: Vec<String> = explorees.iter().map(|p| p.url.clone()).collect();
+        let e = proposer_echantillon_audite("https://e.test", &urls, &explorees, 2);
+        let proposees: Vec<&str> = e.iter().map(|p| p.url.as_str()).collect();
+        // Accueil obligatoire, puis le représentant du seul gabarit audité.
+        assert_eq!(proposees, ["https://e.test/", "https://e.test/a/1"]);
     }
 
     #[test]
@@ -3865,16 +4204,26 @@ mod routing_tests {
     /// second opinion, the merge keeps deterministic precedence.
     #[test]
     fn exhaustive_coverage_queues_every_scoped_criterion_even_when_settled() {
-        let settled = vec![deterministic_result(
+        let mut settled = vec![deterministic_result(
             "1.1",
             CriterionStatus::Fail,
             "axe-core",
         )];
+        let mut reflow = deterministic_result("10.11", CriterionStatus::Fail, "automated");
+        reflow.tests.push(TestOutcome {
+            test_key: "1".into(),
+            status: CriterionStatus::Fail,
+            source: "automated".into(),
+            evidence: Some("horizontal overflow at 320 CSS px".into()),
+        });
+        settled.push(reflow);
         let owned = select_holo_candidates(AuditType::Complet, &settled, LlmCoverage::Owned);
         let all = select_holo_candidates(AuditType::Complet, &settled, LlmCoverage::Exhaustive);
         assert_eq!(all.len(), 106);
         assert!(all.iter().any(|c| c.id == "1.1"));
         assert!(!owned.iter().any(|c| c.id == "1.1"));
+        assert!(all.iter().any(|c| c.id == "10.11"));
+        assert!(!owned.iter().any(|c| c.id == "10.11"));
         assert!(owned.len() < all.len());
         assert_eq!(
             select_holo_candidates(AuditType::Rapide, &[], LlmCoverage::Exhaustive).len(),
@@ -3920,6 +4269,60 @@ mod routing_tests {
     /// manufactures a `Pass` that no source could have contradicted. Only a mechanism
     /// that decides every test of its criterion may pass it; every other row stays
     /// `NotTested` or `NeedsReview`, among them 10.2, 10.11 and 10.14 now assisted.
+    #[test]
+    fn a_missing_plugin_proof_turns_a_pass_into_review_and_out_of_the_totals() {
+        let pass: CriterionResult = serde_json::from_value(serde_json::json!({
+            "criterion_id": "1.1", "title": "images", "classification": "Deterministe",
+            "status": "pass", "violations": [], "confidence": 1.0, "justification": null,
+            "source": "axe-core", "citations": [], "considered_sources": [], "tests": []
+        }))
+        .expect("criterion");
+        let candidates = || vec![("1.1".to_owned(), pass.clone())];
+        let url = || "https://example.test".to_owned();
+        let sans = assemble_page_audit(
+            url(),
+            None,
+            candidates(),
+            &HashMap::new(),
+            0,
+            AuditType::Complet,
+        );
+        let manquante = crate::analysis_plugins::PreuveManquante {
+            plugin: "images".into(),
+            tests: vec!["1.1.1".into()],
+            raison: "modèle absent".into(),
+        };
+        let avec = assemble_page_audit_with_missing_proofs(
+            url(),
+            None,
+            candidates(),
+            &HashMap::new(),
+            0,
+            AuditType::Complet,
+            &crate::analysis_plugins::ResultatPlugins {
+                preuves: Vec::new(),
+                manquantes: vec![manquante],
+            },
+        );
+
+        let statut = |audit: &AuditResult| {
+            audit.pages[0]
+                .criteria
+                .iter()
+                .find(|c| c.criterion_id == "1.1")
+                .map(|c| (c.status.clone(), c.review_reason.clone()))
+        };
+        assert_eq!(statut(&sans).map(|s| s.0), Some(CriterionStatus::Pass));
+        assert_eq!(
+            statut(&avec),
+            Some((
+                CriterionStatus::NeedsReview,
+                Some("preuve manquante (images : modèle absent)".to_owned())
+            ))
+        );
+        assert_eq!(avec.passed + 1, sans.passed);
+    }
+
     #[test]
     fn a_silent_run_never_passes_a_criterion_no_rule_can_decide() {
         let mut candidates: Vec<(String, CriterionResult)> = AxeMapper::map("[]")
@@ -4069,6 +4472,57 @@ mod routing_tests {
             }
         }
         results
+    }
+
+    /// Page criteria come out in catalog order on every run, so repeated
+    /// audits of the same page serialize byte-identically (#43).
+    #[test]
+    fn page_criteria_follow_catalog_order_on_every_run() {
+        let catalog: Vec<&str> = RgaaCriteria::all().iter().map(|c| c.id).collect();
+        let runs: Vec<String> = (0..5)
+            .map(|_| {
+                let audit = assemble_page_audit(
+                    "https://example.test".to_owned(),
+                    None,
+                    complete_decision_set()
+                        .into_iter()
+                        .rev()
+                        .map(|result| (result.criterion_id.clone(), result)),
+                    &HashMap::new(),
+                    0,
+                    AuditType::Complet,
+                );
+                let ids: Vec<&str> = audit.pages[0]
+                    .criteria
+                    .iter()
+                    .map(|c| c.criterion_id.as_str())
+                    .collect();
+                let mut in_catalog_order = ids.clone();
+                in_catalog_order.sort_by_key(|id| catalog.iter().position(|known| known == id));
+                assert_eq!(ids, in_catalog_order);
+                serde_json::to_string(&audit.pages[0]).expect("page serializes")
+            })
+            .collect();
+        assert!(runs.windows(2).all(|pair| pair[0] == pair[1]));
+    }
+
+    /// Outcomes appended per catalog test follow the numeric test order, not
+    /// the catalog `HashMap` order, which changes between processes (#43).
+    #[test]
+    fn inapplicable_criterion_lists_its_tests_in_numeric_order() {
+        let mut result = complete_prediction_set()
+            .into_iter()
+            .find(|result| result.criterion_id == "1.1")
+            .expect("1.1 is in the catalog");
+        result.tests.clear();
+        mark_deterministically_not_applicable(&mut result);
+        let keys: Vec<u32> = result
+            .tests
+            .iter()
+            .map(|test| test.test_key.parse().expect("numeric test key"))
+            .collect();
+        assert!(keys.len() > 1);
+        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]), "{keys:?}");
     }
 
     /// The plan routing must not shadow the manual / partially-automatable
@@ -4292,6 +4746,173 @@ mod routing_tests {
         assert!(!ids.contains("4.2"));
     }
 
+    /// Records every criterion list the estimate step sends to the model.
+    struct FakeAgent {
+        model_calls: bool,
+        sent: std::sync::Mutex<Vec<Vec<String>>>,
+    }
+
+    impl FakeAgent {
+        fn new(model_calls: bool) -> Self {
+            Self {
+                model_calls,
+                sent: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+        fn sent(&self) -> Vec<Vec<String>> {
+            self.sent.lock().expect("fake agent lock").clone()
+        }
+    }
+
+    impl EstimateAgent for FakeAgent {
+        fn allows_model_calls(&self) -> bool {
+            self.model_calls
+        }
+        async fn run_automatic_estimates(
+            &self,
+            criteria: &[Criterion],
+            _page_context: &PageContext,
+            _prior_results: &[CriterionResult],
+            _budget: PageEstimateBudget,
+        ) -> HashMap<String, CriterionResult> {
+            self.sent
+                .lock()
+                .expect("fake agent lock")
+                .push(criteria.iter().map(|c| c.id.to_string()).collect());
+            HashMap::new()
+        }
+    }
+
+    fn empty_page_context() -> PageContext {
+        PageContext {
+            title: None,
+            lang: None,
+            headings: Vec::new(),
+            images: Vec::new(),
+            iframes: Vec::new(),
+            links: Vec::new(),
+            forms: Vec::new(),
+            media: Vec::new(),
+            navigation: Vec::new(),
+            tables: Vec::new(),
+        }
+    }
+
+    fn holo_ids_in_catalogue_order() -> Vec<String> {
+        RgaaCriteria::all()
+            .iter()
+            .filter(|c| EnginePlan::primary(c.id) == Some(PlanEngine::Holo))
+            .map(|c| c.id.to_string())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn fake_agent_receives_exactly_the_unresolved_holo_routes_in_catalogue_order() {
+        let agent = FakeAgent::new(true);
+        let all_holo = holo_ids_in_catalogue_order();
+        assert_eq!(all_holo.len(), 32);
+
+        request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &[],
+            &HashMap::new(),
+            LlmCoverage::Owned,
+            AuditEstimateBudget::new().page(),
+        )
+        .await;
+        assert_eq!(agent.sent(), vec![all_holo.clone()]);
+
+        // A definitive deterministic verdict removes its route; a non-Holo verdict changes nothing.
+        let agent = FakeAgent::new(true);
+        let settled = [
+            deterministic_result("1.2", CriterionStatus::Fail, "axe-core"),
+            deterministic_result("1.1", CriterionStatus::Pass, "axe-core"),
+        ];
+        request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &settled,
+            &HashMap::new(),
+            LlmCoverage::Owned,
+            AuditEstimateBudget::new().page(),
+        )
+        .await;
+        let expected: Vec<String> = all_holo.into_iter().filter(|id| id != "1.2").collect();
+        assert_eq!(agent.sent(), vec![expected]);
+        assert!(agent.sent()[0]
+            .iter()
+            .all(|id| EnginePlan::primary(id) == Some(PlanEngine::Holo)));
+    }
+
+    /// #797: in `owned` coverage a criterion the page proves inapplicable is never
+    /// sent to the model; `exhaustive` keeps its second opinion.
+    #[tokio::test]
+    async fn criteria_proved_inapplicable_are_not_sent_to_the_model() {
+        let na_map = rgaa_core::na_detection::detect_na(&serde_json::json!({
+            "images": [], "forms": [], "iframes": [], "media": [], "tables": [], "landmarks": []
+        }));
+        let agent = FakeAgent::new(true);
+        request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &[],
+            &na_map,
+            LlmCoverage::Owned,
+            AuditEstimateBudget::new().page(),
+        )
+        .await;
+        let sent = &agent.sent()[0];
+        for id in ["1.3", "2.2", "4.9", "5.2", "11.9"] {
+            assert!(
+                !sent.contains(&id.to_string()),
+                "{id} is inapplicable yet sent"
+            );
+        }
+        assert!(sent.contains(&"8.6".to_string()));
+        assert_eq!(sent.len(), 32 - 18);
+
+        let agent = FakeAgent::new(true);
+        request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &[],
+            &na_map,
+            LlmCoverage::Exhaustive,
+            AuditEstimateBudget::new().page(),
+        )
+        .await;
+        assert!(agent.sent()[0].contains(&"5.2".to_string()));
+    }
+
+    #[tokio::test]
+    async fn llm_mode_off_never_calls_the_fake_agent() {
+        let agent = FakeAgent::new(false);
+
+        let results = request_holo_estimates(
+            &agent,
+            "https://example.test/",
+            AuditType::Complet,
+            &empty_page_context(),
+            &[],
+            &HashMap::new(),
+            LlmCoverage::Exhaustive,
+            AuditEstimateBudget::new().page(),
+        )
+        .await;
+
+        assert!(results.is_empty());
+        assert!(agent.sent().is_empty());
+    }
+
     #[test]
     fn holo_dispatch_respects_the_audit_scope() {
         let candidates = select_holo_candidates(AuditType::Rapide, &[], LlmCoverage::Owned);
@@ -4434,6 +5055,90 @@ mod routing_tests {
         }
     }
 
+    /// #1140: a mechanism declared in `mechanisms.toml` but cited by no route never
+    /// runs (or its result is dropped). Every active non-`site` mechanism must be
+    /// routed, or be listed here as a known exception.
+    #[test]
+    fn every_registered_mechanism_is_routed_or_a_listed_exception() {
+        // Not routed on master either, and outside the #1140 inventory: each needs
+        // its own routing decision, not a silent drop. Remove an id once routed.
+        const UNROUTED: [&str; 29] = [
+            "axe-1-2",
+            "axe-5-6",
+            "axe-7-1",
+            "axe-7-3",
+            "axe-8-2",
+            "axe-8-4",
+            "axe-10-11",
+            "axe-12-6",
+            "gapfix-1-9",
+            "probe-1-7-description-relevance",
+            "probe-4-1",
+            "probe-4-5",
+            "probe-4-7",
+            "probe-4-8",
+            "probe-4-11",
+            "probe-5-8",
+            "probe-7-2-script-alternative",
+            "probe-7-3",
+            "probe-7-4",
+            "probe-8-10",
+            "probe-10-5",
+            "probe-10-7",
+            "probe-10-11",
+            "probe-13-1",
+            "probe-13-2",
+            "probe-13-5",
+            "probe-13-7",
+            "probe-13-8",
+            "probe-13-9",
+        ];
+        let mut unrouted = Vec::new();
+        for mechanism in rgaa_core::MechanismRegistry::builtin().mechanisms() {
+            if mechanism.kind == rgaa_core::MechanismKind::Site {
+                continue;
+            }
+            let routed = criterion_has_routed_mechanism(&mechanism.criterion, &mechanism.id);
+            let listed = UNROUTED.contains(&mechanism.id.as_str());
+            assert!(
+                !(routed && listed),
+                "{} is routed: drop it from UNROUTED",
+                mechanism.id
+            );
+            if !routed && !listed {
+                unrouted.push(mechanism.id.clone());
+            }
+        }
+        assert!(
+            unrouted.is_empty(),
+            "mechanisms cited by no route: {unrouted:?}"
+        );
+
+        let snippets = routed_gap_fix_snippets();
+        for id in SNIPPET_PROBES {
+            let criterion = rgaa_core::MechanismRegistry::builtin()
+                .mechanisms()
+                .iter()
+                .find(|mechanism| mechanism.id == id)
+                .map(|mechanism| mechanism.criterion.as_str())
+                .unwrap_or_else(|| panic!("{id} is not registered"));
+            assert!(
+                snippets.contains_key(criterion),
+                "{criterion} snippet ({id}) does not run"
+            );
+        }
+        let admitted = admit_routed_results(
+            ["3.3", "12.1", "12.4", "12.8"].map(|criterion| {
+                (
+                    criterion.to_string(),
+                    deterministic_result(criterion, CriterionStatus::Fail, "axe-core"),
+                )
+            }),
+            "axe",
+        );
+        assert_eq!(admitted.len(), 4);
+    }
+
     #[test]
     fn route_plan_controls_mechanism_dispatch_and_result_admission() {
         assert!(criterion_has_routed_mechanism("1.1", "axe-1-1"));
@@ -4497,6 +5202,7 @@ mod routing_tests {
             "13.2",
             "probe-13-2-popup-hook"
         ));
+        assert!(criterion_has_routed_mechanism("13.7", "media-13-7-flash"));
     }
 
     #[test]
@@ -4700,6 +5406,21 @@ mod routing_tests {
         );
         assert!(result.verdict_basis.contains(&VerdictBasis::Deterministic));
         assert_eq!(result.tests.len(), RgaaCatalog::tests("4.2").unwrap().len());
+    }
+
+    /// #797: a criterion never sent to the model still gets an automatic verdict,
+    /// otherwise the coverage check would leave the audit incomplete.
+    #[test]
+    fn deterministic_na_fills_a_missing_automatic_verdict() {
+        let mut result = deterministic_result("11.2", CriterionStatus::NotTested, "none");
+        result.automated_verdict = None;
+
+        mark_deterministically_not_applicable(&mut result);
+
+        assert_eq!(
+            result.automated_verdict,
+            Some(rgaa_core::AutomatedVerdict::NotApplicable)
+        );
     }
 
     #[test]

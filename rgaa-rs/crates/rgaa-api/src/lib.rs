@@ -205,7 +205,7 @@ pub fn classify_route(method: &Method, path: &str) -> Classification {
         "/v1/audits" if method == Method::POST => Classification::Metered(Feature::FullAudit, 1),
         // Auto Research (D16) : metered par appel de création, lecture en
         // accès. Sans Feature::Research, la création est refusée.
-        "/v1/research/plans" if method == Method::POST => {
+        "/v1/research/plans" | "/v1/research/plans/import" if method == Method::POST => {
             Classification::Metered(Feature::Research, 1)
         }
         _ if research => Classification::Access(Feature::Research),
@@ -355,6 +355,7 @@ pub fn build_app_with_api_keys(
         .layer(axum::Extension(review_seo::pdf::Previews::default()))
         .route("/review/decisions", post(review::submit))
         .route("/review/reouverture", get(review::reouverture))
+        .route("/review/preuves/:audit", get(review::preuves))
         .route(
             "/review/seo/:audit",
             get(review_seo::queue).post(review_seo::decide),
@@ -480,7 +481,8 @@ pub fn build_app_with_api_keys(
     // Use `POST /v1/audit-bundles` / `POST /v1/batches` for new callers.
     let legacy_routes = Router::new()
         .route("/audit", post(routes::run_audit))
-        .route("/audit/:id", get(routes::get_audit));
+        .route("/audit/:id", get(routes::get_audit))
+        .route("/audit/:id/preuves", get(routes::get_audit_preuves));
     let legacy_routes =
         apply_resilience(legacy_routes, max_concurrent_audits(), request_timeout()).route_layer(
             middleware::from_fn_with_state(audit_auth.clone(), routes::auth_middleware),

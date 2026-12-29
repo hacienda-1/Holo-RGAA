@@ -81,17 +81,60 @@ pub struct Mechanism {
     pub axe_rules: Vec<String>,
     #[serde(default)]
     pub provenance: Option<AxeProvenance>,
+    /// Preuve exigée de tout mécanisme `engine = "chrome"` (#502) : sans elle, le
+    /// registre le refuse. Chrome n'est jamais un repli global « par précaution ».
+    #[serde(default)]
+    pub chrome_proof: Option<ChromeProof>,
+}
+
+/// Pourquoi un mécanisme a besoin de Chrome : une fixture non conforme qui échoue
+/// (ou reste indécidable) sous Obscura et se classe correctement sous Chrome.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChromeProof {
+    /// Nom de la fixture de divergence (fichier de `rgaa-test-corpus/criteria/`),
+    /// aussi listée dans `fixtures`.
+    pub fixture: String,
+    /// Le test qui exécute la fixture sous les deux moteurs.
+    pub divergence_test: String,
+    pub justification: String,
+}
+
+/// Statut d'un écart Obscura connu (#371, #502).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GapStatus {
+    /// Corrigé dans le binaire Obscura épinglé.
+    FixedUpstream,
+    /// Contourné côté Holo, avec un test qui le prouve.
+    Mitigated,
+    /// Ni corrigé ni contourné : les critères touchés restent `NeedsReview`.
+    NeedsReview,
+}
+
+/// Un écart de conformité d'Obscura et son statut explicite.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ObscuraGap {
+    pub id: String,
+    pub issue: u32,
+    pub capability: String,
+    pub status: GapStatus,
+    pub criteria: Vec<String>,
+    /// Test(s) qui prouvent le statut.
+    pub evidence: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct RegistryFile {
     mechanism: Vec<Mechanism>,
+    #[serde(default)]
+    obscura_gap: Vec<ObscuraGap>,
 }
 
 /// The parsed registry, in file order (deterministic).
 #[derive(Debug, Clone)]
 pub struct MechanismRegistry {
     mechanisms: Vec<Mechanism>,
+    gaps: Vec<ObscuraGap>,
 }
 
 impl MechanismRegistry {
@@ -102,6 +145,7 @@ impl MechanismRegistry {
             .map_err(|e| RgaaError::MissingField(format!("mechanism registry: {e}")))?;
         Ok(Self {
             mechanisms: file.mechanism,
+            gaps: file.obscura_gap,
         })
     }
 
@@ -119,6 +163,21 @@ impl MechanismRegistry {
 
     pub fn mechanisms(&self) -> &[Mechanism] {
         &self.mechanisms
+    }
+
+    /// Les écarts Obscura connus et leur statut (#371).
+    pub fn obscura_gaps(&self) -> &[ObscuraGap] {
+        &self.gaps
+    }
+
+    /// La raison structurée `moteur absent` si un mécanisme du critère exige Chrome.
+    /// L'audit ne tourne que sous Obscura : un tel critère reste `NeedsReview`,
+    /// jamais `Pass` (#502).
+    pub fn missing_engine_reason(&self, criterion: &str) -> Option<String> {
+        self.mechanisms
+            .iter()
+            .find(|m| m.criterion == criterion && m.engine == Engine::Chrome)
+            .map(|m| format!("moteur absent: chrome requis par {}", m.id))
     }
 
     /// The axe-native mechanism of a criterion, if it has one.
@@ -212,9 +271,62 @@ impl MechanismRegistry {
                 }
             }
             problems.extend(Self::check_declared_tests(m));
+            problems.extend(Self::check_engine(m, fixtures_dir));
             if !m.legacy {
                 problems.extend(Self::check_fixtures(m, fixtures_dir));
             }
+        }
+        for gap in &self.gaps {
+            if !seen.insert(gap.id.as_str()) {
+                problems.push(format!("{}: duplicate id", gap.id));
+            }
+            if gap.evidence.iter().all(|e| e.trim().is_empty()) {
+                problems.push(format!("{}: obscura gap declares no evidence", gap.id));
+            }
+            if gap.criteria.is_empty() {
+                problems.push(format!("{}: obscura gap names no criterion", gap.id));
+            }
+        }
+        problems
+    }
+
+    /// `engine = "chrome"` exige une preuve déclarée et testée ; une preuve sur un
+    /// mécanisme Obscura est une erreur de déclaration (#502).
+    fn check_engine(m: &Mechanism, dir: &Path) -> Vec<String> {
+        let Some(proof) = &m.chrome_proof else {
+            return if m.engine == Engine::Chrome {
+                vec![format!(
+                    "{}: engine \"chrome\" without chrome_proof (fixture, divergence_test, justification)",
+                    m.id
+                )]
+            } else {
+                Vec::new()
+            };
+        };
+        if m.engine != Engine::Chrome {
+            return vec![format!(
+                "{}: chrome_proof on a mechanism whose engine is not \"chrome\"",
+                m.id
+            )];
+        }
+        let mut problems = Vec::new();
+        if proof.justification.trim().is_empty() {
+            problems.push(format!("{}: chrome_proof has an empty justification", m.id));
+        }
+        if proof.divergence_test.trim().is_empty() {
+            problems.push(format!("{}: chrome_proof names no divergence_test", m.id));
+        }
+        if !m.fixtures.contains(&proof.fixture) {
+            problems.push(format!(
+                "{}: chrome_proof fixture {} is not listed in fixtures",
+                m.id, proof.fixture
+            ));
+        }
+        if !dir.join(format!("{}.html", proof.fixture)).is_file() {
+            problems.push(format!(
+                "{}: chrome_proof fixture file missing: {}.html",
+                m.id, proof.fixture
+            ));
         }
         problems
     }
@@ -369,6 +481,70 @@ mod tests {
             problems.iter().any(|p| p.contains("1.1.1")),
             "un test d'un autre critère doit être signalé, obtenu {problems:?}"
         );
+    }
+
+    fn chrome_entry(proof: &str) -> String {
+        format!(
+            "[[mechanism]]\nid=\"probe-11-6-c\"\ncriterion=\"11.6\"\nkind=\"js-static\"\n\
+             engine=\"chrome\"\ncoverage=\"partial\"\noutcomes=[\"fail\"]\nlegacy=true\n\
+             fixtures=[\"11.6-c-fail\"]\n{proof}\n"
+        )
+    }
+
+    #[test]
+    fn chrome_without_proof_is_refused() {
+        let problems = check(&chrome_entry(""), &tmp_dir("chrome-none", &["11.6-c-fail"]));
+        assert!(
+            problems.iter().any(|p| p.contains("without chrome_proof")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn chrome_proof_must_be_declared_and_tested() {
+        let proof = "[mechanism.chrome_proof]\nfixture=\"11.6-c-fail\"\n\
+                     divergence_test=\"\"\njustification=\" \"";
+        let problems = check(&chrome_entry(proof), &tmp_dir("chrome-empty", &[]));
+        for needle in ["empty justification", "no divergence_test", "file missing"] {
+            assert!(
+                problems.iter().any(|p| p.contains(needle)),
+                "{needle}: {problems:?}"
+            );
+        }
+        let ok = "[mechanism.chrome_proof]\nfixture=\"11.6-c-fail\"\n\
+                  divergence_test=\"engine_divergence\"\njustification=\"CSSOM\"";
+        let dir = tmp_dir("chrome-ok", &["11.6-c-fail"]);
+        assert!(check(&chrome_entry(ok), &dir).is_empty());
+        let reg = MechanismRegistry::from_toml_str(&chrome_entry(ok)).expect("parses");
+        assert_eq!(
+            reg.missing_engine_reason("11.6").as_deref(),
+            Some("moteur absent: chrome requis par probe-11-6-c")
+        );
+        assert_eq!(reg.missing_engine_reason("1.1"), None);
+    }
+
+    #[test]
+    fn chrome_proof_on_obscura_mechanism_is_refused() {
+        let t = entry(
+            "coverage=\"partial\"\noutcomes=[\"fail\"]\nlegacy=true\n\
+             [mechanism.chrome_proof]\nfixture=\"x\"\ndivergence_test=\"t\"\njustification=\"j\"",
+        );
+        let problems = check(&t, Path::new("."));
+        assert!(
+            problems.iter().any(|p| p.contains("engine is not")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn builtin_mechanisms_stay_on_obscura() {
+        // Aucun mécanisme n'a encore prouvé une divergence : tout reste sur Obscura et
+        // aucun critère ne reçoit la raison `moteur absent` du registre.
+        let registry = MechanismRegistry::builtin();
+        assert!(registry
+            .mechanisms()
+            .iter()
+            .all(|m| m.engine == Engine::Obscura));
     }
 
     #[test]

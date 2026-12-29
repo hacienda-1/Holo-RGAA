@@ -2,11 +2,12 @@
 //!
 //! The report names only what was really used: the browser that ran the audit
 //! (added automatically) and each assistive technology a reviewer cited in a
-//! review decision. With none cited it says so instead of inventing a
-//! reference environment.
+//! review decision or revealed by a `screenreader-*` proof attached to the
+//! bundle. With none it says so instead of inventing a reference environment.
 
 use std::fmt::Write;
 
+use rgaa_analysis::Preuve;
 use rgaa_core::AuditBundle;
 
 use crate::declaration::{
@@ -28,7 +29,18 @@ pub fn environnements_du_bundle(bundle: &AuditBundle) -> Vec<TestEnvironment> {
             ..TestEnvironment::default()
         })
         .collect();
-    environnements_utilises_avec_preuves(bundle.navigateur_audit.as_deref(), &cited, &[])
+    let preuves: Vec<Preuve> = bundle
+        .preuves_plugins
+        .iter()
+        .filter_map(|valeur| match serde_json::from_value(valeur.clone()) {
+            Ok(preuve) => Some(preuve),
+            Err(error) => {
+                tracing::warn!(%error, "preuve de plugin illisible dans le bundle : ignorée");
+                None
+            }
+        })
+        .collect();
+    environnements_utilises_avec_preuves(bundle.navigateur_audit.as_deref(), &cited, &preuves)
 }
 
 fn texte(bundle: &AuditBundle) -> String {
@@ -117,5 +129,38 @@ mod tests {
         write_html_environnements(&mut html, &bundle(Some("Obscura"), &[Some("NVDA 2026.3")]));
         assert!(html.contains("Technologie d'assistance : NVDA 2026.3"));
         assert!(!html.contains("aucune technologie d"));
+    }
+
+    fn preuve_lecteur(environnement: &str) -> serde_json::Value {
+        serde_json::json!({
+            "plugin": "screenreader-nvda",
+            "version_plugin": "0.1.0",
+            "version_modele": null,
+            "tests": ["7.1.1"],
+            "sujet": "Page",
+            "portee": "Mesuree",
+            "mesures": {"environnement": environnement},
+            "indice": null,
+            "artefacts": [],
+            "empreinte_entree": "sha256:0"
+        })
+    }
+
+    #[test]
+    fn a_screen_reader_proof_attached_to_the_bundle_declares_its_technology() {
+        let mut audit = bundle(Some("Obscura 0.2.4"), &[None]);
+        audit
+            .preuves_plugins
+            .push(preuve_lecteur("NVDA 2026.3.1 + Firefox 141.0"));
+        audit
+            .preuves_plugins
+            .push(serde_json::json!({"illisible": true}));
+        let mut out = String::new();
+        write_markdown_environnements(&mut out, &audit);
+        assert!(
+            out.contains("Technologie d'assistance : NVDA 2026.3.1"),
+            "{out}"
+        );
+        assert!(!out.contains("aucune technologie d"), "{out}");
     }
 }

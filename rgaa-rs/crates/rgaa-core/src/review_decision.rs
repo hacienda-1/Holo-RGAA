@@ -41,6 +41,13 @@ pub enum ReviewTarget {
     },
     /// A deliverable meant for a client account (brief, quote, e-mail, PR).
     Deliverable { deliverable_id: String },
+    /// The page sample of one audit (#452): `urls` empty accepts the proposal,
+    /// otherwise it is the auditor's replacement list.
+    Echantillon {
+        audit_id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        urls: Vec<String>,
+    },
 }
 
 /// Impact métier posé par le relecteur sur un contrôle (jamais une proposition du modèle).
@@ -228,7 +235,10 @@ impl ReviewDecision {
     /// deliverable approval is never carried (an approval is for one fingerprint
     /// and one send), and a legacy event has neither value, so it reopens.
     pub fn carry_forward(&self, evidence_digest: &str, control_version: &str) -> Option<Self> {
-        if matches!(self.target, ReviewTarget::Deliverable { .. }) {
+        if matches!(
+            self.target,
+            ReviewTarget::Deliverable { .. } | ReviewTarget::Echantillon { .. }
+        ) {
             return None;
         }
         if self.evidence_digest.as_deref() != Some(evidence_digest)

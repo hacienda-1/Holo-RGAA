@@ -6,7 +6,9 @@
 //!
 //! Only human decisions are exported (R2/R3): a criterion without a reviewed
 //! status — whatever the machine concluded — is left out and stays `NOT_TESTED`
-//! in Ara, exactly like the `NT` cells of the CSV grid.
+//! in Ara, exactly like the `NT` cells of the CSV grid. A human decision our
+//! report does not count (no evidence, [`crate::verified_status_for`]) also
+//! stays `NOT_TESTED`, so Ara's rate equals our `verified_compliance_percent`.
 
 use rgaa_core::{
     AuditResult, AuditType, CriterionResult, CriterionStatus, PageResult, ReviewEvent, UserImpact,
@@ -45,6 +47,7 @@ pub fn has_exportable_decisions(audit: &AuditResult) -> bool {
         .pages
         .iter()
         .flat_map(|page| &page.criteria)
+        .chain(&audit.site_criteria)
         .any(|criterion| ara_status(criterion).is_some())
 }
 
@@ -83,7 +86,8 @@ pub fn ara_create_audit_body(
 /// Body of `PATCH /audits/:editUniqueId/results`.
 ///
 /// `page_ids` are the ids Ara gave the pages of [`ara_pages`], in the same
-/// order; `transverse_page_id` is its `transverseElementsPageId`.
+/// order; `transverse_page_id` is its `transverseElementsPageId`. Site-level
+/// criteria (12.1 to 12.5) go to that transverse page: Ara has no site level.
 ///
 /// # Errors
 ///
@@ -115,12 +119,30 @@ pub fn ara_results_body(
             }
         }
     }
+    // Ara keeps one result per page and criterion: the transverse page wins.
+    let on_transverse =
+        |id: &str| transverse.is_some_and(|p| p.criteria.iter().any(|c| c.criterion_id == id));
+    for criterion in &audit.site_criteria {
+        if !on_transverse(&criterion.criterion_id) {
+            if let Some(item) = result_item(criterion, transverse_page_id)? {
+                data.push(item);
+            }
+        }
+    }
     Ok(json!({ "data": data }))
 }
 
 /// Ara status of a human decision; `None` for anything that is not one.
+///
+/// A decision our report does not count (no evidence, see
+/// [`crate::verified_status_for`]) is left out too, so Ara computes the same
+/// rate as our report.
 fn ara_status(criterion: &CriterionResult) -> Option<&'static str> {
-    match criterion.verified_status.as_ref()? {
+    let verified = criterion.verified_status.as_ref()?;
+    if crate::verified_status_for(criterion).as_ref() != Some(verified) {
+        return None;
+    }
+    match verified {
         CriterionStatus::Pass => Some("COMPLIANT"),
         CriterionStatus::Fail => Some("NOT_COMPLIANT"),
         CriterionStatus::NotApplicable => Some("NOT_APPLICABLE"),
@@ -192,7 +214,7 @@ mod tests {
                 author: "relecteur".into(),
                 reviewed_at: "2026-12-24T10:00:00Z".into(),
                 reason: reason.into(),
-                evidence: Vec::new(),
+                evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:abc")],
                 qualification: Some(ReviewQualification {
                     impact: Some(UserImpact::Bloquant),
                     quick_win: true,
@@ -259,7 +281,7 @@ mod tests {
             page(
                 TRANSVERSE_PAGE_URL,
                 None,
-                vec![criterion("12.6", Some(CriterionStatus::Pass), "")],
+                vec![criterion("12.6", Some(CriterionStatus::Pass), "vu")],
             ),
         ];
         let mut audit: AuditResult = serde_json::from_value(json!({
@@ -310,7 +332,7 @@ mod tests {
         assert_eq!(by(11, 13, 9)["compliantComment"], "ok");
         assert_eq!(by(12, 2, 1)["notApplicableComment"], "pas de cadre");
         assert_eq!(by(7, 12, 6)["status"], "COMPLIANT");
-        assert!(by(7, 12, 6)["compliantComment"].is_null());
+        assert_eq!(by(7, 12, 6)["compliantComment"], "vu");
     }
 
     #[test]
@@ -324,6 +346,85 @@ mod tests {
         assert!(!has_exportable_decisions(&audit));
         let body = ara_results_body(&audit, 1, &[2]).expect("body");
         assert_eq!(body["data"].as_array().map(Vec::len), Some(0));
+    }
+
+    #[test]
+    fn site_criteria_decisions_go_to_the_transverse_page() {
+        let mut audit = audit();
+        audit.pages = vec![page("https://example.test/", None, Vec::new())];
+        audit.site_criteria = vec![criterion(
+            "12.1",
+            Some(CriterionStatus::Fail),
+            "pas de plan",
+        )];
+        assert!(has_exportable_decisions(&audit));
+        let body = ara_results_body(&audit, 7, &[11]).expect("body");
+        assert_eq!(body["data"][0]["pageId"], 7);
+        assert_eq!(body["data"][0]["topic"], 12);
+        assert_eq!(body["data"][0]["criterium"], 1);
+        assert_eq!(body["data"][0]["status"], "NOT_COMPLIANT");
+    }
+
+    /// Rapid audit exported to a local Ara at [`ARA_PINNED_COMMIT`] (#433
+    /// acceptance): Ara reported `accessibilityRate` 60, statuses per page and
+    /// on "Éléments transverses" as below. Our rate must stay equal.
+    #[test]
+    fn acceptance_audit_rate_matches_the_rate_ara_computed() {
+        use CriterionStatus::{Fail, NotApplicable as Na, Pass};
+        let reference = |id: &str| CriterionResult {
+            source: rgaa_core::TRANSVERSE_REFERENCE_SOURCE.into(),
+            ..criterion(id, None, "")
+        };
+        let mut audit = audit();
+        audit.pages = vec![
+            page(
+                "https://example.test/",
+                Some("Accueil"),
+                vec![
+                    criterion("1.1", Some(Fail), "c"),
+                    criterion("3.1", Some(Pass), "c"),
+                    criterion("4.1", Some(Na), "c"),
+                    criterion("11.1", Some(Pass), "c"),
+                    criterion("5.3", None, ""),
+                    reference("8.3"),
+                    reference("12.8"),
+                ],
+            ),
+            page(
+                "https://example.test/contact",
+                Some("Contact"),
+                vec![
+                    criterion("1.1", Some(Pass), "c"),
+                    criterion("3.1", Some(Pass), "c"),
+                    criterion("4.1", Some(Na), "c"),
+                    criterion("11.1", Some(Na), "c"),
+                    reference("8.3"),
+                    reference("12.8"),
+                ],
+            ),
+            page(
+                TRANSVERSE_PAGE_URL,
+                None,
+                vec![
+                    criterion("8.3", Some(Pass), "c"),
+                    criterion("12.8", Some(Fail), "c"),
+                ],
+            ),
+        ];
+        let body = ara_results_body(&audit, 7, &[11, 12]).expect("body");
+        assert_eq!(body["data"].as_array().map(Vec::len), Some(10));
+        let rate = crate::compute_audit_metrics(&audit.pages).verified_compliance_percent;
+        assert_eq!(rate.round(), 60.0);
+    }
+
+    #[test]
+    fn a_decision_without_evidence_is_not_exported() {
+        let mut audit = audit();
+        let mut bare = criterion("1.1", Some(CriterionStatus::Pass), "ok");
+        bare.review_events[0].evidence.clear();
+        audit.pages = vec![page("https://example.test/", None, vec![bare])];
+        // Our report does not count it, so Ara must not either.
+        assert!(!has_exportable_decisions(&audit));
     }
 
     #[test]

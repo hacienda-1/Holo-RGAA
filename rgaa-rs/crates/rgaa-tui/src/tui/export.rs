@@ -220,6 +220,7 @@ mod tests {
     fn html_export_includes_site_level_criteria() {
         let path = std::env::temp_dir().join(format!("rgaa-export-{}.html", std::process::id()));
         let audit = rgaa_core::AuditResult {
+            echantillon_propose: Vec::new(),
             cost: None,
             audit_run: None,
             audit_id: "test".into(),
@@ -272,6 +273,7 @@ mod tests {
                 complete: true,
                 evidence_sha256: Some("c".repeat(64)),
             }],
+            preuves_plugins: Vec::new(),
         };
 
         export_html(&audit, &path).expect("HTML export");

@@ -32,6 +32,79 @@ evaluation does not return it. The `rig` agent path normalizes the response to
 final `text` before decoding and does not expose the thinking artifact. Audit
 verdicts and justifications use final text on both paths.
 
+## Tracking the IA cost of an audit (#797)
+
+Only the criteria judged by the model cost money; deterministic engines are
+free. Two levers keep the bill down, both already in place: the model only
+receives the criteria no engine settled (`RGAA_LLM_COVERAGE=owned`, the
+default; targeting pattern #202), and criteria go in batches of 5.
+
+Every figure comes from `tracing` events on the `rgaa_agent::metrics` target
+(`RUST_LOG=rgaa_agent::metrics=info,rgaa_orchestrator=info`; the second
+directive keeps the `page_estimates` span, whose target is `rgaa_orchestrator`).
+The cost events and their `page_estimates` span record only counts, criterion
+ids and opaque audit/page identifiers, never the audited URL, a prompt, page
+content or reply.
+
+| Event | Emitted | Fields |
+|---|---|---|
+| `model call cost` | once per model batch | `criteria` (ids in the batch), `tier`, `outcome`, `latency_ms`, `model_calls`, `tool_calls`, `input_tokens`, `output_tokens`, `total_tokens` |
+| `page estimate cost` | once per audited page | `criteria_count`, `batches`, `failed_batches`, plus the same counters summed over the page's batches |
+
+The tokens of an audit run are the sum of its `page estimate cost` events;
+each one runs inside a `page_estimates` span carrying opaque `audit_id` and
+`page_id` fields, so a JSON log layer that records spans can group events by
+page when audits interleave without recording the audited URL. These sums
+count only the usage the provider reported: a failed call adds zero tokens
+even if it was billed, and a successful reply without usage also adds zero.
+`failed_batches` counts batches with no usable verdicts, including prompt
+errors, batches skipped by the circuit breaker, and replies that yield no
+usable verdict; a partially usable batch is not counted. Multiply the
+reported tokens by the provider's prices to get its cost, as a lower bound. A
+batch is billed as one call, so tokens per criterion are the batch's tokens
+shared across the ids in `criteria`, not an exact per-criterion figure.
+`latency_ms` in the page summary is the sum of measured prompt durations.
+Failed calls contribute their measured duration even though their events
+report no usage or model-call count. It can exceed page wall time when calls
+overlap, but sequential calls or time outside the prompt timer can make it
+smaller.
+
+Typical cost: the only measured figure is the run above (7 pages, complete
+audit, 43 batches, 194 k input + 163 k output tokens, **0.45 €** on Mistral
+Large 4). Measure again before quoting a range for another provider or another
+site size.
+
+Per page, that run gives about 6 batches, 51 k tokens and 0.06 €. An audit of
+N pages on the same provider is therefore in the order of N × 0.06 €
+(0.60 € for 10 pages, 6 € for 100): an extrapolation from one site, not a
+measurement. Pages with fewer images, tables, forms or media cost less since
+the change below.
+
+### Which of the 32 criteria still reach the model
+
+`engine_plan.json` makes Holo the primary engine of 32 criteria. A third lever
+comes from `na_detection::detect_na`: in `owned` coverage, a criterion that
+the page proves inapplicable is no longer sent to the model (it used to be
+sent, then overwritten by `NotApplicable`, and a model `Fail` survived that
+overwrite). `exhaustive` coverage keeps asking, as a second opinion.
+
+| Group | Criteria | Skipped when the page has no |
+|---|---|---|
+| Images | 1.2, 1.3, 1.4, 1.5, 1.7, 1.8 | image or image carrier |
+| Frames | 2.2 | frame |
+| Media | 4.9 | media |
+| Tables | 5.2, 5.3, 5.5, 5.6 | table |
+| Forms | 11.2, 11.7, 11.9, 11.10, 11.11, 11.13 | form, field or button |
+| Every page | 3.1, 6.1, 7.1, 7.2, 8.4, 8.6, 8.8, 9.1, 9.2, 10.3, 10.9, 10.10, 12.3, 13.6 | — |
+
+None of the 32 can move entirely to a deterministic probe: each one keeps a
+relevance or visual judgment (`engine_plan.json`, column `holo`; detail in
+[sondes-partielles.md](sondes-partielles.md)). What a probe can still do is
+narrow the candidates, as above. The next candidates, each needing its own
+detector and fixtures: 7.2 (no script with an alternative), 8.8 (no `lang`
+attribute below `<html>`), 12.3 (no site map page), 13.6 (no cryptic content),
+10.9 and 10.10 (empty visual-cue inventory of `probe-10-9`).
+
 ## NVIDIA NIM (`integrate.api.nvidia.com`)
 
 | Setting | Value | Why |

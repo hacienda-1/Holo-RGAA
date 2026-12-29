@@ -1,6 +1,7 @@
 use crate::config::AgentConfig;
 use crate::criteria_defs::VISUAL_CRITERIA;
 use crate::error::AgentError;
+use crate::metrics::CallMetrics;
 use crate::prompts::{page_discovery_preamble, PromptBuilder};
 use crate::ratelimit::{ModelTier, Ratelimiter};
 use crate::verify::{map_automatic_response, map_verdict, unresolved_automatic_results};
@@ -39,6 +40,12 @@ fn tier_for(criterion_id: &str) -> ModelTier {
     } else {
         ModelTier::Tactical
     }
+}
+
+fn failed_batch(results: &HashMap<String, CriterionResult>) -> bool {
+    results
+        .values()
+        .all(|result| result.automated_verdict.is_none())
 }
 
 /// Batch evaluation response from the LLM
@@ -214,6 +221,52 @@ fn extract_json_array(text: &str) -> Option<&str> {
 /// Number of criteria to evaluate per batch LLM call.
 /// Default: 5 (balances prompt size vs. number of API calls).
 const BATCH_SIZE: usize = 5;
+const MAX_COMPLETIONS_PER_PAGE: usize = 10;
+const MAX_COMPLETIONS_PER_AUDIT: usize = 70;
+
+/// Shared completion counter for one multi-page audit.
+#[derive(Clone, Default)]
+pub struct AuditEstimateBudget(Arc<Mutex<usize>>);
+
+impl AuditEstimateBudget {
+    /// Creates a completion budget for one audit.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Creates a page counter that also draws from this audit's shared cap.
+    #[must_use]
+    pub fn page(&self) -> PageEstimateBudget {
+        PageEstimateBudget {
+            page_calls: Arc::new(Mutex::new(0)),
+            audit_calls: Arc::clone(&self.0),
+        }
+    }
+}
+
+/// Completion budget for one page within an audit.
+#[derive(Clone)]
+pub struct PageEstimateBudget {
+    page_calls: Arc<Mutex<usize>>,
+    audit_calls: Arc<Mutex<usize>>,
+}
+
+impl PageEstimateBudget {
+    fn try_reserve_completion(&self) -> bool {
+        let mut page_calls = self.page_calls.lock().unwrap_or_else(|e| e.into_inner());
+        if *page_calls >= MAX_COMPLETIONS_PER_PAGE {
+            return false;
+        }
+        let mut audit_calls = self.audit_calls.lock().unwrap_or_else(|e| e.into_inner());
+        if *audit_calls >= MAX_COMPLETIONS_PER_AUDIT {
+            return false;
+        }
+        *page_calls += 1;
+        *audit_calls += 1;
+        true
+    }
+}
 
 /// RGAA agentic evaluator for IA-assistée criteria.
 ///
@@ -270,6 +323,24 @@ impl RgaaAgent {
         page_context: &PageContext,
         prior_results: &[CriterionResult],
     ) -> HashMap<String, CriterionResult> {
+        self.run_automatic_estimates_with_budget(
+            criteria,
+            page_context,
+            prior_results,
+            AuditEstimateBudget::new().page(),
+        )
+        .await
+    }
+
+    /// Like [`Self::run_automatic_estimates`], while sharing per-page and
+    /// per-audit completion limits with the other pages in the same audit.
+    pub async fn run_automatic_estimates_with_budget(
+        &self,
+        criteria: &[Criterion],
+        page_context: &PageContext,
+        prior_results: &[CriterionResult],
+        budget: PageEstimateBudget,
+    ) -> HashMap<String, CriterionResult> {
         use futures::stream::{self, StreamExt};
         let rendered = Arc::new(PromptBuilder::render_context(page_context));
         let prior_results = Arc::new(prior_results.to_vec());
@@ -277,10 +348,11 @@ impl RgaaAgent {
             .chunks(BATCH_SIZE)
             .map(<[Criterion]>::to_vec)
             .collect();
-        stream::iter(batches)
+        let outcome = stream::iter(batches)
             .map(|batch| {
                 let rendered = Arc::clone(&rendered);
                 let prior_results = Arc::clone(&prior_results);
+                let budget = budget.clone();
                 async move {
                     let ids = batch
                         .iter()
@@ -293,14 +365,17 @@ impl RgaaAgent {
                         ModelTier::Tactical
                     };
                     if self.breaker_open() {
-                        return unresolved_automatic_results(&batch, "automatic estimate circuit breaker is open");
+                        let results = unresolved_automatic_results(&batch, "automatic estimate circuit breaker is open");
+                        return (results, CallMetrics::default(), true);
                     }
                     let prompt = PromptBuilder::build_automatic_from_rendered(&batch, &rendered, &prior_results);
                     self.rate_limiter.acquire(tier).await;
-                    match self
-                        .prompt_automatic_measured(tier, &prompt, &ids)
-                        .await
-                    {
+                    if !budget.try_reserve_completion() {
+                        let results = unresolved_automatic_results(&batch, "budget exhausted");
+                        return (results, CallMetrics::default(), true);
+                    }
+                    let (reply, metrics) = self.prompt_automatic_measured(tier, &prompt, &ids).await;
+                    let results = match reply {
                         Ok(response) => {
                             self.record_success();
                             // Same contract as the batch path below: models wrap
@@ -318,15 +393,23 @@ impl RgaaAgent {
                             tracing::warn!(criteria = %ids, error = %error, "automatic estimate failed");
                             unresolved_automatic_results(&batch, "automatic estimate provider call failed")
                         }
-                    }
+                    };
+                    let failed = failed_batch(&results);
+                    (results, metrics, failed)
                 }
             })
             .buffer_unordered(self.agent_concurrency)
-            .fold(HashMap::with_capacity(criteria.len()), |mut results, batch| async move {
-                results.extend(batch);
-                results
-            })
-            .await
+            .fold(
+                (HashMap::with_capacity(criteria.len()), CallMetrics::default(), 0usize, 0usize),
+                |(mut results, total, batches, failed_batches), (batch, metrics, failed)| async move {
+                    results.extend(batch);
+                    (results, total.saturating_add(metrics), batches + 1, failed_batches + usize::from(failed))
+                },
+            )
+            .await;
+        let (results, total, batches, failed_batches) = outcome;
+        total.emit_page_summary(criteria.len(), batches, failed_batches);
+        results
     }
 
     /// Builds the agent and rate limiter.
@@ -503,18 +586,27 @@ impl RgaaAgent {
 
     /// Runs an automatic estimate on the one-shot agent that cannot launch a
     /// redundant site crawl, while recording the same per-batch cost event.
+    /// The counters come back too, for the per-page summary (#797).
     async fn prompt_automatic_measured(
         &self,
         tier: ModelTier,
         prompt: &str,
         criteria: &str,
-    ) -> Result<String, rig_agent::completion::PromptError> {
+    ) -> (
+        Result<String, rig_agent::completion::PromptError>,
+        CallMetrics,
+    ) {
         let tier_name = match tier {
             ModelTier::Tactical => "tactical",
             ModelTier::Reasoning => "reasoning",
         };
-        crate::metrics::measured_prompt(self.automatic_agent_for(tier), tier_name, prompt, criteria)
-            .await
+        crate::metrics::measured_prompt_with_metrics(
+            self.automatic_agent_for(tier),
+            tier_name,
+            prompt,
+            criteria,
+        )
+        .await
     }
 
     /// The agent bound to `tier`'s model.
@@ -985,11 +1077,69 @@ impl RgaaAgent {
 mod batch_tests {
     use super::*;
 
+    #[test]
+    fn page_budget_allows_ten_completions_and_rejects_the_eleventh() {
+        let page = AuditEstimateBudget::new().page();
+        for _ in 0..10 {
+            assert!(page.try_reserve_completion());
+        }
+        assert!(!page.try_reserve_completion());
+    }
+
+    #[test]
+    fn audit_budget_allows_seventy_completions_across_pages() {
+        let audit = AuditEstimateBudget::new();
+        for _ in 0..7 {
+            let page = audit.page();
+            for _ in 0..10 {
+                assert!(page.try_reserve_completion());
+            }
+        }
+        assert!(!audit.page().try_reserve_completion());
+    }
+
+    #[test]
+    fn budget_exhaustion_keeps_criteria_in_needs_review() {
+        let criterion = rgaa_core::RgaaCriteria::find("1.1")
+            .expect("1.1 is in the catalog")
+            .clone();
+        let result = unresolved_automatic_results(&[criterion], "budget exhausted");
+        let result = result.get("1.1").expect("requested criterion is retained");
+        assert_eq!(result.status, CriterionStatus::NeedsReview);
+        assert_eq!(result.justification.as_deref(), Some("budget exhausted"));
+    }
+
     fn parse(text: &str) -> Vec<BatchEvaluationResponse> {
         extract_json_array(text)
             .and_then(|a| serde_json::from_str(a).ok())
             .or_else(|| serde_json::from_str(text).ok())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn failed_batch_means_no_usable_automated_verdicts() {
+        let criteria = [
+            rgaa_core::RgaaCriteria::find("1.1")
+                .expect("1.1 is in the catalog")
+                .clone(),
+            rgaa_core::RgaaCriteria::find("3.1")
+                .expect("3.1 is in the catalog")
+                .clone(),
+        ];
+        let unresolved = map_automatic_response(&criteria, "[]");
+        assert!(failed_batch(&unresolved));
+
+        let usable = map_automatic_response(
+            &criteria,
+            r#"[{"criterion_id":"1.1","verdict":"pass","confidence":0.9,"justification":"ok"},{"criterion_id":"3.1","verdict":"fail","confidence":0.8,"justification":"ko"}]"#,
+        );
+        assert!(!failed_batch(&usable));
+
+        let partial = map_automatic_response(
+            &criteria,
+            r#"[{"criterion_id":"1.1","verdict":"pass","confidence":0.9,"justification":"ok"}]"#,
+        );
+        assert!(!failed_batch(&partial));
     }
 
     #[test]

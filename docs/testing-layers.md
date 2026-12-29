@@ -74,16 +74,21 @@ Le contrôle tourne dans le job `E2E (navigateur)` à chaque PR ; la suite
 `fixture_classification` (`rgaa-orchestrator`) vivait aussi dans ce job, sans
 avoir besoin de clé : il ne lit qu'Obscura et le CDN d'axe-core. Il classe sous
 Obscura les fixtures `-pass`/`-fail` de chaque mécanisme **à portée d'une page**
-non hérité du registre
-(`mechanisms.toml`, spec `criteria-coverage-expansion` §4, #261). Les mécanismes
-`site` (12.1, 12.2, 12.4, 12.5) n'y passent pas : ils comparent plusieurs pages
-d'un crawl, pas une page isolée. Leur logique de comparaison est couverte par les
-tests unitaires de `rgaa-orchestrator/src/site_comparison.rs`, sur des observations
-synthétiques ; **leurs fichiers de fixtures (`12.x-site-*-pass|fail.html`) ne sont
-classés par aucun test aujourd'hui**. Il tourne
-désormais dans `E2E (navigateur)`, sans condition, sur un port CDP éphémère.
-C'est un choix assumé — on ne peut pas provisionner une clé API dans un commit —
-et non un oubli.
+non hérité du registre (`mechanisms.toml`, spec `criteria-coverage-expansion` §4,
+#261). Les mécanismes `site` (12.1, 12.2, 12.4, 12.5) sont classés séparément par
+`site_fixtures_are_classified_by_the_multi_page_comparator` dans
+`rgaa-orchestrator/src/site_comparison.rs` : Obscura charge les huit fichiers
+HTML, puis le comparateur vérifie que deux occurrences de chaque fixture `-pass`
+n'entraînent pas `Fail` et que la paire `-pass`/`-fail` entraîne `Fail`. Le job
+`E2E (navigateur)` exécute ce test avec `RGAA_E2E_REQUIRED=1`, donc une perte de
+`RUN_E2E=1` fait échouer le job au lieu de le laisser passer à vide. La fixture
+`-pass` attend `NeedsReview` : les mécanismes `site` sont partiels et ne prouvent
+pas la conformité à eux seuls.
+
+Le test `reflow_fixtures_run_through_the_320px_browser_probe` exerce séparément
+les fixtures 10.11 `pass`, `fail` et `exempt-review` avec `REFLOW_READ` sous
+Obscura à 320 × 256, y compris l'échantillonnage borné, les contenus exemptés,
+le débordement coupé et la preuve transmise au résultat.
 
 Les trois tests de `rgaa-spider/tests/spider_tool_test.rs` ne s'exécutent que sous
 `RUN_E2E=1`. Ils ne tournaient nulle part : le job `e2e` qui devait les lancer est

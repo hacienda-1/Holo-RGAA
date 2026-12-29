@@ -82,6 +82,7 @@ fn args(audit: Option<PathBuf>, output: PathBuf) -> ReouvertureArgs {
         all: false,
         input: None,
         recursive: false,
+        mois: None,
         output: Some(output),
     }
 }
@@ -139,6 +140,7 @@ fn all_agrege_les_bundles_et_ignore_les_autres_json() {
         all: true,
         input: Some(dir.clone()),
         recursive: false,
+        mois: None,
         output: Some(output.clone()),
     };
     assert_eq!(run(arguments).expect("run"), 0);
@@ -166,6 +168,7 @@ fn arguments_incompatibles_sont_refuses() {
         all: true,
         input: None,
         recursive: false,
+        mois: None,
         output: None,
     })
     .expect_err("audit et --all s'excluent");
@@ -176,9 +179,21 @@ fn arguments_incompatibles_sont_refuses() {
         all: false,
         input: None,
         recursive: true,
+        mois: None,
         output: None,
     })
     .expect_err("--recursive sans --all");
+    assert_eq!(error.exit_code(), 2);
+
+    let error = run(ReouvertureArgs {
+        audit: None,
+        all: true,
+        input: None,
+        recursive: false,
+        mois: Some("2026-13".into()),
+        output: None,
+    })
+    .expect_err("--mois mal formé");
     assert_eq!(error.exit_code(), 2);
 }
 
@@ -188,4 +203,62 @@ fn bundle_inexistant_est_une_erreur_dexecution() {
     let error =
         run(args(Some(dir.join("absent.json")), dir.join("out.json"))).expect_err("fichier absent");
     assert_eq!(error.exit_code(), 3);
+}
+
+fn date(mut audit: AuditBundle, reviewed_at: &str) -> AuditBundle {
+    audit.pages[0].criteria[0]
+        .review_events
+        .push(rgaa_core::ReviewEvent {
+            status: CriterionStatus::Fail,
+            author: "relecteur".into(),
+            reviewed_at: reviewed_at.into(),
+            reason: "constat".into(),
+            evidence: Vec::new(),
+            qualification: None,
+        });
+    audit
+}
+
+#[test]
+fn mois_ne_retient_que_les_audits_dates_de_ce_mois() {
+    let dir = temp_dir("mois");
+    let novembre = date(
+        bundle("audit-nov", &[("3.1", CriterionStatus::Fail)]),
+        "2026-11-20T10:00:00Z",
+    );
+    let decembre = date(
+        bundle("audit-dec", &[("3.1", CriterionStatus::Pass)]),
+        "2026-12-02T10:00:00Z",
+    );
+    write_bundle(&dir, "nov.json", &novembre);
+    write_bundle(&dir, "dec.json", &decembre);
+    write_bundle(
+        &dir,
+        "sans-date.json",
+        &bundle("audit-sans-date", &[("3.1", CriterionStatus::Pass)]),
+    );
+
+    let output = dir.join("reouverture-2026-12.json");
+    let arguments = ReouvertureArgs {
+        audit: None,
+        all: true,
+        input: Some(dir.clone()),
+        recursive: false,
+        mois: Some("2026-12".into()),
+        output: Some(output.clone()),
+    };
+    assert_eq!(run(arguments).expect("run"), 0);
+
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&output).expect("read export"))
+            .expect("valid export");
+    assert_eq!(json["mois"], "2026-12");
+    let audits = json["par_audit"].as_array().expect("par_audit");
+    assert_eq!(audits.len(), 1);
+    assert_eq!(audits[0]["audit_id"], "audit-dec");
+    assert_eq!(json["top_10_criteres"][0]["critere_id"], "3.1");
+    assert_eq!(
+        json["top_10_criteres"][0]["taux_reouverture_percent"],
+        100.0
+    );
 }

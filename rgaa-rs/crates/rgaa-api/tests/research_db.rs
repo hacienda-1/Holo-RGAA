@@ -12,6 +12,7 @@ use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use axum::Router;
 use serde_json::{json, Value};
+use sha2::Digest;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -182,6 +183,48 @@ async fn research_plan_est_relisible_et_isole_par_tenant() {
     let plan_id = plan["id"].as_str().expect("id");
     assert_eq!(plan["statut"], "pending_approval");
     assert_eq!(plan["estimation_cout"], 1.3);
+    // La ligne SQLite sérialisée est le bundle, sans conversion intermédiaire.
+    let dossier = tempfile::tempdir().unwrap();
+    let local = rgaa_local_store::Storage::new(&dossier.path().join("audits.db")).unwrap();
+    let id = Uuid::new_v4().to_string();
+    let mut proposition = plan.clone();
+    proposition["org_id"] = json!(ORG_A);
+    proposition["id"] = json!(id);
+    proposition["estimation_cout"] = json!(99);
+    proposition["cout_reel"] = json!(0.0);
+    local
+        .save_research_plan(&serde_json::from_value(proposition).unwrap())
+        .unwrap();
+    let bundle = serde_json::to_value(local.get_research_plan(&id).unwrap().unwrap()).unwrap();
+    let hash = sha2::Sha256::digest(bundle.to_string().as_bytes());
+    let import = format!("/v1/research/plans/import?compte_id={compte_id}&sha256={hash:x}");
+    for (key, attendu) in [
+        ("key-b", StatusCode::NOT_FOUND),
+        ("key-a", StatusCode::CREATED),
+        ("key-a", StatusCode::CONFLICT),
+    ] {
+        let rep = send(&app, Method::POST, &import, key, Some(bundle.clone())).await;
+        assert_eq!(rep.status(), attendu);
+    }
+    let redemarre = app_with_storage(storage.clone());
+    let rep = send(
+        &redemarre,
+        Method::GET,
+        &format!("/v1/research/plans/{id}"),
+        "key-a",
+        None,
+    )
+    .await;
+    assert_eq!(rep.status(), StatusCode::OK);
+    let relu: Value = serde_json::from_slice(
+        &axum::body::to_bytes(rep.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(relu["id"], id);
+    assert_eq!(relu["statut"], "pending_approval");
+    assert_eq!(relu["estimation_cout"], 1.3);
 
     let relu = send(
         &app,

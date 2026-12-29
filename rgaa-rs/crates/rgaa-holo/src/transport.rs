@@ -32,6 +32,28 @@ pub struct HoloResponse {
     pub justification: String,
 }
 
+/// Token counts the API reported for one call, when it reported any.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenUsage {
+    #[serde(default)]
+    pub prompt_tokens: Option<u64>,
+    #[serde(default)]
+    pub completion_tokens: Option<u64>,
+    #[serde(default)]
+    pub total_tokens: Option<u64>,
+}
+
+/// A parsed verdict plus what the API said about the call that produced it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TracedCompletion {
+    pub response: HoloResponse,
+    /// Thinking text, only when diagnostics were opted in.
+    pub thinking: Option<String>,
+    pub usage: Option<TokenUsage>,
+    /// Model the server says answered (may differ from the alias sent).
+    pub served_model: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct ChatMessage {
     pub role: String,
@@ -233,11 +255,20 @@ impl ChatTransport {
             .map(|(response, _)| response)
     }
 
-    #[tracing::instrument(name = "chat_complete", skip_all, fields(backend = self.label, model = %self.model))]
     pub(crate) async fn complete_with_diagnostics(
         &self,
         messages: Vec<ChatMessage>,
     ) -> Result<(HoloResponse, Option<String>), RgaaError> {
+        self.complete_traced(messages)
+            .await
+            .map(|c| (c.response, c.thinking))
+    }
+
+    #[tracing::instrument(name = "chat_complete", skip_all, fields(backend = self.label, model = %self.model))]
+    pub(crate) async fn complete_traced(
+        &self,
+        messages: Vec<ChatMessage>,
+    ) -> Result<TracedCompletion, RgaaError> {
         let request = ChatRequest {
             model: &self.model,
             messages,
@@ -300,11 +331,17 @@ impl ChatTransport {
                         consecutive_failures = 0;
                         match response.text().await {
                             Ok(text) => {
-                                if let Some(parsed) =
+                                if let Some((response, thinking)) =
                                     extract_json_with_diagnostics(&text, self.capture_thinking)
                                 {
                                     info!(backend = label, "Parsed LLM response");
-                                    return Ok(parsed);
+                                    let (usage, served_model) = envelope_meta(&text);
+                                    return Ok(TracedCompletion {
+                                        response,
+                                        thinking,
+                                        usage,
+                                        served_model,
+                                    });
                                 }
                                 warn!(backend = label, "Failed to extract JSON from response");
                                 last_error = RgaaError::Llm {
@@ -400,6 +437,16 @@ fn extract_json_with_diagnostics(
         }
     }
     extract_from_content(text).map(|response| (response, None))
+}
+
+/// `usage` and `model` from an OpenAI-style envelope; both absent otherwise.
+fn envelope_meta(text: &str) -> (Option<TokenUsage>, Option<String>) {
+    #[derive(Deserialize)]
+    struct Meta {
+        model: Option<String>,
+        usage: Option<TokenUsage>,
+    }
+    serde_json::from_str::<Meta>(text).map_or((None, None), |m| (m.usage, m.model))
 }
 
 fn thinking_text(content: &serde_json::Value) -> Option<String> {
@@ -517,6 +564,18 @@ mod tests {
         assert_eq!(
             diagnostic.as_deref(),
             Some("Brouillon : {\"verdict\":\"pass\",\"confidence\":0.2,\"justification\":\"diagnostic seulement\"}")
+        );
+    }
+
+    #[test]
+    fn envelope_meta_reads_usage_and_served_model() {
+        let body = r#"{"model":"mistral-large-4-2512","usage":{"prompt_tokens":12,"completion_tokens":30,"total_tokens":42},"choices":[]}"#;
+        let (usage, model) = envelope_meta(body);
+        assert_eq!(model.as_deref(), Some("mistral-large-4-2512"));
+        assert_eq!(usage.and_then(|u| u.total_tokens), Some(42));
+        assert_eq!(
+            envelope_meta(r#"{"verdict":"pass","confidence":1,"justification":"x"}"#),
+            (None, None)
         );
     }
 

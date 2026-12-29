@@ -35,6 +35,7 @@ fn result(id: &str, status: CriterionStatus, verified: Option<CriterionStatus>) 
 
 fn audit() -> AuditResult {
     AuditResult {
+        echantillon_propose: Vec::new(),
         cost: None,
         audit_run: None,
         audit_id: "audit-1".into(),
@@ -79,6 +80,7 @@ fn audit() -> AuditResult {
         etat_conformite: "non conforme".into(),
         duration_ms: 0,
         audit_complete: false,
+        preuves_plugins: Vec::new(),
     }
 }
 

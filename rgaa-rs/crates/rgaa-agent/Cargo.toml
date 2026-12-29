@@ -52,4 +52,5 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dy
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = "3"
 insta = "1"
+tracing-subscriber = { workspace = true }
 rgaa-test-corpus = { path = "../rgaa-test-corpus" }

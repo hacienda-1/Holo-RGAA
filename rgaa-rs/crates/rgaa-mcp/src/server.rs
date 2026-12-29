@@ -1,5 +1,4 @@
 use crate::tools::*;
-use futures_util::StreamExt;
 use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -128,7 +127,6 @@ impl AnalyzeRequest {
                 timeout_ms: config.timeout_ms.unwrap_or(30_000),
                 retry_limit: config.retry_limit.unwrap_or(0),
                 concurrency: 1,
-                patch_attach_internals: false,
             },
         };
         domain
@@ -455,7 +453,10 @@ fn token_until_delimiter(input: &str, start: usize) -> usize {
 }
 
 fn starts_with_ci(input: &str, at: usize, word: &str) -> bool {
-    input.len() - at >= word.len() && input[at..at + word.len()].eq_ignore_ascii_case(word)
+    input
+        .as_bytes()
+        .get(at..at.saturating_add(word.len()))
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(word.as_bytes()))
 }
 
 fn value_end(input: &str, start: usize) -> usize {
@@ -610,6 +611,29 @@ pub trait AuditStorageService: Send + Sync {
         >,
     >;
 
+    /// Appends a review decision on a stored audit (append-only, ADR 0009: the
+    /// audit itself is never rewritten). Only the Local backend records them yet.
+    fn append_review_decision<'a>(
+        &'a self,
+        _audit_id: &'a str,
+        _decision: &'a rgaa_core::ReviewDecision,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async { Err(DECISIONS_NON_PRISES_EN_CHARGE.to_owned()) })
+    }
+
+    /// Review decisions on `audit_id`, in the order they were appended.
+    fn review_decisions<'a>(
+        &'a self,
+        _audit_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<rgaa_core::ReviewDecision>, String>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async { Err(DECISIONS_NON_PRISES_EN_CHARGE.to_owned()) })
+    }
     /// Stores a campaign batch (#1038) as the JSON its owner serialised, so it
     /// outlives the process. `expires_at` is unix seconds.
     fn save_batch<'a>(
@@ -629,6 +653,20 @@ pub trait AuditStorageService: Send + Sync {
     > {
         Box::pin(async { Err(NO_BATCH_STORAGE.to_owned()) })
     }
+}
+
+/// `organization_id` of the `audit_run` that `a11y.audit_url` binds: the MCP server
+/// serves a single agency and has no organization of its own (#1167).
+pub const ORGANISATION_MONO_AGENCE: &str = "local";
+
+/// What [`ToolServer::comptes_des_audits_cibles`] resolved for one call (#1160).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditsCibles {
+    /// The owning account of each targeted audit; `None`: unbound or not stored.
+    pub comptes: Vec<Option<String>>,
+    pub action: crate::autorisation::Action,
+    /// The previous audit a `reaudit` without `reference_audit_id` compares with.
+    pub reference_implicite: Option<String>,
 }
 
 async fn stored_audit(
@@ -674,6 +712,10 @@ async fn previous_audit_id(
 }
 
 const NO_BATCH_STORAGE: &str = "no batch storage is configured for this server";
+
+/// Backends without an append-only decision log (Instance, none) say so explicitly.
+const DECISIONS_NON_PRISES_EN_CHARGE: &str =
+    "ce stockage n'enregistre pas encore les décisions de revue (Mode Local uniquement)";
 
 /// Analysis plugins are exposed through this narrow seam so the tool schema
 /// can be tested without a browser (P-00 §7).
@@ -768,7 +810,8 @@ impl AnalysisService for RegistryAnalysisService {
                 }
             }
             let dom_snapshot = rgaa_analysis::DomSnapshot::new(dom_json.to_string());
-            let resource_fetcher = SameOriginResourceFetcher::new(&url)?;
+            let resource_fetcher =
+                rgaa_obscura::SameOriginResourceFetcher::new(&url).map_err(McpFailure::invalid)?;
             run_analysis_on_capture(
                 plugin,
                 &url,
@@ -786,80 +829,6 @@ impl AnalysisService for RegistryAnalysisService {
     }
 }
 
-const MAX_PAGE_RESOURCE_BYTES: u64 = 20 * 1024 * 1024;
-
-struct SameOriginResourceFetcher {
-    client: reqwest::Client,
-    page: reqwest::Url,
-}
-
-impl SameOriginResourceFetcher {
-    fn new(page: &str) -> Result<Self, McpFailure> {
-        let page = reqwest::Url::parse(page)
-            .map_err(|error| McpFailure::invalid(format!("invalid page URL: {error}")))?;
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|error| {
-                McpFailure::execution(format!("resource client unavailable: {error}"))
-            })?;
-        Ok(Self { client, page })
-    }
-}
-
-#[async_trait::async_trait]
-impl rgaa_analysis::ResourceFetcher for SameOriginResourceFetcher {
-    async fn fetch(&self, url: &str) -> rgaa_analysis::Result<Vec<u8>> {
-        let resource = self.page.join(url).map_err(|error| {
-            rgaa_analysis::analysis_error("resources", format!("invalid resource URL: {error}"))
-        })?;
-        if resource.scheme() != self.page.scheme()
-            || resource.host_str() != self.page.host_str()
-            || resource.port_or_known_default() != self.page.port_or_known_default()
-            || !resource.username().is_empty()
-            || resource.password().is_some()
-        {
-            return Err(rgaa_analysis::analysis_error(
-                "resources",
-                "resource is outside the audited page origin",
-            ));
-        }
-        let response = self.client.get(resource).send().await.map_err(|error| {
-            rgaa_analysis::analysis_error("resources", format!("resource request failed: {error}"))
-        })?;
-        if !response.status().is_success() {
-            return Err(rgaa_analysis::analysis_error(
-                "resources",
-                format!("resource returned {}", response.status()),
-            ));
-        }
-        if response
-            .content_length()
-            .is_some_and(|size| size > MAX_PAGE_RESOURCE_BYTES)
-        {
-            return Err(rgaa_analysis::analysis_error(
-                "resources",
-                "resource exceeds 20 MiB",
-            ));
-        }
-        let mut stream = response.bytes_stream();
-        let mut bytes = Vec::new();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|error| {
-                rgaa_analysis::analysis_error("resources", format!("resource read failed: {error}"))
-            })?;
-            if bytes.len() as u64 + chunk.len() as u64 > MAX_PAGE_RESOURCE_BYTES {
-                return Err(rgaa_analysis::analysis_error(
-                    "resources",
-                    "resource exceeds 20 MiB",
-                ));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(bytes)
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 async fn run_analysis_on_capture(
     plugin: &dyn rgaa_analysis::AnalysisPlugin,
@@ -872,18 +841,6 @@ async fn run_analysis_on_capture(
     lang_declared: Option<&str>,
     resources: &dyn rgaa_analysis::ResourceFetcher,
 ) -> rgaa_analysis::Result<Vec<rgaa_analysis::Preuve>> {
-    if !plugin.models_optional() {
-        for model in plugin.models() {
-            rgaa_analysis::models::ensure_present(plugin.id(), model)?;
-        }
-    }
-    let options: rgaa_analysis::PluginOptions =
-        serde_json::from_value(options.clone()).map_err(|error| {
-            rgaa_analysis::analysis_error(
-                plugin.id(),
-                format!("options de plugin invalides : {error}"),
-            )
-        })?;
     let capture = rgaa_analysis::PageCapture {
         url,
         dom_snapshot,
@@ -893,7 +850,7 @@ async fn run_analysis_on_capture(
         resources,
         lang_declared,
     };
-    plugin.analyze(&capture, &options).await
+    rgaa_analysis::run_plugin_on_capture(plugin, &capture, options).await
 }
 
 pub struct LazyObscuraBridge {
@@ -1218,12 +1175,23 @@ impl AuditStorageService for NoOpStorageService {
 /// already use, so an audit run from an agent shows up there too.
 pub struct LocalAuditStorage {
     db_path: Result<std::path::PathBuf, String>,
+    read_only: bool,
 }
 
 impl LocalAuditStorage {
     pub fn new(db_path: std::path::PathBuf) -> Self {
         Self {
             db_path: Ok(db_path),
+            read_only: false,
+        }
+    }
+
+    /// `~/.rgaa/audits.db` opened for reading only (migration source): the
+    /// database is never created, initialised or written.
+    pub fn read_only_from_home() -> Self {
+        Self {
+            read_only: true,
+            ..Self::from_home()
         }
     }
 
@@ -1232,6 +1200,7 @@ impl LocalAuditStorage {
     pub fn from_home() -> Self {
         Self {
             db_path: rgaa_local_store::default_db_path().map_err(|e| e.to_string()),
+            read_only: false,
         }
     }
 
@@ -1244,8 +1213,13 @@ impl LocalAuditStorage {
             + 'static,
     ) -> Result<T, String> {
         let path = self.db_path.clone()?;
+        let read_only = self.read_only;
         tokio::task::spawn_blocking(move || {
-            let store = rgaa_local_store::Storage::new(&path)?;
+            let store = if read_only {
+                rgaa_local_store::Storage::open_read_only(&path)?
+            } else {
+                rgaa_local_store::Storage::new(&path)?
+            };
             op(&store)
         })
         .await
@@ -1300,6 +1274,18 @@ impl AuditStorageService for LocalAuditStorage {
         })
     }
 
+    fn append_review_decision<'a>(
+        &'a self,
+        audit_id: &'a str,
+        decision: &'a rgaa_core::ReviewDecision,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        let (audit_id, decision) = (audit_id.to_owned(), decision.clone());
+        Box::pin(async move {
+            self.with_store(move |store| store.append_review_decision(&audit_id, &decision))
+                .await
+        })
+    }
+
     fn save_batch<'a>(
         &'a self,
         batch_id: &'a str,
@@ -1309,6 +1295,23 @@ impl AuditStorageService for LocalAuditStorage {
         let batch_id = batch_id.to_owned();
         Box::pin(async move {
             self.with_store(move |store| store.save_batch(&batch_id, &record, expires_at))
+                .await
+        })
+    }
+
+    fn review_decisions<'a>(
+        &'a self,
+        audit_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<rgaa_core::ReviewDecision>, String>>
+                + Send
+                + 'a,
+        >,
+    > {
+        let audit_id = audit_id.to_owned();
+        Box::pin(async move {
+            self.with_store(move |store| store.review_decisions_for_audit(&audit_id))
                 .await
         })
     }
@@ -1610,6 +1613,110 @@ pub struct ToolServer {
 }
 
 impl ToolServer {
+    /// #1160: the owning account of every stored audit a call targets (see
+    /// [`crate::autorisation::audits_cibles_outil`]), with the action required on each. An
+    /// audit without an `audit_run` binding, or an id that is not stored, counts as `None`.
+    /// A `reaudit` without `reference_audit_id` also resolves the previous audit it would
+    /// compare with, and returns its id so the caller pins it: the tool then reads exactly
+    /// the audit that was checked.
+    pub async fn comptes_des_audits_cibles(
+        &self,
+        tool: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<Option<AuditsCibles>, String> {
+        let Some((ids, action)) = crate::autorisation::audits_cibles_outil(tool, arguments) else {
+            return Ok(None);
+        };
+        let storage = self.storage_service.as_ref();
+        let implicite = matches!(tool, "reaudit" | "a11y.reaudit")
+            && arguments
+                .get("reference_audit_id")
+                .is_none_or(serde_json::Value::is_null);
+        let mut cibles = AuditsCibles {
+            comptes: Vec::with_capacity(ids.len() + 1),
+            action,
+            reference_implicite: None,
+        };
+        for (position, id) in ids.iter().enumerate() {
+            let audit = storage.get_audit(id).await?;
+            cibles.comptes.push(
+                audit
+                    .as_ref()
+                    .and_then(crate::autorisation::compte_de_l_audit)
+                    .map(str::to_owned),
+            );
+            let Some(audit) = audit.filter(|_| implicite && position == 0) else {
+                continue;
+            };
+            if let Some(precedent) = previous_audit_id(storage, &audit.audit_id, &audit.url).await?
+            {
+                let precedent_audit = storage.get_audit(&precedent).await?;
+                cibles.comptes.push(
+                    precedent_audit
+                        .as_ref()
+                        .and_then(crate::autorisation::compte_de_l_audit)
+                        .map(str::to_owned),
+                );
+                cibles.reference_implicite = Some(precedent);
+            }
+        }
+        Ok(Some(cibles))
+    }
+
+    /// #1160: `a11y.list_audits` in identity mode. Only audits bound to an account that
+    /// `visible` admits are listed, newest first; `limit` and `offset` count those audits
+    /// only. An audit without an `audit_run` binding is never listed.
+    pub async fn list_audits_visibles(
+        &self,
+        input: ListAuditsInput,
+        visible: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<Vec<AuditSummaryDto>, ErrorData> {
+        // shortcut: reads every stored audit to find its account; add the account to the
+        // summaries if a history grows past a few thousand audits.
+        const PAGE: usize = 200;
+        self.admit("a11y.list_audits")?;
+        let storage = self.storage_service.as_ref();
+        let failure = |e: String| McpFailure::execution(e).into_error_data();
+        let limit = input.limit.clamp(1, 200);
+        let mut skipped = 0;
+        let mut listed = Vec::new();
+        let mut offset = 0;
+        // Sort key of the last scanned row: a save between two pages shifts OFFSET and
+        // replays rows already scanned, which this skips (same rule as `previous_audit_id`).
+        let mut last: Option<(chrono::DateTime<chrono::Utc>, String)> = None;
+        loop {
+            let page = storage.list_audits(PAGE, offset).await.map_err(failure)?;
+            let full = page.len() == PAGE;
+            for summary in page {
+                let key = (summary.created_at, summary.id.clone());
+                if last.as_ref().is_some_and(|last| &key >= last) {
+                    continue;
+                }
+                last = Some(key);
+                let audit = storage.get_audit(&summary.id).await.map_err(failure)?;
+                if !audit
+                    .as_ref()
+                    .and_then(crate::autorisation::compte_de_l_audit)
+                    .is_some_and(visible)
+                {
+                    continue;
+                }
+                if skipped < input.offset {
+                    skipped += 1;
+                    continue;
+                }
+                listed.push(AuditSummaryDto::from(summary));
+                if listed.len() == limit {
+                    return Ok(listed);
+                }
+            }
+            if !full {
+                return Ok(listed);
+            }
+            offset += PAGE;
+        }
+    }
+
     /// Canonical names declared in the unique registry (#1036).
     #[must_use]
     pub const fn tool_names() -> &'static [&'static str] {
@@ -2158,20 +2265,48 @@ macro_rules! tool_router_impl {
                     &self,
                     request: rmcp::handler::server::wrapper::Parameters<AuditUrlInput>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<AuditUrlResult>, ErrorData> {
-                    self.admit("a11y.audit_url")?;
                     let input = request.0;
+                    // Before `admit` and the crawl: a refused domain consumes no quota (#627).
+                    for feature in input.domain_features() {
+                        if let Err(denial) = self.license.check(feature, 0) {
+                            tracing::info!(feature = feature.as_str(), tier = %denial.tier, "licence refused audit domain");
+                            return Err(denial_error_data_for_tool("a11y.audit_url", &denial));
+                        }
+                    }
+                    if let Some(config) = &input.config {
+                        rgaa_orchestrator::analysis_plugins::verifier_demandes(&config.plugins)
+                            .map_err(|error| McpFailure::invalid(error).into_error_data())?;
+                    }
+                    self.admit("a11y.audit_url")?;
                     let timeout_ms = resolve_audit_url_timeout(input.timeout_ms)
                         .map_err(McpFailure::into_error_data)?;
                     let deadline = tokio::time::Instant::now()
                         + std::time::Duration::from_millis(timeout_ms);
+                    let compte_id = input
+                        .compte_id
+                        .as_deref()
+                        .map(|id| {
+                            uuid::Uuid::parse_str(id.trim())
+                                .map(|id| id.to_string())
+                                .map_err(|_| McpFailure::invalid("compte_id must be a UUID").into_error_data())
+                        })
+                        .transpose()?;
                     let config = input.config.unwrap_or_default().into();
-                    let result = run_audit_with_timeout(
+                    let mut result = run_audit_with_timeout(
                         timeout_ms,
                         self.audit_service
                             .run_audit(&input.url, &config, input.audit_type),
                     )
                         .await
                         .map_err(|e| McpFailure::execution(e).into_error_data())?;
+                    // #1167: the account the HTTP boundary authorized owns the stored audit.
+                    if let Some(compte_id) = compte_id {
+                        result.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(
+                            &result,
+                            ORGANISATION_MONO_AGENCE,
+                            compte_id,
+                        ));
+                    }
                     // A failed save keeps the result in this response and says why
                     // the id is not relisible (ADR 0009, NF-U3).
                     let storage_error = match tokio::time::timeout_at(
@@ -2228,6 +2363,45 @@ macro_rules! tool_router_impl {
                     Ok(rmcp::handler::server::wrapper::Json(
                         results.into_iter().map(AuditSummaryDto::from).collect(),
                     ))
+                }
+
+                #[tool(
+                    name = "a11y.valider_echantillon",
+                    description = "Record the auditor's decision on the page sample proposed for a stored audit (`echantillon_propose` in `get_audit_result`): `decision: accepter` keeps the proposal; `decision: remplacer` replaces it with `urls` and requires a `justification`. The audit itself is never rewritten: the decision is appended to a separate log, tied to the audit_id and to the fingerprint of the audit read. Returns the sample now in force (`etat`: propose, valide, remplace or perime) and `urls_non_auditees`, the retained URLs this audit did not cover. Until a decision is recorded, the declaration states that the sample is not validated. Local storage only for now."
+                )]
+                pub async fn valider_echantillon(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<ValiderEchantillonInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<ValiderEchantillonOutput>, ErrorData> {
+                    self.admit("a11y.valider_echantillon")?;
+                    let input = request.0;
+                    let execution = |e: String| McpFailure::execution(e).into_error_data();
+                    let invalid = |e: String| McpFailure::invalid(e).into_error_data();
+                    let decision = input.decision().map_err(invalid)?;
+                    let audit = self
+                        .storage_service
+                        .get_audit(&input.audit_id)
+                        .await
+                        .map_err(execution)?
+                        .ok_or_else(|| invalid(format!("aucun audit stocké sous l'identifiant {}", input.audit_id)))?;
+                    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                    let decision = rgaa_core::decider_echantillon(&audit, &decision, &input.auteur, &now)
+                        .map_err(|e| invalid(e.to_string()))?;
+                    self.storage_service
+                        .append_review_decision(&audit.audit_id, &decision)
+                        .await
+                        .map_err(execution)?;
+                    let journal = self
+                        .storage_service
+                        .review_decisions(&audit.audit_id)
+                        .await
+                        .map_err(execution)?;
+                    let echantillon = rgaa_core::echantillon_retenu(&audit, &journal);
+                    Ok(rmcp::handler::server::wrapper::Json(ValiderEchantillonOutput {
+                        audit_id: audit.audit_id.clone(),
+                        urls_non_auditees: echantillon.non_auditees(&audit),
+                        echantillon,
+                    }))
                 }
 
                 #[tool(
@@ -3181,5 +3355,10 @@ mod tests {
     fn redaction_does_not_touch_plain_text() {
         let input = "the selector did not match any element";
         assert_eq!(redact(input), input);
+    }
+
+    #[test]
+    fn redaction_handles_non_ascii_after_an_incomplete_scheme() {
+        assert_eq!(redact("api_key=beareé"), "api_key=[REDACTED]");
     }
 }

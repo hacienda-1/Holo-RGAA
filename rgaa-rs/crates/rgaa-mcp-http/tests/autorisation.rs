@@ -90,7 +90,15 @@ async fn spawn_serveur(
     token: Option<&str>,
     identites: Option<&str>,
 ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
-    let app = app_with_auth_complete(AppState::new(test_server()), None, token, identites);
+    spawn_serveur_avec(test_server(), token, identites).await
+}
+
+async fn spawn_serveur_avec(
+    server: ToolServer,
+    token: Option<&str>,
+    identites: Option<&str>,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let app = app_with_auth_complete(AppState::new(server), None, token, identites);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -504,6 +512,463 @@ async fn une_campagne_ne_se_lance_que_sur_un_compte_accorde() {
         "{body}"
     );
 
+    handle.abort();
+    reset_env();
+}
+
+/// Un audit stocké, rattaché au compte `compte` par son `audit_run`, ou sans rattachement.
+fn audit_stocke(id: &str, url: &str, compte: Option<&str>) -> rgaa_core::AuditResult {
+    let mut audit: rgaa_core::AuditResult = serde_json::from_value(json!({
+        "audit_id": id, "url": url, "pages": [],
+        "total_criteria": 0, "passed": 0, "failed": 0, "na": 0,
+        "overall_compliance": 0.0, "taux_global": 0.0, "coverage_percent": 0.0,
+        "automatic_verdict_coverage_percent": 0.0, "test_evidence_coverage_percent": 0.0,
+        "verified_compliance_percent": 0.0, "etat_conformite": "non_conforme",
+        "duration_ms": 1, "audit_complete": true, "audit_type": "complet",
+        "domain_observations": []
+    }))
+    .expect("fixture AuditResult");
+    audit.audit_run =
+        compte.map(|compte| rgaa_core::AuditRun::from_rgaa_result(&audit, "org-1", compte));
+    audit
+}
+
+/// Serveur dont l'historique contient `audits`.
+async fn serveur_avec_audits(audits: &[rgaa_core::AuditResult]) -> (tempfile::TempDir, ToolServer) {
+    use rgaa_mcp::server::{AuditStorageService, LocalAuditStorage};
+    let dossier = tempfile::tempdir().expect("temporary directory");
+    let storage = Arc::new(LocalAuditStorage::new(dossier.path().join("audits.db")));
+    for audit in audits {
+        storage.save_audit(audit).await.expect("save audit");
+    }
+    let server = ToolServer::new(
+        Arc::new(StubAnalyze),
+        Arc::new(RemediationServiceImpl::default()),
+        Arc::new(StubGuided),
+        Arc::new(OrchestrationService::new()),
+        storage,
+    )
+    .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()));
+    (dossier, server)
+}
+
+/// #1160 : un `audit_id` n'est pas une autorisation. La frontière résout le compte de l'audit
+/// stocké et exige un accord du porteur sur ce compte, comme pour un `compte_id` direct.
+#[tokio::test]
+async fn un_audit_stocke_n_est_lu_que_sur_un_compte_accorde() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"revue"}}]"#),
+    );
+    let (_dossier, server) = serveur_avec_audits(&[
+        audit_stocke("audit-b", "https://b.example/", Some(COMPTE_B)),
+        audit_stocke("audit-a1", "https://a.example/", Some(COMPTE_A)),
+        audit_stocke("audit-a2", "https://a.example/", Some(COMPTE_A)),
+        audit_stocke("audit-libre", "https://libre.example/", None),
+    ])
+    .await;
+    let (addr, handle) = spawn_serveur_avec(server, None, Some(IDENTITES)).await;
+
+    // Grant accordé : l'audit du compte A est servi.
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "a11y.get_audit_result",
+        json!({"audit_id": "audit-a1"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert!(body.get("error").is_none(), "{body}");
+
+    // Sans grant : l'audit du compte B, ou celui de A pour bob, est refusé avant distribution.
+    for (jeton, audit) in [(JETON_ALICE, "audit-b"), (JETON_BOB, "audit-a1")] {
+        let (status, body) = tools_call(
+            addr,
+            jeton,
+            "a11y.get_audit_result",
+            json!({"audit_id": audit}),
+        )
+        .await;
+        assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{audit}: {body}");
+        assert!(refuse(&body, "not authorized"), "{body}");
+    }
+
+    // Un audit sans rattachement, ou inconnu, est refusé tant qu'un contrôle par compte est
+    // configuré : aucune décision n'a porté sur ce qu'un enregistrement ultérieur servirait.
+    for audit in ["audit-libre", "audit-inconnu"] {
+        let (status, body) = tools_call(
+            addr,
+            JETON_ALICE,
+            "a11y.get_audit_result",
+            json!({"audit_id": audit}),
+        )
+        .await;
+        assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{audit}: {body}");
+        assert!(refuse(&body, "not bound to a client account"), "{body}");
+    }
+
+    // Le réaudit vérifie chaque audit lu : la référence explicite sur B est refusée…
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "a11y.reaudit",
+        json!({"audit_id": "audit-a2", "reference_audit_id": "audit-b"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+    // … et la référence implicite (l'audit précédent de la même URL, sur A) passe.
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "a11y.reaudit",
+        json!({"audit_id": "audit-a2"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert!(body.get("error").is_none(), "{body}");
+
+    handle.abort();
+    reset_env();
+}
+
+/// #1160 : hors mode identité (jeton partagé), un audit sans rattachement reste lisible.
+#[tokio::test]
+async fn hors_mode_identite_un_audit_stocke_reste_lisible() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    let (_dossier, server) =
+        serveur_avec_audits(&[audit_stocke("audit-libre", "https://libre.example/", None)]).await;
+    let (addr, handle) = spawn_serveur_avec(server, Some("s3cret"), None).await;
+    let (status, body) = tools_call(
+        addr,
+        "s3cret",
+        "a11y.get_audit_result",
+        json!({"audit_id": "audit-libre"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert!(body.get("error").is_none(), "{body}");
+    assert!(body["result"].to_string().contains("audit-libre"), "{body}");
+    handle.abort();
+    reset_env();
+}
+
+/// Tient lieu du crawl : rend `audit_stocke` sans rattachement, un identifiant par appel.
+struct AuditFactice(std::sync::atomic::AtomicUsize);
+
+impl rgaa_mcp::server::AuditOrchestrationService for AuditFactice {
+    fn run_audit(
+        &self,
+        url: &str,
+        _config: &rgaa_core::CrawlConfig,
+        _audit_type: rgaa_core::AuditType,
+    ) -> Pin<
+        Box<dyn std::future::Future<Output = Result<rgaa_core::AuditResult, String>> + Send + '_>,
+    > {
+        let rang = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let audit = audit_stocke(&format!("audit-url-{rang}"), url, None);
+        Box::pin(async move { Ok(audit) })
+    }
+}
+
+/// Serveur dont `audit_url` enregistre réellement ses audits, sans crawl.
+fn serveur_audit_url() -> (tempfile::TempDir, ToolServer) {
+    let dossier = tempfile::tempdir().expect("temporary directory");
+    let storage = Arc::new(rgaa_mcp::server::LocalAuditStorage::new(
+        dossier.path().join("audits.db"),
+    ));
+    let server = ToolServer::new(
+        Arc::new(StubAnalyze),
+        Arc::new(RemediationServiceImpl::default()),
+        Arc::new(StubGuided),
+        Arc::new(AuditFactice(std::sync::atomic::AtomicUsize::new(0))),
+        storage,
+    )
+    .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()));
+    (dossier, server)
+}
+
+/// #1167 : en mode identité, `audit_url` rattache l'audit au compte que la frontière a
+/// autorisé, si bien que son porteur le relit et qu'un porteur sans accord en est refusé.
+#[tokio::test]
+async fn audit_url_rattache_l_audit_au_compte_autorise() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"collecte"}}]"#),
+    );
+    let (_dossier, server) = serveur_audit_url();
+    let (addr, handle) = spawn_serveur_avec(server, None, Some(IDENTITES)).await;
+
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "a11y.audit_url",
+        json!({"url": "https://a.example/", "compte_id": COMPTE_A.to_uppercase()}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    let resume = &body["result"]["structuredContent"];
+    assert_eq!(resume["stored"], true, "{body}");
+    let audit_id = resume["audit_id"].as_str().expect("audit_id").to_owned();
+
+    // Le même porteur relit l'audit, rattaché au compte sous sa forme canonique.
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "a11y.get_audit_result",
+        json!({"audit_id": audit_id}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert_eq!(
+        body["result"]["structuredContent"]["audit_run"]["account_id"], COMPTE_A,
+        "{body}"
+    );
+
+    // Un autre porteur, sans accord sur le compte, ne relit ni ne lance.
+    let (status, body) = tools_call(
+        addr,
+        JETON_BOB,
+        "a11y.get_audit_result",
+        json!({"audit_id": audit_id}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = tools_call(
+        addr,
+        JETON_BOB,
+        "a11y.audit_url",
+        json!({"url": "https://a.example/", "compte_id": COMPTE_A}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+
+    // Sans compte_id, l'audit serait stocké illisible : refusé avant de lancer quoi que ce soit.
+    for alias in ["a11y.audit_url", "audit_url"] {
+        let (status, body) = tools_call(
+            addr,
+            JETON_ALICE,
+            alias,
+            json!({"url": "https://a.example/"}),
+        )
+        .await;
+        assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{alias}: {body}");
+        assert!(refuse(&body, "requires compte_id"), "{body}");
+    }
+
+    handle.abort();
+    reset_env();
+}
+
+/// #1167 : hors mode identité, `audit_url` sans compte_id reste accepté et relisible.
+#[tokio::test]
+async fn hors_mode_identite_audit_url_reste_sans_compte() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    let (_dossier, server) = serveur_audit_url();
+    let (addr, handle) = spawn_serveur_avec(server, Some("s3cret"), None).await;
+    let (status, body) = tools_call(
+        addr,
+        "s3cret",
+        "a11y.audit_url",
+        json!({"url": "https://libre.example/"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    let audit_id = body["result"]["structuredContent"]["audit_id"]
+        .as_str()
+        .expect("audit_id")
+        .to_owned();
+    let (status, body) = tools_call(
+        addr,
+        "s3cret",
+        "a11y.get_audit_result",
+        json!({"audit_id": audit_id}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert!(
+        body["result"]["structuredContent"]["audit_run"].is_null(),
+        "{body}"
+    );
+    handle.abort();
+    reset_env();
+}
+
+fn ids_listes(body: &Value) -> Vec<String> {
+    body["result"]["structuredContent"]
+        .as_array()
+        .unwrap_or_else(|| panic!("liste d'audits : {body}"))
+        .iter()
+        .map(|resume| resume["id"].as_str().expect("id").to_owned())
+        .collect()
+}
+
+/// #1160 : en mode identité, `a11y.list_audits` ne liste que les audits des comptes que le
+/// porteur peut lire ; la pagination compte ces seuls audits, les audits sans compte sont tus.
+#[tokio::test]
+async fn list_audits_ne_liste_que_les_comptes_accordes() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"revue"}}]"#),
+    );
+    let (_dossier, server) = serveur_avec_audits(&[
+        audit_stocke("audit-b", "https://b.example/", Some(COMPTE_B)),
+        audit_stocke("audit-a1", "https://a.example/", Some(COMPTE_A)),
+        audit_stocke("audit-a2", "https://a.example/", Some(COMPTE_A)),
+        audit_stocke("audit-libre", "https://libre.example/", None),
+    ])
+    .await;
+    let (addr, handle) = spawn_serveur_avec(server, None, Some(IDENTITES)).await;
+
+    let (status, body) = tools_call(addr, JETON_ALICE, "a11y.list_audits", json!({})).await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    let mut tous = ids_listes(&body);
+    tous.sort();
+    assert_eq!(tous, ["audit-a1", "audit-a2"], "{body}");
+
+    // limit et offset ne comptent que les audits visibles.
+    let (_, premier) = tools_call(addr, JETON_ALICE, "a11y.list_audits", json!({"limit": 1})).await;
+    let (_, second) = tools_call(
+        addr,
+        JETON_ALICE,
+        "a11y.list_audits",
+        json!({"limit": 1, "offset": 1}),
+    )
+    .await;
+    let mut pages = [ids_listes(&premier), ids_listes(&second)].concat();
+    pages.sort();
+    assert_eq!(pages, ["audit-a1", "audit-a2"]);
+
+    // Sans aucun accord, rien n'est listé.
+    let (status, body) = tools_call(addr, JETON_BOB, "list_audits", json!({})).await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert!(ids_listes(&body).is_empty(), "{body}");
+
+    handle.abort();
+    reset_env();
+}
+
+/// #1160 : hors mode identité, `a11y.list_audits` liste tout, audits sans compte compris.
+#[tokio::test]
+async fn hors_mode_identite_list_audits_liste_tout() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    let (_dossier, server) = serveur_avec_audits(&[
+        audit_stocke("audit-b", "https://b.example/", Some(COMPTE_B)),
+        audit_stocke("audit-libre", "https://libre.example/", None),
+    ])
+    .await;
+    let (addr, handle) = spawn_serveur_avec(server, Some("s3cret"), None).await;
+    let (status, body) = tools_call(addr, "s3cret", "a11y.list_audits", json!({})).await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    let mut ids = ids_listes(&body);
+    ids.sort();
+    assert_eq!(ids, ["audit-b", "audit-libre"], "{body}");
+    handle.abort();
+    reset_env();
+}
+
+/// Attend la fin d'une campagne et rend l'`audit_id` de sa première page.
+async fn audit_du_lot(addr: SocketAddr, jeton: &str, arguments: Value) -> String {
+    let (status, body) = tools_call(addr, jeton, "audit.batch_run", arguments.clone()).await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert!(body.get("error").is_none(), "{body}");
+    let lot = &body["result"]["structuredContent"];
+    let mut statut = json!({"batch_id": lot["batch_id"]});
+    if let Some(compte) = arguments.get("compte_id") {
+        statut["compte_id"] = compte.clone();
+    }
+    for _ in 0..100 {
+        let (_, body) = tools_call(addr, jeton, "audit.batch_status", statut.clone()).await;
+        let etat = &body["result"]["structuredContent"];
+        if etat["state"] != "running" {
+            return etat["urls"][0]["audit_id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("audit_id : {body}"))
+                .to_owned();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("la campagne ne s'est pas terminée");
+}
+
+/// #1160 : `audit.batch_run` rattache chaque audit au compte de la campagne, si bien qu'il est
+/// relisible en mode identité par le porteur de l'accord, et seulement par lui.
+#[tokio::test]
+async fn batch_run_rattache_ses_audits_au_compte() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    std::env::set_var(
+        ACCORDS_ENV,
+        format!(r#"[{{"identite":"alice","compte_id":"{COMPTE_A}","role":"collecte"}}]"#),
+    );
+    let (_dossier, server) = serveur_audit_url();
+    let (addr, handle) = spawn_serveur_avec(server, None, Some(IDENTITES)).await;
+
+    let audit_id = audit_du_lot(
+        addr,
+        JETON_ALICE,
+        // Une IP publique littérale : la garde SSRF du lot ne résout aucun DNS.
+        json!({"urls": ["https://93.184.216.34/a"], "compte_id": COMPTE_A.to_uppercase()}),
+    )
+    .await;
+    let (status, body) = tools_call(
+        addr,
+        JETON_ALICE,
+        "a11y.get_audit_result",
+        json!({"audit_id": audit_id}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert_eq!(
+        body["result"]["structuredContent"]["audit_run"]["account_id"], COMPTE_A,
+        "{body}"
+    );
+    let (status, body) = tools_call(
+        addr,
+        JETON_BOB,
+        "a11y.get_audit_result",
+        json!({"audit_id": audit_id}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+
+    handle.abort();
+    reset_env();
+}
+
+/// #1160 : hors mode identité, une campagne sans compte stocke ses audits sans rattachement.
+#[tokio::test]
+async fn hors_mode_identite_batch_run_reste_sans_compte() {
+    let _garde = ENV.lock().await;
+    reset_env();
+    let (_dossier, server) = serveur_audit_url();
+    let (addr, handle) = spawn_serveur_avec(server, Some("s3cret"), None).await;
+    let audit_id = audit_du_lot(
+        addr,
+        "s3cret",
+        json!({"urls": ["https://93.184.216.34/libre"]}),
+    )
+    .await;
+    let (status, body) = tools_call(
+        addr,
+        "s3cret",
+        "a11y.get_audit_result",
+        json!({"audit_id": audit_id}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert!(
+        body["result"]["structuredContent"]["audit_run"].is_null(),
+        "{body}"
+    );
     handle.abort();
     reset_env();
 }

@@ -1,1 +1,6 @@
-<!doctype html><html lang="fr"><body><button aria-expanded="false" aria-controls="help">Aide</button><div id="help" role="tooltip">Aide disponible au clavier</div></body></html>
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Test 12.11 - contenu additionnel au survol et au focus</title></head><body><main><h1>Critère 12.11</h1><button type="button" id="t" aria-describedby="help">Aide</button><div id="help" role="tooltip" hidden>Aide disponible au clavier</div></main><script>
+var t=document.getElementById('t'),h=document.getElementById('help');
+function show(){h.removeAttribute('hidden')}function hide(){h.setAttribute('hidden','')}
+t.addEventListener('mouseenter',show);t.addEventListener('focus',show);t.addEventListener('blur',hide);
+document.addEventListener('keydown',function(e){if(e.key==='Escape')hide()});
+</script></body></html>

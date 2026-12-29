@@ -96,7 +96,7 @@ fn decided(id: &str, verified: CriterionStatus) -> CriterionResult {
             author: "relecteur".into(),
             reviewed_at: "2026-12-24T10:00:00Z".into(),
             reason: "constaté".into(),
-            evidence: Vec::new(),
+            evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:abc")],
             qualification: None,
         }],
     }

@@ -22,28 +22,22 @@ suffirait. C'est une estimation, pas un engagement.
 
 ## Ce que le pipeline exécute réellement
 
-Être déclaré dans `mechanisms.toml` ne suffit pas pour qu'un mécanisme tourne.
-Le pipeline (`rgaa-orchestrator/src/pipeline.rs`) n'exécute un snippet JS de
-`plan_snippets.rs` que si la route du critère cite `gapfix-<critère>`
-(`routed_gap_fix_snippets`), et n'admet un résultat axe que si elle cite
-`axe-<critère>` (`admit_routed_results`). La comparaison site (12.1, 12.2,
-12.4, 12.5) ne dépend que du type d'audit. État au moment de la rédaction :
+Être déclaré dans `mechanisms.toml` ne suffit pas pour qu'un mécanisme tourne :
+il faut qu'une route de `test_routes.json` le cite. Le pipeline
+(`rgaa-orchestrator/src/pipeline.rs`) n'exécute le snippet JS d'un critère
+(`plan_snippets.rs`) que si une route du critère cite `gapfix-<critère>` ou l'un
+des `probe-*` portés par ce snippet (`SNIPPET_PROBES`, `gap_fix_is_routed`), et
+n'admet un résultat axe que si elle cite `axe-<critère>` (`admit_routed_results`).
+La comparaison site (12.1, 12.2, 12.4, 12.5) ne dépend que du type d'audit.
 
-- **exécutés** : `gapfix-10-12` et `axe-10-12` (10.12), `gapfix-11-11`
-  (11.11), l'observation clavier `probe-12-8-tab-order` / `probe-12-9-keyboard-trap`
-  (12.8, 12.9), l'inventaire des écouteurs `probe-*-listener-inventory`
-  (12.10, 13.10, 13.11, 13.12), les quatre comparaisons `site-*` ;
-- **déclarés mais non exécutés** (aucune route ne les cite) : les sondes de
-  1.6, 3.3, 4.12, 4.13, 8.7, 10.9, 10.13, 11.3, 11.8, 12.11 et 13.3 ; le
-  balayage `keydown` de 4.12 et 12.9 (inclus dans leurs snippets) ; les
-  seconds mécanismes `probe-12-10-single-key-shortcuts`,
-  `probe-13-10-gesture-alternatives`, `probe-13-11-pointer-cancellation`,
-  `probe-13-12-motion-alternative` ; les règles axe `axe-3-3`, `axe-12-1`,
-  `axe-12-4`, `axe-12-8` (résultats écartés).
-
-Pour ces critères non raccordés, le verdict vient du repli du pipeline (Holo
-ou `NeedsReview`), pas de la sonde décrite ci-dessous. Les colonnes
-« Pourquoi partielle » décrivent ce que la sonde ferait une fois routée.
+Depuis #1140, toutes les sondes et règles axe décrites ici sont routées : les
+sondes de 1.6, 3.3, 4.12, 4.13, 8.7, 10.9, 10.13, 11.3, 11.8, 12.11 et 13.3, le
+balayage `keydown` de 4.12 et 12.9, les seconds mécanismes de 12.10 et
+13.10–13.12, et `axe-3-3`, `axe-12-1`, `axe-12-4`, `axe-12-8`. Elles restent
+`partial` : aucune ne produit de `Pass`. Le test
+`every_registered_mechanism_is_routed_or_a_listed_exception` fait échouer la CI
+si un mécanisme actif (hors `site`) n'est cité par aucune route sans figurer dans
+sa liste d'exceptions (mécanismes hors de ce document, pas encore routés).
 
 ## Thèmes 1 à 4 : images, couleurs, médias
 
@@ -51,7 +45,7 @@ ou `NeedsReview`), pas de la sonde décrite ci-dessous. Les colonnes
 |---|---|---|---|---|
 | 1.6 | `probe-1-6-long-description-candidates` (review) | La sonde inventorie les descriptions détaillées candidates (`longdesc`, `aria-describedby`, lien ou bloc adjacent, `<details>`). | Décider si l'image a *besoin* d'une description détaillée (graphique, schéma) et si celle trouvée est pertinente. | non |
 | 3.3 | `axe-3-3` (fail), `probe-3-3-graphic-contrast` (review) | `color-contrast` d'axe ne mesure que le texte (#256) ; la sonde relève les couleurs des bordures, icônes et focus. | Identifier quels éléments graphiques portent l'information, et mesurer le ratio sur le rendu (pixels), pas seulement sur les styles calculés. | partiel |
-| 4.12 | `probe-4-12-nontemporal-keyboard-control` (fail, review), `probe-4-12-keydown-sweep` (fail) | Les sondes détectent un contrôle absent au clavier ou un `keydown` annulable bloquant. | Prouver que chaque fonction du média non temporel est contrôlable ; les pièges par refocus asynchrone restent hors de portée (#264). | possible |
+| 4.12 | `probe-4-12-nontemporal-keyboard-control` (fail, review), `probe-4-12-keydown-sweep` (fail) | `criterion_4_12_keyboard_coverage` vérifie sous Obscura qu'un `keydown` Tab annulé par un média produit `Fail` et qu'un balayage propre reste `NeedsReview`. | Prouver que chaque fonction du média non temporel est contrôlable ; le balayage synthétique ne prouve pas toutes les interactions clavier, et les pièges par refocus asynchrone restent hors de portée (la sonde de #802 ne couvre que 12.9). | possible |
 | 4.13 | `probe-4-13-media-accessibility-inventory` (review) | Inventaire des lecteurs et de leurs attributs ARIA (nom, rôle, état). | Compatibilité réelle avec les technologies d'assistance des lecteurs personnalisés : un essai avec lecteur d'écran. | non |
 
 ## Thèmes 8 à 10 : langue, présentation
@@ -85,7 +79,7 @@ directement est conservé et les autres résultats deviennent `NeedsReview`
 | 12.4 | `axe-12-4` (fail), `site-12-4-sitemap-access` (fail, review) | Règles axe mono-page (#256) ; présence et place du lien « plan du site » sur les pages crawlées. | Couverture de tout l'ensemble de pages ; vérifier que la page cible est bien un plan du site à jour. | partiel |
 | 12.5 | `site-12-5-search-access` (fail, review) | Compare l'accès au champ de recherche sur les pages crawlées (#270). | Couverture de tout l'ensemble de pages. | partiel |
 | 12.8 | `axe-12-8` (review, plafonné #279), `probe-12-8-tab-order` (review) | `tabindex > 0` n'est qu'un indice ; la sonde compare la séquence de tabulation aux coordonnées. | Juger que l'ordre est « cohérent » au regard de la lecture visuelle, notamment en mise en page multicolonne. | non |
-| 12.9 | `probe-12-9-keyboard-trap` (review, fail), `probe-12-9-keydown-sweep` (fail) | Tabulation répétée et balayage des `keydown` annulables. | Les pièges par refocus asynchrone (#264, ouverte), et la distinction avec une modale qui retient légitimement le focus. | possible |
+| 12.9 | `probe-12-9-keyboard-trap` (review, fail), `probe-12-9-keydown-sweep` (fail), `probe-12-9-refocus-trap` (fail) | Tabulation répétée, balayage des `keydown` annulables et, après chargement, déplacement du focus vers le focusable suivant puis précédent pour repérer un refocus asynchrone (#802). | Le refocus n'est observé que pendant ~100 ms par élément et sur 40 focusables au plus ; la vraie touche Tab n'est pas simulée par Obscura ; la distinction avec une modale qui retient légitimement le focus reste humaine. | possible |
 | 12.10 | `probe-12-10-listener-inventory` (review), `probe-12-10-single-key-shortcuts` (review) | Inventorie les écouteurs `keydown`/`keypress` (#272) et les raccourcis à une touche. | Prouver qu'un raccourci est désactivable, reconfigurable ou actif seulement au focus : essai réel. | partiel |
 | 12.11 | `probe-12-11-supplemental-keyboard-access` (review) | Contrôle statique : inventorie les déclencheurs candidats (`aria-haspopup`, `aria-expanded`, `title`, `data-tooltip`, `role="tooltip"`) ; ne vérifie pas leur atteignabilité. | Tester au clavier l'atteignabilité du contenu, le déplacement vers lui et sa fermeture. | possible |
 
@@ -98,11 +92,34 @@ directement est conservé et les autres résultats deviennent `NeedsReview`
 | 13.11 | `probe-13-11-listener-inventory` (review), `probe-13-11-pointer-cancellation` (review) | Repère les actions sur `mousedown`/`pointerdown`/`touchstart` (#272). | Prouver que l'action est annulable ou réversible : essai réel. | partiel |
 | 13.12 | `probe-13-12-listener-inventory` (review), `probe-13-12-motion-alternative` (review) | Repère `devicemotion`, `deviceorientation` et accéléromètre (#272). | Prouver qu'une alternative d'interface équivalente existe et que la détection de mouvement se désactive. | non |
 
+## Sondes comportementales sous Obscura (#501)
+
+Ce que des interactions synthétiques (focus, `keydown` Échap, `mouseenter`,
+`pointerdown`/`pointermove`/`touchmove`/`mousedown`, jamais `click`) permettent
+d'observer honnêtement sous Obscura 0.2.4, sur des fixtures sans action métier.
+Preuve : `rgaa-rs/crates/rgaa-obscura/tests/criterion_behavioural_probes_coverage.rs`
+(job `E2E (navigateur)`), qui vérifie aussi qu'aucune interaction n'a produit de
+navigation, de soumission, de requête réseau, de fenêtre, d'écriture d'historique,
+de stockage ou d’écriture de cookie (instrumentation de la page et journal du serveur de fixtures).
+
+| Scénario | Fixtures | Classement | Ce qui est observé / limite |
+|---|---|---|---|
+| Annulation clavier : sortie Échap d'une modale | `12.9-modal-escape-exit-pass` | **démontré sous Obscura** | La modale disparaît au `keydown` Échap synthétique. Le verdict 12.9 reste à #264 (`probe-12-9-*`). |
+| Annulation clavier : navigation Tab native | — | **review seulement** | Limite déclarée : Obscura n'a pas de navigation Tab native ; elle n'est pas simulée. Le parcours borné de 12.9 passe par CDP (#264). |
+| Survol/focus 12.11 : apparition au survol | `12.11-keyboard-access-pass` / `-fail` | **démontré sous Obscura** | Seulement pour un affichage piloté par `mouseenter` en JavaScript ; un `:hover` purement CSS n'est pas déclenché par un événement synthétique. |
+| Survol/focus 12.11 : atteignabilité au focus | `12.11-keyboard-access-pass` / `-fail` | **démontré sous Obscura**, avec une limite | Le contenu apparaît au focus dans la seule variante conforme. Limite : `focus()` d'Obscura 0.2.4 focalise aussi un `span` sans `tabindex` (un navigateur le refuse) ; l'atteignabilité se lit donc sur `tabIndex >= 0`, pas sur `document.activeElement`. |
+| Survol/focus 12.11 : sortie Échap | `12.11-keyboard-access-pass` | **démontré sous Obscura** | Le contenu se masque au `keydown` Échap. |
+| Gestes 13.10/13.11 : signal `pointerdown`/`pointermove`/`touchmove`/`mousedown` | `13.10-gesture-alternative-*`, `13.10-listener-inventory-fail`, `13.11-pointer-cancel-*`, `13.11-listener-inventory-fail` | **démontré sous Obscura** (signal), **review seulement** (équivalence) | Les événements sont reçus sans navigation, même sur `13.11-pointer-cancel-fail` dont le `onclick` navigue. L'équivalence fonctionnelle d'une alternative n'est pas prouvée : les mécanismes restent `partial` / `review`. |
+
+Aucun scénario n'est classé **Chrome requis** : rien n'est donc déclaré
+`engine = "chrome"`. Une capacité qui s'avérerait indisponible sous Obscura serait
+d'abord documentée ici avec une fixture comparative Chrome (#502).
+
 ## Suivi
 
-La checklist de suivi est sur l'issue #799 (une case par critère). Parmi les
-issues citées dans les tableaux, seule #264 (pièges clavier par refocus
-asynchrone, 4.12 et 12.9) reste ouverte.
+La checklist de suivi est sur l'issue #799 (une case par critère). Les pièges
+clavier par refocus asynchrone sont repérés pour 12.9 depuis #802 ; pour 4.12,
+ils restent une limite connue.
 
 Passer un critère en « Couvert » demande, dans l'ordre :
 

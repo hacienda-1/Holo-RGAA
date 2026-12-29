@@ -25,6 +25,10 @@ pub struct ReouvertureArgs {
     /// Descend dans les sous-dossiers avec `--all`, sans suivre les liens vers des dossiers.
     #[clap(long)]
     pub recursive: bool,
+    /// Ne retient que les audits datés de ce mois (`AAAA-MM`) : la liste mensuelle
+    /// des priorités. Un audit sans date est écarté avec un avis.
+    #[clap(long, value_name = "AAAA-MM")]
+    pub mois: Option<String>,
     /// Fichier de l'export JSON (par défaut la sortie standard).
     #[clap(long, value_name = "PATH")]
     pub output: Option<PathBuf>,
@@ -45,6 +49,13 @@ impl ReouvertureArgs {
         }
         if self.recursive && !self.all {
             return Err(CliError::invalid_input("--recursive ne sert qu'avec --all"));
+        }
+        if let Some(mois) = &self.mois {
+            if !rgaa_report::reouverture::mois_valide(mois) {
+                return Err(CliError::invalid_input(format!(
+                    "--mois attend AAAA-MM, reçu '{mois}'"
+                )));
+            }
         }
         Ok(())
     }
@@ -147,8 +158,23 @@ pub fn run(args: ReouvertureArgs) -> Result<i32, CliError> {
         vec![read_bundle(path)?]
     };
 
-    let references: Vec<&AuditBundle> = bundles.iter().collect();
-    let json = rgaa_report::reouverture::export_reouverture_json(&references)
+    let references: Vec<&AuditBundle> = match &args.mois {
+        Some(mois) => bundles
+            .iter()
+            .filter(|bundle| {
+                let garde = rgaa_report::reouverture::est_du_mois(bundle, mois);
+                if !garde && rgaa_report::reouverture::date_audit(bundle).is_none() {
+                    eprintln!(
+                        "avis : audit '{}' écarté de --mois, il ne porte aucune date",
+                        bundle.audit_id
+                    );
+                }
+                garde
+            })
+            .collect(),
+        None => bundles.iter().collect(),
+    };
+    let json = rgaa_report::reouverture::export_reouverture_json(&references, args.mois.as_deref())
         .map_err(|error| CliError::execution(error.to_string()))?;
     match &args.output {
         Some(path) => fs::write(path, json).map_err(|error| {

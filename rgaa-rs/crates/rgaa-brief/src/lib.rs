@@ -3,7 +3,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use chrono::NaiveDate;
+use rgaa_catalogue::Catalogue;
 use rgaa_core::AuditBundle;
+use rgaa_opportunites::forfait::{BaseCompetences, ErreurForfait, Forfait, Forfaits};
 use rgaa_opportunites::Opportunite;
 
 /// Données minimales d'un compte nécessaires à l'assemblage du brief.
@@ -63,6 +65,8 @@ pub struct Brief {
     /// `None` au premier passage afin de distinguer l'absence de comparaison d'une liste vide.
     pub ecarts: Option<Vec<Ecart>>,
     pub opportunites: Vec<Opportunite>,
+    /// `None` tant que [`Brief::avec_forfaits`] n'a pas été appelé.
+    pub forfaits: Option<Vec<Forfait>>,
     pub questions: Vec<Question>,
 }
 
@@ -106,6 +110,7 @@ pub fn assemble(
             .take(3)
             .cloned()
             .collect(),
+        forfaits: None,
         questions,
     }
 }
@@ -131,6 +136,26 @@ pub fn assemble_from_bundles(
 }
 
 impl Brief {
+    /// Propose un forfait par opportunité retenue ; seul le prix validé du catalogue est repris (R9, DC-5).
+    ///
+    /// # Errors
+    ///
+    /// [`ErreurForfait::OffreNonCitable`] si l'offre d'une opportunité est absente du catalogue ou non
+    /// validée.
+    #[must_use = "le brief complété doit être utilisé"]
+    pub fn avec_forfaits(
+        mut self,
+        catalogue: &Catalogue,
+        base: Option<&BaseCompetences>,
+    ) -> Result<Self, ErreurForfait> {
+        self.forfaits = Some(Forfaits::depuis_opportunites(
+            &self.opportunites,
+            catalogue,
+            base,
+        )?);
+        Ok(self)
+    }
+
     /// Produit un rendu Markdown stable pour une même entrée.
     #[must_use]
     pub fn to_markdown(&self) -> String {
@@ -215,6 +240,44 @@ impl Brief {
                 ));
             }
             out.push('\n');
+        }
+        if let Some(forfaits) = &self.forfaits {
+            out.push_str("\n## Forfaits proposés\n");
+            if forfaits.is_empty() {
+                out.push_str("\nAucun forfait : aucune opportunité retenue.\n");
+            }
+            for forfait in forfaits {
+                out.push_str(&format!(
+                    "\n- **{}** ({}) ; actif : {}",
+                    markdown_text(&forfait.intitule),
+                    markdown_text(&forfait.unite),
+                    markdown_text(&forfait.actif)
+                ));
+                match &forfait.prix {
+                    Some(prix) => out.push_str(&format!(
+                        " ; prix catalogue : {}–{} {}",
+                        prix.minimum,
+                        prix.maximum,
+                        markdown_text(&prix.devise)
+                    )),
+                    None => out.push_str(" ; prix catalogue : non renseigné ou non validé"),
+                }
+                match &forfait.competences {
+                    None => {}
+                    Some(competences) if competences.is_empty() => {
+                        out.push_str(" ; compétences : aucune disponible")
+                    }
+                    Some(competences) => out.push_str(&format!(
+                        " ; compétences : {}",
+                        competences
+                            .iter()
+                            .map(|c| markdown_text(c))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )),
+                }
+                out.push('\n');
+            }
         }
         out.push_str("\n## Questions à poser\n");
         if !self.questions.is_empty() {
@@ -570,6 +633,51 @@ mod tests {
         )
         .opportunites
         .is_empty());
+    }
+
+    #[test]
+    fn brief_final_propose_les_forfaits_au_prix_du_catalogue() {
+        let mut op = opportunite("audit", 101);
+        // Prix porté par l'opportunité : il ne doit jamais apparaître dans le forfait.
+        op.prix.as_mut().unwrap().minimum = 999;
+        let catalogue = Catalogue {
+            offres: vec![opportunite("audit", 101).offre],
+        };
+        let base = BaseCompetences {
+            competences: vec![rgaa_opportunites::forfait::Competence {
+                id: "auditeur-rgaa".into(),
+                offres: vec!["audit".into()],
+                disponibles: 1,
+            }],
+        };
+        let passage = Passage {
+            date: date(1),
+            constats: vec![],
+        };
+        let brief = assemble_test(&compte(false, true), &passage, None, &[op]);
+        assert!(!brief.to_markdown().contains("Forfaits proposés"));
+        let brief = brief
+            .avec_forfaits(&catalogue, Some(&base))
+            .expect("offre citable");
+        let markdown = brief.to_markdown();
+        assert!(markdown.contains(
+            "## Forfaits proposés\n\n- **audit** (unité-fixture) ; actif : site-fixture ; prix catalogue : 101–102 EUR-fixture ; compétences : auditeur-rgaa\n"
+        ));
+        let section = markdown
+            .split("## Forfaits proposés")
+            .nth(1)
+            .expect("section forfaits");
+        assert!(!section.contains("999"));
+        assert_eq!(
+            assemble_test(
+                &compte(false, true),
+                &passage,
+                None,
+                &[opportunite("hors-catalogue", 1)]
+            )
+            .avec_forfaits(&catalogue, None),
+            Err(ErreurForfait::OffreNonCitable("hors-catalogue".into()))
+        );
     }
 
     #[test]

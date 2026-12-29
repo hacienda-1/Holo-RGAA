@@ -28,8 +28,12 @@ pub fn generate_html_report_with_brand(
             .as_deref()
             .filter(|value| !value.trim().is_empty())
             .unwrap_or("navigateur non enregistré"),
+        &super::criteres_indisponibles(bundle).join(", "),
         brand,
     );
+    if let Some(brand) = brand {
+        html.push_str(&brand.header_details_html());
+    }
     write_html_summary(&mut html, bundle);
     if !bundle.pages.is_empty() || !bundle.site_criteria.is_empty() {
         write_html_stats(&mut html, &bundle.summary);
@@ -40,6 +44,9 @@ pub fn generate_html_report_with_brand(
     crate::environnements::write_html_environnements(&mut html, bundle);
     crate::non_conformity::write_html_non_conformities(&mut html, bundle);
     write_html_all_criteria(&mut html, bundle);
+    if let Some(brand) = brand {
+        html.push_str(&brand.closing_details_html());
+    }
     // White label: the vendor name only signs unbranded reports.
     write_html_footer(&mut html, brand.map_or(" par Holo-RGAA", |_| ""));
     html
@@ -143,6 +150,7 @@ fn write_html_header(
     url: &str,
     audit_type: AuditType,
     navigateur: &str,
+    indisponibles: &str,
     brand: Option<&CabinetBrand>,
 ) {
     write_document_start(html, &format!("RGAA Audit Report - {audit_id}"), brand);
@@ -153,6 +161,7 @@ fn write_html_header(
             <p class="meta">ID: {} | URL: {}</p>
             <p class="meta">Type d'audit : {} ({} critères){}</p>
             <p class="meta">Navigateur : {}</p>
+            <p class="meta">Critères indisponibles (moteur absent) : {}</p>
         </header>
         <main>"#,
         brand
@@ -165,7 +174,12 @@ fn write_html_header(
         audit_type
             .partial_notice()
             .map_or_else(String::new, |notice| format!(" — {notice}")),
-        escape_html(navigateur)
+        escape_html(navigateur),
+        if indisponibles.is_empty() {
+            "aucun".to_string()
+        } else {
+            escape_html(indisponibles)
+        }
     );
 }
 
@@ -307,7 +321,11 @@ fn write_html_provenance(html: &mut String, bundle: &AuditBundle) {
             escape_html(&entry.observed_at),
             entry.status,
             escape_html(entry.evidence_ref.as_deref().unwrap_or("aucune")),
-            if entry.counts_toward_scores() { "oui" } else { "non" },
+            if entry.counts_toward_scores() {
+                "oui"
+            } else {
+                "non"
+            },
             entry
                 .incompleteness_reason
                 .as_deref()
@@ -933,6 +951,38 @@ mod tests {
         });
         let html = generate_html_report(&bundle);
         assert!(html.contains("moteur absent"));
+    }
+
+    /// #502 : les critères laissés en `NeedsReview` faute de moteur sont listés en tête.
+    #[test]
+    fn unavailable_criteria_are_listed_in_the_report_header() {
+        use crate::format::ReportFormat;
+        let mut bundle = sample_bundle();
+        for format in [ReportFormat::Markdown, ReportFormat::Html] {
+            let output = crate::report::render(&bundle, format).expect("report");
+            assert!(
+                output.contains("Critères indisponibles (moteur absent) : aucun"),
+                "{format:?}: {output}"
+            );
+        }
+        let mut site = criterion("5.7", CriterionStatus::NeedsReview);
+        site.justification = Some("gap-fix review: moteur absent: chrome requis par x".into());
+        bundle.site_criteria.push(site);
+        for format in [ReportFormat::Markdown, ReportFormat::Html] {
+            let output = crate::report::render(&bundle, format).expect("report");
+            assert!(
+                output.contains("Critères indisponibles (moteur absent) : 5.7"),
+                "{format:?}: {output}"
+            );
+        }
+        let json: serde_json::Value = serde_json::from_str(
+            &crate::report::render(&bundle, ReportFormat::Json).expect("json"),
+        )
+        .expect("json parses");
+        assert_eq!(
+            json["report_properties"]["criteres_indisponibles"],
+            serde_json::json!(["5.7"])
+        );
     }
 
     #[test]

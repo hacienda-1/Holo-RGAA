@@ -152,10 +152,15 @@ fn validated_run(
     let trusted =
         trusted.ok_or_else(|| McpFailure::invalid("liaison de l'audit run non résolue"))?;
     let binding = &trusted.binding;
+    // validate_binding also refuses a provenance entry bound to another account (#1043).
     if run.run_id != binding.run_id
-        || run.organization_id != binding.organization_id
-        || run.account_id != binding.account_id
-        || run.asset_id != binding.asset_id
+        || run
+            .validate_binding(
+                &binding.organization_id,
+                &binding.account_id,
+                &binding.asset_id,
+            )
+            .is_err()
     {
         return Err(McpFailure::invalid("liaison de l'audit run non autorisée"));
     }
@@ -866,6 +871,14 @@ mod tests {
             .await
             .expect("fixture replay");
         assert_eq!(first, second);
+        let mut foreign = first["audit_run"].clone();
+        foreign["provenance"][0]["account_id"] = serde_json::json!("other-account");
+        let mut replay = capture_vide();
+        replay.audit_run = Some(foreign);
+        let error = rgesn_audit_run(replay, &bridge, Some(registered()))
+            .await
+            .expect_err("foreign observation in a trusted run");
+        assert!(format!("{error:?}").contains("non autorisée"));
         assert_eq!(first["audit_run"]["account_id"], "account-fixture");
         // Capture vide : absence de preuve (et non non-applicabilité), avec son motif.
         let provenance = &first["audit_run"]["provenance"][0];

@@ -924,6 +924,45 @@ mod request_side_authorization {
         }
     }
 
+    /// Validating the sample appends a decision to an audit: same guard as the history.
+    #[tokio::test]
+    async fn validating_the_sample_requires_the_token() {
+        let (addr, handle) = spawn_guarded(None, Some("s3cret")).await;
+        let response = reqwest::Client::new()
+            .post(format!("http://{addr}/mcp"))
+            .json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "a11y.valider_echantillon", "arguments": {
+                    "audit_id": "fixture", "decision": "accepter", "auteur": "a"
+                }}
+            }))
+            .send()
+            .await
+            .expect("post");
+        assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+        let body: serde_json::Value = response.json().await.expect("json");
+        assert!(body.get("result").is_none(), "{body}");
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn validating_the_sample_requires_authentication_without_a_server_token() {
+        let (addr, handle) = spawn_guarded(None, None).await;
+        let response = reqwest::Client::new()
+            .post(format!("http://{addr}/mcp"))
+            .json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "a11y.valider_echantillon", "arguments": {
+                    "audit_id": "fixture", "decision": "accepter", "auteur": "a"
+                }}
+            }))
+            .send()
+            .await
+            .expect("post");
+        assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+        handle.abort();
+    }
+
     /// The SSE stream leaks audit progress, so it is behind the same guard
     /// as the JSON-RPC endpoint rather than open beside it.
     #[tokio::test]

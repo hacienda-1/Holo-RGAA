@@ -7,7 +7,10 @@
 #   - `legacy = false` => fixtures présentes dans `rgaa-test-corpus/criteria/`
 #     (une paire `-pass`/`-fail`, ou une paire par test si `complete`) ;
 #   - toute règle axe citée existe dans axe-core ;
-#   - aucun mécanisme actif sans entrée ici.
+#   - aucun mécanisme actif sans entrée ici ;
+#   - `engine = "chrome"` => `[mechanism.chrome_proof]` (fixture listée et présente,
+#     test de divergence, justification) ; sans Chrome, le critère reste `NeedsReview`
+#     avec la raison `moteur absent` (#502).
 # `legacy = true` : hérité, exempté de fixtures. Les critères sans mécanisme
 # (anciennes entrées `partial` à `axe_rules: []`) n'apparaissent pas : ils
 # retombent dans le repli du pipeline.
@@ -81,7 +84,7 @@ criterion = "3.3"
 kind      = "axe-native"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2", "3", "4"]
 outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
@@ -415,7 +418,7 @@ criterion = "12.1"
 kind      = "axe-native"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1"]
 outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
@@ -428,7 +431,7 @@ criterion = "12.4"
 kind      = "axe-native"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2", "3"]
 outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
@@ -514,7 +517,7 @@ criterion = "12.8"
 kind      = "axe-native"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2"]
 outcomes  = ["review"]
 fixtures  = ["12.8-tab-order-pass", "12.8-tab-order-fail", "12.8-focus-order-pass", "12.8-focus-order-fail"]
 legacy    = false
@@ -885,6 +888,20 @@ fixtures  = ["13.12-listener-inventory-pass", "13.12-listener-inventory-fail"]
 legacy    = false
 
 [[mechanism]]
+id        = "probe-10-11-reflow-render"
+criterion = "10.11"
+kind      = "js-behavioural"
+engine    = "obscura"
+coverage  = "partial"
+# Page re-rendered at 320x256 (Emulation.setDeviceMetricsOverride): horizontal scroll caused by
+# ordinary content is the fail; scroll caused only by tables, code, media or maps is review
+# (two-dimensional exemption). Never passes: test 2 and clipped content stay unproven (#802).
+tests     = ["1"]
+outcomes  = ["fail", "review"]
+fixtures  = ["10.11-reflow-pass", "10.11-reflow-fail", "10.11-reflow-exempt-review"]
+legacy    = false
+
+[[mechanism]]
 id        = "probe-13-9-orientation-render"
 criterion = "13.9"
 kind      = "js-behavioural"
@@ -932,6 +949,23 @@ coverage  = "partial"
 tests     = []
 outcomes  = ["review"]
 fixtures  = ["13.7-flashes-pass", "13.7-flashes-fail"]
+legacy    = false
+
+[[mechanism]]
+id        = "media-13-7-flash"
+criterion = "13.7"
+# A page hook (like 13.1/13.8), not a gap-fix snippet: its fixtures are classified under
+# Obscura by rgaa-obscura/tests/criterion_13_7_flash_coverage.rs, not fixture_classification.
+kind      = "js-behavioural"
+engine    = "obscura"
+coverage  = "partial"
+# GIF/APNG fetched inside Obscura and decoded offline: more than 3 flashes per second on at
+# least 21 824 px is the fail (#273). CSS (@keyframes, animation-*) or script (Element.animate)
+# animation is only detected: review "animation détectée", never fail. Video is not decoded
+# (ffmpeg would be a new system dependency). Never pass.
+tests     = ["1", "2", "3"]
+outcomes  = ["fail", "review"]
+fixtures  = ["13.7-media-flash-fail", "13.7-media-flash-apng-fail", "13.7-media-flash-pass", "13.7-media-flash-static-pass", "13.7-media-flash-css-review", "13.7-flashes-pass"]
 legacy    = false
 
 [[mechanism]]
@@ -1153,7 +1187,7 @@ criterion = "1.6"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 outcomes  = ["review"]
 fixtures  = ["1.6-long-description-pass", "1.6-long-description-fail"]
 legacy    = false
@@ -1164,7 +1198,7 @@ criterion = "3.3"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2", "3", "4"]
 outcomes  = ["review"]
 fixtures  = ["3.3-graphic-contrast-pass", "3.3-graphic-contrast-fail"]
 legacy    = false
@@ -1175,7 +1209,7 @@ criterion = "8.7"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1"]
 outcomes  = ["review"]
 fixtures  = ["8.7-language-change-pass", "8.7-language-change-fail"]
 legacy    = false
@@ -1186,7 +1220,7 @@ criterion = "11.3"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2"]
 outcomes  = ["fail", "review"]
 fixtures  = ["11.3-label-match-pass", "11.3-label-match-fail"]
 legacy    = false
@@ -1197,7 +1231,7 @@ criterion = "11.8"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2", "3"]
 outcomes  = ["review"]
 fixtures  = ["11.8-list-groups-pass", "11.8-list-groups-fail"]
 legacy    = false
@@ -1208,7 +1242,7 @@ criterion = "13.3"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1"]
 outcomes  = ["review"]
 fixtures  = ["13.3-document-download-pass", "13.3-document-download-fail"]
 legacy    = false
@@ -1219,7 +1253,7 @@ criterion = "4.12"
 kind      = "js-behavioural"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2"]
 outcomes  = ["fail", "review"]
 fixtures  = ["4.12-keyboard-control-pass", "4.12-keyboard-control-fail"]
 legacy    = false
@@ -1230,7 +1264,7 @@ criterion = "4.13"
 kind      = "media-analysis"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2"]
 outcomes  = ["review"]
 fixtures  = ["4.13-media-accessibility-pass", "4.13-media-accessibility-fail"]
 legacy    = false
@@ -1241,7 +1275,7 @@ criterion = "10.9"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2", "3", "4"]
 outcomes  = ["review"]
 fixtures  = ["10.9-visual-cues-pass", "10.9-visual-cues-fail"]
 legacy    = false
@@ -1276,7 +1310,7 @@ criterion = "10.13"
 kind      = "js-behavioural"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2", "3"]
 outcomes  = ["review"]
 fixtures  = ["10.13-disclosure-pass", "10.13-disclosure-fail"]
 legacy    = false
@@ -1320,7 +1354,7 @@ criterion = "12.10"
 kind      = "js-behavioural"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1"]
 outcomes  = ["review"]
 fixtures  = ["12.10-shortcuts-pass", "12.10-shortcuts-fail"]
 legacy    = false
@@ -1331,7 +1365,7 @@ criterion = "12.11"
 kind      = "js-behavioural"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1"]
 outcomes  = ["review"]
 fixtures  = ["12.11-keyboard-access-pass", "12.11-keyboard-access-fail"]
 legacy    = false
@@ -1342,7 +1376,7 @@ criterion = "13.10"
 kind      = "js-behavioural"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2"]
 outcomes  = ["review"]
 fixtures  = ["13.10-gesture-alternative-pass", "13.10-gesture-alternative-fail"]
 legacy    = false
@@ -1353,7 +1387,7 @@ criterion = "13.11"
 kind      = "js-behavioural"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1"]
 outcomes  = ["review"]
 fixtures  = ["13.11-pointer-cancel-pass", "13.11-pointer-cancel-fail"]
 legacy    = false
@@ -1364,7 +1398,7 @@ criterion = "13.12"
 kind      = "js-behavioural"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2", "3"]
 outcomes  = ["review"]
 fixtures  = ["13.12-motion-alternative-pass", "13.12-motion-alternative-fail"]
 legacy    = false
@@ -1419,9 +1453,23 @@ criterion = "12.9"
 kind      = "js-behavioural"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1"]
 outcomes  = ["fail"]
 fixtures  = ["12.9-no-trap-pass", "12.9-modal-escape-exit-pass", "12.9-escapable-trap-pass", "12.9-modal-focus-cycle-pass", "12.9-keydown-trap-autofocus-fail", "12.9-keydown-trap-no-autofocus-fail"]
+legacy    = false
+
+[[mechanism]]
+id        = "probe-12-9-refocus-trap"
+criterion = "12.9"
+kind      = "js-behavioural"
+engine    = "obscura"
+coverage  = "partial"
+# Async refocus traps (#802): after load each focusable gets focus, focus moves to the next
+# then the previous focusable; when the page pulls it back both times and Escape does not
+# release it, the element is a trap. Fail only: silence never proves the absence of a trap.
+tests     = ["1"]
+outcomes  = ["fail"]
+fixtures  = ["12.9-refocus-trap-fail", "12.9-refocus-modal-escape-pass", "12.9-refocus-cycle-pass", "12.9-refocus-hidden-neighbours-pass", "12.9-refocus-escape-releases-pass"]
 legacy    = false
 
 [[mechanism]]
@@ -1430,7 +1478,40 @@ criterion = "4.12"
 kind      = "js-behavioural"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2"]
 outcomes  = ["fail"]
 fixtures  = ["4.12-media-no-trap-pass", "4.12-media-keydown-trap-fail"]
 legacy    = false
+
+# Écarts de conformité d'Obscura 0.2.4 (#371, docs/obscura-371-faisabilite.md) et leur
+# statut explicite (#502) : `fixed_upstream`, `mitigated` (contourné avec preuve) ou
+# `needs_review` (les critères touchés ne rendent jamais `Pass`). Le harnais
+# `criterion_engine_divergence_coverage` (rgaa-obscura) échoue dès que le binaire
+# épinglé ne diverge plus de la valeur de référence Chrome : le statut doit alors passer
+# à `fixed_upstream`.
+[[obscura_gap]]
+id = "cssom-background-initial"
+issue = 371
+capability = "CSSOM : getComputedStyle omet les valeurs initiales background-*"
+status = "mitigated"
+criteria = ["3.2"]
+evidence = ["criterion_3_2_coverage", "criterion_engine_divergence_coverage"]
+
+[[obscura_gap]]
+id = "canvas-text"
+issue = 371
+capability = "Canvas : fillText/measureText ne rendent pas de vrai texte"
+# Contourné pour le texte DOM par le shim #456 (styles calculés, ratio WCAG en Rust) ;
+# le texte peint dans un <canvas> reste invisible et ne produit jamais de verdict.
+status = "mitigated"
+criteria = ["3.2", "10.6"]
+evidence = ["criterion_3_2_coverage", "criterion_10_6_coverage", "criterion_engine_divergence_coverage"]
+
+[[obscura_gap]]
+id = "table-dom"
+issue = 371
+capability = "DOM : interfaces HTMLTable*/rows/cells absentes"
+# Non corrigé par #456 : td-headers-attr tombe en `incomplete`, 5.7 ne passe jamais.
+status = "needs_review"
+criteria = ["5.7"]
+evidence = ["criterion_5_7_coverage", "criterion_engine_divergence_coverage"]

@@ -20,7 +20,9 @@ on:
       - "rgaa-rs/Cargo.lock"
       - "rgaa-rs/crates/rgaa-test-corpus/**"
       - ".github/workflows/eaa-pdf-probe.yml"
+  # Sans filtre de branche, chaque PR lançait la sonde deux fois (push + pull_request).
   push:
+    branches: [master]
     paths:
       - "rgaa-rs/tools/eaa_*.py"
       - "rgaa-rs/tools/tests/test_eaa_*probe.py"
@@ -40,6 +42,10 @@ on:
       - "rgaa-rs/crates/rgaa-test-corpus/**"
       - ".github/workflows/eaa-pdf-probe.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -72,6 +78,12 @@ jobs:
         id: chrome
         with:
           install-dependencies: true
+      - name: Rerun the V8 build script if the cache omitted its native archive
+        run: |
+          # Same guard as pdf-capture-and-dossier: obscura pulls v8, and rust-cache drops gn_out/.
+          if [ ! -s rgaa-rs/target/debug/gn_out/obj/librusty_v8.a ]; then
+            cargo clean --manifest-path rgaa-rs/Cargo.toml -p v8
+          fi
       - name: Replay public EAA support journey in local Chromium
         env:
           CHROMIUM_BIN: ${{ steps.chrome.outputs.chrome-path }}

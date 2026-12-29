@@ -16,6 +16,7 @@ async fn test_full_audit_example_com() {
         sample_mode: false,
         audit_type: rgaa_core::AuditType::Complet,
         domains: vec![rgaa_core::AuditDomain::A11y],
+        plugins: Vec::new(),
     };
 
     let orchestrator = Orchestrator::new();

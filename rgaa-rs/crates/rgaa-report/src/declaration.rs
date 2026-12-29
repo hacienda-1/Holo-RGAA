@@ -8,7 +8,7 @@ use std::fmt::Write;
 
 use indexmap::IndexMap;
 use rgaa_analysis::Preuve;
-use rgaa_core::{AuditType, Finding};
+use rgaa_core::{AuditType, EtatEchantillon, Finding};
 use serde_json::Value;
 
 use crate::guard::{Contact, ContenuNonSoumis, Derogation, PageEchantillon};
@@ -271,6 +271,18 @@ impl NcEntry {
     }
 }
 
+/// Declared when the auditor has not yet accepted or replaced the proposed sample.
+pub const ECHANTILLON_NON_VALIDE_FR: &str = "Échantillon non validé : les pages auditées sont une proposition de l'outil que l'auditeur n'a ni acceptée ni remplacée ; cet échantillon n'est pas définitif.";
+
+/// No decision of the auditor holds for this audit: none yet, or only on another
+/// fingerprint of it (`Perime`). `None` means pages entered by the auditor.
+pub(crate) fn echantillon_non_valide(etat: Option<EtatEchantillon>) -> bool {
+    matches!(
+        etat,
+        Some(EtatEchantillon::Propose | EtatEchantillon::Perime)
+    )
+}
+
 /// Everything the French template needs, nothing it doesn't.
 pub struct DeclarationFrInput<'a> {
     /// Scope the declaration would be based on. A rapide audit is partial and
@@ -286,6 +298,11 @@ pub struct DeclarationFrInput<'a> {
     pub date_declaration: &'a str,
     pub technologies: &'a [String],
     pub pages: &'a [PageEchantillon],
+    /// State of the sample recorded with the audit (#452). `None` when the
+    /// pages were entered by the auditor directly; `Propose` or `Perime`
+    /// (from `rgaa_core::echantillon_retenu`) adds [`ECHANTILLON_NON_VALIDE_FR`]
+    /// so a proposal is never shown as final.
+    pub etat_echantillon: Option<EtatEchantillon>,
     /// Environments that were actually used (reviewer decisions citing an
     /// assistive technology, screen-reader plugin runs).
     pub environnements: &'a [TestEnvironment],
@@ -382,6 +399,7 @@ pub fn render_declaration_fr_with_brand(
     let _ = writeln!(out, "<body><main>");
     if let Some(brand) = brand {
         let _ = writeln!(out, "<header>{}</header>", brand.identity_html());
+        out.push_str(&brand.header_details_html());
     }
     let _ = writeln!(out, "<h1>Déclaration d'accessibilité</h1>");
     let _ = writeln!(
@@ -498,6 +516,10 @@ pub fn render_declaration_fr_with_brand(
         )
     );
 
+    if echantillon_non_valide(input.etat_echantillon) {
+        let _ = writeln!(out, "<p><strong>{ECHANTILLON_NON_VALIDE_FR}</strong></p>");
+    }
+
     let justifiees: Vec<&PageEchantillon> = input
         .pages
         .iter()
@@ -544,6 +566,9 @@ pub fn render_declaration_fr_with_brand(
         }
     }
 
+    if let Some(brand) = brand {
+        out.push_str(&brand.closing_details_html());
+    }
     let _ = writeln!(out, "</main></body></html>");
     Ok(out)
 }
@@ -587,6 +612,7 @@ mod tests {
             date_declaration: "2026-09-19",
             technologies: TECHNOLOGIES.get_or_init(|| vec!["HTML5".into()]),
             pages: PAGES.get_or_init(Vec::new),
+            etat_echantillon: None,
             environnements: &[],
             navigateur_audit: None,
             preuves: &[],
@@ -607,6 +633,38 @@ mod tests {
             delai_reponse: None,
         };
         render_declaration_fr(&input(&metrics, &ncs, &contact)).expect("rendu")
+    }
+
+    #[test]
+    fn echantillon_seulement_propose_est_declare_non_valide() {
+        let metrics = metrics_80();
+        let ncs: Vec<NcEntry> = Vec::new();
+        let contact = Contact {
+            canal: "email".into(),
+            email: Some("aide@example.test".into()),
+            telephone: None,
+            formulaire: None,
+            delai_reponse: None,
+        };
+        let mut declaration = input(&metrics, &ncs, &contact);
+        let rendu = |d: &DeclarationFrInput| render_declaration_fr(d).expect("rendu");
+        assert!(!rendu(&declaration).contains(ECHANTILLON_NON_VALIDE_FR));
+        declaration.etat_echantillon = Some(EtatEchantillon::Perime);
+        assert!(rendu(&declaration).contains(ECHANTILLON_NON_VALIDE_FR));
+        declaration.etat_echantillon = Some(EtatEchantillon::Propose);
+        assert!(rendu(&declaration).contains(ECHANTILLON_NON_VALIDE_FR));
+        #[cfg(feature = "pdf-native")]
+        {
+            let pdf = crate::pdf_native::declaration_fr_blocks(&declaration).expect("blocs");
+            assert!(pdf.iter().any(|b| matches!(
+                b,
+                crate::pdf_native::Block::Paragraph(t) if t == ECHANTILLON_NON_VALIDE_FR
+            )));
+        }
+        for etat in [EtatEchantillon::Valide, EtatEchantillon::Remplace] {
+            declaration.etat_echantillon = Some(etat);
+            assert!(!rendu(&declaration).contains(ECHANTILLON_NON_VALIDE_FR));
+        }
     }
 
     #[test]
@@ -652,6 +710,43 @@ mod tests {
         assert!(html.contains("&lt;script&gt;"));
         assert!(!html.contains("<header><script>"));
         assert!(html.contains("linear-gradient(135deg, #123456, #234567)"));
+    }
+
+    #[test]
+    fn declaration_marquee_affiche_les_details_du_cabinet() {
+        let metrics = metrics_80();
+        let ncs: Vec<NcEntry> = Vec::new();
+        let contact = Contact {
+            canal: "email".into(),
+            email: Some("aide@example.test".into()),
+            telephone: None,
+            formulaire: None,
+            delai_reponse: None,
+        };
+        let mut brand =
+            crate::CabinetBrand::new("Agence", None, "#123456", "#234567").expect("marque valide");
+        brand.coordonnees = Some("contact@example.test".into());
+        brand.mentions = Some("SIRET 123".into());
+        brand.police = Some("Avenir Next".into());
+        brand.introduction = Some("Introduction".into());
+        brand.conclusion = Some("Conclusion".into());
+        brand.mention_preparation = true;
+
+        let html = render_declaration_fr_with_brand(&input(&metrics, &ncs, &contact), Some(&brand))
+            .expect("déclaration");
+        for expected in [
+            "contact@example.test",
+            "SIRET 123",
+            "font-family: Avenir Next, sans-serif",
+            "Introduction",
+            "Conclusion",
+            "Préparé avec Holo-RGAA",
+        ] {
+            assert!(
+                html.contains(expected),
+                "{expected} absent de la déclaration"
+            );
+        }
     }
 
     fn metrics_80() -> SiteMetrics {
@@ -877,6 +972,7 @@ mod tests {
             date_declaration: "2026-09-19",
             technologies: TECHNOLOGIES.get_or_init(|| vec!["HTML5".into()]),
             pages: PAGES.get_or_init(Vec::new),
+            etat_echantillon: None,
             environnements,
             navigateur_audit,
             preuves: &[],

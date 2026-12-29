@@ -15,7 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rgaa_core::{Classification, CriterionResult, CriterionStatus};
+use rgaa_core::{Classification, CriterionResult, CriterionStatus, TestOutcome};
 
 /// How long the page is observed without interaction.
 pub const REDIRECT_OBSERVATION_MS: u64 = 6_000;
@@ -734,6 +734,180 @@ pub fn orientation_results(finding: Option<&RedirectFinding>) -> HashMap<String,
     map
 }
 
+/// 10.11 (#802): reflow. The page is re-rendered at 320×256 CSS px
+/// (`Emulation.setDeviceMetricsOverride`) and horizontal overflow is measured there, not at
+/// the audit viewport (the old snippet compared to a hardcoded 320 without resizing).
+pub const REFLOW_VIEWPORTS: [(u32, u32); 1] = [(320, 256)];
+
+/// Inner viewport width, available document width, scroll width and visible elements whose
+/// right edge passes the available width. `exempt` marks content RGAA allows to scroll in
+/// two dimensions or a wrapper that may be overflowing because of that content.
+pub const REFLOW_READ: &str = r#"
+(() => {
+  const root = document.documentElement;
+  const w = root.clientWidth;
+  const iw = window.innerWidth;
+  // Horizontal progression belongs to 10.11.2.
+  if ([root, document.body].some(e => /^(vertical|sideways)-/.test(getComputedStyle(e).writingMode))) {
+    return JSON.stringify({ iw, horizontalReading: true });
+  }
+  const EXEMPT = 'table, pre, code, canvas, video, iframe, svg, map, img[usemap], [role=application]';
+  const offenders = [];
+  // Body overflow propagates to the viewport when the root has visible overflow.
+  const viewportBody = getComputedStyle(root).overflowX === 'visible';
+  // The viewport scrolls toward the root's inline end: leftward on RTL pages. The other side
+  // is unscrollable (an LTR skip link at left:-9999px causes no scroll).
+  const rtl = getComputedStyle(root).direction === 'rtl';
+  const inside = r => rtl ? r.left >= -1 : r.right <= w + 1;
+  // The rectangle that overflows the page: the element's box, or else one of its own text
+  // runs (a long unbroken word or a nowrap line overflows a block that itself fits).
+  // Obscura 0.2.4 does not overflow text runs, so this path is checked on headless Chromium.
+  function overflowRect(e) {
+    const style = getComputedStyle(e);
+    if (style.visibility !== 'visible') return null;
+    let r = e.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return null;
+    if (inside(r)) {
+      if (style.overflowX !== 'visible') return null;
+      r = null;
+      for (const n of e.childNodes) {
+        if (n.nodeType !== 3 || !n.data.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        const t = range.getBoundingClientRect();
+        if (t.width > 0 && !inside(t)) { r = t; break; }
+      }
+      if (!r) return null;
+    }
+    for (let ancestor = e.parentElement; ancestor && ancestor !== root; ancestor = ancestor.parentElement) {
+      if (ancestor === document.body && viewportBody) break;
+      if (getComputedStyle(ancestor).overflowX !== 'visible' &&
+          inside(ancestor.getBoundingClientRect())) return null;
+    }
+    return r;
+  }
+  const exemptAncestors = new WeakSet();
+  for (const e of document.body.querySelectorAll(EXEMPT)) {
+    let edge = overflowRect(e);
+    if (!edge) continue;
+    exemptAncestors.add(e);
+    // Only wrappers sized by the exempt content inherit it: a wider ancestor overflows on its own.
+    for (let ancestor = e.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      const s = getComputedStyle(ancestor);
+      // A clipping ancestor is not sized by what it clips.
+      if (s.overflowX !== 'visible') break;
+      const r = ancestor.getBoundingClientRect();
+      if (rtl ? r.left + parseFloat(s.paddingLeft) + parseFloat(s.borderLeftWidth) < edge.left - 1
+              : r.right - parseFloat(s.paddingRight) - parseFloat(s.borderRightWidth) > edge.right + 1) break;
+      exemptAncestors.add(ancestor);
+      edge = r;
+    }
+  }
+  let exemptCount = 0;
+  let ordinaryCount = 0;
+  let minLeft = 0;
+  for (const e of document.body.querySelectorAll('*')) {
+    const r = overflowRect(e);
+    if (!r) continue;
+    minLeft = Math.min(minLeft, r.left);
+    const exempt = !!e.closest(EXEMPT) || exemptAncestors.has(e);
+    if (exempt ? exemptCount >= 50 : ordinaryCount >= 50) continue;
+    offenders.push({
+      el: e.tagName.toLowerCase() + (e.id ? '#' + e.id : ''),
+      exempt
+    });
+    if (exempt) exemptCount++; else ordinaryCount++;
+    if (exemptCount >= 50 && ordinaryCount >= 50) break;
+  }
+  // Obscura 0.2.4 leaves leftward RTL overflow out of scrollWidth (and lays RTL blocks out
+  // left-to-right, so no rendered fixture covers RTL; checked on headless Chromium instead).
+  const sw = rtl ? Math.max(root.scrollWidth, Math.ceil(w - minLeft)) : root.scrollWidth;
+  return JSON.stringify({ iw, w, sw, offenders });
+})()
+"#;
+
+/// Verdict for 10.11 from the snapshot at `REFLOW_VIEWPORTS`. Horizontal scroll caused by
+/// ordinary content fails; scroll caused only by tables, code, media or maps is review (the
+/// two-dimensional exemption needs a human). Never passes: silence does not prove test 10.11.2
+/// (horizontal-reading pages) nor content loss hidden by `overflow: hidden`.
+/// `None` when the override did not take (`innerWidth` ≠ 320) or nothing overflows.
+#[must_use]
+pub fn parse_reflow_observation(snapshots: &[serde_json::Value]) -> Option<RedirectFinding> {
+    let [snapshot] = snapshots else {
+        return None;
+    };
+    if snapshot["horizontalReading"] == true {
+        return None;
+    }
+    let iw = snapshot.get("iw").and_then(serde_json::Value::as_u64)?;
+    let w = snapshot.get("w").and_then(serde_json::Value::as_u64)?;
+    let sw = snapshot.get("sw").and_then(serde_json::Value::as_u64)?;
+    if iw != u64::from(REFLOW_VIEWPORTS[0].0) || sw <= w + 1 {
+        return None;
+    }
+    let offenders = snapshot.get("offenders")?.as_array()?;
+    let (exempt, ordinary): (Vec<_>, Vec<_>) = offenders
+        .iter()
+        .filter_map(|o| {
+            let el = o.get("el")?.as_str()?;
+            let exempt = o.get("exempt")?.as_bool()?;
+            // Keep page-controlled IDs out of evidence shared with the model.
+            Some((el.split_once('#').map_or(el, |(tag, _)| tag), exempt))
+        })
+        .partition(|(_, exempt)| *exempt);
+    let sample = |list: &[(&str, bool)]| {
+        list.iter()
+            .take(3)
+            .map(|(el, _)| *el)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    Some(if ordinary.is_empty() {
+        RedirectFinding {
+            status: PartialProbeStatus::NeedsReview,
+            details: format!(
+                "défilement horizontal à 320 px ({sw} px) sans élément ordinaire en cause ; \
+                 contenu possiblement exempté (tableau, code, média) : {}",
+                if exempt.is_empty() {
+                    "non identifié".to_string()
+                } else {
+                    sample(&exempt)
+                }
+            ),
+        }
+    } else {
+        RedirectFinding {
+            status: PartialProbeStatus::Fail,
+            details: format!(
+                "défilement horizontal à 320 px : la page mesure {sw} px de large ; éléments en \
+                 débordement : {}",
+                sample(&ordinary)
+            ),
+        }
+    })
+}
+
+/// The 10.11 result in the shape the pipeline merges.
+#[must_use]
+pub fn reflow_results(finding: Option<&RedirectFinding>) -> HashMap<String, CriterionResult> {
+    let Some(finding) = finding else {
+        return HashMap::new();
+    };
+    let mut map = redirect_results(Some(finding));
+    if let Some(mut result) = map.remove("13.1") {
+        result.criterion_id = "10.11".to_string();
+        result.source = "automated".to_string();
+        result.tests = vec![TestOutcome {
+            test_key: "1".to_string(),
+            status: finding.status.into(),
+            source: "automated".to_string(),
+            evidence: Some(finding.details.clone()),
+        }];
+        map.insert("10.11".to_string(), result);
+    }
+    map
+}
+
 /// 13.8 (issue #267): automatic movement by script. A `MutationObserver` started at
 /// `DOMContentLoaded` counts DOM changes with no interaction; the bridge reads it at load
 /// and again after the observation window, and only the **difference** counts (the page's
@@ -899,10 +1073,106 @@ pub fn parse_motion_observation(observation: &serde_json::Value) -> Option<Redir
 /// The 13.8 result in the shape the pipeline merges.
 #[must_use]
 pub fn motion_results(finding: Option<&RedirectFinding>) -> HashMap<String, CriterionResult> {
+    results_for("13.8", finding)
+}
+
+/// 13.7 flashes in media (#273): same result shape, the finding comes from `rgaa-obscura`.
+#[must_use]
+pub fn flash_results(finding: Option<&RedirectFinding>) -> HashMap<String, CriterionResult> {
+    results_for("13.7", finding)
+}
+
+/// 12.9 asynchronous refocus traps (#802): how long the page is left to run the sweep.
+/// The sweep's own budget ([`REFOCUS_HOOK`]) stays under it so the result is ready.
+pub const REFOCUS_OBSERVATION_MS: u64 = 4_000;
+
+/// 12.9 (#802): traps built by refocusing asynchronously (`blur` → `setTimeout(focus)`),
+/// which the synchronous `keydown` sweep cannot see. After `load`, each focusable gets
+/// focus, then focus moves to the next focusable in document order (what Tab would
+/// reach) and, failing that, to the previous one; after a short wait the page has had
+/// time to pull focus back. A move counts only if focus really left (a hidden or inert
+/// destination is skipped). Only when both moves return to the element, and leaving
+/// after Escape still does, is it a trap — a modal that cycles focus inside itself, or closes on
+/// Escape, is not. Obscura 0.2.4 fires `blur`/`focusout` on `focus()` and runs timers
+/// (measured for #802). The run is capped by time and by number of candidates.
+pub const REFOCUS_HOOK: &str = r#"
+(() => {
+  if (window !== window.top) return;
+  const state = window.__rgaaRefocus = { done: false, candidates: 0, traps: [] };
+  const SEL = 'a[href], button, input:not([type=hidden]), select, textarea, summary, [tabindex], [contenteditable=""], [contenteditable=true]';
+  const name = e => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '');
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const run = async () => {
+    const deadline = Date.now() + 3000;
+    const all = [...document.querySelectorAll(SEL)].filter(e => !e.disabled && e.tabIndex >= 0);
+    // Only a real departure counts: a destination whose focus() is a no-op (hidden,
+    // inert) is skipped, and when none takes focus the element is not evidence.
+    const pulledBack = async (e, dests) => {
+      e.focus();
+      if (document.activeElement !== e) return false;
+      const to = dests.find(o => { o.focus(); return document.activeElement !== e; });
+      if (!to) return false;
+      await wait(100);
+      return document.activeElement === e;
+    };
+    for (let i = 0; i < all.length && i < 40 && Date.now() < deadline; i++) {
+      const e = all[i];
+      if (!document.contains(e)) continue;
+      state.candidates++;
+      const others = all.filter(o => o !== e && !e.contains(o) && document.contains(o));
+      const after = others.filter(o => e.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const before = others.filter(o => e.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_PRECEDING);
+      const next = after.concat(before), prev = before.reverse().concat(after.reverse());
+      if (!(await pulledBack(e, next)) || !(await pulledBack(e, prev))) continue;
+      e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await wait(100);
+      // Escape may release the trap without moving focus: try leaving once more.
+      if (document.contains(e) && (await pulledBack(e, next))) state.traps.push(name(e));
+    }
+    state.done = true;
+  };
+  addEventListener('load', () => setTimeout(() => { run().catch(() => { state.done = true; }); }, 50));
+})();
+"#;
+
+/// Read once the sweep has had [`REFOCUS_OBSERVATION_MS`] to run.
+pub const REFOCUS_READ: &str =
+    "JSON.stringify(window.__rgaaRefocus || { done: false, candidates: 0, traps: [] })";
+
+/// Turn the bridge's `{"at_load": .., "after": ..}` into a 12.9 finding. Only a trap is
+/// reported (`Fail`); silence, or a sweep that did not finish, keeps the other 12.9
+/// mechanisms and the fallback — never evidence of conformance.
+#[must_use]
+pub fn parse_refocus_observation(observation: &serde_json::Value) -> Option<RedirectFinding> {
+    let traps: Vec<&str> = observation
+        .pointer("/after/traps")?
+        .as_array()?
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    (!traps.is_empty()).then(|| RedirectFinding {
+        status: PartialProbeStatus::Fail,
+        details: format!(
+            "le focus est ramené de façon asynchrone, sans sortie par Tab, Maj+Tab ou Échap, sur : {}",
+            traps.iter().take(5).copied().collect::<Vec<_>>().join(", ")
+        ),
+    })
+}
+
+/// The 12.9 refocus result in the shape the pipeline merges.
+#[must_use]
+pub fn refocus_results(finding: Option<&RedirectFinding>) -> HashMap<String, CriterionResult> {
+    results_for("12.9", finding)
+}
+
+fn results_for(
+    criterion_id: &str,
+    finding: Option<&RedirectFinding>,
+) -> HashMap<String, CriterionResult> {
     let mut map = redirect_results(finding);
     if let Some(mut result) = map.remove("13.1") {
-        result.criterion_id = "13.8".to_string();
-        map.insert("13.8".to_string(), result);
+        result.criterion_id = criterion_id.to_string();
+        map.insert(criterion_id.to_string(), result);
     }
     map
 }
@@ -1098,6 +1368,57 @@ mod tests {
     }
 
     #[test]
+    fn reflow_at_320_fails_ordinary_overflow_and_reviews_exempt_content() {
+        let snap = |w: u64, sw: u64, offenders: serde_json::Value| {
+            [json!({"iw": 320, "w": w, "sw": sw, "offenders": offenders})]
+        };
+        let wide = snap(320, 1200, json!([{"el": "main#private", "exempt": false}]));
+        let mut horizontal = wide.clone();
+        horizontal[0]["horizontalReading"] = json!(true);
+        assert_eq!(parse_reflow_observation(&horizontal), None);
+        let finding = parse_reflow_observation(&wide).unwrap();
+        assert_eq!(finding.status, PartialProbeStatus::Fail);
+        assert!(!finding.details.contains("private"));
+        assert!(finding.details.contains("main"), "{}", finding.details);
+        assert_eq!(
+            reflow_results(Some(&finding))["10.11"].status,
+            CriterionStatus::Fail
+        );
+        let results = reflow_results(Some(&finding));
+        let result = &results["10.11"];
+        assert_eq!(result.source, "automated");
+        assert_eq!(result.tests[0].test_key, "1");
+        assert_eq!(result.tests[0].status, CriterionStatus::Fail);
+        assert_eq!(result.tests[0].source, "automated");
+        assert!(result.tests[0]
+            .evidence
+            .as_deref()
+            .is_some_and(|evidence| evidence.contains("main")));
+        let table = snap(320, 900, json!([{"el": "table", "exempt": true}]));
+        assert_eq!(
+            parse_reflow_observation(&table).unwrap().status,
+            PartialProbeStatus::NeedsReview
+        );
+        // No overflow, or an override that did not take: silent, never a pass.
+        assert_eq!(parse_reflow_observation(&snap(320, 320, json!([]))), None);
+        let scrollbar_reduced_width = snap(305, 1200, json!([{"el": "main", "exempt": false}]));
+        assert_eq!(
+            parse_reflow_observation(&scrollbar_reduced_width)
+                .unwrap()
+                .status,
+            PartialProbeStatus::Fail
+        );
+        let override_did_not_take = [json!({
+            "iw": 1280,
+            "w": 320,
+            "sw": 1600,
+            "offenders": [{"el": "main", "exempt": false}]
+        })];
+        assert_eq!(parse_reflow_observation(&override_did_not_take), None);
+        assert!(reflow_results(None).is_empty());
+    }
+
+    #[test]
     fn a_small_content_difference_is_review_not_fail() {
         let portrait = view(false, &["a", "b", "c", "d", "menu"], &[]);
         let landscape = view(true, &["a", "b", "c", "d"], &[]);
@@ -1271,5 +1592,34 @@ mod tests {
             parse_redirect_observation(&moved).unwrap().status,
             PartialProbeStatus::NeedsReview
         );
+    }
+
+    #[test]
+    fn an_async_refocus_trap_fails_12_9_and_silence_stays_silent() {
+        let trapped = json!({
+            "at_load": {"done": false, "candidates": 0, "traps": []},
+            "after": {"done": true, "candidates": 3, "traps": ["input#trap"]},
+        });
+        let finding = parse_refocus_observation(&trapped).unwrap();
+        assert_eq!(finding.status, PartialProbeStatus::Fail);
+        assert!(finding.details.contains("input#trap"));
+        let results = refocus_results(Some(&finding));
+        assert_eq!(results["12.9"].status, CriterionStatus::Fail);
+
+        for quiet in [
+            json!({"after": {"done": true, "candidates": 3, "traps": []}}),
+            json!({"after": {"done": false, "candidates": 1, "traps": []}}),
+            json!({"after": null}),
+        ] {
+            assert_eq!(parse_refocus_observation(&quiet), None, "{quiet}");
+        }
+        assert!(refocus_results(None).is_empty());
+    }
+
+    #[test]
+    fn the_refocus_sweep_finishes_inside_its_observation_window() {
+        // The in-page budget (3000 ms) plus the start delay must fit in the window.
+        assert!(REFOCUS_HOOK.contains("Date.now() + 3000"));
+        const { assert!(REFOCUS_OBSERVATION_MS > 3_000 + 50 + 5 * 100) };
     }
 }

@@ -15,6 +15,12 @@ on:
         required: true
         type: string
 
+# Une release à la fois par ref : celle en cours finit, les merges en attente sont
+# remplacés par le plus récent au lieu de s'empiler.
+concurrency:
+  group: release-${{ github.ref }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -351,6 +357,11 @@ jobs:
     name: Package Holo Agency for Claude Desktop
     needs: [validate-tag, validate-agency-skills, build]
     runs-on: ubuntu-latest
+    # Attestation de provenance Sigstore des .mcpb (#1050) : `gh attestation verify`.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -371,11 +382,44 @@ jobs:
           python3 scripts/pack-mcpb.py --version "$TAG" --release-dir dist --output-dir dist/mcpb
           cd dist/mcpb
           for package in *.mcpb; do sha256sum "$package" > "$package.sha256"; done
+      - name: Validate each staged extension with the official packer
+        run: |
+          for package in dist/mcpb/*.mcpb; do
+            stage="$(mktemp -d)"
+            unzip -q "$package" -d "$stage"
+            npx --yes @anthropic-ai/mcpb@2.1.2 pack "$stage" "$RUNNER_TEMP/check.mcpb"
+            rm "$RUNNER_TEMP/check.mcpb"
+          done
+      - name: Sign package provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/mcpb/*.mcpb
       - uses: actions/upload-artifact@v4
         with:
           name: holo-agency-${{ env.TAG }}-mcpb
           path: dist/mcpb/*
           if-no-files-found: error
+
+  smoke-mcpb:
+    needs: package-mcpb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        include:
+          - {os: ubuntu-latest, target: x86_64-unknown-linux-gnu}
+          - {os: macos-15-intel, target: x86_64-apple-darwin}
+          - {os: macos-latest, target: aarch64-apple-darwin}
+          - {os: windows-latest, target: x86_64-pc-windows-msvc}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: holo-agency-${{ env.TAG }}-mcpb
+          path: packages
+      - name: Install extension and list tools over stdio
+        shell: bash
+        run: python3 scripts/smoke-mcpb.py "packages/holo-agency-${TAG}-${{ matrix.target }}.mcpb"
 
   # ─── Smoke test ───────────────────────────────────────────────────────────
 
@@ -645,6 +689,33 @@ jobs:
           & "$env:LOCALAPPDATA\rgaa\bin\rgaa.exe" --version
         shell: pwsh
 
+      # Wiring probe (issue #72): the installed rgaa-cli must reach the audit
+      # command's licence gate, offline and without any LLM key. With no
+      # licence that gate refuses `audit analyze` with exit 4 before any
+      # crawl, browser or model call, so the result is deterministic. Any
+      # other code (missing DLL, crash, clap error = 2) means a broken install.
+      - name: Wiring probe (installed rgaa-cli)
+        shell: bash
+        env:
+          INSTALL_DIR_UNIX: ${{ runner.temp }}/rgaa-install
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cli="$LOCALAPPDATA/rgaa/bin/rgaa-cli.exe"
+          else
+            cli="$INSTALL_DIR_UNIX/rgaa-cli"
+          fi
+          cd "$RUNNER_TEMP"
+          set +e
+          out=$(env -u HOLO3_API_KEY -u MYIA_API_KEY -u RGAA_LICENSE_KEY \
+            "$cli" audit analyze --url http://127.0.0.1:9/ 2>&1)
+          code=$?
+          set -e
+          echo "$out" | tail -5
+          if [ "$code" -ne 4 ]; then
+            echo "::error::rgaa-cli audit analyze exited $code, expected 4 (licence gate)"
+            exit 1
+          fi
+
   # ─── Publish GitHub Release ────────────────────────────────────────────────
 
   release:
@@ -652,7 +723,7 @@ jobs:
     # skill-guards et skill-tier2 : porte SkillEvaluator de l'issue #1005
     # (gardes sans clé + Tier 2 catalogue, bloquants dès qu'ils peuvent
     # tourner). skill-tier3 reste volontairement hors de cette liste.
-    needs: [build, smoke, installer-e2e, package-chrome, package-mcpb, skill-guards, skill-tier2]
+    needs: [build, smoke, installer-e2e, package-chrome, package-mcpb, smoke-mcpb, skill-guards, skill-tier2]
     runs-on: ubuntu-latest
     permissions:
       contents: write

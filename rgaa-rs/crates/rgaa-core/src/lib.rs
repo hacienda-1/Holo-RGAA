@@ -9,6 +9,7 @@ pub mod completion;
 pub mod criteria;
 pub mod domain_observation;
 pub mod eaa;
+pub mod echantillon;
 pub mod engine_plan;
 pub mod error;
 pub mod evidence;
@@ -50,6 +51,10 @@ pub use eaa::{
     EaaApplicabilityStatus, EaaCoverageStatus, EaaProfile, EaaRequirement,
     EaaRequirementClassification, EaaSource, EaaTechnicalOutcome,
 };
+pub use echantillon::{
+    decider_echantillon, echantillon_retenu, empreinte_audit, DecisionEchantillon,
+    EchantillonError, EchantillonRetenu, EtatEchantillon, PageProposee,
+};
 pub use engine_plan::{EnginePlan, EnginePlanEntry, PlanEngine};
 pub use error::{Result, RgaaError};
 pub use evidence::*;
@@ -62,8 +67,8 @@ pub use non_conformity::{
     sort_non_conformities, ImpactReview, NonConformity, ProposedImpactKind, UserImpact,
 };
 pub use provenance::{
-    Confidence, ConnectorAccess, ConnectorConsent, ConnectorProvenance, ObservationProvenance,
-    ObservationStatus, ProvenanceError,
+    Confidence, ConnectorAccess, ConnectorConsent, ConnectorProvenance, ConnectorWriteJournal,
+    ObservationProvenance, ObservationStatus, ProvenanceError,
 };
 pub use provider::{
     endpoint_host, is_agent_publisher_endpoint, provider, Inference, LlmCoverage, LlmMode,
@@ -73,7 +78,10 @@ pub use qualified_id::{QualifiedId, QualifiedIdError, KNOWN_REFERENTIALS};
 pub use referentiel::{
     CritereReferentiel, ErreurReferentiel, FichierReferentiel, ReferentielCharge, ThemeReferentiel,
 };
-pub use registry::{Mechanism, MechanismKind, MechanismRegistry, Outcome};
+pub use registry::{
+    ChromeProof, Engine, GapStatus, Mechanism, MechanismKind, MechanismRegistry, ObscuraGap,
+    Outcome,
+};
 pub use review_decision::{BusinessImpact, Geste, ReviewDecision, ReviewSigningKey, ReviewTarget};
 pub use rgesn::RgesnCatalog;
 pub use rgesn_donnees::{

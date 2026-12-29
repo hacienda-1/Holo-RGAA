@@ -1,1 +1,5 @@
-<!doctype html><html lang="fr"><head><style>.help{display:none}.trigger:hover+.help{display:block}</style></head><body><span class="trigger">Survolez</span><span class="help">Contenu inaccessible au clavier</span></body></html>
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Test 12.11 - contenu additionnel au survol seulement</title></head><body><main><h1>Critère 12.11</h1><span id="t" class="trigger">Survolez</span><span id="help" class="help" hidden>Contenu inaccessible au clavier</span></main><script>
+var t=document.getElementById('t'),h=document.getElementById('help');
+t.addEventListener('mouseenter',function(){h.removeAttribute('hidden')});
+t.addEventListener('mouseleave',function(){h.setAttribute('hidden','')});
+</script></body></html>

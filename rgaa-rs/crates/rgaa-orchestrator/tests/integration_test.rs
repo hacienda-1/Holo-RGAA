@@ -146,6 +146,7 @@ fn build_audit_result(criteria: Vec<CriterionResult>) -> AuditResult {
         .count();
 
     AuditResult {
+        echantillon_propose: Vec::new(),
         cost: None,
         audit_run: None,
         audit_id: uuid::Uuid::new_v4().to_string(),
@@ -174,6 +175,7 @@ fn build_audit_result(criteria: Vec<CriterionResult>) -> AuditResult {
         audit_complete: false,
         audit_type: rgaa_core::AuditType::Complet,
         domain_observations: Vec::new(),
+        preuves_plugins: Vec::new(),
     }
 }
 

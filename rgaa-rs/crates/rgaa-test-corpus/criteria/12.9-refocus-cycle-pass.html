@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Test 12.9 - modale qui ramène le focus en son sein</title>
+</head>
+<body>
+    <main>
+        <h1>Focus contenu dans la modale</h1>
+        <a href="#avant">Avant</a>
+        <div role="dialog" aria-label="Aide" id="m"><button id="a" type="button">Un</button><button id="b" type="button">Deux</button></div>
+    </main>
+    <script>
+var m=document.getElementById('m'),a=document.getElementById('a');
+m.addEventListener('focusout',function(){setTimeout(function(){if(!m.contains(document.activeElement))a.focus();},0);});
+    </script>
+</body>
+</html>

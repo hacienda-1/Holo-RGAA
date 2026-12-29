@@ -35,7 +35,10 @@ pub fn render_with_brand(
             if let Some(object) = json.as_object_mut() {
                 object.insert(
                     "report_properties".into(),
-                    serde_json::json!({ "navigateur_audit": navigateur }),
+                    serde_json::json!({
+                        "navigateur_audit": navigateur,
+                        "criteres_indisponibles": criteres_indisponibles(bundle),
+                    }),
                 );
             }
             serde_json::to_string_pretty(&json)
@@ -57,6 +60,16 @@ fn render_markdown(bundle: &AuditBundle) -> String {
         out,
         "- Navigateur : {navigateur}",
         navigateur = navigateur_audit(bundle)
+    );
+    let indisponibles = criteres_indisponibles(bundle);
+    let _ = writeln!(
+        out,
+        "- Critères indisponibles (moteur absent) : {}",
+        if indisponibles.is_empty() {
+            "aucun".to_string()
+        } else {
+            indisponibles.join(", ")
+        }
     );
     let _ = writeln!(
         out,
@@ -265,6 +278,25 @@ fn all_findings(bundle: &AuditBundle) -> Vec<&Finding> {
         .iter()
         .chain(bundle.pages.iter().flat_map(|page| page.findings.iter()))
         .collect()
+}
+
+/// Critères laissés en `NeedsReview` faute du moteur requis (raison structurée
+/// `moteur absent`, #502), triés et sans doublon, pour la tête du rapport.
+pub(crate) fn criteres_indisponibles(bundle: &AuditBundle) -> Vec<String> {
+    let ids: std::collections::BTreeSet<&str> = bundle
+        .pages
+        .iter()
+        .flat_map(|page| page.criteria.iter())
+        .chain(bundle.site_criteria.iter())
+        .filter(|c| c.status == CriterionStatus::NeedsReview)
+        .filter(|c| {
+            c.justification
+                .as_deref()
+                .is_some_and(|j| j.contains("moteur absent"))
+        })
+        .map(|c| c.criterion_id.as_str())
+        .collect();
+    ids.into_iter().map(str::to_owned).collect()
 }
 
 fn navigateur_audit(bundle: &AuditBundle) -> &str {
@@ -583,6 +615,35 @@ mod tests {
             branded,
             body(render(&bundle, ReportFormat::Html).expect("html"))
         );
+    }
+
+    #[test]
+    fn rapport_marque_affiche_les_details_du_cabinet() {
+        let bundle = bundle_with_citations();
+        let mut brand =
+            CabinetBrand::new("Agence", None, "#123456", "#234567").expect("marque valide");
+        brand.coordonnees = Some("contact@example.test".into());
+        brand.mentions = Some("SIRET 123".into());
+        brand.police = Some("Avenir Next".into());
+        brand.introduction = Some("Introduction".into());
+        brand.conclusion = Some("Conclusion".into());
+        brand.mention_preparation = true;
+
+        let html = render_with_brand(&bundle, ReportFormat::Html, Some(&brand)).expect("html");
+        for expected in [
+            "contact@example.test",
+            "SIRET 123",
+            "font-family: Avenir Next, sans-serif",
+            "Introduction",
+            "Conclusion",
+            "Préparé avec Holo-RGAA",
+        ] {
+            assert!(
+                html.contains(expected),
+                "{expected} absent du rapport marqué"
+            );
+        }
+        assert!(html.find("Introduction").unwrap() < html.find("Conclusion").unwrap());
     }
 
     /// Needs a Chromium: `RGAA_CHROMIUM=<bin> cargo nextest run -p rgaa-report

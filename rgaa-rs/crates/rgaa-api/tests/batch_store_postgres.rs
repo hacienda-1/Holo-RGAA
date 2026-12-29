@@ -13,6 +13,7 @@ use rgaa_storage::PostgresStorage;
 
 fn audit(url: &str) -> AuditResult {
     AuditResult {
+        echantillon_propose: Vec::new(),
         cost: None,
         audit_run: None,
         audit_id: format!("audit-for-{url}"),
@@ -35,6 +36,7 @@ fn audit(url: &str) -> AuditResult {
         audit_complete: false,
         audit_type: rgaa_core::AuditType::Complet,
         domain_observations: Vec::new(),
+        preuves_plugins: Vec::new(),
     }
 }
 

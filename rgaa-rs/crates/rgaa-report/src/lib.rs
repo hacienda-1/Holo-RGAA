@@ -41,6 +41,7 @@ pub use declaration::{
     environnements_depuis_preuves, environnements_en_texte, environnements_utilises,
     environnements_utilises_avec_preuves, refuse_partial_declaration, render_declaration_fr,
     render_declaration_fr_with_brand, DeclarationFrInput, NcEntry, TestEnvironment,
+    ECHANTILLON_NON_VALIDE_FR,
 };
 pub use depot::url_canonique;
 #[cfg(feature = "pdf-native")]

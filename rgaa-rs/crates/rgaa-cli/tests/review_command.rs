@@ -76,6 +76,7 @@ fn audit(page_urls: &[&str], criterion_ids: &[&str]) -> AuditResult {
         })
         .collect();
     AuditResult {
+        echantillon_propose: Vec::new(),
         cost: None,
         audit_run: None,
         audit_id: "audit-1".to_owned(),
@@ -102,6 +103,7 @@ fn audit(page_urls: &[&str], criterion_ids: &[&str]) -> AuditResult {
         etat_conformite: "incomplete".to_owned(),
         duration_ms: 1,
         audit_complete: true,
+        preuves_plugins: Vec::new(),
     }
 }
 
