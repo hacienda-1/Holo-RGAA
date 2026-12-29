@@ -1396,7 +1396,7 @@ impl Orchestrator {
                         .await
                         .expect("semaphore is never closed");
 
-                    let include_rgaa_run = config.domains.contains(&AuditDomain::A11y);
+                    let include_rgaa_run = !est_audit_domaines_uniquement(&config.domains);
                     // Replay after a crash: the audit committed but its
                     // checkpoint did not. Reuse it rather than audit again.
                     let stored = match (&storage, org_id, &item_audit_id) {
@@ -1661,7 +1661,7 @@ pub async fn run_crawl_and_audit(
         )
     };
 
-    let proposition = if !config.domains.contains(&AuditDomain::A11y) {
+    let proposition = if est_audit_domaines_uniquement(&config.domains) {
         Vec::new()
     } else {
         proposer_echantillon_audite(url, &urls, &explorees, config.max_pages)
