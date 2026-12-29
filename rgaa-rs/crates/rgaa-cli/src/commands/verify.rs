@@ -132,10 +132,19 @@ mod tests {
         }
     }
 
+    fn next_control_issue(id: &str) -> RemediationIssue {
+        RemediationIssue {
+            rule: "button-name".into(),
+            element_html: "'use client'; <button></button>".into(),
+            framework: Some(rgaa_remediation::Framework::Next),
+            ..issue(id)
+        }
+    }
+
     #[test]
     fn all_ok_batch_reports_success() {
         let outcomes = remediate_all(
-            &[issue("a"), issue("b")],
+            &[next_control_issue("a"), next_control_issue("b")],
             &rgaa_remediation::RemediationPolicy::default(),
         )
         .unwrap();
@@ -147,5 +156,22 @@ mod tests {
         // The reviewer gets the token from `approve`, not from this output.
         assert!(!rendered.contains("token"));
         assert!(rendered.contains("Required"));
+    }
+
+    #[test]
+    fn react_image_alt_renders_human_review_error() {
+        let outcomes = remediate_all(
+            &[issue("image")],
+            &rgaa_remediation::RemediationPolicy::default(),
+        )
+        .unwrap();
+        assert!(matches!(
+            &outcomes[..],
+            [RemediationOutcome::Error(error)]
+                if error.code == rgaa_remediation::RemediationErrorCode::NeedsReview
+        ));
+        let rendered = render_outcomes(&outcomes);
+        assert!(rendered.contains("ERROR"));
+        assert!(rendered.contains("NeedsReview"));
     }
 }
