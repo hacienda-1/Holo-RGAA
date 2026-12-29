@@ -67,8 +67,8 @@ pub use non_conformity::{
     sort_non_conformities, ImpactReview, NonConformity, ProposedImpactKind, UserImpact,
 };
 pub use provenance::{
-    Confidence, ConnectorAccess, ConnectorConsent, ConnectorProvenance, ObservationProvenance,
-    ObservationStatus, ProvenanceError,
+    Confidence, ConnectorAccess, ConnectorConsent, ConnectorProvenance, ConnectorWriteJournal,
+    ObservationProvenance, ObservationStatus, ProvenanceError,
 };
 pub use provider::{
     endpoint_host, is_agent_publisher_endpoint, provider, Inference, LlmCoverage, LlmMode,

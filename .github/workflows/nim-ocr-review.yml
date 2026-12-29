@@ -2,8 +2,6 @@ name: OpenCodeReview with NIM
 
 on:
   # GitHub blocks pull_request_target on public repositories by default.
-  pull_request:
-    types: [opened, synchronize]
   workflow_dispatch:
     inputs:
       pr_number:

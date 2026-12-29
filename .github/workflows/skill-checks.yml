@@ -35,6 +35,11 @@ on:
       - "scripts/run-tier2-catalog.sh"
       - "scripts/run-tier3-lift.sh"
       - "scripts/tests/test_build_tier3_datasets.py"
+      - "agency-plugins/**"
+      - "scripts/check-agency-catalogue.py"
+      - "scripts/tests/test_check_agency_catalogue.py"
+      - "scripts/tests/fixtures/agency-tier1-rouge/**"
+      - "rgaa-rs/crates/rgaa-analysis/tests/agency_catalogue.rs"
   push:
     branches: [master]
     paths:
@@ -56,6 +61,11 @@ on:
       - "scripts/run-tier2-catalog.sh"
       - "scripts/run-tier3-lift.sh"
       - "scripts/tests/test_build_tier3_datasets.py"
+      - "agency-plugins/**"
+      - "scripts/check-agency-catalogue.py"
+      - "scripts/tests/test_check_agency_catalogue.py"
+      - "scripts/tests/fixtures/agency-tier1-rouge/**"
+      - "rgaa-rs/crates/rgaa-analysis/tests/agency_catalogue.rs"
   workflow_dispatch:
 permissions:
   contents: read
@@ -102,6 +112,91 @@ jobs:
         run: python3 scripts/check-eval-datasets.py
       - name: Tests du constructeur de jeux Tier 3
         run: python3 -m unittest discover -s scripts/tests -p 'test_build_tier3_datasets.py' -v
+      - name: Tests de la porte de publication du catalogue d'agences (#738)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_check_agency_catalogue.py' -v
+  # Catalogue des plugins d'agences (#738, ADR 0006) : publier = ajouter une entrée à
+  # agency-plugins/catalogue.json. Le Tier 1 tourne en « advisory » sur toutes les skills
+  # cataloguées (scan-mode all : une entrée ajoutée sans toucher aux skills est quand même
+  # évaluée) et c'est la porte agency-gate qui refuse à partir de son summary.json.
+  agency-catalog:
+    name: Catalogue d'agences (validation)
+    runs-on: ubuntu-latest
+    outputs:
+      paths: ${{ steps.paths.outputs.paths }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Même révision que celle que le Tier 1 épinglé évalue (head de la PR, pas le merge).
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - id: paths
+        run: |
+          {
+            echo "paths<<EOF"
+            python3 scripts/check-agency-catalogue.py --paths
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+  agency-tier1:
+    needs: [agency-catalog]
+    if: needs.agency-catalog.outputs.paths != ''
+    uses: NVIDIA/SkillEvaluator/.github/workflows/evaluate-skills.yml@4ed3aecd24d368b74e9e9ea21fac08a104723667
+    with:
+      image: ghcr.io/nvidia/skillevaluator-tier1@sha256:8302f0d2674759782bc8f59ed78ce4a1ba3de1c4bd01e3c1c17025780f92d674
+      paths: ${{ needs.agency-catalog.outputs.paths }}
+      min-score: 70
+      enforcement-mode: advisory
+      scan-mode: all
+      llm: false
+      artifact-name: agency-tier1
+  # Preuve continue du refus : une skill volontairement invalide passe par le même Tier 1,
+  # et la porte doit la refuser pour « pas vert » (pas pour « absente du rapport »).
+  agency-tier1-rouge:
+    uses: NVIDIA/SkillEvaluator/.github/workflows/evaluate-skills.yml@4ed3aecd24d368b74e9e9ea21fac08a104723667
+    with:
+      image: ghcr.io/nvidia/skillevaluator-tier1@sha256:8302f0d2674759782bc8f59ed78ce4a1ba3de1c4bd01e3c1c17025780f92d674
+      paths: scripts/tests/fixtures/agency-tier1-rouge/skills
+      min-score: 70
+      enforcement-mode: advisory
+      scan-mode: all
+      llm: false
+      artifact-name: agency-tier1-rouge
+  agency-gate:
+    name: Porte de publication du catalogue d'agences
+    needs: [agency-catalog, agency-tier1, agency-tier1-rouge]
+    if: always() && needs.agency-catalog.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Même révision que celle que le Tier 1 épinglé évalue (head de la PR, pas le merge).
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # « Re-run failed jobs » garde un producteur réussi à sa tentative d'origine : on prend
+      # tous les essais et on retient le rapport de la tentative la plus récente.
+      - uses: actions/download-artifact@v4
+        if: needs.agency-tier1.result != 'skipped'
+        with:
+          pattern: agency-tier1-attempt-*
+          path: ${{ runner.temp }}/agency-tier1
+      - name: Refuser toute entrée du catalogue sans Tier 1 vert
+        run: |
+          summary=$(find "$RUNNER_TEMP/agency-tier1" -maxdepth 2 -name summary.json 2>/dev/null | sort -V | tail -1)
+          python3 scripts/check-agency-catalogue.py --tier1 "$(dirname "${summary:-$RUNNER_TEMP/agency-tier1/x}")"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agency-tier1-rouge-attempt-*
+          path: ${{ runner.temp }}/agency-tier1-rouge
+      - name: La porte refuse un Tier 1 rouge réel
+        run: |
+          summary=$(find "$RUNNER_TEMP/agency-tier1-rouge" -maxdepth 2 -name summary.json | sort -V | tail -1)
+          python3 -I - "$(dirname "$summary")" <<'PY'
+          import importlib.util, pathlib, sys
+          spec = importlib.util.spec_from_file_location("gate", "scripts/check-agency-catalogue.py")
+          gate = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(gate)
+          entry = {"id": "agency-tier1-rouge", "chemin": "scripts/tests/fixtures/agency-tier1-rouge"}
+          refusals = gate.tier1_refusals(pathlib.Path.cwd(), [entry], pathlib.Path(sys.argv[1]))
+          print("\n".join(refusals))
+          assert refusals and all("n'est pas vert" in r for r in refusals), refusals
+          PY
   tier2-catalog:
     name: SkillEvaluator Tier 2 (catalogue)
     # Les gardes d'hygiène précèdent tout envoi de données au fournisseur.
