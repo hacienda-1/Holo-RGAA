@@ -151,17 +151,18 @@ fn verify_requires_one_to_twenty_five_issues() {
 fn verify_reports_success_for_valid_issues() {
     let issue = rgaa_remediation::RemediationIssue {
         id: "a".into(),
-        rule: "image-alt".into(),
-        element_html: "import React from \"react\"; <img src=\"hero.png\">".into(),
+        // #510 : les corrections d'images restent en revue humaine ; `button-name` reste proposé.
+        rule: "button-name".into(),
+        element_html: "import React from \"react\";\n\nexport function App() {\n  return <button></button>;\n}".into(),
         page_url: "https://example.test".into(),
         source_locations: vec![rgaa_remediation::SourceLocation {
             file: "src/App.tsx".into(),
             line: 1,
             column: None,
         }],
-        summary: "missing alternative text".into(),
-        remediation: "add alt".into(),
-        criteria: vec!["RGAA-1.1".into()],
+        summary: "button without accessible name".into(),
+        remediation: "add aria-label".into(),
+        criteria: vec!["RGAA-11.9".into()],
         framework: Some(rgaa_remediation::Framework::React),
     };
     let path = temp_path("issues.json");

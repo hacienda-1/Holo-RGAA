@@ -263,6 +263,27 @@ async fn one_navigation_for_multiple_referentials() {
 }
 
 #[tokio::test]
+async fn observation_watches_the_loaded_page_without_navigating_again() {
+    if !rgaa_test_corpus::e2e::enabled("frame_observation") {
+        return;
+    }
+    let _guard = E2E_LOCK.lock().await;
+    rgaa_test_corpus::e2e::allow_private_network();
+    let (port, _server) = serve();
+    let mut bridge = ObscuraBridge::new().with_ephemeral_port().unwrap();
+    bridge.start_server().await.unwrap();
+    DOCUMENT_HITS.store(0, Ordering::Relaxed);
+    let url = format!("http://127.0.0.1:{port}/network-capture.html");
+    let page = bridge
+        .capture_observed_page(&url, Some(std::time::Duration::from_secs(1)))
+        .await
+        .unwrap();
+    let frames = page.frames.expect("observation");
+    assert_eq!(DOCUMENT_HITS.load(Ordering::Relaxed), 1);
+    assert!((2..=10).contains(&frames.len()), "{}", frames.len());
+}
+
+#[tokio::test]
 async fn corpus_network_capture_is_deduplicated_and_filters_denied_hosts() {
     if !rgaa_test_corpus::e2e::enabled("network_capture") {
         return;
