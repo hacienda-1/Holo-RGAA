@@ -162,7 +162,15 @@ mod campaign_tests {
             (true, "Campagne complète — rapport prêt à l'analyse"),
             (false, "Campagne incomplète — rapport partiel"),
         ] {
-            let html = generate_campaign_html("id", "complète", complete, 100.0, [].into_iter());
+            let html = generate_campaign_html(
+                "id",
+                "complète",
+                complete,
+                100.0,
+                None,
+                100.0,
+                [].into_iter(),
+            );
             assert!(html.contains(status));
             assert!(html.contains("ne vaut pas déclaration de conformité"));
             assert!(!html.contains("Déclaration autorisée"));
