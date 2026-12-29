@@ -815,6 +815,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn chaque_page_en_echec_exige_sa_propre_preuve() {
+        let mut bundle = bundle_complet();
+        let premiere = bundle.pages[0].url.clone();
+        let mut seconde = bundle.pages[0].clone();
+        seconde.page_id = "P02".into();
+        seconde.url = "https://example.test/autre".into();
+        bundle.pages.push(seconde);
+        bundle.pages[0].criteria[0].status = CriterionStatus::Fail;
+        bundle.pages[1].criteria[0].status = CriterionStatus::Fail;
+        let mut finding = proved_finding();
+        finding.url = premiere;
+        finding.criterion_id = "rgaa:1.1".parse().ok();
+        bundle.findings.push(finding);
+
+        let erreur = gates_declaration_rgaa(&bundle)
+            .err()
+            .expect("la seconde page n'a pas de preuve");
+        assert!(erreur.to_string().contains("https://example.test/autre"));
+    }
+
     /// A rendered declaration built from the same fixtures the other tests use.
     fn render_for_test() -> String {
         let metrics = metrics_80();

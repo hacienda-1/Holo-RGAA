@@ -183,6 +183,13 @@ pub fn destination_contact(contact: &Contact) -> Option<&str> {
 /// Refuses the export when any guardrail fails. The first failure wins so
 /// the caller fixes issues one precise message at a time.
 pub fn validate_export(bundle: &AuditBundle, pack: &ExportPack) -> Result<(), ReportError> {
+    let pages_distinctes: std::collections::HashSet<&str> =
+        pack.pages.iter().map(|page| page.url.as_str()).collect();
+    if pages_distinctes.len() != pack.pages.len() {
+        return Err(ReportError::invalid_input(
+            "échantillon invalide : URL de page en double".to_string(),
+        ));
+    }
     let petit = pack
         .site_petit_justification
         .as_deref()
@@ -343,6 +350,16 @@ mod tests {
         assert!(validate_export(&bundle, &pack).is_err());
         pack.site_petit_justification = Some("site vitrine de 2 pages".into());
         assert!(validate_export(&bundle, &pack).is_ok());
+    }
+
+    #[test]
+    fn urls_dupliquees_ne_comptent_pas_dans_l_echantillon() {
+        let mut pack = pack();
+        pack.pages[1].url = pack.pages[0].url.clone();
+        let bundle = bundle_with(Vec::new());
+        assert!(validate_export(&bundle, &pack).is_err());
+        pack.site_petit_justification = Some("site vitrine".into());
+        assert!(validate_export(&bundle, &pack).is_err());
     }
 
     #[test]

@@ -494,6 +494,13 @@ mod tests {
         let (status, Json(signee)) = appeler(apercu["hash"].as_str()).await.expect("signature");
         assert_eq!(status, StatusCode::CREATED);
         assert_eq!(signee["version"], 1);
+        let hash = apercu["hash"].as_str();
+        let (a, b) = tokio::join!(appeler(hash), appeler(hash));
+        let versions = [
+            a.expect("publication concurrente A").1["version"].as_i64(),
+            b.expect("publication concurrente B").1["version"].as_i64(),
+        ];
+        assert!(versions.contains(&Some(2)) && versions.contains(&Some(3)));
         let id: Uuid = serde_json::from_value(signee["id"].clone()).expect("id");
         let relire = || lire(State(state.clone()), Extension(reviewer.clone()), Path(id));
         assert_eq!(relire().await.expect("lecture").0.etat, "valide");
