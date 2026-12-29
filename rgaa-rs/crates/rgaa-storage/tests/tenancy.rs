@@ -4,10 +4,12 @@
 //! bundles and audit rows are created). Run with
 //! `DATABASE_URL=... cargo nextest run -p rgaa-storage --test tenancy --run-ignored ignored-only`.
 
+use rgaa_core::eaa_approbation::{Empreinte, EtatDossier, EvenementEaa};
 use rgaa_core::{
     AuditBundle, AuditConfig, AuditResult, CheckpointResult, CriterionStatus, Finding,
 };
 use rgaa_storage::{compute_bundle_hash, PostgresStorage, Repository, Storage, StorageError};
+use uuid::Uuid;
 
 fn bundle(id: &str) -> AuditBundle {
     let mut bundle = AuditBundle::new(id, "https://example.test", AuditConfig::default());
@@ -508,6 +510,7 @@ async fn eaa_dossiers_are_account_scoped_expire_and_cascade_on_account_delete() 
             &serde_json::json!({"profile_id":"eaa:test"}),
             b"archive bytes",
             expires_at,
+            &propose(),
         )
         .await
         .expect("save dossier");
@@ -532,6 +535,7 @@ async fn eaa_dossiers_are_account_scoped_expire_and_cascade_on_account_delete() 
                 &serde_json::json!({}),
                 b"orphan",
                 expires_at,
+                &propose()
             )
             .await,
         Err(rgaa_storage::StorageError::NotFound(_))
@@ -544,6 +548,7 @@ async fn eaa_dossiers_are_account_scoped_expire_and_cascade_on_account_delete() 
             &serde_json::json!({"profile_id":"eaa:test"}),
             b"expired archive",
             chrono::Utc::now() - chrono::Duration::seconds(1),
+            &propose(),
         )
         .await
         .expect("save expired dossier");
@@ -779,4 +784,104 @@ async fn batch_item_replay_keeps_one_audit_and_distinct_items_stay_independent()
         .await
         .unwrap();
     assert_eq!(count, 3);
+}
+
+fn propose() -> EvenementEaa {
+    EvenementEaa {
+        seq: 1,
+        etat: EtatDossier::Propose,
+        acteur: "cle".into(),
+        horodatage: chrono::Utc::now(),
+        dossier_hash: "h".into(),
+        empreinte: Empreinte {
+            sources: "s".into(),
+            mapping: "m".into(),
+            preuves: "p".into(),
+        },
+        motif: None,
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+async fn eaa_journal_is_scoped_append_only_and_outlives_its_dossier() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    let storage = PostgresStorage::new(&url).await.expect("connect");
+    let org = Uuid::new_v4();
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
+        .bind(org)
+        .bind(format!("eaa-journal-{org}"))
+        .execute(storage.pool())
+        .await
+        .expect("organization");
+    let compte: Uuid = sqlx::query_scalar(
+        "INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'compte') RETURNING id",
+    )
+    .bind(org)
+    .fetch_one(storage.pool())
+    .await
+    .expect("account");
+    let dossier = serde_json::json!({"service_id": "boutique"});
+    let id = storage
+        .save_eaa_dossier(
+            org,
+            compte,
+            &dossier,
+            b"zip",
+            chrono::Utc::now() + chrono::Duration::days(1),
+            &propose(),
+        )
+        .await
+        .expect("save");
+    assert_eq!(
+        storage
+            .latest_eaa_dossier(org, compte, "boutique")
+            .await
+            .expect("latest"),
+        Some(dossier)
+    );
+
+    let approval = EvenementEaa {
+        seq: 2,
+        etat: EtatDossier::Approuve,
+        ..propose()
+    };
+    for stored in [true, false] {
+        let appended = storage
+            .append_eaa_dossier_event(org, compte, id, &approval)
+            .await
+            .expect("append");
+        assert_eq!(appended, stored, "a taken seq stores nothing");
+    }
+    assert!(storage
+        .eaa_dossier_events(Uuid::new_v4(), compte, id)
+        .await
+        .expect("foreign read")
+        .is_empty());
+    for statement in [
+        "UPDATE eaa_dossier_events SET etat = 'rejete' WHERE dossier_id = $1",
+        "DELETE FROM eaa_dossier_events WHERE dossier_id = $1",
+    ] {
+        let error = sqlx::query(statement)
+            .bind(id)
+            .execute(storage.pool())
+            .await
+            .expect_err("append-only");
+        assert!(error.to_string().contains("append-only"), "{error}");
+    }
+
+    sqlx::query("DELETE FROM comptes_clients WHERE org_id = $1 AND id = $2")
+        .bind(org)
+        .bind(compte)
+        .execute(storage.pool())
+        .await
+        .expect("delete account");
+    let journal = storage
+        .eaa_dossier_events(org, compte, id)
+        .await
+        .expect("journal");
+    assert_eq!(
+        journal.iter().map(|e| (e.seq, e.etat)).collect::<Vec<_>>(),
+        [(1, EtatDossier::Propose), (2, EtatDossier::Approuve)]
+    );
 }

@@ -794,6 +794,56 @@ async fn les_dossiers_eaa_suivent_le_role_du_compte() {
     retire_accords();
 }
 
+/// Seul un accord `signataire_eaa` signe : ni l'administration, ni
+/// l'approbation de livrables, ni le mode local sans répertoire (#1053).
+#[tokio::test]
+async fn seul_le_signataire_eaa_decide_un_dossier() {
+    let _garde = ENV.lock().await;
+    let router = app();
+    let path = format!(
+        "/v1/comptes/{COMPTE_A}/eaa-dossiers/{}/decision",
+        uuid::Uuid::from_u128(9)
+    );
+    let decision = json!({"decision": "approuve", "dossier_hash": "h"});
+    retire_accords();
+    assert_eq!(
+        send(
+            &router,
+            Method::POST,
+            &path,
+            "cle-alice",
+            Some(decision.clone())
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+    for (role, attendu) in [
+        ("administration", StatusCode::FORBIDDEN),
+        ("approbation", StatusCode::FORBIDDEN),
+        // La frontière passe ; le stockage en mémoire n'a pas de dossiers.
+        ("signataire_eaa", StatusCode::INTERNAL_SERVER_ERROR),
+    ] {
+        pose_accords(json!([accord(
+            json!(CLE_ALICE.to_string()),
+            &COMPTE_A.to_string(),
+            role
+        )]));
+        assert_eq!(
+            send(
+                &router,
+                Method::POST,
+                &path,
+                "cle-alice",
+                Some(decision.clone())
+            )
+            .await,
+            attendu,
+            "{role}"
+        );
+    }
+    retire_accords();
+}
+
 /// Les actions actives du compte suivent le rôle : `connector` exige la
 /// gestion des connecteurs, les autres la gestion du compte.
 #[tokio::test]

@@ -430,6 +430,14 @@ pub fn build_app_with_api_keys(
             get(eaa_dossiers::download),
         )
         .route(
+            "/v1/comptes/:id/eaa-dossiers/:dossier_id/journal",
+            get(eaa_dossiers::journal),
+        )
+        .route(
+            "/v1/comptes/:id/eaa-dossiers/:dossier_id/decision",
+            post(eaa_dossiers::decide),
+        )
+        .route(
             "/v1/comptes/:id/actions/:action",
             post(compte::active_action),
         )

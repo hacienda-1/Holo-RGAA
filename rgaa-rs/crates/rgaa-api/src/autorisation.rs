@@ -80,6 +80,15 @@ pub fn ensure_compte_autorise(
     }
 }
 
+/// La signature EAA échoue fermée : contrairement aux autres actions, le mode
+/// local sans répertoire ne l'accorde pas, il faut un accord `signataire_eaa`.
+pub fn ensure_signataire_eaa(auth: &AuthContext, compte_id: Uuid) -> Result<(), StatusCode> {
+    if !accords_clients_configures()? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    ensure_compte_autorise(auth, compte_id, Action::SignerEaa)
+}
+
 /// Checks whether hosted-account agreements are configured, preserving local
 /// single-agency behavior when no agreement directory is installed.
 pub fn accords_clients_configures() -> Result<bool, StatusCode> {

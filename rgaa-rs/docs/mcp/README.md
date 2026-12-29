@@ -71,6 +71,19 @@ daily retention purge, which keeps EAA dossiers 5 years at minimum. The API reje
 archives unless their dossier passes the embedded technical gate and every
 evidence hash matches its archived bytes.
 
+Each dossier carries a generated conclusion marked "Conclusion proposée, non
+opposable" (`non_evalue` when no source applies). Opposable publication is
+disabled until legal advice exists (#811).
+`GET …/eaa-dossiers/{dossier_id}/journal` returns the state, the `dossier_hash`
+and the append-only journal. `POST …/{dossier_id}/decision` with
+`{"decision":"approuve"|"rejete","dossier_hash":"…","motif":"…"}` records a
+signatory decision (`motif` is required to reject). Signing requires a
+`signataire_eaa` entry in `RGAA_ACCORDS_CLIENTS`, granted by the organisation's
+administrator: without the directory, or with `administration` alone, it is
+refused. A change of source, mapping or evidence hash (a newer dossier of the
+same service) moves the dossier to `rouvert` and voids the decision; this is
+detected and journaled when the journal is read or a decision is sent.
+
 ---
 
 ### `analyze`

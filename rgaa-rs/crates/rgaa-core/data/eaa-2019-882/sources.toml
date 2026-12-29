@@ -19,12 +19,29 @@ id = "fr-consumer-code-l412-13"
 kind = "legal_transposition_reference"
 title = "Code de la consommation, article L. 412-13"
 version = "Version en vigueur depuis le 11 mars 2023; article créé par LOI n° 2023-171 du 9 mars 2023, article 16; données consultées au 10 décembre 2026"
+jurisdiction = "FR"
+effective_from = "2023-03-11"
 source_date = "2023-03-09"
 consulted_at = "2026-12-10"
 url = "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000047284913/"
 pinpoints = ["Article L. 412-13, I et II"]
 legal_status = "national_implementation_reference_needs_counsel_review"
 notes = "Référence française de transposition et d’exemptions/limites; ne détermine pas l’applicabilité à un opérateur ni le contenu réglementaire technique."
+
+[[source]]
+id = "fr-decree-2023-931"
+kind = "legal_implementation"
+title = "Décret n° 2023-931 du 9 octobre 2023 relatif à l'accessibilité aux personnes handicapées des produits et services"
+version = "2023-931"
+jurisdiction = "FR"
+effective_from = "2025-06-28"
+source_date = "2023-10-09"
+publication_date = "2023-10-10"
+consulted_at = "2026-12-10"
+url = "https://www.legifrance.gouv.fr/eli/decret/2023/10/9/2023-931/jo/texte"
+pinpoints = ["Article 1; dispositions applicables aux services fournis après le 28 juin 2025"]
+legal_status = "primary_french_implementation_legislation"
+notes = "La date d'effet est versionnée explicitement; les règles transitoires restent à apprécier selon le service concerné."
 
 [[source]]
 id = "eu-eaa-annex-v-service-information"

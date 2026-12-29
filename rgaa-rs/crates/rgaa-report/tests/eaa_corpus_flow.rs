@@ -92,6 +92,7 @@ fn dossier_from_corpus(profile: &EaaProfile, corpus: &Value) -> EaaDossier {
         })
         .collect();
     EaaDossier {
+        conclusion: profile.conclusion_proposee("FR", "2026-12-10", []),
         service_id: corpus["dataset_id"].as_str().unwrap_or("fixture").into(),
         profile_id: profile.profile.id.to_string(),
         profile_version: profile.profile.version.clone(),
