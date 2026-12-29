@@ -2601,6 +2601,10 @@ fn observations_traceurs_assistants(
                 if domains.contains(&AuditDomain::Rgesn) {
                     let rapport =
                         rgaa_audit_rgesn::RapportRgesn::auditer(Some(capture), page_evidence);
+                    let empreinte_preuves = empreinte_detail(&serde_json::json!({
+                        "capture": capture,
+                        "page_evidence": page_evidence,
+                    }));
                     observations.extend(rapport.criteres.into_iter().map(|critere| {
                         observation_verdict(
                             AuditDomain::Rgesn,
@@ -2609,7 +2613,7 @@ fn observations_traceurs_assistants(
                             critere.statut.clone(),
                             serde_json::json!(critere),
                             observed_at.clone(),
-                            fingerprint.clone(),
+                            empreinte_preuves.clone(),
                         )
                     }));
                 }
@@ -5088,6 +5092,41 @@ mod routing_tests {
                     .is_some_and(|hash| hash.len() == 64 && !hash.starts_with("sha256:"))
         }));
         assert_eq!(rgaa_rates(&audit), (3, 2, 66.7, 66.7));
+    }
+
+    #[test]
+    fn rgesn_evidence_hash_covers_page_evidence() {
+        let reseau = Ok(capture_fixture());
+        let page_a = rgaa_audit_rgesn::page::PageEvidence {
+            titre: Some("Page A".into()),
+            ..Default::default()
+        };
+        let page_b = rgaa_audit_rgesn::page::PageEvidence {
+            titre: Some("Page B".into()),
+            ..Default::default()
+        };
+        let observations_a = observations_traceurs_assistants(
+            "https://a.test/",
+            &[AuditDomain::Rgesn],
+            Some(&reseau),
+            None,
+            Some(&page_a),
+        );
+        let observations_b = observations_traceurs_assistants(
+            "https://a.test/",
+            &[AuditDomain::Rgesn],
+            Some(&reseau),
+            None,
+            Some(&page_b),
+        );
+        let hash = |observations: &[DomainObservation]| {
+            observations[0]
+                .evidence_sha256
+                .as_deref()
+                .expect("RGESN observations have an evidence hash")
+                .to_owned()
+        };
+        assert_ne!(hash(&observations_a), hash(&observations_b));
     }
 
     #[test]
