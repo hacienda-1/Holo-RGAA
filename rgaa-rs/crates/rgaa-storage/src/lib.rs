@@ -14,6 +14,7 @@ pub use retention::{
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use rgaa_core::eaa_approbation::EvenementEaa;
 use rgaa_core::{AuditBundle, AuditResult, ReviewDecision};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -337,6 +338,7 @@ pub trait Storage: Send + Sync {
         audit_id: &str,
     ) -> Result<Option<AuditBundle>, StorageError>;
 
+    /// Stores a dossier and `propose`, the first entry of its journal, atomically.
     async fn save_eaa_dossier(
         &self,
         _org_id: Uuid,
@@ -344,6 +346,7 @@ pub trait Storage: Send + Sync {
         _dossier: &Value,
         _archive: &[u8],
         _expires_at: DateTime<Utc>,
+        _propose: &EvenementEaa,
     ) -> Result<Uuid, StorageError> {
         Err(StorageError::UnsupportedEaaDossiers)
     }
@@ -354,6 +357,37 @@ pub trait Storage: Send + Sync {
         _compte_id: Uuid,
         _id: Uuid,
     ) -> Result<Option<EaaDossierArchive>, StorageError> {
+        Err(StorageError::UnsupportedEaaDossiers)
+    }
+
+    /// The most recently stored dossier of a service, expired or not.
+    async fn latest_eaa_dossier(
+        &self,
+        _org_id: Uuid,
+        _compte_id: Uuid,
+        _service_id: &str,
+    ) -> Result<Option<Value>, StorageError> {
+        Err(StorageError::UnsupportedEaaDossiers)
+    }
+
+    async fn eaa_dossier_events(
+        &self,
+        _org_id: Uuid,
+        _compte_id: Uuid,
+        _id: Uuid,
+    ) -> Result<Vec<EvenementEaa>, StorageError> {
+        Err(StorageError::UnsupportedEaaDossiers)
+    }
+
+    /// Appends one journal entry. `Ok(false)` when its `seq` is already taken:
+    /// someone else wrote first and nothing was stored.
+    async fn append_eaa_dossier_event(
+        &self,
+        _org_id: Uuid,
+        _compte_id: Uuid,
+        _id: Uuid,
+        _event: &EvenementEaa,
+    ) -> Result<bool, StorageError> {
         Err(StorageError::UnsupportedEaaDossiers)
     }
 

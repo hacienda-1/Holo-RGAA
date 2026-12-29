@@ -5,10 +5,14 @@ use axum::{
     response::Response,
 };
 use chrono::{Duration, Utc};
+use rgaa_core::eaa_approbation::{
+    verifier_decision, ConclusionProposee, Empreinte, EtatDossier, EvenementEaa, RefusDecision,
+    StatutConclusion, JURIDICTION_V1,
+};
 use rgaa_core::EaaProfile;
 use rgaa_report::eaa::{render_eaa_dossier_html, EaaDossier, EaaReadinessGate};
 use rgaa_storage::StorageError;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read};
 use uuid::Uuid;
@@ -16,7 +20,7 @@ use zip::{CompressionMethod, ZipArchive};
 
 use rgaa_core::autorisation::Action;
 
-use crate::autorisation::ensure_compte_autorise;
+use crate::autorisation::{ensure_compte_autorise, ensure_signataire_eaa, identite_depuis_auth};
 use crate::{routes::AuthContext, AppState};
 
 const MAX_EAA_DOSSIER_ARCHIVE_ENTRIES: usize = 4096;
@@ -56,9 +60,26 @@ pub async fn create(
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let dossier_json =
         serde_json::to_value(&dossier).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let profile = EaaProfile::embedded().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let propose = EvenementEaa {
+        seq: 1,
+        etat: EtatDossier::Propose,
+        acteur: identite_depuis_auth(&auth),
+        horodatage: created_at,
+        dossier_hash: format!("{:x}", Sha256::digest(&body)),
+        empreinte: empreinte(&profile, &dossier)?,
+        motif: None,
+    };
     let id = state
         .storage
-        .save_eaa_dossier(auth.org_id, compte_id, &dossier_json, &body, expires_at)
+        .save_eaa_dossier(
+            auth.org_id,
+            compte_id,
+            &dossier_json,
+            &body,
+            expires_at,
+            &propose,
+        )
         .await
         .map_err(map_storage_error)?;
     Ok(axum::Json(EaaDossierCreated {
@@ -95,6 +116,181 @@ pub async fn download(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
     );
     Ok(response)
+}
+
+/// State of a stored dossier: its proposed conclusion and full journal.
+#[derive(Debug, Serialize)]
+pub struct EaaDossierJournal {
+    pub etat: EtatDossier,
+    /// Hash the signatory must send back with a decision.
+    pub dossier_hash: String,
+    /// Always false: opposable publication is disabled (#811).
+    pub opposable: bool,
+    pub conclusion: ConclusionProposee,
+    pub evenements: Vec<EvenementEaa>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EaaDecision {
+    /// `approuve` or `rejete`.
+    pub decision: EtatDossier,
+    pub dossier_hash: String,
+    pub motif: Option<String>,
+}
+
+pub async fn journal(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path((compte_id, dossier_id)): Path<(Uuid, Uuid)>,
+) -> Result<axum::Json<EaaDossierJournal>, StatusCode> {
+    ensure_compte_autorise(&auth, compte_id, Action::Lire)?;
+    Ok(axum::Json(
+        current_journal(&state, auth.org_id, compte_id, dossier_id)
+            .await?
+            .0,
+    ))
+}
+
+/// A signatory approves or rejects. Approval never makes the conclusion
+/// opposable.
+pub async fn decide(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path((compte_id, dossier_id)): Path<(Uuid, Uuid)>,
+    axum::Json(input): axum::Json<EaaDecision>,
+) -> Result<axum::Json<EaaDossierJournal>, (StatusCode, String)> {
+    let status = |code: StatusCode| (code, String::new());
+    ensure_signataire_eaa(&auth, compte_id).map_err(status)?;
+    let (mut journal, courante, remplace) =
+        current_journal(&state, auth.org_id, compte_id, dossier_id)
+            .await
+            .map_err(status)?;
+    if input.dossier_hash != journal.dossier_hash {
+        return Err((
+            StatusCode::CONFLICT,
+            RefusDecision::HashDifferent.to_string(),
+        ));
+    }
+    let profile = EaaProfile::embedded().map_err(|_| status(StatusCode::INTERNAL_SERVER_ERROR))?;
+    // Recomputed now: the stored one may rest on a source since withdrawn.
+    let statut = match journal.conclusion.statut {
+        StatutConclusion::NonEvalue => StatutConclusion::NonEvalue,
+        StatutConclusion::Proposee => {
+            profile
+                .conclusion_proposee(JURIDICTION_V1, &Utc::now().to_rfc3339(), [])
+                .statut
+        }
+    };
+    verifier_decision(
+        journal.etat,
+        input.decision,
+        input.motif.as_deref(),
+        statut,
+        remplace,
+    )
+    .map_err(|refus| {
+        let code = match refus {
+            RefusDecision::DecisionInvalide | RefusDecision::MotifManquant => {
+                StatusCode::BAD_REQUEST
+            }
+            _ => StatusCode::CONFLICT,
+        };
+        (code, refus.to_string())
+    })?;
+    let event = EvenementEaa {
+        seq: journal.evenements.last().map_or(1, |event| event.seq + 1),
+        etat: input.decision,
+        acteur: identite_depuis_auth(&auth),
+        horodatage: Utc::now(),
+        dossier_hash: input.dossier_hash,
+        empreinte: courante,
+        motif: input.motif,
+    };
+    if !state
+        .storage
+        .append_eaa_dossier_event(auth.org_id, compte_id, dossier_id, &event)
+        .await
+        .map_err(|error| status(map_storage_error(error)))?
+    {
+        return Err(status(StatusCode::CONFLICT));
+    }
+    journal.etat = event.etat;
+    journal.evenements.push(event);
+    Ok(axum::Json(journal))
+}
+
+/// Reads a dossier's journal, first journaling the reopening owed when a
+/// source, the mapping or the evidence changed. Also returns the current
+/// fingerprint and whether a newer dossier replaced this one's evidence.
+async fn current_journal(
+    state: &AppState,
+    org_id: Uuid,
+    compte_id: Uuid,
+    dossier_id: Uuid,
+) -> Result<(EaaDossierJournal, Empreinte, bool), StatusCode> {
+    let stored = state
+        .storage
+        .get_eaa_dossier(org_id, compte_id, dossier_id)
+        .await
+        .map_err(map_storage_error)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let parse = |value| {
+        serde_json::from_value::<EaaDossier>(value).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+    };
+    let dossier = parse(stored.dossier)?;
+    let latest = state
+        .storage
+        .latest_eaa_dossier(org_id, compte_id, &dossier.service_id)
+        .await
+        .map_err(map_storage_error)?
+        .map(parse)
+        .transpose()?;
+    let profile = EaaProfile::embedded().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let courante = empreinte(&profile, latest.as_ref().unwrap_or(&dossier))?;
+    let remplace = courante.preuves != empreinte(&profile, &dossier)?.preuves;
+    let mut evenements = state
+        .storage
+        .eaa_dossier_events(org_id, compte_id, dossier_id)
+        .await
+        .map_err(map_storage_error)?;
+    if let Some(reouvert) = evenements
+        .last()
+        .and_then(|last| last.reouverture(&courante, Utc::now()))
+    {
+        if !state
+            .storage
+            .append_eaa_dossier_event(org_id, compte_id, dossier_id, &reouvert)
+            .await
+            .map_err(map_storage_error)?
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+        evenements.push(reouvert);
+    }
+    let journal = EaaDossierJournal {
+        etat: evenements
+            .last()
+            .map_or(EtatDossier::Propose, |event| event.etat),
+        dossier_hash: format!("{:x}", Sha256::digest(&stored.archive)),
+        opposable: false,
+        conclusion: dossier.conclusion,
+        evenements,
+    };
+    Ok((journal, courante, remplace))
+}
+
+fn empreinte(profile: &EaaProfile, dossier: &EaaDossier) -> Result<Empreinte, StatusCode> {
+    fn hash(value: &impl Serialize) -> Result<String, StatusCode> {
+        let bytes = serde_json::to_vec(value).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        Ok(format!("{:x}", Sha256::digest(bytes)))
+    }
+    let preuves: std::collections::BTreeSet<&str> = dossier_evidence(dossier).collect();
+    Ok(Empreinte {
+        sources: hash(&profile.sources)?,
+        mapping: hash(&(&profile.requirement, &profile.technical_crosswalk))?,
+        preuves: hash(&preuves)?,
+    })
 }
 
 fn validate_archive(bytes: &[u8]) -> Result<EaaDossier, ()> {

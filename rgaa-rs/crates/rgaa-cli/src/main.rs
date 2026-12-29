@@ -37,6 +37,8 @@ enum TopCommand {
     Status,
     #[command(about = "Audit commands")]
     Audit(AuditArgs),
+    /// Render campaign reports from API or MCP result JSON.
+    Campaign(rgaa_cli::commands::campaign::CampaignArgs),
     /// Indicateurs internes au pilote, jamais inclus dans le rapport client.
     Metrics(MetricsArgs),
     #[command(about = "Export commands")]
@@ -161,6 +163,7 @@ async fn run(delivery_key_file: Option<PathBuf>) {
         TopCommand::Explore(_) => None,
         TopCommand::Status => None,
         TopCommand::Audit(args) => args.command.common().log_file.clone(),
+        TopCommand::Campaign(_) => None,
         TopCommand::Export(args) => args.command.common().log_file.clone(),
         TopCommand::Deliver(_) => None,
         TopCommand::Leviers(_) => None,
@@ -188,6 +191,7 @@ async fn run(delivery_key_file: Option<PathBuf>) {
             }
         },
         TopCommand::Audit(args) => Action::Audit(args.command),
+        TopCommand::Campaign(args) => exit_with(rgaa_cli::commands::campaign::run(args)),
         TopCommand::Export(args) => Action::Export(args.command),
         TopCommand::Leviers(args) => {
             exit_with(rgaa_cli::commands::leviers::run(args, delivery_key_file));

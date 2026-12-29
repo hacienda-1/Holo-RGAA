@@ -27,7 +27,7 @@ use krilla::geom::Point;
 use krilla::metadata::Metadata;
 use krilla::outline::{Outline, OutlineNode};
 use krilla::page::PageSettings;
-use krilla::tagging::{ContentTag, SpanTag, Tag, TagGroup, TagTree};
+use krilla::tagging::{Artifact, ArtifactType, ContentTag, SpanTag, Tag, TagGroup, TagTree};
 use krilla::text::{Font, TextDirection};
 use krilla::{Document, SerializeSettings};
 
@@ -220,6 +220,21 @@ pub fn render_pdf(
     blocks: &[Block],
     font: &[u8],
 ) -> Result<Vec<u8>, ReportError> {
+    render_pdf_marque(title, lang, blocks, font, None)
+}
+
+/// [`render_pdf`] with `mention` repeated in the footer of every page, as a
+/// pagination artifact outside the logical structure.
+///
+/// # Errors
+/// Same as [`render_pdf`].
+pub fn render_pdf_marque(
+    title: &str,
+    lang: &str,
+    blocks: &[Block],
+    font: &[u8],
+    mention: Option<&str>,
+) -> Result<Vec<u8>, ReportError> {
     let face = rustybuzz::Face::from_slice(font, 0)
         .ok_or_else(|| ReportError::execution("police illisible pour le PDF natif"))?;
     let krilla_font = Font::new(Arc::new(font.to_vec()).into(), 0)
@@ -278,6 +293,21 @@ pub fn render_pdf(
             if let Some(Some(group)) = groups.get_mut(line.block) {
                 group.push(id);
             }
+        }
+        if let Some(mention) = mention {
+            surface.start_tagged(ContentTag::Artifact(Artifact::new(
+                ArtifactType::Footer,
+                None,
+            )));
+            surface.draw_text(
+                Point::from_xy(MARGIN, PAGE_HEIGHT - MARGIN / 2.0),
+                krilla_font.clone(),
+                9.0,
+                mention,
+                false,
+                TextDirection::Auto,
+            );
+            surface.end_tagged();
         }
         surface.finish();
         page.finish();

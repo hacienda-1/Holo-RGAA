@@ -33,7 +33,7 @@ pub mod sources;
 pub mod ue;
 
 pub use auto_research::{
-    render_auto_research_csv, render_auto_research_html, render_auto_research_json,
+    escape_html, render_auto_research_csv, render_auto_research_html, render_auto_research_json,
     render_export_pack_json, write_auto_research_csv,
 };
 pub use brand::{BrandLogo, CabinetBrand};

@@ -2,7 +2,7 @@
 //!
 //! Chaque personne authentifiée appartient à une agence (l'organisation,
 //! cf. `GLOSSARY.md`). Ce module modélise le droit dont cette personne dispose
-//! sur un *compte client* précis : les cinq rôles de l'agence et les actions
+//! sur un *compte client* précis : les rôles de l'agence et les actions
 //! vérifiées aux coutures API et MCP.
 //!
 //! Le répertoire des accords est piloté par configuration
@@ -27,7 +27,7 @@ const MAX_ID_LEN: usize = 128;
 
 /// Le rôle qu'une personne de l'agence porte sur un compte client.
 ///
-/// Cinq rôles, distincts par construction (critère d'acceptation #1004) :
+/// Les rôles d'agence de #1004 et le signataire EAA, distincts par construction (critère d'acceptation #1004) :
 /// collecte en lecture seule, revue, approbation, administration et gestion
 /// des connecteurs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +43,9 @@ pub enum Role {
     Administration,
     /// Gestion des connecteurs de fournisseurs du compte.
     Connecteurs,
+    /// Approbation ou rejet d'un dossier EAA (#1053), attribué par
+    /// l'administrateur ; l'administration seule ne signe pas.
+    SignataireEaa,
 }
 
 impl Role {
@@ -54,7 +57,8 @@ impl Role {
             Role::Revue => matches!(action, Action::Lire | Action::PoserRevue),
             Role::Approbation => matches!(action, Action::Lire | Action::Approuver),
             Role::Connecteurs => matches!(action, Action::Lire | Action::GererConnecteurs),
-            Role::Administration => true,
+            Role::SignataireEaa => matches!(action, Action::Lire | Action::SignerEaa),
+            Role::Administration => !matches!(action, Action::SignerEaa),
         }
     }
 }
@@ -75,6 +79,8 @@ pub enum Action {
     Approuver,
     /// Gérer les connecteurs de fournisseurs du compte.
     GererConnecteurs,
+    /// Approuver ou rejeter un dossier EAA.
+    SignerEaa,
 }
 
 /// Un accord : une identité, un compte client, un rôle.
@@ -475,5 +481,21 @@ mod tests {
             Err(ErreurAccords::NonUnicode)
         ));
         std::env::remove_var(variable);
+    }
+
+    #[test]
+    fn seul_le_signataire_eaa_signe() {
+        for role in [
+            Role::Collecte,
+            Role::Revue,
+            Role::Approbation,
+            Role::Connecteurs,
+            Role::Administration,
+        ] {
+            assert!(!role.autorise(Action::SignerEaa), "{role:?}");
+        }
+        let role: Role = serde_json::from_str("\"signataire_eaa\"").expect("rôle");
+        assert!(role.autorise(Action::SignerEaa) && role.autorise(Action::Lire));
+        assert!(!role.autorise(Action::GererCompte));
     }
 }

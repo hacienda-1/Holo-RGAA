@@ -291,6 +291,12 @@ pub struct EaaSource {
     pub kind: String,
     pub title: String,
     pub version: String,
+    /// Jurisdiction whose legal source this version governs, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jurisdiction: Option<String>,
+    /// First date on which this source version is effective in that jurisdiction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_from: Option<String>,
     #[serde(default)]
     pub source_date: Option<String>,
     #[serde(default)]
@@ -308,6 +314,33 @@ pub struct EaaSource {
     pub presumption_claimed: Option<bool>,
     #[serde(default)]
     pub mapping_status: Option<String>,
+}
+
+impl EaaSource {
+    /// Whether this source version applies on a date in the requested jurisdiction.
+    ///
+    /// Sources without jurisdiction metadata are informational references and do not
+    /// establish that a jurisdiction has an applicable legal source.
+    #[must_use]
+    pub fn applies_in(&self, jurisdiction: &str, date: chrono::NaiveDate) -> bool {
+        self.jurisdiction.as_deref() == Some(jurisdiction)
+            && self
+                .effective_from
+                .as_deref()
+                .and_then(|value| chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").ok())
+                .is_some_and(|effective_from| date >= effective_from)
+    }
+}
+
+impl EaaProfile {
+    /// Whether the catalogue contains a source in force for this jurisdiction/date.
+    /// A false result means legal applicability is not evaluated by this profile.
+    #[must_use]
+    pub fn has_applicable_source(&self, jurisdiction: &str, date: chrono::NaiveDate) -> bool {
+        self.sources
+            .iter()
+            .any(|source| source.applies_in(jurisdiction, date))
+    }
 }
 
 #[derive(Deserialize)]
@@ -1035,6 +1068,23 @@ mod tests {
             "blocked_incomplete_technical_mapping"
         );
         assert!(!profile.profile.dossier_output_allowed);
+    }
+
+    #[test]
+    fn french_source_availability_respects_jurisdiction_and_effective_date() {
+        let profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+        let day_before = chrono::NaiveDate::from_ymd_opt(2025, 6, 27).unwrap();
+        let effective_day = chrono::NaiveDate::from_ymd_opt(2025, 6, 28).unwrap();
+        let decree = profile
+            .sources
+            .iter()
+            .find(|source| source.id == "fr-decree-2023-931")
+            .expect("French implementation decree is catalogued");
+
+        assert!(profile.has_applicable_source("FR", effective_day));
+        assert!(!decree.applies_in("FR", day_before));
+        assert!(decree.applies_in("FR", effective_day));
+        assert!(!profile.has_applicable_source("BE", effective_day));
     }
 
     #[test]

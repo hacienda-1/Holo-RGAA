@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+use rgaa_core::eaa_approbation::{ConclusionProposee, JURIDICTION_V1, MENTION_NON_OPPOSABLE};
 use rgaa_core::{
     EaaApplicabilityStatus, EaaCoverageStatus, EaaProfile, EaaRequirementClassification,
     EaaTechnicalOutcome,
@@ -39,6 +40,24 @@ pub struct EaaDossier {
     pub document_observations: Vec<EaaDocumentObservation>,
     /// Retention rules by information type, separate from measurement outcomes.
     pub retention_policies: Vec<EaaRetentionPolicy>,
+    /// Generated proposal, never opposable; the gate rejects a hand-edited one.
+    pub conclusion: ConclusionProposee,
+}
+
+/// The conclusion proposed for these records, as exported in the dossier.
+#[must_use]
+pub fn conclusion_du_dossier(
+    profile: &EaaProfile,
+    assessed_at: &str,
+    requirements: &[EaaRequirementRecord],
+) -> ConclusionProposee {
+    profile.conclusion_proposee(
+        JURIDICTION_V1,
+        assessed_at,
+        requirements
+            .iter()
+            .map(|record| record.measurement.as_ref().map(|m| m.outcome)),
+    )
 }
 
 /// Build a stable evidence reference from the exact local artifact bytes.
@@ -205,6 +224,13 @@ impl EaaReadinessGate {
         }
         if !has_nonblank(&dossier.limitations) {
             issues.push(EaaReadinessIssue("dossier limitations missing".into()));
+        }
+        if dossier.conclusion
+            != conclusion_du_dossier(profile, &dossier.assessed_at, &dossier.requirements)
+        {
+            issues.push(EaaReadinessIssue(
+                "dossier conclusion does not match the generated proposal".into(),
+            ));
         }
         let review_present = dossier
             .applicability_review
@@ -491,8 +517,14 @@ pub fn render_eaa_dossier_html(
 ) -> Result<String, crate::ReportError> {
     EaaReadinessGate::check(profile, dossier)
         .map_err(|issues| crate::ReportError::invalid_input(format_readiness_issues(&issues)))?;
-    let mut html = String::from(
-        "<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Dossier technique EAA</title></head><body><main><h1>Dossier technique EAA</h1>",
+    Ok(eaa_dossier_html(profile, dossier))
+}
+
+fn eaa_dossier_html(profile: &EaaProfile, dossier: &EaaDossier) -> String {
+    // The `@page` margin box repeats the mark on every printed page.
+    let mut html = format!(
+        "<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Dossier technique EAA</title><style>@page{{@bottom-center{{content:\"{MENTION_NON_OPPOSABLE}\"}}}}</style></head><body><main><h1>Dossier technique EAA</h1><section aria-labelledby=\"conclusion\"><h2 id=\"conclusion\">{MENTION_NON_OPPOSABLE}</h2><p>{}</p></section>",
+        escape_html(&dossier.conclusion.resume())
     );
     html.push_str("<p>Service : ");
     html.push_str(&escape_html(&dossier.service_id));
@@ -648,7 +680,7 @@ pub fn render_eaa_dossier_html(
     }
     html.push_str("</ul></section>");
     html.push_str("</main></body></html>");
-    Ok(html)
+    html
 }
 
 /// Render an EAA dossier as tagged PDF/UA using the crate's validated native renderer.
@@ -668,7 +700,13 @@ pub fn render_eaa_dossier_pdf(
     EaaReadinessGate::check(profile, dossier)
         .map_err(|issues| crate::ReportError::invalid_input(format_readiness_issues(&issues)))?;
     let blocks = eaa_dossier_blocks(profile, dossier);
-    crate::pdf_native::render_pdf("Dossier technique EAA", "fr", &blocks, font)
+    crate::pdf_native::render_pdf_marque(
+        "Dossier technique EAA",
+        "fr",
+        &blocks,
+        font,
+        Some(MENTION_NON_OPPOSABLE),
+    )
 }
 
 #[cfg(feature = "pdf-native")]
@@ -677,6 +715,8 @@ fn eaa_dossier_blocks(profile: &EaaProfile, dossier: &EaaDossier) -> Vec<crate::
 
     let mut blocks = vec![
         Block::Title("Dossier technique EAA".into()),
+        Block::Heading(2, MENTION_NON_OPPOSABLE.into()),
+        Block::Paragraph(dossier.conclusion.resume()),
         Block::Paragraph(format!("Service : {}.", dossier.service_id)),
         Block::Paragraph(format!(
             "Profil : {} (version {}). Référentiel : {}. Levier enregistré : {} (version {}, revue déclarée le {}). Date de mesure : {}.",
@@ -1139,7 +1179,8 @@ mod tests {
     }
 
     fn dossier(profile: &EaaProfile) -> EaaDossier {
-        EaaDossier {
+        let mut dossier = EaaDossier {
+            conclusion: conclusion_du_dossier(profile, "2026-12-10", &[]),
             service_id: "service-1".into(),
             profile_id: profile.profile.id.to_string(),
             profile_version: profile.profile.version.clone(),
@@ -1230,7 +1271,10 @@ mod tests {
                     reviewed_at: "2026-12-10".into(),
                 },
             ],
-        }
+        };
+        dossier.conclusion =
+            conclusion_du_dossier(profile, &dossier.assessed_at, &dossier.requirements);
+        dossier
     }
 
     // Completes only the requirement fields used by these focused gate tests;
@@ -1537,5 +1581,35 @@ mod tests {
                     && text.contains(&dossier.lever_reviewed_at)
                     && text.contains("revue déclarée")
         )));
+    }
+
+    #[test]
+    fn the_proposed_conclusion_is_generated_and_marked_in_every_export() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let dossier = dossier(&profile);
+        assert_eq!(
+            dossier.conclusion.exigences_avec_constat,
+            profile.requirement.len()
+        );
+
+        let json = serde_json::to_string(&dossier).expect("json export");
+        assert!(json.contains(MENTION_NON_OPPOSABLE));
+        let html = eaa_dossier_html(&profile, &dossier);
+        assert!(html.contains("@page"));
+        assert!(html.contains(&format!(
+            "<h2 id=\"conclusion\">{MENTION_NON_OPPOSABLE}</h2>"
+        )));
+        #[cfg(feature = "pdf-native")]
+        assert!(eaa_dossier_blocks(&profile, &dossier)
+            .iter()
+            .any(|block| matches!(
+                block,
+                crate::pdf_native::Block::Heading(2, text) if text == MENTION_NON_OPPOSABLE
+            )));
+
+        let mut forged = dossier.clone();
+        forged.conclusion.opposable = true;
+        let issues = EaaReadinessGate::check(&profile, &forged).expect_err("forged");
+        assert!(issues.iter().any(|issue| issue.0.contains("conclusion")));
     }
 }

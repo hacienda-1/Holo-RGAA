@@ -237,7 +237,8 @@ pub fn render_auto_research_html(recherche: &RechercheAuto) -> String {
     html
 }
 
-fn escape_html(value: &str) -> String {
+/// Escape text before inserting it into an HTML document.
+pub fn escape_html(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")
