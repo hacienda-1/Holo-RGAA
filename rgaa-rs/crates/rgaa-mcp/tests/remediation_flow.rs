@@ -152,6 +152,8 @@ async fn verify_with(
     timeout_ms: Option<u64>,
 ) -> Value {
     let request: VerifyReplayRequest = serde_json::from_value(json!({
+        "audit_id": "audit-test",
+        "account_id": "account-test",
         "reference": reference,
         "reference_finding": finding,
         "reference_findings": page,
@@ -163,6 +165,71 @@ async fn verify_with(
         .await
         .expect("verify_replay answers")
         .0
+}
+
+#[test]
+fn verify_replay_requires_audit_and_account_binding() {
+    let request = json!({
+        "reference": {},
+        "reference_finding": {},
+    });
+    assert!(serde_json::from_value::<VerifyReplayRequest>(request.clone()).is_err());
+    assert!(serde_json::from_value::<VerifyReplayRequest>({
+        let mut request = request;
+        request["audit_id"] = json!("audit-1");
+        request
+    })
+    .is_err());
+}
+
+/// #1202 / #514 : la référence ne porte aucune valeur saisie ; chaque rejeu doit la
+/// redemander, et la réponse ne la restitue pas.
+#[tokio::test]
+async fn a_secret_must_be_supplied_again_and_is_never_echoed() {
+    let bridge = Arc::new(LazyObscuraBridge::new(
+        rgaa_obscura::ObscuraBridge::with_binary_path("/nonexistent/obscura-binary".into())
+            .with_ephemeral_port()
+            .expect("port CDP libre"),
+    ));
+    let server = server(Arc::new(ObscuraGuidedService::new(bridge)));
+    let url = "http://93.184.216.34/login.html";
+    let field = "ax-role=textbox;name=Password";
+    let reference = json!({
+        "finding_id": "f-login", "final_url": url, "viewport": [1280, 800], "config": {},
+        "actions": [{"kind": "fill_ref", "reference": field, "requires_value": true}],
+        "test_id": "axe-core:button-name",
+        "target": {"selector": "#search", "role": null, "name": null},
+        "provenance": ["agent-browser exploration"], "complete": true
+    });
+    let mut finding = rgaa_core::Finding::new("f-login");
+    finding.rule = "button-name".into();
+    finding.url = url.into();
+    finding.target = "#search".into();
+    finding.status = rgaa_core::CriterionStatus::Fail;
+    let finding = serde_json::to_value(finding).expect("finding");
+
+    let without = verify(&server, &reference, &finding, &[]).await;
+    assert!(
+        without["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("no fill value supplied")),
+        "{without}"
+    );
+
+    let request: VerifyReplayRequest = serde_json::from_value(json!({
+        "audit_id": "audit-test", "account_id": "account-test",
+        "reference": reference, "reference_finding": finding,
+        "fill_values": {field: "s3cret-sentinel"},
+    }))
+    .expect("verify_replay request");
+    let with = server
+        .verify_replay(Parameters(request))
+        .await
+        .expect("verify_replay answers")
+        .0
+        .to_string();
+    assert!(!with.contains("no fill value supplied"), "{with}");
+    assert!(!with.contains("s3cret-sentinel"), "{with}");
 }
 
 fn status(verification: &Value) -> (&str, Option<&str>) {
@@ -244,6 +311,7 @@ async fn missing_authentication_secret_is_requested_without_running_the_replay()
         Mutex::new(BTreeMap::new()),
     ))));
     let request: VerifyReplayRequest = serde_json::from_value(json!({
+        "audit_id": "audit-test", "account_id": "account-test",
         "reference": reference, "reference_finding": finding,
         "secrets": {}
     }))
@@ -263,6 +331,7 @@ async fn supplied_authentication_secret_is_injected_but_never_returned() {
     let captured = Arc::new(Mutex::new(BTreeMap::new()));
     let server = server(Arc::new(SecretGuided(Arc::clone(&captured))));
     let request: VerifyReplayRequest = serde_json::from_value(json!({
+        "audit_id": "audit-test", "account_id": "account-test",
         "reference": reference, "reference_finding": finding,
         "secrets": {"Authorization": "Bearer replay-only-secret"}
     }))
