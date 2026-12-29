@@ -20,7 +20,8 @@ pub mod types;
 
 pub use actions::{action_interdite, est_action_interdite, FORBIDDEN_ACTION_WORDS};
 pub use capture::{
-    AxNode, AxTree, DomSnapshot, NoopResourceFetcher, PageCapture, ResourceFetcher, RgbaImage,
+    AxNode, AxTree, DomSnapshot, Frame, NoopResourceFetcher, PageCapture, ResourceFetcher,
+    RgbaImage,
 };
 pub use error::{analysis_error, missing_proof, Result, RgaaError};
 #[cfg(feature = "plugin-echo")]
@@ -66,6 +67,7 @@ pub async fn run_plugin(
         dpr: 1.0,
         resources: &resources,
         lang_declared: None,
+        frames: &[],
     };
     run_plugin_on_capture(plugin, &page, options).await
 }
