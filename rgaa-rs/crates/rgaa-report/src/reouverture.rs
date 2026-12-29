@@ -276,7 +276,7 @@ pub fn compute_reouverture(bundles: &[&AuditBundle]) -> ExportReouverture {
                 let plugin_signal = if suspect {
                     Signal::Signalee
                 } else {
-                    base_signal
+                    Signal::Reouverte
                 };
                 par_plugin
                     .entry(plugin)
@@ -714,6 +714,32 @@ mod tests {
         bun.preuves_plugins = vec![plugin_proof("media", url, "4.2", false)];
 
         let export = compute_reouverture(&[&bun]);
+        assert_eq!(
+            export.par_plugin["media"],
+            CompteursReouverture::new(1, 0, 0)
+        );
+    }
+
+    #[test]
+    fn preuve_neutre_n_herite_pas_le_fail_d_un_autre_moteur() {
+        let url = "https://example.test/a";
+        let mut bun = bundle();
+        bun.pages.push(PageAudit {
+            page_id: "page-0".into(),
+            url: url.into(),
+            title: None,
+            criteria: vec![result("4.2", CriterionStatus::Fail)],
+            findings: Vec::new(),
+            errors: Vec::new(),
+            completed: true,
+            duration_ms: 0,
+        });
+        bun.non_conformities = vec![nc("nc-1", "4.2", url)];
+        bun.preuves_plugins = vec![plugin_proof("media", url, "4.2", false)];
+
+        let export = compute_reouverture(&[&bun]);
+
+        assert_eq!(export.global, CompteursReouverture::new(0, 1, 0));
         assert_eq!(
             export.par_plugin["media"],
             CompteursReouverture::new(1, 0, 0)
