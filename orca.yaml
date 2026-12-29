@@ -1,0 +1,20 @@
+# Orca workspace config. The "Run on" picker reads environmentRecipes from the primary
+# checkout (master). Recipe setup and sign-in: scripts/orca-vm/README.md.
+scripts:
+  # Runs in every new workspace: installs the pinned toolchain (rust-toolchain.toml) and crates.
+  setup: cd rgaa-rs && cargo fetch --locked
+
+environmentRecipes:
+  - id: docker-ssh
+    name: Docker (SSH, ce VPS)
+    create: ./scripts/orca-vm/docker-create.sh
+    suspend: ./scripts/orca-vm/docker-suspend.sh
+    resume: ./scripts/orca-vm/docker-resume.sh
+    destroy: ./scripts/orca-vm/docker-destroy.sh
+    timeoutSeconds:
+      create: 600
+      suspend: 120
+      resume: 120
+      destroy: 120
+    # gh reads its login from ~/.config/gh; everything else stays out of the scripts.
+    passEnv: [GH_TOKEN, GITHUB_TOKEN, 'GH_*', 'XDG_*', 'DOCKER_*', 'ORCA_DOCKER_*']
