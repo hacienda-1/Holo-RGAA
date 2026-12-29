@@ -44,7 +44,7 @@ jobs:
           llm_protocol: openai
           llm_use_anthropic: 'false'
           language: French
-          review_concurrency: '1'
+          review_concurrency: '2'
           effort: low
           # NIM glm-5.3-flash is slow: default 15 min review / 300 s per request kept timing out.
           review_task_timeout: '40'

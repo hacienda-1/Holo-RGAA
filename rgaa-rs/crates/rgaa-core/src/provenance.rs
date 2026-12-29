@@ -42,7 +42,16 @@ pub enum ProvenanceError {
     WriteNotAllowed { provider: String, scope: String },
     #[error("connector write needs a dry-run reference and a human confirmation")]
     WriteNotConfirmed,
+    #[error("connector write batch must contain between 1 and 50 writes")]
+    InvalidWriteBatchSize,
+    #[error("connector write batch contains duplicate idempotency keys")]
+    DuplicateIdempotencyKey,
+    #[error("connector write batch entries must share one dry-run and confirmer")]
+    InconsistentWriteBatch,
 }
+
+/// Maximum number of writes a human may confirm in one batch (#1054 Q16).
+pub const MAX_CONNECTOR_WRITE_BATCH_SIZE: usize = 50;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -123,6 +132,39 @@ impl ConnectorWriteJournal {
         }
         if chrono::DateTime::parse_from_rfc3339(&self.expires_at).is_err() {
             return Err(ProvenanceError::MissingField("expires_at"));
+        }
+        Ok(())
+    }
+}
+
+/// A GitHub write batch bound to one dry-run and one confirmer.
+///
+/// The caller must authenticate `confirmed_by`; this type only checks batch consistency.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConnectorWriteBatch {
+    pub dry_run_reference: String,
+    pub confirmed_by: String,
+    pub writes: Vec<ConnectorWriteJournal>,
+}
+
+impl ConnectorWriteBatch {
+    /// Validates the entire batch before any connector side effect is allowed.
+    pub fn validate(&self) -> Result<(), ProvenanceError> {
+        if self.writes.is_empty() || self.writes.len() > MAX_CONNECTOR_WRITE_BATCH_SIZE {
+            return Err(ProvenanceError::InvalidWriteBatchSize);
+        }
+
+        let mut keys = std::collections::HashSet::with_capacity(self.writes.len());
+        for write in &self.writes {
+            write.validate()?;
+            if write.dry_run_reference != self.dry_run_reference
+                || write.confirmed_by != self.confirmed_by
+            {
+                return Err(ProvenanceError::InconsistentWriteBatch);
+            }
+            if !keys.insert(write.idempotency_key.as_str()) {
+                return Err(ProvenanceError::DuplicateIdempotencyKey);
+            }
         }
         Ok(())
     }
@@ -456,6 +498,53 @@ mod tests {
             destructive.validate(),
             Err(ProvenanceError::WriteNotAllowed { .. })
         ));
+    }
+
+    #[test]
+    fn connector_write_batches_are_capped_and_bound_to_one_human_confirmation() {
+        let write = |idempotency_key: String| ConnectorWriteJournal {
+            idempotency_key,
+            provider: "github".into(),
+            scope: "issues".into(),
+            authorization_reference: "installation-1".into(),
+            confirmed_by: "octocat".into(),
+            dry_run_reference: "dry-1".into(),
+            before: "issue absent".into(),
+            after: None,
+            compensation_reference: None,
+            expires_at: "2026-12-28T12:00:00Z".into(),
+        };
+        let batch = |writes| ConnectorWriteBatch {
+            dry_run_reference: "dry-1".into(),
+            confirmed_by: "octocat".into(),
+            writes,
+        };
+
+        assert!(batch((0..50).map(|i| write(format!("key-{i}"))).collect())
+            .validate()
+            .is_ok());
+        assert_eq!(
+            batch((0..51).map(|i| write(format!("key-{i}"))).collect()).validate(),
+            Err(ProvenanceError::InvalidWriteBatchSize)
+        );
+        assert_eq!(
+            batch(vec![write("same".into()), write("same".into())]).validate(),
+            Err(ProvenanceError::DuplicateIdempotencyKey)
+        );
+
+        let mut other_human = write("key-1".into());
+        other_human.confirmed_by = "agent".into();
+        assert_eq!(
+            batch(vec![other_human]).validate(),
+            Err(ProvenanceError::InconsistentWriteBatch)
+        );
+
+        let mut other_dry_run = write("key-2".into());
+        other_dry_run.dry_run_reference = "dry-2".into();
+        assert_eq!(
+            batch(vec![other_dry_run]).validate(),
+            Err(ProvenanceError::InconsistentWriteBatch)
+        );
     }
 
     #[test]
