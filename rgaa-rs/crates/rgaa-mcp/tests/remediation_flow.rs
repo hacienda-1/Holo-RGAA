@@ -311,6 +311,7 @@ async fn missing_authentication_secret_is_requested_without_running_the_replay()
         Mutex::new(BTreeMap::new()),
     ))));
     let request: VerifyReplayRequest = serde_json::from_value(json!({
+        "audit_id": "audit-test", "account_id": "account-test",
         "reference": reference, "reference_finding": finding,
         "secrets": {}
     }))
@@ -330,6 +331,7 @@ async fn supplied_authentication_secret_is_injected_but_never_returned() {
     let captured = Arc::new(Mutex::new(BTreeMap::new()));
     let server = server(Arc::new(SecretGuided(Arc::clone(&captured))));
     let request: VerifyReplayRequest = serde_json::from_value(json!({
+        "audit_id": "audit-test", "account_id": "account-test",
         "reference": reference, "reference_finding": finding,
         "secrets": {"Authorization": "Bearer replay-only-secret"}
     }))
