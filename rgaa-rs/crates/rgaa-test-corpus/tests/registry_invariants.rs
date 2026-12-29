@@ -175,6 +175,137 @@ fn requalified_criteria_are_not_called_conforming_by_the_plan() {
     }
 }
 
+/// The engine plan must follow axe's RGAA criterion tags unless an assignment is
+/// explicitly recorded as a house choice or a known cross-criterion signal (#460).
+#[test]
+fn planned_axe_criteria_match_tags_or_the_explicit_exception_list() {
+    const ENGINE_PLAN: &str = include_str!("../../rgaa-core/data/rgaa-4.1.2/engine_plan.json");
+    const AXE_RULES: &str = include_str!("../../rgaa-core/data/rgaa-4.1.2/axe_rules.json");
+
+    // Axe has no RGAA tag for these rules; the mappings are deliberate house choices.
+    const UNTAGGED: &[(&str, &str)] = &[
+        ("accesskeys", "12.10"),
+        ("aria-allowed-role", "7.5"),
+        ("audio-caption", "4.3"),
+        ("avoid-inline-spacing", "10.12"),
+        ("empty-heading", "9.1"),
+        ("heading-order", "9.1"),
+        ("hidden-content", "10.8"),
+        ("identical-links-same-purpose", "6.1"),
+        ("image-redundant-alt", "1.2"),
+        ("label-title-only", "11.2"),
+        ("landmark-banner-is-top-level", "12.6"),
+        ("landmark-no-duplicate-banner", "9.2"),
+        ("landmark-one-main", "9.2"),
+        ("landmark-one-main", "12.6"),
+        ("landmark-unique", "12.6"),
+        ("meta-refresh-no-exceptions", "13.1"),
+        ("meta-viewport-large", "10.11"),
+        ("page-has-heading-one", "9.1"),
+        ("presentation-role-conflict", "1.2"),
+        ("scope-attr-valid", "5.6"),
+        ("scope-attr-valid", "5.7"),
+        ("tabindex", "7.3"),
+    ];
+    // These tagged rules intentionally inform an additional criterion beyond their tag.
+    const ADDITIONAL: &[(&str, &str)] = &[
+        ("aria-hidden-focus", "7.1"),
+        ("focus-order-semantics", "10.7"),
+        ("image-alt", "1.3"),
+        ("label-content-name-mismatch", "11.2"),
+        ("link-in-text-block", "3.1"),
+        ("meta-viewport", "10.11"),
+        ("nested-interactive", "7.3"),
+        ("region", "12.6"),
+        ("td-has-header", "5.6"),
+        ("th-has-data-cells", "5.6"),
+    ];
+
+    let axe_rules: Vec<serde_json::Value> =
+        serde_json::from_str(AXE_RULES).expect("axe_rules.json must parse");
+    let engine_plan: Vec<serde_json::Value> =
+        serde_json::from_str(ENGINE_PLAN).expect("engine_plan.json must parse");
+    let mut actual = HashSet::new();
+    for entry in &engine_plan {
+        let criterion = entry["criterion_id"].as_str().expect("criterion id");
+        for rule in entry["axe_rules"].as_array().expect("axe rules") {
+            actual.insert((
+                rule.as_str().expect("rule id").to_owned(),
+                criterion.to_owned(),
+            ));
+        }
+    }
+
+    let planned_rules: HashSet<&str> = actual.iter().map(|(rule, _)| rule.as_str()).collect();
+    let mut tagged = HashSet::new();
+    let mut untagged_rules = HashSet::new();
+    for rule in &axe_rules {
+        let id = rule["id"].as_str().expect("axe rule id");
+        if !planned_rules.contains(id) {
+            continue;
+        }
+        let tags = rule["tags"].as_array().expect("axe tags");
+        let mut has_rgaa_tag = false;
+        for tag in tags.iter().filter_map(serde_json::Value::as_str) {
+            let Some(number) = tag.strip_prefix("RGAA-") else {
+                continue;
+            };
+            let mut parts = number.split('.');
+            let (Some(theme), Some(criterion)) = (parts.next(), parts.next()) else {
+                continue;
+            };
+            tagged.insert((id.to_owned(), format!("{theme}.{criterion}")));
+            has_rgaa_tag = true;
+        }
+        if !has_rgaa_tag {
+            untagged_rules.insert(id);
+        }
+    }
+
+    let actual_untagged: HashSet<_> = actual
+        .iter()
+        .filter(|(rule, _)| untagged_rules.contains(rule.as_str()))
+        .cloned()
+        .collect();
+    let expected_untagged: HashSet<_> = UNTAGGED
+        .iter()
+        .map(|(rule, criterion)| ((*rule).to_owned(), (*criterion).to_owned()))
+        .collect();
+    let actual_additional: HashSet<_> = actual
+        .difference(&tagged)
+        .filter(|(rule, _)| !untagged_rules.contains(rule.as_str()))
+        .cloned()
+        .collect();
+    let expected_additional: HashSet<_> = ADDITIONAL
+        .iter()
+        .map(|(rule, criterion)| ((*rule).to_owned(), (*criterion).to_owned()))
+        .collect();
+    let missing_tagged: HashSet<_> = tagged.difference(&actual).cloned().collect();
+
+    assert_eq!(
+        actual_untagged, expected_untagged,
+        "untagged house choices changed"
+    );
+    assert_eq!(
+        actual_additional, expected_additional,
+        "additional tagged mappings changed"
+    );
+    assert!(
+        missing_tagged.is_empty(),
+        "axe-tagged mappings are missing: {missing_tagged:?}"
+    );
+}
+
+#[test]
+fn target_size_is_not_mapped_to_an_rgaa_criterion() {
+    let plan = rgaa_core::EnginePlan::get("13.11").expect("13.11 has a plan");
+    assert!(!plan.axe_rules.iter().any(|rule| rule == "target-size"));
+    assert!(!MechanismRegistry::builtin()
+        .mechanisms()
+        .iter()
+        .any(|mechanism| mechanism.axe_rules.iter().any(|rule| rule == "target-size")));
+}
+
 fn route_data() -> serde_json::Value {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../rgaa-core/data/rgaa-4.1.2/test_routes.json");
