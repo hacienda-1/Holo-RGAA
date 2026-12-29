@@ -20,7 +20,7 @@ pub fn preuves_plugins_pour_page(
         .into_iter()
         .map(|mut preuve| {
             if let Some(fields) = preuve.as_object_mut() {
-                fields.entry("page_url").or_insert_with(|| page_url.into());
+                fields.insert("page_url".into(), page_url.into());
             }
             preuve
         })
@@ -369,8 +369,10 @@ impl TryFrom<AuditResult> for AuditBundle {
 
     // A legacy multi-page result cannot safely infer which page owns an untagged proof.
     fn try_from(result: AuditResult) -> Result<Self, Self::Error> {
-        let single_page = result.pages.len() == 1;
-        let audit_url = result.url.clone();
+        let single_page_url = match result.pages.as_slice() {
+            [page] => Some(page.url.clone()),
+            _ => None,
+        };
         let mut findings = Vec::new();
         let mut non_conformities = Vec::new();
         let mut page_audits = Vec::with_capacity(result.pages.len());
@@ -480,10 +482,9 @@ impl TryFrom<AuditResult> for AuditBundle {
                 .unwrap_or_default(),
             findings,
             non_conformities,
-            preuves_plugins: if single_page {
-                preuves_plugins_pour_page(result.preuves_plugins, &audit_url)
-            } else {
-                result.preuves_plugins
+            preuves_plugins: match single_page_url {
+                Some(page_url) => preuves_plugins_pour_page(result.preuves_plugins, &page_url),
+                None => result.preuves_plugins,
             },
             checkpoints: Vec::new(),
             summary: AuditSummary {
@@ -784,13 +785,14 @@ mod tests {
     #[test]
     fn plugin_proofs_of_the_audit_reach_the_bundle() {
         let mut result = sample_audit_result();
+        result.pages[0].url = "https://example.test/page".into();
         let preuve = serde_json::json!({"plugin": "echo", "empreinte_entree": "abc"});
         result.preuves_plugins = vec![preuve.clone()];
         let bundle = AuditBundle::try_from(result).unwrap();
         assert_eq!(
             bundle.preuves_plugins,
             vec![serde_json::json!({
-                "plugin": "echo", "empreinte_entree": "abc", "page_url": "https://example.test"
+                "plugin": "echo", "empreinte_entree": "abc", "page_url": "https://example.test/page"
             })]
         );
         assert_eq!(preuve.get("page_url"), None);
@@ -844,6 +846,19 @@ mod tests {
         .collect::<Vec<_>>();
         assert_eq!(proofs[0]["page_url"], "https://example.com/a");
         assert_eq!(proofs[1]["page_url"], "https://example.com/b");
+    }
+
+    #[test]
+    fn plugin_proof_page_url_is_authoritative() {
+        let proofs = preuves_plugins_pour_page(
+            vec![serde_json::json!({
+                "plugin": "echo",
+                "page_url": "https://example.com/other"
+            })],
+            "https://example.com/current",
+        );
+
+        assert_eq!(proofs[0]["page_url"], "https://example.com/current");
     }
 
     #[test]
