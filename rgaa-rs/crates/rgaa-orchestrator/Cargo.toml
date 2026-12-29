@@ -33,6 +33,9 @@ rgaa-browser-tools = { path = "../rgaa-browser-tools" }
 rgaa-storage = { path = "../rgaa-storage" }
 rgaa-spider = { path = "../rgaa-spider" }
 rgaa-audit-lisibilite-ia = { path = "../rgaa-audit-lisibilite-ia" }
+rgaa-audit-securite = { path = "../rgaa-audit-securite" }
+rgaa-audit-delivrabilite = { path = "../rgaa-audit-delivrabilite" }
+rgaa-audit-obsolescence = { path = "../rgaa-audit-obsolescence" }
 rgaa-collecteur-domaine = { path = "../rgaa-collecteur-domaine" }
 rig-core = { workspace = true }
 rgaa-report = { path = "../rgaa-report" }
