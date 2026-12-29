@@ -40,6 +40,12 @@ for step in steps:
     assert step["reason"].strip(), step
 PY
 
+grep -Fq 'test(eaa_journal_is_scoped_append_only_and_outlives_its_dossier)' \
+  "$root/.github/workflows/ci.yml" || {
+  echo "FAIL: PostgreSQL CI filter dropped the EAA journal test"
+  exit 1
+}
+
 # Déterminisme : deux exécutions avec le même chemin produisent les mêmes octets.
 cp "$out" "$w/first.json"
 bash "$script" "$out" >/dev/null 2>"$w/stderr"
