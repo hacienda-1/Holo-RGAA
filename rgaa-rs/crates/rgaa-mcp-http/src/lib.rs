@@ -18,6 +18,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tower_http::cors::{AllowHeaders, CorsLayer};
 
+pub mod oidc;
+
+pub use oidc::{OidcConfig, OidcVerifier, Persona};
 pub use rgaa_license::LicenseGate;
 pub use rgaa_mcp::ToolServer;
 use rgaa_mcp::{denial_error_data_for_tool, LicenseOutcome};
@@ -153,7 +156,39 @@ pub fn app_with_auth_complete(
     token: Option<&str>,
     identites_json: Option<&str>,
 ) -> Router {
-    let policy = Arc::new(AuthPolicy::complete(cors_origins, token, identites_json));
+    router_for(
+        state,
+        cors_origins,
+        AuthPolicy::complete(cors_origins, token, identites_json),
+    )
+}
+
+/// Build the router for the hosted mode (#1056): every MCP request must carry
+/// an access token issued by the configured OIDC provider. Fixed tokens are not
+/// accepted here; they stay a local and development mechanism.
+pub fn app_with_oidc(state: AppState, cors_origins: Option<&str>, oidc: OidcVerifier) -> Router {
+    let oidc = Arc::new(oidc);
+    let metadata = oidc.config().resource_metadata();
+    let policy = AuthPolicy {
+        oidc: Some(oidc),
+        ..AuthPolicy::new(cors_origins, None)
+    };
+    let metadata = move || {
+        let metadata = metadata.clone();
+        async move { Json(metadata) }
+    };
+    // RFC 9728: ChatGPT and Codex discover the authorization server here,
+    // at the bare well-known path and the one suffixed with the resource path.
+    router_for(state, cors_origins, policy)
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(metadata.clone()),
+        )
+        .route("/.well-known/oauth-protected-resource/mcp", get(metadata))
+}
+
+fn router_for(state: AppState, cors_origins: Option<&str>, policy: AuthPolicy) -> Router {
+    let policy = Arc::new(policy);
 
     // The guarded routes live in their own router behind `route_layer`, not
     // on the whole tree behind `layer`. `layer` wraps *every* route the
@@ -198,6 +233,9 @@ pub struct AuthPolicy {
     /// used for client-account authorization. Replaces [`Self::token`]: a
     /// deployment configures one or the other.
     identites: Option<std::collections::BTreeMap<String, String>>,
+    /// OIDC mode (#1056): tokens are verified against an external provider.
+    /// Exclusive with [`Self::token`] and [`Self::identites`].
+    oidc: Option<Arc<OidcVerifier>>,
 }
 
 /// Why a request was turned away, so the handler can answer with the status
@@ -223,6 +261,7 @@ impl AuthPolicy {
                 .filter(|t| !t.is_empty())
                 .map(ToOwned::to_owned),
             identites: None,
+            oidc: None,
         }
     }
 
@@ -366,6 +405,11 @@ struct Identite(String);
 
 /// Middleware that applies [`AuthPolicy`] before anything reaches a handler.
 async fn guard(policy: Arc<AuthPolicy>, mut req: Request, next: Next) -> Response {
+    if let Some(oidc) = policy.oidc.as_deref() {
+        if policy.check(req.headers()).is_ok() {
+            return oidc_guard(oidc, req, next).await;
+        }
+    }
     match policy.check(req.headers()) {
         Ok(()) => {
             if policy.token.is_some() || policy.identites.is_some() {
@@ -407,6 +451,37 @@ async fn guard(policy: Arc<AuthPolicy>, mut req: Request, next: Next) -> Respons
                 Json(rpc_err(None, ErrorCode::INVALID_REQUEST.0, message)),
             )
                 .into_response()
+        }
+    }
+}
+
+/// The OIDC half of [`guard`] (#1056), once the origin check has passed.
+async fn oidc_guard(oidc: &OidcVerifier, mut req: Request, next: Next) -> Response {
+    let token = presented_token(req.headers()).unwrap_or_default();
+    match oidc.verifier(token).await {
+        Ok(principal) => {
+            let extensions = req.extensions_mut();
+            extensions.insert(Authenticated);
+            extensions.insert(Identite(principal.sujet));
+            extensions.insert(principal.persona);
+            next.run(req).await
+        }
+        Err(refus) => {
+            tracing::warn!(status = refus.status().as_u16(), reason = %refus.message(), "MCP request refused");
+            let mut response = (
+                refus.status(),
+                Json(rpc_err(None, ErrorCode::INVALID_REQUEST.0, refus.message())),
+            )
+                .into_response();
+            if let Some(value) = refus
+                .www_authenticate(oidc.config())
+                .and_then(|value| HeaderValue::from_str(&value).ok())
+            {
+                response
+                    .headers_mut()
+                    .insert(axum::http::header::WWW_AUTHENTICATE, value);
+            }
+            response
         }
     }
 }
@@ -739,6 +814,7 @@ async fn jsonrpc(
     State(state): State<AppState>,
     authenticated: Option<Extension<Authenticated>>,
     identite: Option<Extension<Identite>>,
+    persona: Option<Extension<Persona>>,
     headers: HeaderMap,
     body: String,
 ) -> Response {
@@ -762,7 +838,10 @@ async fn jsonrpc(
             return StatusCode::NO_CONTENT.into_response();
         }
         "tools/list" => {
-            let tools: Vec<Tool> = state.server.available_tools();
+            let mut tools: Vec<Tool> = state.server.available_tools();
+            if let Some(Extension(persona)) = persona {
+                tools.retain(|tool| persona.allows(&tool.name));
+            }
             rpc_ok(id, json!({"tools": tools}))
         }
         "tools/call" => {
@@ -782,6 +861,28 @@ async fn jsonrpc(
                         .into_response();
                 }
             };
+            // #1056: the token's persona narrows the tools before anything else.
+            if let Some(Extension(persona)) = persona {
+                if !persona.allows(params.name.as_ref()) {
+                    let mut response = (
+                        StatusCode::FORBIDDEN,
+                        Json(rpc_err(
+                            id,
+                            ErrorCode::INVALID_REQUEST.0,
+                            format!(
+                                "tool is not available for the token's scopes: {}",
+                                params.name
+                            ),
+                        )),
+                    )
+                        .into_response();
+                    response.headers_mut().insert(
+                        axum::http::header::WWW_AUTHENTICATE,
+                        HeaderValue::from_static(r#"Bearer error="insufficient_scope""#),
+                    );
+                    return response;
+                }
+            }
             let name = rgaa_mcp::groups::dispatch_name(params.name.as_ref());
             if matches!(
                 name,
@@ -1510,11 +1611,24 @@ async fn run_inner(args: McpServerArgs, on_ready: impl FnOnce()) -> Result<(), S
     let identites = std::env::var(IDENTITES_ENV)
         .ok()
         .filter(|valeur| !valeur.trim().is_empty());
-    let has_auth_token = args
+    let oidc = OidcConfig::from_env().map_err(|e| ServeError::Configuration(e.into()))?;
+    let fixed_token = args
         .auth_token
         .as_deref()
         .is_some_and(|token| !token.trim().is_empty())
         || identites.is_some();
+    // #1056: one credential source per instance. Fixed tokens next to OIDC
+    // would let a leaked development token bypass the provider.
+    if oidc.is_some() && fixed_token {
+        return Err(ServeError::Configuration(
+            format!(
+                "{} cannot be combined with RGAA_MCP_TOKEN or {IDENTITES_ENV}",
+                oidc::OIDC_ISSUER_ENV
+            )
+            .into(),
+        ));
+    }
+    let has_auth_token = fixed_token || oidc.is_some();
     if !has_auth_token && !is_loopback(&args.host) {
         return Err(ServeError::AuthRequired {
             host: args.host.clone(),
@@ -1526,7 +1640,7 @@ async fn run_inner(args: McpServerArgs, on_ready: impl FnOnce()) -> Result<(), S
     let accords_configures = std::env::var(rgaa_mcp::autorisation::ACCORDS_CLIENTS_ENV)
         .ok()
         .is_some_and(|valeur| !valeur.trim().is_empty());
-    if accords_configures && identites.is_none() {
+    if accords_configures && identites.is_none() && oidc.is_none() {
         return Err(ServeError::AccordsSansIdentites);
     }
     // Hosted HTTP: tier gating *and* the daily quota (#87). stdio keeps the
@@ -1536,12 +1650,19 @@ async fn run_inner(args: McpServerArgs, on_ready: impl FnOnce()) -> Result<(), S
         rgaa_mcp::upgrade_url_from_env(),
     ));
     let state = AppState::with_license(default_tool_server(), gate);
-    let app = app_with_auth_complete(
-        state.clone(),
-        args.cors_origin.as_deref(),
-        args.auth_token.as_deref(),
-        identites.as_deref(),
-    );
+    let app = match oidc {
+        Some(config) => app_with_oidc(
+            state.clone(),
+            args.cors_origin.as_deref(),
+            OidcVerifier::new(config),
+        ),
+        None => app_with_auth_complete(
+            state.clone(),
+            args.cors_origin.as_deref(),
+            args.auth_token.as_deref(),
+            identites.as_deref(),
+        ),
+    };
     let addr = format!("{}:{}", args.host, args.port);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await

@@ -14,6 +14,7 @@ use std::time::Duration;
 
 struct StubAnalyze {
     delay: Duration,
+    started: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl AnalyzeService for StubAnalyze {
@@ -27,7 +28,11 @@ impl AnalyzeService for StubAnalyze {
                 + '_,
         >,
     > {
+        let started = self.started.clone();
         Box::pin(async move {
+            if let Some(started) = started {
+                started.notify_one();
+            }
             tokio::time::sleep(self.delay).await;
             Ok(rgaa_obscura::AnalyzePageResult {
                 url: request.url.clone(),
@@ -63,8 +68,15 @@ impl GuidedService for StubGuided {
 }
 
 fn test_server(delay: Duration) -> ToolServer {
+    test_server_with_signal(delay, None)
+}
+
+fn test_server_with_signal(
+    delay: Duration,
+    started: Option<Arc<tokio::sync::Notify>>,
+) -> ToolServer {
     ToolServer::new(
-        Arc::new(StubAnalyze { delay }),
+        Arc::new(StubAnalyze { delay, started }),
         Arc::new(RemediationServiceImpl::default()),
         Arc::new(StubGuided),
         Arc::new(OrchestrationService::new()),
@@ -617,8 +629,10 @@ async fn spawn_with_shutdown(
     SocketAddr,
     tokio::sync::oneshot::Sender<()>,
     tokio::task::JoinHandle<std::io::Result<()>>,
+    Arc<tokio::sync::Notify>,
 ) {
-    let state = AppState::new(test_server(delay));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let state = AppState::new(test_server_with_signal(delay, Some(Arc::clone(&started))));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -633,7 +647,7 @@ async fn spawn_with_shutdown(
         })
         .await
     });
-    (addr, trigger, handle)
+    (addr, trigger, handle, started)
 }
 
 #[tokio::test]
@@ -657,7 +671,7 @@ async fn health_reports_a_status_and_the_server_version() {
 /// the process — open indefinitely.
 #[tokio::test]
 async fn an_attached_sse_client_does_not_block_the_drain() {
-    let (addr, trigger, server) = spawn_with_shutdown(Duration::ZERO).await;
+    let (addr, trigger, server, _) = spawn_with_shutdown(Duration::ZERO).await;
 
     let sse = reqwest::Client::new()
         .get(format!("http://{addr}/mcp/events"))
@@ -680,7 +694,7 @@ async fn an_attached_sse_client_does_not_block_the_drain() {
 /// the connection of whoever is mid-audit and lose the result.
 #[tokio::test]
 async fn shutdown_waits_for_an_in_flight_tool_call_to_answer() {
-    let (addr, trigger, server) = spawn_with_shutdown(Duration::from_millis(800)).await;
+    let (addr, trigger, server, started) = spawn_with_shutdown(Duration::from_millis(800)).await;
 
     let call = tokio::spawn(async move {
         rpc(
@@ -693,9 +707,9 @@ async fn shutdown_waits_for_an_in_flight_tool_call_to_answer() {
         .await
     });
 
-    // Long enough for the request to have reached the handler and be sitting
-    // in the stubbed 800 ms analyze.
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("request reached the delayed analyze handler");
     trigger.send(()).expect("trigger shutdown");
     assert!(
         !server.is_finished(),
