@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use rgaa_core::eaa_approbation::EvenementEaa;
 use rgaa_core::{AuditBundle, AuditResult, ReviewDecision};
 use serde_json::Value;
 use sqlx::postgres::{PgPool, PgPoolOptions};
@@ -1092,8 +1093,10 @@ impl Storage for PostgresStorage {
         dossier: &Value,
         archive: &[u8],
         expires_at: DateTime<Utc>,
+        propose: &EvenementEaa,
     ) -> Result<Uuid, StorageError> {
         let id = Uuid::new_v4();
+        let mut tx = self.pool.begin().await?;
         sqlx::query(
             "INSERT INTO eaa_dossiers (id, org_id, compte_id, dossier, archive, expires_at) VALUES ($1, $2, $3, $4, $5, $6)",
         )
@@ -1103,10 +1106,57 @@ impl Storage for PostgresStorage {
         .bind(dossier)
         .bind(archive)
         .bind(expires_at)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(|error| compte_fk_error(error, Some(compte_id)))?;
+        insert_eaa_event(&mut *tx, org_id, compte_id, id, propose).await?;
+        tx.commit().await?;
         Ok(id)
+    }
+
+    async fn latest_eaa_dossier(
+        &self,
+        org_id: Uuid,
+        compte_id: Uuid,
+        service_id: &str,
+    ) -> Result<Option<Value>, StorageError> {
+        Ok(sqlx::query_scalar(
+            "SELECT dossier FROM eaa_dossiers WHERE org_id = $1 AND compte_id = $2 AND dossier->>'service_id' = $3 ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(org_id)
+        .bind(compte_id)
+        .bind(service_id)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    async fn eaa_dossier_events(
+        &self,
+        org_id: Uuid,
+        compte_id: Uuid,
+        id: Uuid,
+    ) -> Result<Vec<EvenementEaa>, StorageError> {
+        let rows: Vec<Value> = sqlx::query_scalar(
+            "SELECT event FROM eaa_dossier_events WHERE org_id = $1 AND compte_id = $2 AND dossier_id = $3 ORDER BY seq",
+        )
+        .bind(org_id)
+        .bind(compte_id)
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| Ok(serde_json::from_value(row)?))
+            .collect()
+    }
+
+    async fn append_eaa_dossier_event(
+        &self,
+        org_id: Uuid,
+        compte_id: Uuid,
+        id: Uuid,
+        event: &EvenementEaa,
+    ) -> Result<bool, StorageError> {
+        insert_eaa_event(&self.pool, org_id, compte_id, id, event).await
     }
 
     async fn get_eaa_dossier(
@@ -1136,6 +1186,27 @@ impl Storage for PostgresStorage {
             },
         ))
     }
+}
+
+async fn insert_eaa_event(
+    executor: impl sqlx::PgExecutor<'_>,
+    org_id: Uuid,
+    compte_id: Uuid,
+    dossier_id: Uuid,
+    event: &EvenementEaa,
+) -> Result<bool, StorageError> {
+    let inserted = sqlx::query(
+        "INSERT INTO eaa_dossier_events (org_id, compte_id, dossier_id, seq, etat, event) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (dossier_id, seq) DO NOTHING",
+    )
+    .bind(org_id)
+    .bind(compte_id)
+    .bind(dossier_id)
+    .bind(event.seq)
+    .bind(event.etat.as_str())
+    .bind(serde_json::to_value(event)?)
+    .execute(executor)
+    .await?;
+    Ok(inserted.rows_affected() == 1)
 }
 
 #[cfg(test)]

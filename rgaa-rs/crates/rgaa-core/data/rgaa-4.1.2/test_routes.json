@@ -474,7 +474,9 @@
   {
     "criterion_id": "2.2",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "axe-2-2"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -956,7 +958,8 @@
     "criterion_id": "6.1",
     "test_key": "5",
     "mechanisms": [
-      "gapfix-6-1"
+      "gapfix-6-1",
+      "axe-6-1"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1507,7 +1510,9 @@
   {
     "criterion_id": "11.2",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "axe-11-2"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },

@@ -53,8 +53,22 @@ tests     = ["2.1.1"]
 outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
-axe_rules = ["frame-title", "frame-title-unique", "frame-focusable-content"]
+axe_rules = ["frame-title", "frame-focusable-content"]
 provenance = { source = "axe-core rule metadata, tag RGAAv4 (axe_rules.json) + issue #201 assignment table", validated_by = "every rule id cross-checked against axe_rules.json; criterion number checked against criteres.json topic maxima", validated_at = "2026-09-27", notes = "Partial: frame-title accepts aria-label as a frame name, while test 2.1.1 requires a title attribute, so axe's silence does not prove the criterion. Its violations still disprove the NotAutomatable label (#201 AC4)." }
+
+[[mechanism]]
+id        = "axe-2-2"
+criterion = "2.2"
+kind      = "axe-native"
+engine    = "obscura"
+coverage  = "partial"
+tests     = ["2.2.1"]
+outcomes  = ["review"]
+fixtures  = []
+legacy    = true
+axe_rules = ["frame-title-unique"]
+outcome_cap = "review"
+provenance = { source = "axe-core rule metadata, tag RGAAv4 (axe_rules.json) + issue #460", validated_by = "rule tag RGAA-2.2.1 matches criterion 2.2 title relevance; axe-core marks frame-title-unique reviewOnFail", validated_at = "2026-12-28", notes = "Partial: uniqueness is an axe heuristic for title relevance; a unique but irrelevant title still requires review." }
 
 [[mechanism]]
 # 3.2 est resté « complète » jusqu'ici pour deux raisons distinctes, chacune suffisante :
@@ -175,12 +189,12 @@ criterion = "6.1"
 kind      = "axe-native"
 engine    = "obscura"
 coverage  = "partial"
-tests     = ["6.1.1", "6.1.2", "6.1.3", "6.1.4"]
+tests     = ["6.1.1", "6.1.2", "6.1.3", "6.1.4", "6.1.5"]
 outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
-axe_rules = ["link-name"]
-provenance = { source = "axe-core 4.9.1 rule-descriptions.md", validated_by = "automated cross-reference", validated_at = "2026-08-24", notes = "Invalid rules found: [\"link-purpose-in-context\"]" }
+axe_rules = ["link-name", "label-content-name-mismatch"]
+provenance = { source = "axe-core rule metadata, tag RGAAv4 (axe_rules.json) + issue #460", validated_by = "rule tag RGAA-6.1.5 matches the visible link text and accessible name; field checks remain in 11.2", validated_at = "2026-12-28", notes = "label-content-name-mismatch covers links and fields; it remains mapped to 11.2 for field labels as well." }
 
 [[mechanism]]
 id        = "axe-6-2"
@@ -244,8 +258,8 @@ tests     = []
 outcomes  = ["fail", "pass"]
 fixtures  = []
 legacy    = true
-axe_rules = ["html-has-lang"]
-provenance = { source = "axe-core 4.9.1 rule-descriptions.md", validated_by = "automated cross-reference", validated_at = "2026-08-24", notes = "All 1 axe rules validated" }
+axe_rules = ["html-has-lang", "html-xml-lang-mismatch"]
+provenance = { source = "axe-core rule metadata, tag RGAAv4 (axe_rules.json) + issue #460", validated_by = "rule tags RGAA-8.3.1 match the presence and consistency of default language declarations", validated_at = "2026-12-28", notes = "html-xml-lang-mismatch detects conflicting lang/xml:lang declarations; it does not validate the language code (8.4)." }
 
 [[mechanism]]
 id        = "axe-8-4"
@@ -257,8 +271,8 @@ tests     = []
 outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
-axe_rules = ["html-xml-lang-mismatch"]
-provenance = { source = "axe-core rule metadata, tag RGAAv4 (axe_rules.json) + issue #201 assignment table", validated_by = "every rule id cross-checked against axe_rules.json; criterion number checked against criteres.json topic maxima", validated_at = "2026-09-27", notes = "Partial: html-xml-lang-mismatch catches lang/xml:lang disagreement." }
+axe_rules = ["html-lang-valid"]
+provenance = { source = "axe-core rule metadata, tag RGAAv4 (axe_rules.json) + issue #201 assignment table", validated_by = "every rule id cross-checked against axe_rules.json; criterion number checked against criteres.json topic maxima", validated_at = "2026-09-27", notes = "Partial: html-lang-valid validates the language code, not whether the language matches the page content." }
 
 [[mechanism]]
 id        = "axe-8-8"
@@ -383,7 +397,7 @@ tests     = ["11.1.1", "11.1.2", "11.1.3"]
 outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
-axe_rules = ["label", "label-title-only", "input-image-alt", "select-name", "aria-input-field-name", "aria-toggle-field-name", "form-field-multiple-labels"]
+axe_rules = ["label", "label-title-only", "input-image-alt", "select-name", "aria-input-field-name", "aria-toggle-field-name"]
 provenance = { source = "axe-core rule metadata, tag RGAAv4 (axe_rules.json) + issue #201 assignment table", validated_by = "every rule id cross-checked against axe_rules.json; criterion number checked against criteres.json topic maxima", validated_at = "2026-09-27", notes = "button-name et input-button-name sont tagués RGAA-11.9.1 par axe-core : ils relèvent de 11.9, pas de 11.1. Six règles de nom accessible restantes pour labels, sélects et champs ARIA." }
 
 [[mechanism]]
@@ -392,12 +406,12 @@ criterion = "11.2"
 kind      = "axe-native"
 engine    = "obscura"
 coverage  = "partial"
-tests     = ["11.2.5"]
+tests     = ["11.2.1", "11.2.5"]
 outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
-axe_rules = ["label-content-name-mismatch"]
-provenance = { source = "axe-core rule metadata, tag RGAAv4 (axe_rules.json) + issue #201 assignment table", validated_by = "every rule id cross-checked against axe_rules.json; criterion number checked against criteres.json topic maxima", validated_at = "2026-09-27", notes = "Partial: label-content-name-mismatch catches a visible label the accessible name contradicts, not label relevance in general." }
+axe_rules = ["form-field-multiple-labels", "label-content-name-mismatch"]
+provenance = { source = "axe-core rule metadata, tag RGAAv4 (axe_rules.json) + issue #201 assignment table", validated_by = "every rule id cross-checked against axe_rules.json; criterion number checked against criteres.json topic maxima", validated_at = "2026-09-27", notes = "form-field-multiple-labels porte RGAA-11.2.1. label-content-name-mismatch porte RGAA-6.1.5 et reste pertinent pour les champs via 11.2.5." }
 
 [[mechanism]]
 id        = "axe-11-13"

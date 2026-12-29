@@ -87,8 +87,7 @@
   "criterion_id": "2.1",
   "primary": "Deterministic",
   "axe_rules": [
-   "frame-title",
-   "frame-title-unique"
+   "frame-title"
   ],
   "deterministic": "title non vide sur iframe/frame",
   "holo": "",
@@ -97,7 +96,9 @@
  {
   "criterion_id": "2.2",
   "primary": "Holo",
-  "axe_rules": [],
+  "axe_rules": [
+   "frame-title-unique"
+  ],
   "deterministic": "extraction title + src/contenu du cadre",
   "holo": "titre pertinent vs contenu du cadre",
   "human_residual": ""
@@ -318,7 +319,8 @@
   "criterion_id": "6.1",
   "primary": "Holo",
   "axe_rules": [
-   "identical-links-same-purpose"
+   "identical-links-same-purpose",
+   "label-content-name-mismatch"
   ],
   "deterministic": "intitulé + contexte (aria-label, title, parent, cellule) via arbre AX",
   "holo": "lien explicite hors contexte, liens identiques mêmes cibles",
@@ -411,7 +413,8 @@
   "criterion_id": "8.3",
   "primary": "AxeCore",
   "axe_rules": [
-   "html-has-lang"
+   "html-has-lang",
+   "html-xml-lang-mismatch"
   ],
   "deterministic": "lang sur <html>",
   "holo": "",
@@ -421,8 +424,7 @@
   "criterion_id": "8.4",
   "primary": "Holo",
   "axe_rules": [
-   "html-lang-valid",
-   "html-xml-lang-mismatch"
+   "html-lang-valid"
   ],
   "deterministic": "code BCP47 valide",
   "holo": "langue détectée du contenu = langue déclarée",
@@ -657,7 +659,6 @@
   "axe_rules": [
    "label",
    "select-name",
-   "form-field-multiple-labels",
    "aria-input-field-name"
   ],
   "deterministic": "label/for, aria-label, aria-labelledby, title (pas seul)",
@@ -668,6 +669,7 @@
   "criterion_id": "11.2",
   "primary": "Holo",
   "axe_rules": [
+   "form-field-multiple-labels",
    "label-content-name-mismatch",
    "label-title-only"
   ],
@@ -959,9 +961,7 @@
  {
   "criterion_id": "13.11",
   "primary": "Deterministic",
-  "axe_rules": [
-   "target-size"
-  ],
+  "axe_rules": [],
   "deterministic": "JS : mousedown/pointerdown/touchstart sans up ; annulation possible",
   "holo": "",
   "human_residual": ""

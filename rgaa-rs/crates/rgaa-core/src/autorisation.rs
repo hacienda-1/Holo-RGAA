@@ -27,7 +27,7 @@ const MAX_ID_LEN: usize = 128;
 
 /// Le rôle qu'une personne de l'agence porte sur un compte client.
 ///
-/// Rôles distincts par construction (#1004, signataire #1058) :
+/// Rôles distincts par construction (#1004 ; signataires RGAA #1058 et EAA #1053) :
 /// collecte en lecture seule, revue, approbation, administration et gestion
 /// des connecteurs, et le signataire des déclarations RGAA.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +46,9 @@ pub enum Role {
     Connecteurs,
     /// Signataire habilité des déclarations RGAA du compte.
     SignataireRgaa,
+    /// Approbation ou rejet d'un dossier EAA (#1053), attribué par
+    /// l'administrateur ; l'administration seule ne signe pas.
+    SignataireEaa,
 }
 
 impl Role {
@@ -57,8 +60,10 @@ impl Role {
             Role::Revue => matches!(action, Action::Lire | Action::PoserRevue),
             Role::Approbation => matches!(action, Action::Lire | Action::Approuver),
             Role::Connecteurs => matches!(action, Action::Lire | Action::GererConnecteurs),
-            Role::Administration => action != Action::SignerRgaa,
+            // L'administration ne signe ni déclaration RGAA (#1058) ni dossier EAA (#1053).
+            Role::Administration => !matches!(action, Action::SignerRgaa | Action::SignerEaa),
             Role::SignataireRgaa => matches!(action, Action::Lire | Action::SignerRgaa),
+            Role::SignataireEaa => matches!(action, Action::Lire | Action::SignerEaa),
         }
     }
 }
@@ -81,6 +86,8 @@ pub enum Action {
     GererConnecteurs,
     /// Signer ou révoquer une déclaration RGAA du compte.
     SignerRgaa,
+    /// Approuver ou rejeter un dossier EAA.
+    SignerEaa,
 }
 
 /// Un accord : une identité, un compte client, un rôle.
@@ -349,6 +356,7 @@ mod tests {
             Role::Approbation,
             Role::Administration,
             Role::Connecteurs,
+            Role::SignataireEaa,
         ] {
             assert!(!role.autorise(Action::SignerRgaa), "{role:?}");
         }
@@ -496,5 +504,22 @@ mod tests {
             Err(ErreurAccords::NonUnicode)
         ));
         std::env::remove_var(variable);
+    }
+
+    #[test]
+    fn seul_le_signataire_eaa_signe() {
+        for role in [
+            Role::Collecte,
+            Role::Revue,
+            Role::Approbation,
+            Role::Connecteurs,
+            Role::Administration,
+            Role::SignataireRgaa,
+        ] {
+            assert!(!role.autorise(Action::SignerEaa), "{role:?}");
+        }
+        let role: Role = serde_json::from_str("\"signataire_eaa\"").expect("rôle");
+        assert!(role.autorise(Action::SignerEaa) && role.autorise(Action::Lire));
+        assert!(!role.autorise(Action::GererCompte));
     }
 }
