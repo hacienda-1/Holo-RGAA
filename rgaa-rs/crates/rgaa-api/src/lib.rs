@@ -3,6 +3,7 @@ pub mod autorisation;
 pub mod batch;
 pub mod campaign;
 pub mod compte;
+mod declarations;
 pub mod eaa_dossiers;
 pub mod metrics;
 pub mod montees;
@@ -356,6 +357,12 @@ pub fn build_app_with_api_keys(
         .route("/review/decisions", post(review::submit))
         .route("/review/reouverture", get(review::reouverture))
         .route("/review/preuves/:audit", get(review::preuves))
+        .route("/review/declarations", post(declarations::signer))
+        .route("/review/declarations/:id", get(declarations::lire))
+        .route(
+            "/review/declarations/:id/revocation",
+            post(declarations::revoquer),
+        )
         .route(
             "/review/seo/:audit",
             get(review_seo::queue).post(review_seo::decide),

@@ -575,7 +575,7 @@ jobs:
           scope=(-p rgaa-api -p rgaa-storage)
           [ "$(jq -r '.[0]' <<< "$PACKAGES")" = "--workspace" ] && scope=(--workspace)
           cargo nextest run "${scope[@]}" --test-threads 1 --run-ignored ignored-only --no-tests=fail \
-            -E '(package(rgaa-api) & (test(foreign_account_is_hidden_as_not_found) or test(imports_thirty_accounts_in_under_two_minutes) or test(active_account_routes_refuse_a_prospect_without_mandate) or test(research_plan_est_relisible_et_isole_par_tenant) or test(approbation_et_review_d_un_plan_sur_le_schema_reel))) + (package(rgaa-storage) & (test(org_isolation_stale_children_hash_and_cascade) or test(eaa_journal_is_scoped_append_only_and_outlives_its_dossier)))'
+            -E '(package(rgaa-api) & (test(foreign_account_is_hidden_as_not_found) or test(imports_thirty_accounts_in_under_two_minutes) or test(active_account_routes_refuse_a_prospect_without_mandate) or test(research_plan_est_relisible_et_isole_par_tenant) or test(approbation_et_review_d_un_plan_sur_le_schema_reel) or test(une_declaration_signee_est_invalidee_par_tout_changement_de_preuve))) + (package(rgaa-storage) & (test(org_isolation_stale_children_hash_and_cascade) or test(eaa_journal_is_scoped_append_only_and_outlives_its_dossier)))'
       # F-VEI-3: the white-label PDF is tagged and keeps the logo's alternative.
       - name: PDF marque blanche (Chrome)
         if: contains(fromJSON(needs.changes.outputs.packages), '--workspace') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-report')

@@ -122,16 +122,16 @@ pub fn generate_campaign_html<'a>(
     let mut html = String::new();
     write_document_start(&mut html, &format!("Rapport de campagne — {id}"), None);
     let gate = if declaration_allowed {
-        "Déclaration autorisée par le contrôle de complétude"
+        "Campagne complète — rapport prêt à l'analyse"
     } else {
-        "Déclaration bloquée"
+        "Campagne incomplète — rapport partiel"
     };
     let _ = writeln!(
         html,
         "<header><h1>Campagne {}</h1><p>Identifiant de campagne — {}</p></header>
 <main><p>Couverture du périmètre audité — {coverage:.2} %</p><p>{gate}</p>
 <p>Score exécutif : {}</p><p>Poids évalué — {evaluated_weight_percent:.0} %</p>
-<p>indicateur interne, pas une déclaration de conformité</p>
+<p>indicateur interne, pas une déclaration de conformité</p><p>Ce rapport de campagne ne vaut pas déclaration de conformité.</p>
 <h2>Pages de la campagne</h2><ul style='overflow-wrap:anywhere'>",
         escape_html(completion),
         escape_html(id),
@@ -150,6 +150,32 @@ pub fn generate_campaign_html<'a>(
     html.push_str("</ul>");
     write_html_footer(&mut html, " par Holo-RGAA");
     html
+}
+
+#[cfg(test)]
+mod campaign_tests {
+    use super::generate_campaign_html;
+
+    #[test]
+    fn campaign_report_never_claims_to_be_a_conformity_declaration() {
+        for (complete, status) in [
+            (true, "Campagne complète — rapport prêt à l'analyse"),
+            (false, "Campagne incomplète — rapport partiel"),
+        ] {
+            let html = generate_campaign_html(
+                "id",
+                "complète",
+                complete,
+                100.0,
+                None,
+                100.0,
+                [].into_iter(),
+            );
+            assert!(html.contains(status));
+            assert!(html.contains("ne vaut pas déclaration de conformité"));
+            assert!(!html.contains("Déclaration autorisée"));
+        }
+    }
 }
 
 fn write_html_header(
