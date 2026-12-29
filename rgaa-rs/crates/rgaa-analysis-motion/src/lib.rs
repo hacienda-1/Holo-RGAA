@@ -3,9 +3,9 @@
 //!
 //! Le plugin rend des **preuves**, jamais de statut (R-P1). Le rapport porte
 //! l'avertissement « analyse indicative » : la surface réelle dépend de la
-//! distance de vision et c'est le relecteur qui conclut. L'observation
-//! dynamique de la page (screencast CDP, `prefers-reduced-motion`) fait l'objet
-//! d'une seconde PR.
+//! distance de vision et c'est le relecteur qui conclut. La page vivante est
+//! analysée sur les frames de `PageCapture` (10 i/s au plus : au-delà de 5 Hz
+//! un flash peut échapper). `prefers-reduced-motion` n'est pas observé.
 
 pub mod flash;
 pub mod frames;
@@ -98,6 +98,17 @@ impl AnalysisPlugin for MotionPlugin {
             .unwrap_or(DUREE_OBSERVATION_DEFAUT_S)
             .min(u64::from(u32::MAX)) as u32;
         let oracle = IrisOracle::depuis_environnement();
+        if !page.frames.is_empty() {
+            preuves.push(preuve_frames(
+                page.frames,
+                page.ax_tree,
+                Subject::Page,
+                format!("page:{}", page.url),
+                "page",
+                &empreinte_frames(page.url, page.frames),
+                &oracle,
+            )?);
+        }
         for (url, type_source) in sources_media(&page.dom_snapshot.json)? {
             let octets = page.resources.fetch(&url).await.map_err(|erreur| {
                 missing_proof(
@@ -117,38 +128,65 @@ impl AnalysisPlugin for MotionPlugin {
             if frames.is_empty() {
                 continue;
             }
-            let duree_observee =
-                frames.last().map_or(0.0, |frame| frame.t_s - frames[0].t_s) + 1.0 / 30.0;
-            let (general, rouge) = detect_flashs(&frames);
-            let mouvement = analyse_mouvement(&frames, page.ax_tree, &url);
-            let second_avis = if oracle.disponible() {
-                oracle.compte_flashs(&frames)?
-            } else {
-                None
-            };
-            let mesures = Mesures {
-                source: format!("{}:{url}", type_source.prefixe()),
-                fps_analyse: frames.len() as f64 / duree_observee.max(f64::EPSILON),
-                avertissement: AVERTISSEMENT.to_owned(),
-                note_luminance: NOTE_LUMINANCE.to_owned(),
-                flash_general: general,
-                flash_rouge: rouge,
-                mouvement: mouvement.clone(),
-                limites_temps: Vec::new(),
-                oracle_iris: second_avis,
-            };
-            let indice = indice(&general, &rouge, &mouvement);
-            preuves.push(nouvelle_preuve(
-                &["13.7", "13.8"],
+            preuves.push(preuve_frames(
+                &frames,
+                page.ax_tree,
                 Subject::Media { url: url.clone() },
-                Portee::Estimee,
-                to_value(&mesures)?,
-                indice,
+                format!("{}:{url}", type_source.prefixe()),
+                &url,
                 &empreinte,
-            ));
+                &oracle,
+            )?);
         }
         Ok(preuves)
     }
+}
+
+/// Preuve 13.7/13.8 d'une séquence de frames (média décodé ou page observée).
+fn preuve_frames(
+    frames: &[Frame],
+    ax_tree: Option<&rgaa_analysis::AxTree>,
+    sujet: Subject,
+    source: String,
+    selecteur: &str,
+    empreinte: &str,
+    oracle: &IrisOracle,
+) -> Result<Preuve> {
+    let duree_observee = frames.last().map_or(0.0, |frame| frame.t_s - frames[0].t_s) + 1.0 / 30.0;
+    let (general, rouge) = detect_flashs(frames);
+    let mouvement = analyse_mouvement(frames, ax_tree, selecteur);
+    let second_avis = if oracle.disponible() {
+        oracle.compte_flashs(frames)?
+    } else {
+        None
+    };
+    let mesures = Mesures {
+        source,
+        fps_analyse: frames.len() as f64 / duree_observee.max(f64::EPSILON),
+        avertissement: AVERTISSEMENT.to_owned(),
+        note_luminance: NOTE_LUMINANCE.to_owned(),
+        flash_general: general,
+        flash_rouge: rouge,
+        mouvement: mouvement.clone(),
+        limites_temps: Vec::new(),
+        oracle_iris: second_avis,
+    };
+    Ok(nouvelle_preuve(
+        &["13.7", "13.8"],
+        sujet,
+        Portee::Estimee,
+        to_value(&mesures)?,
+        indice(&general, &rouge, &mouvement),
+        empreinte,
+    ))
+}
+
+fn empreinte_frames(url: &str, frames: &[Frame]) -> String {
+    let mut empreintes = url.to_owned();
+    for frame in frames {
+        empreintes.push_str(&sha256_hex(&frame.rgba));
+    }
+    sha256_hex(empreintes.as_bytes())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
