@@ -59,6 +59,8 @@ scraper = "0.27"
 unicode-normalization = "0.1"
 
 [dev-dependencies]
+# Le test de périmètre de l'observation (#422) a besoin de `motion` et d'un autre plugin.
+rgaa-plugins = { path = "../rgaa-plugins", default-features = false, features = ["plugin-motion", "plugin-contrast"] }
 rgaa-analysis = { path = "../rgaa-analysis", features = ["plugin-echo"] }
 async-trait = { workspace = true }
 tempfile = "3"

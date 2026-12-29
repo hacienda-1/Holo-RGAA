@@ -1733,7 +1733,7 @@ async fn audit_discovered_urls(
                 let page = match &bridge {
                     Ok(bridge) => {
                         let html = assistants && spider_html.is_none();
-                        capturer_page(bridge, page_url, false, traceurs, html).await
+                        capturer_page(bridge, page_url, false, traceurs, html, None).await
                     }
                     Err(error) => CapturePage {
                         reseau: Some(Err(error.clone())),
@@ -2339,7 +2339,11 @@ fn observation_erreur_domaine(
 
 /// The browser calls behind the traceurs and assistants IA domains; a seam so a test can count them.
 trait CapteurPage {
-    async fn analyse(&self, url: &str) -> Result<rgaa_obscura::AnalysisPageCapture, String>;
+    async fn analyse(
+        &self,
+        url: &str,
+        observation: Option<Duration>,
+    ) -> Result<rgaa_obscura::AnalysisPageCapture, String>;
     /// One network capture, with the rendered HTML read in the same navigation.
     async fn reseau(
         &self,
@@ -2353,8 +2357,12 @@ trait CapteurPage {
 }
 
 impl CapteurPage for ObscuraBridge {
-    async fn analyse(&self, url: &str) -> Result<rgaa_obscura::AnalysisPageCapture, String> {
-        self.capture_analysis_page(url)
+    async fn analyse(
+        &self,
+        url: &str,
+        observation: Option<Duration>,
+    ) -> Result<rgaa_obscura::AnalysisPageCapture, String> {
+        self.capture_observed_page(url, observation)
             .await
             .map_err(|error| error.to_string())
     }
@@ -2398,10 +2406,11 @@ async fn capturer_page(
     plugins: bool,
     traceurs: bool,
     html: bool,
+    observation: Option<Duration>,
 ) -> CapturePage {
     let mut page = CapturePage::default();
     if plugins {
-        let analyse = capteur.analyse(url).await;
+        let analyse = capteur.analyse(url, observation).await;
         if traceurs {
             page.reseau = Some(match &analyse {
                 Ok(capture) => capteur.filtrer(capture.network.clone()).await,
@@ -3752,6 +3761,7 @@ async fn audit_one(
             false,
             config.domains.contains(&AuditDomain::Traceurs),
             assistants && seo_html.is_none(),
+            None,
         )
         .await;
         observations.extend(observations_traceurs_assistants(
@@ -4162,7 +4172,18 @@ async fn audit_one(
     // deterministic probes. Their proofs set a status only through
     // `analysis_plugins::appliquer_preuves`.
     let traceurs = config.domains.contains(&AuditDomain::Traceurs);
-    let page = capturer_page(&*bridge, &url, !config.plugins.is_empty(), traceurs, false).await;
+    let observation = rgaa_plugins::default_registry().ok().and_then(|registry| {
+        crate::analysis_plugins::duree_observation(&registry, &config.plugins, audit_type)
+    });
+    let page = capturer_page(
+        &*bridge,
+        &url,
+        !config.plugins.is_empty(),
+        traceurs,
+        false,
+        observation,
+    )
+    .await;
     let domain_observations = observations_traceurs_assistants(
         &url,
         &config.domains,
@@ -4873,7 +4894,11 @@ mod routing_tests {
     }
 
     impl CapteurPage for CapteurFactice {
-        async fn analyse(&self, _: &str) -> Result<rgaa_obscura::AnalysisPageCapture, String> {
+        async fn analyse(
+            &self,
+            _: &str,
+            _: Option<Duration>,
+        ) -> Result<rgaa_obscura::AnalysisPageCapture, String> {
             self.navigations.set(self.navigations.get() + 1);
             Err("factice".into())
         }
@@ -4903,7 +4928,8 @@ mod routing_tests {
             (false, false, 0),
         ] {
             let capteur = CapteurFactice::default();
-            let page = capturer_page(&capteur, "https://a.test/", plugins, traceurs, false).await;
+            let page =
+                capturer_page(&capteur, "https://a.test/", plugins, traceurs, false, None).await;
             assert_eq!(capteur.navigations.get(), attendu, "{plugins} {traceurs}");
             assert_eq!(page.reseau.is_some(), traceurs);
         }
