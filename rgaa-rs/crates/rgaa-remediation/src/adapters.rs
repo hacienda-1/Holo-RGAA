@@ -82,43 +82,10 @@ fn propose_for(
     } else if issue.rule == "meta-viewport" {
         relax_viewport(source, &issue.id)?
     } else if issue.rule.contains("image") {
-        // Decorative vs informative intent is a human decision: a generic `alt=""`
-        // must never be guessed when the finding says the role is ambiguous.
-        let summary = issue.summary.to_ascii_lowercase();
-        if summary.contains("ambiguous") || summary.contains("informative or decorative") {
-            return Err(RemediationError::NeedsReview {
-                issue_id: issue.id.clone(),
-                reason: "image meaning is semantic and requires human review".into(),
-            });
-        }
-        let tag = opening_tag(trimmed, "img").ok_or_else(|| RemediationError::NeedsReview {
+        return Err(RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
-            reason: "image source is incomplete".into(),
-        })?;
-        let compact_tag = compact(tag);
-        if compact_tag.contains("[src")
-            || compact_tag.contains(":src")
-            || compact_tag.contains("v-bind:src")
-            || compact_tag.contains("src={")
-            || compact_tag.contains("{{")
-            || compact_tag.contains("bind:src")
-            || compact_tag.contains("bind-src")
-        {
-            return Err(RemediationError::NeedsReview {
-                issue_id: issue.id.clone(),
-                reason: "image source uses a dynamic binding".into(),
-            });
-        }
-        if tag.contains(" alt=")
-            || tag.contains(" aria-label=")
-            || tag.contains(" aria-labelledby=")
-        {
-            return Err(RemediationError::NeedsReview {
-                issue_id: issue.id.clone(),
-                reason: "image already has an accessible name".into(),
-            });
-        }
-        insert_attribute(source, "img", " alt=\"\"", &issue.id)?
+            reason: "image meaning is semantic and requires human review".into(),
+        });
     } else if issue.rule.contains("label")
         || issue.rule.contains("input")
         || issue.rule.contains("control")
@@ -836,16 +803,13 @@ mod image_and_anchor_tests {
     }
 
     #[test]
-    fn static_image_alt_fixture_produces_an_alt_proposal() {
+    fn static_image_alt_fixture_still_needs_semantic_review() {
         let mut image = issue("static-image", "image-alt");
         image.element_html = "import React from \"react\";\n<img src=\"hero.png\" />".into();
-        let proposal = ReactAdapter
-            .propose(&image, &image.element_html)
-            .expect("static image-alt fixture should produce a proposal");
-        assert_eq!(
-            proposal.diff,
-            "import React from \"react\";\n<img src=\"hero.png\" alt=\"\" />"
-        );
+        assert!(matches!(
+            ReactAdapter.propose(&image, &image.element_html),
+            Err(RemediationError::NeedsReview { reason, .. }) if reason.contains("semantic")
+        ));
     }
 
     #[test]
@@ -860,12 +824,12 @@ mod image_and_anchor_tests {
     }
 
     #[test]
-    fn dynamic_image_binding_still_needs_review() {
+    fn dynamic_image_binding_still_needs_semantic_review() {
         let mut image = issue("dynamic-image", "image-alt");
         image.element_html = "import React from \"react\"; <img src={hero} />".into();
         assert!(matches!(
             ReactAdapter.propose(&image, &image.element_html),
-            Err(RemediationError::NeedsReview { reason, .. }) if reason.contains("dynamic")
+            Err(RemediationError::NeedsReview { reason, .. }) if reason.contains("semantic")
         ));
     }
 

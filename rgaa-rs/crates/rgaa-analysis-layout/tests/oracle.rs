@@ -33,6 +33,7 @@ async fn analyze(snapshot: &str, lang: Option<&str>, max_actions: usize) -> Vec<
         dpr: 1.0,
         resources: &resources,
         lang_declared: lang,
+        frames: &[],
     };
     LayoutPlugin::with_max_actions(max_actions)
         .analyze(&page, &PluginOptions::default())

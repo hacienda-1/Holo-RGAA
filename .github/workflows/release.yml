@@ -15,6 +15,12 @@ on:
         required: true
         type: string
 
+# Une release à la fois par ref : celle en cours finit, les merges en attente sont
+# remplacés par le plus récent au lieu de s'empiler.
+concurrency:
+  group: release-${{ github.ref }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -351,6 +357,11 @@ jobs:
     name: Package Holo Agency for Claude Desktop
     needs: [validate-tag, validate-agency-skills, build]
     runs-on: ubuntu-latest
+    # Attestation de provenance Sigstore des .mcpb (#1050) : `gh attestation verify`.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -379,6 +390,10 @@ jobs:
             npx --yes @anthropic-ai/mcpb@2.1.2 pack "$stage" "$RUNNER_TEMP/check.mcpb"
             rm "$RUNNER_TEMP/check.mcpb"
           done
+      - name: Sign package provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/mcpb/*.mcpb
       - uses: actions/upload-artifact@v4
         with:
           name: holo-agency-${{ env.TAG }}-mcpb
