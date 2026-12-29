@@ -9,34 +9,12 @@ use ffmpeg_sidecar::command::FfmpegCommand;
 use image::codecs::gif::GifDecoder;
 use image::AnimationDecoder;
 use rgaa_analysis::{analysis_error, missing_proof};
-use schemars::JsonSchema;
-use serde::Serialize;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use crate::PLUGIN_ID;
 
-/// Frames RGBA horodatées, dans l'ordre d'affichage.
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-pub struct Frame {
-    pub largeur: u32,
-    pub hauteur: u32,
-    pub rgba: Vec<u8>,
-    pub t_s: f64,
-}
-
-impl Frame {
-    /// Fabrique une frame uniforme, utile aux fixtures et aux tests.
-    #[must_use]
-    pub fn de_couleur(largeur: u32, hauteur: u32, couleur: [u8; 4], t_s: f64) -> Self {
-        Self {
-            largeur,
-            hauteur,
-            rgba: couleur.repeat((largeur * hauteur) as usize),
-            t_s,
-        }
-    }
-}
+pub use rgaa_analysis::Frame;
 
 /// Décode un GIF animé et conserve le délai de chaque frame (centièmes de
 /// seconde dans le format, convertis en secondes ici). Le décodage s'arrête à

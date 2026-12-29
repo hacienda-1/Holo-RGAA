@@ -19,6 +19,7 @@ async fn analyze(snapshot: &str, screenshot: Option<&RgbaImage>, dpr: f32) -> Ve
         dpr,
         resources: &resources,
         lang_declared: Some("fr"),
+        frames: &[],
     };
     ContrastPlugin
         .analyze(&page, &PluginOptions::default())
