@@ -284,6 +284,31 @@ pub struct RecommandationBenchmark {
 }
 
 impl ComparisonReport {
+    /// Rend la comparaison par thème en HTML, avec les valeurs échappées par `rgaa-report`.
+    pub fn render_html(&self) -> String {
+        use std::fmt::Write as _;
+
+        let mut html = String::from(
+            "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\"><title>Benchmark multi-sites</title><h1>Benchmark multi-sites</h1><table><thead><tr><th>Thème</th><th>Site</th><th>Valeur</th></tr></thead><tbody>",
+        );
+        for (theme, sites) in &self.comparaison.par_theme {
+            for site in sites {
+                let valeur = site
+                    .valeur
+                    .map_or_else(|| "Non mesurée".to_owned(), |v| v.to_string());
+                let _ = write!(
+                    html,
+                    "<tr><th>{}</th><td>{}</td><td>{}</td></tr>",
+                    rgaa_report::escape_html(theme),
+                    rgaa_report::escape_html(&site.url),
+                    rgaa_report::escape_html(&valeur),
+                );
+            }
+        }
+        html.push_str("</tbody></table></html>");
+        html
+    }
+
     /// Génère le rapport à partir des résultats bruts, daté de `horodatage`.
     pub fn from_results(
         results: &[crate::SiteBenchmarkResult],

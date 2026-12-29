@@ -12,6 +12,7 @@ rgaa-research = { path = "../rgaa-research" }
 rgaa-spider = { path = "../rgaa-spider" }
 rgaa-collecteur-domaine = { path = "../rgaa-collecteur-domaine" }
 rgaa-connecteurs = { path = "../rgaa-connecteurs" }
+rgaa-report = { path = "../rgaa-report" }
 rig-core = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
@@ -27,5 +28,6 @@ tracing = { workspace = true }
 toml = "0.8"
 
 [dev-dependencies]
+reqwest = { workspace = true }
 tokio-test = "0.4"
 tempfile = "3"
