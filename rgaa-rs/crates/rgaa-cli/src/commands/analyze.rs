@@ -42,7 +42,7 @@ pub struct AnalyzeArgs {
         long,
         value_delimiter = ',',
         default_value = "a11y",
-        help = "Domains to evaluate: a11y,seo,securite,delivrabilite,obsolescence"
+        help = "Domains to evaluate: a11y,seo,securite,delivrabilite,obsolescence,traceurs,assistants_ia. traceurs costs one network capture per page (reused from plugins when they run)"
     )]
     pub domains: Vec<AuditDomainArg>,
     #[clap(
@@ -60,6 +60,9 @@ pub enum AuditDomainArg {
     Securite,
     Delivrabilite,
     Obsolescence,
+    Traceurs,
+    #[value(name = "assistants_ia", alias = "assistants-ia")]
+    AssistantsIa,
 }
 
 impl From<AuditDomainArg> for AuditDomain {
@@ -70,6 +73,8 @@ impl From<AuditDomainArg> for AuditDomain {
             AuditDomainArg::Securite => Self::Securite,
             AuditDomainArg::Delivrabilite => Self::Delivrabilite,
             AuditDomainArg::Obsolescence => Self::Obsolescence,
+            AuditDomainArg::Traceurs => Self::Traceurs,
+            AuditDomainArg::AssistantsIa => Self::AssistantsIa,
         }
     }
 }
@@ -381,7 +386,21 @@ pub(crate) fn crawl_config(
 
 #[cfg(test)]
 mod tests {
+    use clap::ValueEnum;
+
     use super::*;
+
+    #[test]
+    fn assistants_ia_domain_accepts_advertised_name_and_legacy_alias() {
+        assert!(matches!(
+            AuditDomainArg::from_str("assistants_ia", false),
+            Ok(AuditDomainArg::AssistantsIa)
+        ));
+        assert!(matches!(
+            AuditDomainArg::from_str("assistants-ia", false),
+            Ok(AuditDomainArg::AssistantsIa)
+        ));
+    }
 
     #[test]
     fn audit_type_argument_reaches_the_orchestrator_config() {

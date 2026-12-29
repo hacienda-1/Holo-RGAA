@@ -36,6 +36,8 @@ rgaa-audit-lisibilite-ia = { path = "../rgaa-audit-lisibilite-ia" }
 rgaa-audit-securite = { path = "../rgaa-audit-securite" }
 rgaa-audit-delivrabilite = { path = "../rgaa-audit-delivrabilite" }
 rgaa-audit-obsolescence = { path = "../rgaa-audit-obsolescence" }
+rgaa-audit-traceurs = { path = "../rgaa-audit-traceurs" }
+rgaa-audit-assistants-ia = { path = "../rgaa-audit-assistants-ia" }
 rgaa-collecteur-domaine = { path = "../rgaa-collecteur-domaine" }
 rig-core = { workspace = true }
 rgaa-report = { path = "../rgaa-report" }

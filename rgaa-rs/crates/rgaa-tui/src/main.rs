@@ -55,6 +55,8 @@ enum AuditDomainArg {
     Securite,
     Delivrabilite,
     Obsolescence,
+    Traceurs,
+    AssistantsIa,
 }
 
 impl From<AuditDomainArg> for rgaa_core::AuditDomain {
@@ -65,6 +67,8 @@ impl From<AuditDomainArg> for rgaa_core::AuditDomain {
             AuditDomainArg::Securite => Self::Securite,
             AuditDomainArg::Delivrabilite => Self::Delivrabilite,
             AuditDomainArg::Obsolescence => Self::Obsolescence,
+            AuditDomainArg::Traceurs => Self::Traceurs,
+            AuditDomainArg::AssistantsIa => Self::AssistantsIa,
         }
     }
 }
