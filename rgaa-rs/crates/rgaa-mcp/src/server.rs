@@ -372,6 +372,38 @@ pub(crate) fn redact(input: &str) -> String {
     output
 }
 
+fn redact_values(input: &str, secrets: &std::collections::BTreeMap<String, String>) -> String {
+    let mut message = input.to_owned();
+    for value in secrets.values().filter(|value| !value.is_empty()) {
+        message = message.replace(value, "[REDACTED]");
+    }
+    redact(&message)
+}
+
+fn redact_json_values(
+    value: &mut serde_json::Value,
+    secrets: &std::collections::BTreeMap<String, String>,
+) {
+    match value {
+        serde_json::Value::String(text) => {
+            for secret in secrets.values().filter(|secret| !secret.is_empty()) {
+                *text = text.replace(secret, "[REDACTED]");
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                redact_json_values(item, secrets);
+            }
+        }
+        serde_json::Value::Object(items) => {
+            for item in items.values_mut() {
+                redact_json_values(item, secrets);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn redact_url_userinfo(input: &str) -> String {
     let mut result = input.to_string();
     let Some(scheme_end) = result.find("://") else {
@@ -799,7 +831,20 @@ impl AnalysisService for RegistryAnalysisService {
             let plugin = registry.get(&plugin_id).ok_or_else(|| {
                 McpFailure::invalid(format!("plugin d'analyse inconnu : {plugin_id}"))
             })?;
-            let capture = bridge.capture_analysis_page(&url).await?;
+            // Only `motion` watches the page over time (`duree_s`, 10 s by default).
+            let observation = (plugin_id == "motion").then(|| {
+                options
+                    .get("duree_s")
+                    .and_then(serde_json::Value::as_u64)
+                    .map_or(
+                        rgaa_obscura::DEFAULT_OBSERVATION,
+                        std::time::Duration::from_secs,
+                    )
+            });
+            let capture = bridge.capture_analysis_page(&url, observation).await?;
+            let frames = capture.frames.map_err(|error| {
+                McpFailure::execution(format!("observation de la page impossible : {error}"))
+            })?;
             let mut dom_json: serde_json::Value = serde_json::from_str(&capture.dom_snapshot.json)
                 .map_err(|error| {
                     McpFailure::execution(format!("capture DOM invalide : {error}"))
@@ -822,6 +867,7 @@ impl AnalysisService for RegistryAnalysisService {
                 capture.dpr,
                 capture.lang_declared.as_deref(),
                 &resource_fetcher,
+                &frames,
             )
             .await
             .map_err(|error| McpFailure::execution(error.to_string()))
@@ -840,6 +886,7 @@ async fn run_analysis_on_capture(
     dpr: f32,
     lang_declared: Option<&str>,
     resources: &dyn rgaa_analysis::ResourceFetcher,
+    frames: &[rgaa_analysis::Frame],
 ) -> rgaa_analysis::Result<Vec<rgaa_analysis::Preuve>> {
     let capture = rgaa_analysis::PageCapture {
         url,
@@ -849,6 +896,7 @@ async fn run_analysis_on_capture(
         dpr,
         resources,
         lang_declared,
+        frames,
     };
     rgaa_analysis::run_plugin_on_capture(plugin, &capture, options).await
 }
@@ -883,10 +931,11 @@ impl LazyObscuraBridge {
     async fn capture_analysis_page(
         &self,
         url: &str,
+        observation: Option<std::time::Duration>,
     ) -> Result<rgaa_obscura::AnalysisPageCapture, McpFailure> {
         self.ensure_started()
             .await?
-            .capture_analysis_page(url)
+            .capture_observed_page(url, observation)
             .await
             .map_err(classify_obscura_error)
     }
@@ -1639,10 +1688,17 @@ impl ToolServer {
         };
         for (position, id) in ids.iter().enumerate() {
             let audit = storage.get_audit(id).await?;
+            // #1202: a replay also declares its account; an audit of another one is refused.
+            let declare = matches!(tool, "verify_replay" | "a11y.verify_replay").then(|| {
+                arguments
+                    .get("account_id")
+                    .and_then(serde_json::Value::as_str)
+            });
             cibles.comptes.push(
                 audit
                     .as_ref()
                     .and_then(crate::autorisation::compte_de_l_audit)
+                    .filter(|compte| declare.is_none_or(|declare| declare == Some(*compte)))
                     .map(str::to_owned),
             );
             let Some(audit) = audit.filter(|_| implicite && position == 0) else {
@@ -2545,7 +2601,7 @@ macro_rules! tool_router_impl {
 
                 #[tool(
                     name = "a11y.verify_replay",
-                    description = "Verify one fix by replaying the reference state with Obscura: same final URL, viewport and typed actions, then axe-core re-run on the reached state. Returns `target` (fixed, persisting, needs_review, or unverified with its reason) and `new_findings` on the same page and state. Anything the replay cannot reproduce (non-empty configuration, secrets, missing fill value, changed selector, timeout) is unverified, never fixed. `fill_values` are used for this replay only."
+                    description = "Verify one fix by replaying the reference state with Obscura: same final URL, viewport and typed actions, then axe-core re-run on the reached state. Requires `audit_id` and its `account_id`; in HTTP identity mode the audit must be bound to that account and the caller needs a Lire grant on it. Returns `target` (fixed, persisting, needs_review, or unverified with its reason) and `new_findings` on the same page and state. Missing authentication secrets are requested before replay; supplied `secrets` and `fill_values` are used for this call only and never returned or persisted."
                 )]
                 pub async fn verify_replay(
                     &self,
@@ -2553,6 +2609,18 @@ macro_rules! tool_router_impl {
                 ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("a11y.verify_replay")?;
                     let input = request.0;
+                    // The HTTP boundary skips blank ids, so they must never reach a replay.
+                    if input.audit_id.trim().is_empty() || input.account_id.trim().is_empty() {
+                        return Err(McpFailure::invalid("audit_id and account_id must not be blank")
+                            .into_error_data());
+                    }
+                    let private_values = input
+                        .secrets
+                        .values()
+                        .chain(input.fill_values.values())
+                        .enumerate()
+                        .map(|(index, value)| (index.to_string(), value.clone()))
+                        .collect::<std::collections::BTreeMap<_, _>>();
                     let invalid = |what: &str, error: serde_json::Error| {
                         McpFailure::invalid(format!("{what}: {error}")).into_error_data()
                     };
@@ -2569,6 +2637,16 @@ macro_rules! tool_router_impl {
                         .map_err(|e| invalid("reference_findings must be Findings", e))?;
                     check_reference_finding(&reference, &finding)
                         .map_err(|message| McpFailure::invalid(message).into_error_data())?;
+                    let missing = missing_secrets(&reference, &input.secrets);
+                    if !missing.is_empty() {
+                        return Ok(rmcp::handler::server::wrapper::Json(serde_json::json!({
+                            "target": rgaa_remediation::TargetOutcome::Unverified(
+                                rgaa_remediation::UnverifiedReason::AuthMissing
+                            ),
+                            "new_findings": [],
+                            "required_secrets": missing
+                        })));
+                    }
                     for url in navigation_urls(&reference) {
                         validate_analyze_egress(url)
                             .await
@@ -2583,7 +2661,7 @@ macro_rules! tool_router_impl {
                     // The budget is enforced inside the browser session so its tab is
                     // always closed; this outer bound only backstops connect and close.
                     let backstop = budget + std::time::Duration::from_secs(60);
-                    let replay = match replay_request(&reference, &input.fill_values, budget) {
+                    let replay = match replay_request(&reference, &input.fill_values, &input.secrets, budget) {
                         Err(message) => Err(message),
                         Ok(steps) => match tokio::time::timeout(backstop, self.guided_service.replay(steps)).await {
                             Err(_) => Ok(rgaa_obscura::StateReplay {
@@ -2593,7 +2671,7 @@ macro_rules! tool_router_impl {
                                 },
                                 ..Default::default()
                             }),
-                            Ok(Err(failure)) => Err(redact(&failure.message)),
+                            Ok(Err(failure)) => Err(redact_values(&failure.message, &private_values)),
                             Ok(Ok(replay)) => Ok(replay),
                         },
                     };
@@ -2604,7 +2682,14 @@ macro_rules! tool_router_impl {
                             .map_err(McpFailure::into_error_data)?;
                     }
                     let message = replay.as_ref().err().cloned();
-                    let outcome = replay_outcome(&reference, &finding, replay, input.reviewer_resolved);
+                    let supplied_secret_names = reference.required_secrets().to_vec();
+                    let outcome = replay_outcome(
+                        &reference,
+                        &finding,
+                        replay,
+                        supplied_secret_names,
+                        input.reviewer_resolved,
+                    );
                     let verification =
                         rgaa_remediation::verify_replay(&reference, &finding, &page_findings, &outcome);
                     let mut value = serde_json::to_value(verification).map_err(|e| {
@@ -2613,6 +2698,7 @@ macro_rules! tool_router_impl {
                     if let Some(message) = message {
                         value["message"] = serde_json::Value::String(message);
                     }
+                    redact_json_values(&mut value, &private_values);
                     Ok(rmcp::handler::server::wrapper::Json(value))
                 }
 
@@ -3088,7 +3174,8 @@ mod tests {
                 let body = "<!doctype html><html lang=\"en\"><title>Lifecycle</title><main><h1>Pool restart</h1><p>Fixture</p></main></html>";
                 let response = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(), body
+                    body.len(),
+                    body
                 );
                 let _ = stream.write_all(response.as_bytes()).await;
             }
@@ -3323,6 +3410,7 @@ mod tests {
             2.0,
             Some("fr"),
             &rgaa_analysis::NoopResourceFetcher,
+            &[],
         )
         .await
         .expect("plugin runs on the supplied capture");
@@ -3355,6 +3443,22 @@ mod tests {
     fn redaction_does_not_touch_plain_text() {
         let input = "the selector did not match any element";
         assert_eq!(redact(input), input);
+    }
+
+    #[test]
+    fn replay_redaction_covers_user_defined_secret_values() {
+        let secrets = std::collections::BTreeMap::from([(
+            "Authorization".into(),
+            "custom-private-value".into(),
+        )]);
+        assert_eq!(
+            redact_values("browser error: custom-private-value", &secrets),
+            "browser error: [REDACTED]"
+        );
+        let mut output =
+            serde_json::json!({"finding": {"html": "input value=custom-private-value"}});
+        redact_json_values(&mut output, &secrets);
+        assert!(!output.to_string().contains("custom-private-value"));
     }
 
     #[test]
