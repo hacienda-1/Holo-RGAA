@@ -117,16 +117,16 @@ mod tests {
     fn issue(id: &str) -> RemediationIssue {
         RemediationIssue {
             id: id.into(),
-            rule: "image-alt".into(),
-            element_html: "import React from \"react\"; <img src=\"hero.png\">".into(),
+            rule: "tabindex".into(),
+            element_html: "import React from \"react\"; <button tabindex=\"2\">Go</button>".into(),
             page_url: "https://example.test".into(),
             source_locations: vec![rgaa_remediation::SourceLocation {
                 file: "src/App.tsx".into(),
                 line: 1,
                 column: None,
             }],
-            summary: "missing alternative text".into(),
-            remediation: "add alt".into(),
+            summary: "positive tabindex".into(),
+            remediation: "set tabindex to 0".into(),
             criteria: vec!["RGAA-1.1".into()],
             framework: Some(rgaa_remediation::Framework::React),
         }
