@@ -15,6 +15,7 @@ outputs_retained=$(OUTPUT_PATH=$output_path python3 -c 'import json, os; print(j
 # explicite si l'un des contrats manque ou échoue : jamais de « verified » usurpé.
 (cd "$repo_root" && python3 scripts/check-holo-agency-contract.py >/dev/null \
   && bash scripts/test-pack-mcpb.sh >/dev/null) || {
+    rm -f -- "$output_path"
     printf 'ERREUR : contrats de distribution Holo Agency en échec ; aucun registre écrit\n' >&2
     exit 1
   }
