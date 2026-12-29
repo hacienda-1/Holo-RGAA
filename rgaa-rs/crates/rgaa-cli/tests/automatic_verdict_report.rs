@@ -355,6 +355,21 @@ fn assert_cli_report_does_not_claim_conformance(audit: &AuditResult) {
     assert!(!html.contains("status-badge pass\">Conforme</span>"));
 }
 
+/// Holo answers at most 10 completions of 5 criteria per page (#180, enforced
+/// since #503), so one call covers 50 criteria. These tests check every catalog
+/// criterion, so they spend one page budget per 50 — the pipeline itself only
+/// sends Holo-routed criteria and stays within one.
+async fn estimate_every_criterion(
+    agent: &RgaaAgent,
+    context: &rgaa_holo::PageContext,
+) -> std::collections::HashMap<String, rgaa_core::CriterionResult> {
+    let mut estimates = std::collections::HashMap::new();
+    for chunk in RgaaCriteria::all().chunks(50) {
+        estimates.extend(agent.run_automatic_estimates(chunk, context, &[]).await);
+    }
+    estimates
+}
+
 #[tokio::test]
 async fn four_page_mock_audit_keeps_predictions_evidence_and_human_review_separate() {
     let provider = MockProvider::start(provider_response(), 200);
@@ -371,9 +386,7 @@ async fn four_page_mock_audit_keeps_predictions_evidence_and_human_review_separa
     let mut pages = Vec::new();
 
     for (page_index, url) in urls.iter().enumerate() {
-        let estimates = agent
-            .run_automatic_estimates(RgaaCriteria::all(), &page_context(url), &[])
-            .await;
+        let estimates = estimate_every_criterion(&agent, &page_context(url)).await;
         assert_eq!(estimates.len(), 106, "every catalog ID should be returned");
         let mut candidates = Vec::with_capacity(212);
         for criterion in RgaaCriteria::all() {
@@ -553,13 +566,8 @@ async fn one_required_provider_failure_remains_incomplete_in_metrics_and_cli_rep
     let agent = RgaaAgent::new(&test_agent(healthy.base_url.clone()))
         .await
         .expect("agent should use the local healthy endpoint");
-    let estimates = agent
-        .run_automatic_estimates(
-            RgaaCriteria::all(),
-            &page_context("https://example.test/outage"),
-            &[],
-        )
-        .await;
+    let estimates =
+        estimate_every_criterion(&agent, &page_context("https://example.test/outage")).await;
     assert!(estimates
         .values()
         .all(|result| result.automated_verdict.is_some()));
@@ -636,13 +644,8 @@ async fn mistral_large_4_block_content_is_read_and_thinking_is_ignored() {
     let agent = RgaaAgent::new(&test_agent(provider.base_url.clone()))
         .await
         .expect("agent should use the local mock endpoint");
-    let estimates = agent
-        .run_automatic_estimates(
-            RgaaCriteria::all(),
-            &page_context("https://example.test/ml4"),
-            &[],
-        )
-        .await;
+    let estimates =
+        estimate_every_criterion(&agent, &page_context("https://example.test/ml4")).await;
     assert_eq!(estimates.len(), 106);
     assert!(
         estimates.values().all(|r| r.automated_verdict.is_some()),

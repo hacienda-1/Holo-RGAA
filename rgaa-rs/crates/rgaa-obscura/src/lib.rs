@@ -39,7 +39,20 @@ pub struct AnalysisPageCapture {
     pub dpr: f32,
     pub lang_declared: Option<String>,
     pub network: NetworkCapture,
+    /// Frames of the same page observed after load: empty unless an observation
+    /// was requested, `Err` when the requested observation failed.
+    pub frames: Result<Vec<rgaa_analysis::Frame>, String>,
 }
+
+/// At most 10 frames per second.
+const FRAME_INTERVAL: Duration = Duration::from_millis(100);
+// shortcut: longer requests are cut to 30 s (300 frames held in memory); stream
+// frames to the plugin if a longer observation is ever needed.
+const MAX_OBSERVATION: Duration = Duration::from_secs(30);
+/// Observation length when the caller gives none (spec P-05 §8.2).
+pub const DEFAULT_OBSERVATION: Duration = Duration::from_secs(10);
+/// Frames wider than the motion reference size are downscaled to it.
+const FRAME_MAX_WIDTH: u32 = 1024;
 
 fn public_capture_host(host: &str) -> bool {
     if std::env::var("OBSCURA_ALLOW_PRIVATE_NETWORK")
@@ -680,7 +693,10 @@ impl ObscuraBridge {
         host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
         script: Option<&str>,
         single_shot: bool,
-        analysis: Option<&mut Result<AnalysisPageCapture, ObscuraError>>,
+        analysis: Option<(
+            &mut Result<AnalysisPageCapture, ObscuraError>,
+            Option<Duration>,
+        )>,
     ) -> Result<ActionCapture, String> {
         let Some(host_is_public) = host_is_public else {
             return Ok(ActionCapture::default());
@@ -1087,9 +1103,14 @@ impl ObscuraBridge {
                     None,
                 )
             };
-            if let Some(output) = analysis {
+            if let Some((output, observation)) = analysis {
                 *output = if loaded {
-                    Self::read_analysis_page(&mut ws, &session_id).await
+                    let mut page = Self::read_analysis_page(&mut ws, &session_id).await;
+                    // Last on purpose: the still evidence above is what it was without it.
+                    if let (Ok(page), Some(duration)) = (&mut page, observation) {
+                        page.frames = Self::observe_frames(&mut ws, &session_id, duration).await;
+                    }
+                    page
                 } else {
                     Err(ObscuraError::Navigation(
                         "page did not finish loading".into(),
@@ -3266,6 +3287,20 @@ impl ObscuraBridge {
         &self,
         url: &str,
     ) -> Result<AnalysisPageCapture, ObscuraError> {
+        self.capture_observed_page(url, None).await
+    }
+
+    /// [`Self::capture_analysis_page`], then, when `observation` is set, watches
+    /// the same page for that long (10 frames per second at most, 30 s at most).
+    ///
+    /// # Errors
+    /// Same as [`Self::capture_analysis_page`]; a failed observation is reported
+    /// in [`AnalysisPageCapture::frames`].
+    pub async fn capture_observed_page(
+        &self,
+        url: &str,
+        observation: Option<Duration>,
+    ) -> Result<AnalysisPageCapture, ObscuraError> {
         AnalyzeRequest {
             url: url.to_owned(),
             config: AnalyzeConfig::default(),
@@ -3279,13 +3314,71 @@ impl ObscuraBridge {
                 Some(&public_capture_host),
                 None,
                 false,
-                Some(&mut analysis),
+                Some((&mut analysis, observation)),
             )
             .await
             .map_err(ObscuraError::CdpTransport)?;
         let mut page = analysis?;
         page.network = capture.avant;
         Ok(page)
+    }
+
+    async fn observe_frames(
+        ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>,
+        session_id: &str,
+        duration: Duration,
+    ) -> Result<Vec<rgaa_analysis::Frame>, String> {
+        let duration = duration.min(MAX_OBSERVATION);
+        let start = Instant::now();
+        let mut ticker = tokio::time::interval(FRAME_INTERVAL);
+        // A slow screenshot lowers the rate; it never causes a catch-up burst.
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut frames = Vec::new();
+        loop {
+            ticker.tick().await;
+            let elapsed = start.elapsed();
+            if elapsed >= duration {
+                return Ok(frames);
+            }
+            let screenshot = Self::cdp_send_session(
+                ws,
+                session_id,
+                "Page.captureScreenshot",
+                serde_json::json!({"format": "png"}),
+            )
+            .await?;
+            let mut image = Self::decode_screenshot(&screenshot).map_err(|e| e.to_string())?;
+            if image.width() > FRAME_MAX_WIDTH {
+                let height = (u64::from(image.height()) * u64::from(FRAME_MAX_WIDTH)
+                    / u64::from(image.width()))
+                .max(1) as u32;
+                image = image::imageops::resize(
+                    &image,
+                    FRAME_MAX_WIDTH,
+                    height,
+                    image::imageops::FilterType::Triangle,
+                );
+            }
+            frames.push(rgaa_analysis::Frame {
+                largeur: image.width(),
+                hauteur: image.height(),
+                rgba: image.into_raw(),
+                t_s: elapsed.as_secs_f64(),
+            });
+        }
+    }
+
+    fn decode_screenshot(screenshot: &serde_json::Value) -> Result<image::RgbaImage, ObscuraError> {
+        let encoded = screenshot
+            .get("data")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| ObscuraError::Evidence("screenshot data unavailable".into()))?;
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|error| ObscuraError::Evidence(format!("invalid screenshot data: {error}")))?;
+        Ok(image::load_from_memory(&png)
+            .map_err(|error| ObscuraError::Evidence(format!("invalid screenshot image: {error}")))?
+            .to_rgba8())
     }
 
     async fn read_analysis_page(
@@ -3400,16 +3493,7 @@ impl ObscuraBridge {
         )
         .await
         .map_err(ObscuraError::CdpTransport)?;
-        let encoded = screenshot
-            .get("data")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| ObscuraError::Evidence("screenshot data unavailable".into()))?;
-        let png = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|error| ObscuraError::Evidence(format!("invalid screenshot data: {error}")))?;
-        let rgba = image::load_from_memory(&png)
-            .map_err(|error| ObscuraError::Evidence(format!("invalid screenshot image: {error}")))?
-            .to_rgba8();
+        let rgba = Self::decode_screenshot(&screenshot)?;
         let (width, height) = rgba.dimensions();
         let dpr = snapshot
             .get("dpr")
@@ -3431,6 +3515,7 @@ impl ObscuraBridge {
                 .filter(|lang| !lang.is_empty())
                 .map(str::to_owned),
             network: NetworkCapture::default(),
+            frames: Ok(Vec::new()),
         })
     }
 
