@@ -61,6 +61,7 @@ pub enum AuditDomainArg {
     Delivrabilite,
     Obsolescence,
     Traceurs,
+    #[value(name = "assistants_ia", alias = "assistants-ia")]
     AssistantsIa,
 }
 
@@ -385,7 +386,21 @@ pub(crate) fn crawl_config(
 
 #[cfg(test)]
 mod tests {
+    use clap::ValueEnum;
+
     use super::*;
+
+    #[test]
+    fn assistants_ia_domain_accepts_advertised_name_and_legacy_alias() {
+        assert!(matches!(
+            AuditDomainArg::from_str("assistants_ia", false),
+            Ok(AuditDomainArg::AssistantsIa)
+        ));
+        assert!(matches!(
+            AuditDomainArg::from_str("assistants-ia", false),
+            Ok(AuditDomainArg::AssistantsIa)
+        ));
+    }
 
     #[test]
     fn audit_type_argument_reaches_the_orchestrator_config() {

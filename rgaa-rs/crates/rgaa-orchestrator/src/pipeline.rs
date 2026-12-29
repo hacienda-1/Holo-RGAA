@@ -2041,13 +2041,26 @@ async fn audit_discovered_urls(
     let domain_observations_by_origin =
         collecter_domaines_par_origine(&urls, &config.domains).await;
     domain_observations.extend(domain_observations_by_origin.into_values().flatten());
-    let mut seen_domain_observations = std::collections::HashSet::new();
-    domain_observations.retain(|observation| {
-        seen_domain_observations
-            .insert((observation.subject_url.clone(), observation.source.clone()))
-    });
+    dedupliquer_observations_domaines(&mut domain_observations);
     audit.domain_observations = domain_observations;
     Ok(audit)
+}
+
+fn dedupliquer_observations_domaines(observations: &mut Vec<DomainObservation>) {
+    let mut seen = Vec::new();
+    observations.retain(|observation| {
+        let key = (
+            observation.domain,
+            observation.subject_url.clone(),
+            observation.source.clone(),
+        );
+        if seen.contains(&key) {
+            false
+        } else {
+            seen.push(key);
+            true
+        }
+    });
 }
 
 fn seo_only_audit(
@@ -4758,6 +4771,43 @@ mod routing_tests {
         assert!(audit.pages.is_empty());
         assert_eq!(audit.total_criteria, 0);
         assert_eq!(audit.taux_global, 0.0);
+    }
+
+    #[test]
+    fn deduplication_keeps_collection_failures_for_each_requested_domain() {
+        let observation = |domain| DomainObservation {
+            domain,
+            subject_url: "https://example.test".into(),
+            source: "rgaa-collecteur-domaine".into(),
+            state: rgaa_core::DomainObservationState::NeedsReview,
+            detail: serde_json::json!({"error": "collection failed"}),
+            observed_at: "2026-12-29T00:00:00Z".into(),
+            complete: false,
+            evidence_sha256: None,
+        };
+        let mut observations = vec![
+            observation(AuditDomain::Securite),
+            observation(AuditDomain::Delivrabilite),
+            observation(AuditDomain::Obsolescence),
+            observation(AuditDomain::Delivrabilite),
+        ];
+
+        dedupliquer_observations_domaines(&mut observations);
+
+        assert_eq!(observations.len(), 3);
+        for domain in [
+            AuditDomain::Securite,
+            AuditDomain::Delivrabilite,
+            AuditDomain::Obsolescence,
+        ] {
+            assert_eq!(
+                observations
+                    .iter()
+                    .filter(|observation| observation.domain == domain)
+                    .count(),
+                1
+            );
+        }
     }
 
     #[test]
