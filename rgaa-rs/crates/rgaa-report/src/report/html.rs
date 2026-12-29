@@ -1039,13 +1039,66 @@ mod tests {
 
     #[test]
     fn extra_sections_follow_domain_observations_and_leave_the_default_report_alone() {
-        let bundle = sample_bundle();
+        let mut bundle = sample_bundle();
+        bundle
+            .domain_observations
+            .push(rgaa_core::DomainObservation {
+                domain: rgaa_core::AuditDomain::Seo,
+                subject_url: "https://example.test".into(),
+                source: "test".into(),
+                state: rgaa_core::DomainObservationState::Observed,
+                detail: serde_json::json!({"ok": true}),
+                observed_at: "2026-12-23T00:00:00Z".into(),
+                complete: true,
+                evidence_sha256: None,
+            });
+        let run = rgaa_core::AuditRun {
+            schema_version: rgaa_core::AUDIT_RUN_SCHEMA_VERSION,
+            run_id: "run".into(),
+            organization_id: "org".into(),
+            account_id: "acc".into(),
+            asset_id: "asset".into(),
+            source: rgaa_core::AuditRunSource::Import,
+            created_at: "2026-12-23T00:00:00Z".into(),
+            updated_at: "2026-12-23T00:00:00Z".into(),
+            lifecycle: rgaa_core::AuditRunLifecycle::Completed,
+            captures: vec![],
+            observations: vec![],
+            evidence_bundles: vec![],
+            review_decisions: vec![],
+            remediation_references: vec![],
+            provenance: vec![],
+            report_fingerprint: None,
+        };
+        let record = rgaa_core::AuditRunRecord {
+            domain: "seo".into(),
+            source: "test".into(),
+            completeness: "complete".into(),
+            provenance: String::new(),
+            canonical_hash: format!("sha256:{}", "ab".repeat(32)),
+            payload: None,
+        };
+        bundle
+            .provenance
+            .push(rgaa_core::ObservationProvenance::for_record(
+                &run,
+                &record,
+                "SEO",
+                "1",
+                "https://example.test",
+            ));
         let section = "<section><h2>Score AEO/GEO</h2></section>\n".to_owned();
         let html = generate_html_report_with_sections(&bundle, None, &[section]);
+        let observations = html
+            .find("<h2>Observations SEO / AEO</h2>")
+            .expect("observations visibles");
         let at = html
             .find("<h2>Score AEO/GEO</h2>")
             .expect("section insérée");
-        assert!(at < html.find("<h2>Provenance").unwrap_or(html.len()));
+        let provenance = html
+            .find("<h2>Provenance des observations</h2>")
+            .expect("provenance visible");
+        assert!(observations < at && at < provenance);
         let without = generate_html_report(&bundle);
         assert!(!without.contains("Score AEO/GEO"));
     }

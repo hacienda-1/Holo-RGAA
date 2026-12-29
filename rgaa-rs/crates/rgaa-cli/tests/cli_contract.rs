@@ -107,6 +107,25 @@ fn report_rejects_invalid_bundle_as_invalid_input() {
 }
 
 #[test]
+fn report_rejects_aeo_brand_without_observations() {
+    let path = temp_path("bundle.json");
+    write_json(&path, &sample_bundle(0, 0));
+    let error = report::run(ReportArgs {
+        common: common(),
+        input: path,
+        marque: None,
+        pdf: None,
+        aeo_observations: None,
+        aeo_marque: Some("Exemple".into()),
+    })
+    .expect_err("AEO brand requires observations");
+    assert_eq!(error.exit_code(), 2);
+    assert!(error
+        .to_string()
+        .contains("--aeo-marque nécessite --aeo-observations"));
+}
+
+#[test]
 fn report_missing_file_is_execution_error() {
     let args = ReportArgs {
         common: common(),

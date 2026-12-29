@@ -72,6 +72,11 @@ pub fn run(args: ReportArgs) -> Result<i32, CliError> {
             "--aeo-observations s'applique au HTML (--format html) et au PDF (--pdf)",
         ));
     }
+    if args.aeo_marque.is_some() && args.aeo_observations.is_none() {
+        return Err(CliError::invalid_input(
+            "--aeo-marque nécessite --aeo-observations",
+        ));
+    }
     let sections = match &args.aeo_observations {
         Some(observations) => {
             let snapshot = crate::commands::seo::snapshot_ia(&bundle.url, observations)?;
