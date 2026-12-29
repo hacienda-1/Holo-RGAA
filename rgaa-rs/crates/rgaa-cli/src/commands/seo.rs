@@ -4,7 +4,7 @@
 //! Seule la vérification des sources lit les citations publiques du registre.
 
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rgaa_connecteurs::{Catalogue, CibleCrux, CleApi, ClientCle, Strategie, CATALOGUE, CLE_ENV};
 use rgaa_seo::{Rapport, Verdict};
@@ -119,7 +119,7 @@ fn lire_instantane(chemin: &PathBuf) -> Result<rgaa_seo::Instantane, CliError> {
     rgaa_seo::lire(&lire_borne(chemin)?).map_err(|e| CliError::invalid_input(e.to_string()))
 }
 
-fn trop_gros(chemin: &PathBuf) -> CliError {
+fn trop_gros(chemin: &Path) -> CliError {
     CliError::invalid_input(format!(
         "{}: au-delà de {} octets",
         chemin.display(),
