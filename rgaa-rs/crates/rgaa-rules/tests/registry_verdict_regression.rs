@@ -74,7 +74,10 @@ const NOT_INJECTED: &[&str] = &["aria-tab-name"];
 
 /// Mécanismes axe ajoutés après la migration (#263), dont le verdict est plafonné à
 /// `review` par `outcome_cap` (#279) : une violation y donne `needs_review`, jamais `fail`.
-const NEW_REVIEW_CAPPED: &[(&str, &[&str])] = &[("12.8", &["tabindex", "focus-order-semantics"])];
+const NEW_REVIEW_CAPPED: &[(&str, &[&str])] = &[
+    ("2.2", &["frame-title-unique"]),
+    ("12.8", &["tabindex", "focus-order-semantics"]),
+];
 
 #[derive(serde::Deserialize)]
 struct Frozen {
@@ -200,7 +203,7 @@ fn reviewed_mapping() -> Vec<Entry> {
         criterion_id: "2.2".into(),
         coverage: "partial".into(),
         axe_rules: vec!["frame-title-unique".into()],
-        review_capped: false,
+        review_capped: true,
     });
 
     let entry = mapping

@@ -668,7 +668,6 @@ mod tests {
         ("aria-meter-name", "7.1"),
         ("aria-progressbar-name", "7.1"),
         ("frame-title", "2.1"),
-        ("frame-title-unique", "2.2"),
         ("frame-focusable-content", "2.1"),
         ("autocomplete-valid", "11.13"),
         ("button-name", "11.9"),

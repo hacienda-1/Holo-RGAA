@@ -63,11 +63,12 @@ kind      = "axe-native"
 engine    = "obscura"
 coverage  = "partial"
 tests     = ["2.2.1"]
-outcomes  = ["fail"]
+outcomes  = ["review"]
 fixtures  = []
 legacy    = true
 axe_rules = ["frame-title-unique"]
-provenance = { source = "axe-core rule metadata, tag RGAAv4 (axe_rules.json) + issue #460", validated_by = "rule tag RGAA-2.2.1 matches criterion 2.2 title relevance", validated_at = "2026-12-28", notes = "Partial: uniqueness is an axe heuristic for title relevance; a unique but irrelevant title still requires review." }
+outcome_cap = "review"
+provenance = { source = "axe-core rule metadata, tag RGAAv4 (axe_rules.json) + issue #460", validated_by = "rule tag RGAA-2.2.1 matches criterion 2.2 title relevance; axe-core marks frame-title-unique reviewOnFail", validated_at = "2026-12-28", notes = "Partial: uniqueness is an axe heuristic for title relevance; a unique but irrelevant title still requires review." }
 
 [[mechanism]]
 # 3.2 est resté « complète » jusqu'ici pour deux raisons distinctes, chacune suffisante :
