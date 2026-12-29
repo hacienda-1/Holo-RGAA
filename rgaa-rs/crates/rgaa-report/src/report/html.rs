@@ -115,6 +115,8 @@ pub fn generate_campaign_html<'a>(
     completion: &str,
     declaration_allowed: bool,
     coverage: f64,
+    executive_score: Option<f64>,
+    evaluated_weight_percent: f64,
     pages: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
 ) -> String {
     let mut html = String::new();
@@ -128,9 +130,15 @@ pub fn generate_campaign_html<'a>(
         html,
         "<header><h1>Campagne {}</h1><p>Identifiant de campagne — {}</p></header>
 <main><p>Couverture du périmètre audité — {coverage:.2} %</p><p>{gate}</p>
+<p>Score exécutif : {}</p><p>Poids évalué — {evaluated_weight_percent:.0} %</p>
+<p>indicateur interne, pas une déclaration de conformité</p>
 <h2>Pages de la campagne</h2><ul style='overflow-wrap:anywhere'>",
         escape_html(completion),
-        escape_html(id)
+        escape_html(id),
+        executive_score.map_or_else(
+            || "score partiel".to_owned(),
+            |score| format!("{score:.1} / 100")
+        ),
     );
     for (url, state, reason) in pages {
         let _ = write!(html, "<li>{} — {}", escape_html(url), escape_html(state));
@@ -850,6 +858,22 @@ mod tests {
         AuditConfig, Classification, EvidenceRef, NonConformity, PageAudit, ReviewEvent,
         TestOutcome, UserImpact, VerdictBasis,
     };
+
+    #[test]
+    fn campaign_html_explains_partial_executive_score_without_conformity_claim() {
+        let html = generate_campaign_html(
+            "campaign-1",
+            "incomplète",
+            false,
+            80.0,
+            None,
+            40.0,
+            std::iter::empty(),
+        );
+        assert!(html.contains("Score exécutif : score partiel"));
+        assert!(html.contains("Poids évalué — 40 %"));
+        assert!(html.contains("indicateur interne, pas une déclaration de conformité"));
+    }
 
     /// The HTML report exposes the reviewed impact and quick win (ticket #431).
     #[test]

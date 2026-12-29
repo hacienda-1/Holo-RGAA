@@ -187,6 +187,15 @@ async fn one_call_runs_the_campaign_and_a_failed_url_keeps_its_error_and_blocks_
     assert!((coverage - 200.0 / 3.0).abs() < 1e-9, "{coverage}");
     // The average covers the audited URLs only, and says so.
     assert_eq!(result["taux_global_moyen_denominator"], 2);
+    // MCP exposes the same versioned executive indicator as the API/CLI reports.
+    assert_eq!(result["score_executif"]["status"], "partial");
+    assert_eq!(result["score_executif"]["score"], Value::Null);
+    assert_eq!(result["score_executif"]["evaluated_weight_percent"], 40.0);
+    assert_eq!(result["score_executif"]["weights_version"], 1);
+    assert_eq!(
+        result["score_executif"]["notice"],
+        "indicateur interne, pas une déclaration de conformité"
+    );
 
     // Each audit is readable through the ordinary audit store by its id.
     let stored = server
