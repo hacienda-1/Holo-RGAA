@@ -56,6 +56,7 @@ cmp -s "$w/first.json" "$out" || { echo "FAIL: acceptance record is not determin
 mkdir -p "$w/bin"
 real_python=$(command -v python3)
 printf '{"distribution_contract":{"status":"verified"}}\n' > "$w/should-fail.json"
+cp "$w/should-fail.json" "$w/should-fail.expected"
 cat >"$w/bin/python3" <<S
 #!/usr/bin/env bash
 for arg in "\$@"; do
@@ -68,7 +69,10 @@ if PATH="$w/bin:$PATH_ORIG" bash "$script" "$w/should-fail.json" >/dev/null 2>&1
   echo "FAIL: acceptance succeeded with a failing distribution contract"
   exit 1
 fi
-test ! -e "$w/should-fail.json" || { echo "FAIL: record written despite failing contract"; exit 1; }
+cmp -s "$w/should-fail.expected" "$w/should-fail.json" || {
+  echo "FAIL: existing output was changed despite failing contract"
+  exit 1
+}
 
 rm "$w/bin/python3"
 real_bash=$(command -v bash)
