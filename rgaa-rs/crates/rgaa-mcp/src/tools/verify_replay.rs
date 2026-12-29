@@ -35,6 +35,10 @@ pub struct VerifyReplayRequest {
     /// Used for this replay only: never stored nor returned.
     #[serde(default)]
     pub fill_values: BTreeMap<String, String>,
+    /// Secret values keyed by the slot names in `reference.required_secrets`.
+    /// Used only for this call; never logged or returned.
+    #[serde(default)]
+    pub secrets: BTreeMap<String, String>,
     /// The reviewer decided that a former `NeedsReview` is resolved.
     #[serde(default)]
     pub reviewer_resolved: bool,
@@ -66,6 +70,18 @@ pub fn check_reference_finding(
     Ok(())
 }
 
+pub fn missing_secrets(
+    reference: &ReplayReference,
+    secrets: &BTreeMap<String, String>,
+) -> Vec<String> {
+    reference
+        .required_secrets()
+        .iter()
+        .filter(|name| secrets.get(*name).is_none_or(String::is_empty))
+        .cloned()
+        .collect()
+}
+
 /// Element references valid in a fresh tab: `ax-role=…;name=…` only. Explore's
 /// `@eN` and `ax:<backend id>` belong to the recording session, and replayed
 /// elsewhere they fail or hit another node.
@@ -95,10 +111,31 @@ pub fn navigation_urls(reference: &ReplayReference) -> Vec<&str> {
         .collect()
 }
 
-/// Only an empty configuration is reproduced: the replay applies the viewport
-/// and the actions, nothing else, so any other setting would be a false claim.
+/// Rejeu reproduces the viewport, actions, and named authentication headers.
 fn config_reproduced(config: &Value) -> bool {
-    config.is_null() || config.as_object().is_some_and(serde_json::Map::is_empty)
+    config.is_null()
+        || config.as_object().is_some_and(|object| {
+            object.is_empty()
+                || (object.len() == 1
+                    && object
+                        .get("headers")
+                        .and_then(Value::as_array)
+                        .is_some_and(|headers| {
+                            headers.iter().all(|header| {
+                                header.as_object().is_some_and(|fields| {
+                                    fields.len() == 1
+                                        && fields.get("name").and_then(Value::as_str).is_some_and(
+                                            |name| {
+                                                !name.is_empty()
+                                                    && name.bytes().all(|b| {
+                                                        b.is_ascii_alphanumeric() || b == b'-'
+                                                    })
+                                            },
+                                        )
+                                })
+                            })
+                        }))
+        })
 }
 
 fn is_mutating(step: &GuidedStep) -> bool {
@@ -128,11 +165,35 @@ fn text(action: &Value, field: &str) -> Result<String, String> {
 pub fn replay_request(
     reference: &ReplayReference,
     fill_values: &BTreeMap<String, String>,
+    secrets: &BTreeMap<String, String>,
     timeout: std::time::Duration,
 ) -> Result<StateReplayRequest, String> {
+    let missing = missing_secrets(reference, secrets);
+    if !missing.is_empty() {
+        return Err(format!(
+            "missing authentication secrets: {}",
+            missing.join(", ")
+        ));
+    }
     if !config_reproduced(reference.config()) {
         return Err("the reference configuration cannot be reproduced by the replay".into());
     }
+    if let Some(slot) = reference
+        .required_secrets()
+        .iter()
+        .find(|slot| !reference_secret_slot_supported(reference, slot))
+    {
+        return Err(format!("secret slot '{slot}' cannot be replayed safely"));
+    }
+    if reference
+        .required_secrets()
+        .iter()
+        .filter_map(|slot| secrets.get(slot))
+        .any(|value| value.bytes().any(|byte| matches!(byte, b'\r' | b'\n')))
+    {
+        return Err("authentication secret contains an invalid header newline".into());
+    }
+    let mut fill_values = fill_values.clone();
     let mut actions = Vec::new();
     if reference.actions().first().map(|a| &a["kind"]) != Some(&Value::from("navigate")) {
         actions.push(GuidedStep::Navigate {
@@ -149,10 +210,13 @@ pub fn replay_request(
             },
             "fill_ref" => {
                 let reference = stable_reference(action)?;
+                if let Some(value) = secrets.get(&reference) {
+                    fill_values.insert(reference.clone(), value.clone());
+                }
                 let value = match fill_values.get(&reference) {
                     Some(value) => value.clone(),
                     None if action["requires_value"] == true => {
-                        return Err(format!("no fill value supplied for '{reference}'"))
+                        return Err(format!("no fill value supplied for '{reference}'"));
                     }
                     None => String::new(),
                 };
@@ -183,8 +247,66 @@ pub fn replay_request(
         steps,
         viewport: reference.viewport(),
         target_selector: reference.target().selector.clone(),
+        target_role: reference.target().role.clone(),
+        target_name: reference.target().name.clone(),
+        auth_origins: navigation_urls(reference)
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        auth_headers: replay_auth_headers(reference, secrets)
+            .into_iter()
+            .collect(),
         timeout: Some(timeout),
     })
+}
+
+fn replay_auth_headers(
+    reference: &ReplayReference,
+    secrets: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let header_names = reference
+        .config()
+        .get("headers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|header| header.get("name").and_then(Value::as_str))
+        .collect::<Vec<_>>();
+    reference
+        .required_secrets()
+        .iter()
+        .filter_map(|slot| {
+            let name = if slot.to_ascii_lowercase().contains("cookie") {
+                "Cookie"
+            } else {
+                header_names
+                    .iter()
+                    .find(|name| name.eq_ignore_ascii_case(slot))?
+            };
+            secrets
+                .get(slot)
+                .map(|value| (name.to_owned(), value.clone()))
+        })
+        .collect()
+}
+
+fn reference_secret_slot_supported(reference: &ReplayReference, slot: &str) -> bool {
+    slot.to_ascii_lowercase().contains("cookie")
+        || reference
+            .config()
+            .get("headers")
+            .and_then(Value::as_array)
+            .is_some_and(|headers| {
+                headers.iter().any(|header| {
+                    header
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| name.eq_ignore_ascii_case(slot))
+                })
+            })
+        || reference.actions().iter().any(|action| {
+            action["kind"] == "fill_ref" && action["reference"].as_str() == Some(slot)
+        })
 }
 
 fn termination(reason: &TerminationReason) -> ReplayTermination {
@@ -205,6 +327,7 @@ pub fn replay_outcome(
     reference: &ReplayReference,
     reference_finding: &Finding,
     replay: Result<StateReplay, String>,
+    supplied_secret_names: Vec<String>,
     reviewer_resolved: bool,
 ) -> ReplayOutcome {
     let replay = replay.unwrap_or_else(|_| StateReplay {
@@ -227,24 +350,35 @@ pub fn replay_outcome(
     } else {
         Vec::new()
     };
-    // shortcut: the target is matched by its reference selector only (role and
-    // name are not read back), so a changed selector is `target_not_found`;
-    // read the AX node behind each match to support role/name hints.
-    let elements = reference
-        .target()
-        .selector
-        .iter()
-        .flat_map(|selector| {
-            std::iter::repeat_n(
-                ObservedElement {
-                    selector: selector.clone(),
-                    role: None,
-                    name: None,
-                },
-                replay.target_matches,
-            )
-        })
-        .collect();
+    let mut elements = if reference.target().role.is_none() && reference.target().name.is_none() {
+        reference
+            .target()
+            .selector
+            .iter()
+            .flat_map(|selector| {
+                std::iter::repeat_n(
+                    ObservedElement {
+                        selector: selector.clone(),
+                        role: None,
+                        name: None,
+                    },
+                    replay.target_matches,
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    elements.extend(
+        replay
+            .target_elements
+            .into_iter()
+            .map(|target| ObservedElement {
+                selector: target.selector,
+                role: target.role,
+                name: target.name,
+            }),
+    );
     ReplayOutcome {
         final_url: replay
             .final_url
@@ -253,7 +387,7 @@ pub fn replay_outcome(
         viewport: reference.viewport(),
         config,
         // Secrets are not injected yet: a reference that needs one stays `auth_missing`.
-        supplied_secrets: Vec::new(),
+        supplied_secrets: supplied_secret_names,
         actions: if completed {
             reference.actions().to_vec()
         } else {
@@ -282,7 +416,7 @@ mod tests {
         serde_json::from_value(json!({
             "finding_id": "f1", "final_url": URL, "viewport": [1280, 800],
             "config": config, "actions": actions, "test_id": "rgaa:1.1",
-            "target": {"selector": "#logo", "role": null, "name": null},
+            "target": {"selector": "#logo", "role": "img", "name": "Logo"},
             "provenance": ["test"], "complete": true
         }))
         .expect("reference")
@@ -308,12 +442,19 @@ mod tests {
             final_url: Some(URL.into()),
             findings,
             target_matches: matches,
+            target_elements: std::iter::repeat_with(|| rgaa_obscura::StateReplayTarget {
+                selector: "#logo".into(),
+                role: Some("img".into()),
+                name: Some("Logo".into()),
+            })
+            .take(matches)
+            .collect(),
         }
     }
 
     fn decide(reference: &ReplayReference, replay: Result<StateReplay, String>) -> TargetOutcome {
         let original = finding(CriterionStatus::Fail);
-        let outcome = replay_outcome(reference, &original, replay, false);
+        let outcome = replay_outcome(reference, &original, replay, Vec::new(), false);
         verify_replay(
             reference,
             &original,
@@ -332,7 +473,8 @@ mod tests {
             json!({}),
         );
         let values = BTreeMap::from([("ax-role=textbox;name=Nom".to_owned(), "Ada".to_owned())]);
-        let request = replay_request(&reference, &values, BUDGET).expect("request");
+        let request =
+            replay_request(&reference, &values, &BTreeMap::new(), BUDGET).expect("request");
         assert_eq!(
             request.steps,
             vec![
@@ -355,16 +497,36 @@ mod tests {
         );
         assert_eq!(request.viewport, Some((1280, 800)));
         assert_eq!(request.target_selector.as_deref(), Some("#logo"));
+        assert_eq!(request.target_role.as_deref(), Some("img"));
+        assert_eq!(request.target_name.as_deref(), Some("Logo"));
     }
 
     #[test]
     fn a_state_the_replay_cannot_reproduce_is_refused_before_the_browser() {
         let fill = json!([{"kind": "fill_ref", "reference": "ax-role=textbox;name=Nom", "requires_value": true}, {"kind": "snapshot"}]);
-        assert!(replay_request(&reference(fill, json!({})), &BTreeMap::new(), BUDGET).is_err());
+        assert!(replay_request(
+            &reference(fill, json!({})),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            BUDGET
+        )
+        .is_err());
         let unknown = json!([{"kind": "drag"}]);
-        assert!(replay_request(&reference(unknown, json!({})), &BTreeMap::new(), BUDGET).is_err());
+        assert!(replay_request(
+            &reference(unknown, json!({})),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            BUDGET
+        )
+        .is_err());
         let config = json!({"selector": "main"});
-        assert!(replay_request(&reference(json!([]), config), &BTreeMap::new(), BUDGET).is_err());
+        assert!(replay_request(
+            &reference(json!([]), config),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            BUDGET
+        )
+        .is_err());
     }
 
     #[test]
@@ -372,8 +534,14 @@ mod tests {
         for reference in ["@e3", "ax:42"] {
             let trace =
                 json!([{"kind": "click_ref", "reference": reference}, {"kind": "snapshot"}]);
-            let error = replay_request(&reference_with(trace), &BTreeMap::new(), BUDGET)
-                .expect_err("session-bound reference");
+            let error = replay_request(
+                &reference_with(trace),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                BUDGET,
+            )
+            .err()
+            .expect("session-bound reference");
             assert!(error.contains(reference), "{error}");
         }
     }
@@ -469,7 +637,13 @@ mod tests {
         let reference = reference(json!([]), json!({}));
         let mut original = finding(CriterionStatus::Fail);
         original.source = "gapfix".into();
-        let outcome = replay_outcome(&reference, &original, Ok(completed(1, vec![])), false);
+        let outcome = replay_outcome(
+            &reference,
+            &original,
+            Ok(completed(1, vec![])),
+            Vec::new(),
+            false,
+        );
         assert_eq!(
             verify_replay(&reference, &original, &[], &outcome).target,
             TargetOutcome::Unverified(UnverifiedReason::TestNotRerun)
@@ -487,6 +661,60 @@ mod tests {
         assert_eq!(
             decide(&reference, Ok(completed(1, vec![]))),
             TargetOutcome::Unverified(UnverifiedReason::AuthMissing)
+        );
+        assert_eq!(missing_secrets(&reference, &BTreeMap::new()), ["cookies"]);
+        assert!(replay_request(&reference, &BTreeMap::new(), &BTreeMap::new(), BUDGET).is_err());
+    }
+
+    #[test]
+    fn supplied_secrets_are_used_for_replay_but_not_outcomes() {
+        let reference: ReplayReference = serde_json::from_value(json!({
+            "finding_id": "f1", "final_url": URL, "viewport": [1280, 800],
+            "config": {"headers": [{"name": "Authorization"}]},
+            "required_secrets": ["Authorization"], "actions": [], "test_id": "rgaa:1.1",
+            "target": {"selector": "#logo", "role": "img", "name": "Logo"},
+            "provenance": [], "complete": true
+        }))
+        .expect("reference");
+        let secrets = BTreeMap::from([("Authorization".into(), "bearer-sensitive".into())]);
+        let request =
+            replay_request(&reference, &BTreeMap::new(), &secrets, BUDGET).expect("request");
+        assert_eq!(
+            request
+                .auth_headers
+                .get("Authorization")
+                .map(String::as_str),
+            Some("bearer-sensitive")
+        );
+        let outcome = replay_outcome(
+            &reference,
+            &finding(CriterionStatus::Fail),
+            Ok(completed(1, vec![])),
+            vec!["Authorization".into()],
+            false,
+        );
+        let serialized = format!("{outcome:?}");
+        assert!(!serialized.contains("bearer-sensitive"));
+        assert!(serialized.contains("Authorization"));
+
+        let cookie_reference: ReplayReference = serde_json::from_value(json!({
+            "finding_id": "f1", "final_url": URL, "viewport": [1280, 800],
+            "config": {}, "required_secrets": ["cookie_references"], "actions": [],
+            "test_id": "rgaa:1.1", "target": {"selector": "#logo"},
+            "provenance": [], "complete": true
+        }))
+        .expect("cookie reference");
+        let cookies = BTreeMap::from([("cookie_references".into(), "sid=cookie-value".into())]);
+        let request = replay_request(&cookie_reference, &BTreeMap::new(), &cookies, BUDGET)
+            .expect("cookie request");
+        assert_eq!(
+            request.auth_headers.get("Cookie").map(String::as_str),
+            Some("sid=cookie-value")
+        );
+        let invalid_header =
+            BTreeMap::from([("cookie_references".into(), "sid=one\r\nX: two".into())]);
+        assert!(
+            replay_request(&cookie_reference, &BTreeMap::new(), &invalid_header, BUDGET).is_err()
         );
     }
 }
