@@ -561,6 +561,8 @@ jobs:
       # `--release` : le pas « Run tests » ci-dessus ne les vérifie pas.
       # `--no-tests=fail` empêche un vert à vide si l'un d'eux disparaît.
       - name: Budgets de temps des plugins d'analyse (release)
+        # Profil release complet voulu : les budgets mesurent le niveau d'optimisation livré.
+        # Le graphe compilé ici (quatre crates d'analyse) reste loin de lancedb/arrow.
         if: contains(fromJSON(needs.changes.outputs.packages), '--workspace') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-contrast') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-colorvision') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-layout')
         env:
           RUSTC_WRAPPER: sccache
