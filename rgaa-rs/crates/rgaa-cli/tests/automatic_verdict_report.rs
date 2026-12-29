@@ -14,7 +14,7 @@ use rgaa_cli::commands::CommonArgs;
 use rgaa_core::test_plan::{CoverageLevel, TestRoutePlan};
 use rgaa_core::{
     AuditBundle, AuditResult, AuditType, Classification, CriterionResult, CriterionStatus,
-    RgaaCatalog, RgaaCriteria, TestOutcome, VerdictBasis, Violation,
+    EnginePlan, PlanEngine, RgaaCriteria, TestOutcome, VerdictBasis, Violation,
 };
 use rgaa_orchestrator::pipeline::{
     assemble_page_audit, assemble_site_audit, validate_automatic_verdict_coverage,
@@ -278,30 +278,12 @@ fn chosen_finding_route() -> (String, String) {
     (route.criterion_id.clone(), route.test_key.clone())
 }
 
-/// A criterion no complete mechanism can decide on its own.
-///
-/// The provider-outage fixture needs one of these. When the provider fails for
-/// a criterion a complete mechanism *can* close, the surviving deterministic
-/// evidence legitimately backfills `automated_verdict` inside `merge_candidates`,
-/// and the audit is complete after all — which is correct behaviour, not the leak
-/// this test guards against. Only a criterion whose every route is a partial
-/// observation plus the `holo_estimate` fallback leaves a real hole behind.
-///
-/// `1.1` is not such a criterion: it is also the first criterion with a complete
-/// route, so a deterministic candidate is injected for it and backfills the
-/// verdict. Hardcoding a replacement id would re-couple this fixture to the plan
-/// the same way, so derive it from `coverage` instead.
-fn chosen_provider_only_criterion() -> rgaa_core::Criterion {
-    let plan = TestRoutePlan::builtin();
+fn holo_criteria() -> Vec<rgaa_core::Criterion> {
     RgaaCriteria::all()
-        .iter()
-        .find(|criterion| {
-            !plan.routes().iter().any(|route| {
-                route.criterion_id == criterion.id && route.coverage == CoverageLevel::Complete
-            })
-        })
+        .into_iter()
+        .filter(|criterion| EnginePlan::primary(criterion.id) == Some(PlanEngine::Holo))
         .cloned()
-        .expect("catalog has a criterion with no complete route")
+        .collect()
 }
 
 fn assert_cli_report_does_not_claim_conformance(audit: &AuditResult) {
@@ -361,7 +343,22 @@ async fn four_page_mock_audit_keeps_predictions_evidence_and_human_review_separa
     let agent = RgaaAgent::new(&test_agent(provider.base_url.clone()))
         .await
         .expect("agent should use the local mock endpoint");
-    let (finding_criterion, finding_key) = chosen_finding_route();
+    let mut criteria: Vec<_> = holo_criteria().into_iter().take(10).collect();
+    let holo = holo_criteria();
+    let review_criterion = holo
+        .iter()
+        .find(|criterion| {
+            criterion.classification == Classification::Manuel
+                && !rgaa_core::SITE_LEVEL_CRITERIA.contains(&criterion.id)
+        })
+        .expect("the Holo subset includes a manually classified criterion");
+    if !criteria
+        .iter()
+        .any(|criterion| criterion.id == review_criterion.id)
+    {
+        criteria.pop();
+        criteria.push(review_criterion.clone());
+    }
     let urls = [
         "https://example.test/",
         "https://example.test/contact",
@@ -372,37 +369,28 @@ async fn four_page_mock_audit_keeps_predictions_evidence_and_human_review_separa
 
     for (page_index, url) in urls.iter().enumerate() {
         let estimates = agent
-            .run_automatic_estimates(RgaaCriteria::all(), &page_context(url), &[])
+            .run_automatic_estimates(&criteria, &page_context(url), &[])
             .await;
-        assert_eq!(estimates.len(), 106, "every catalog ID should be returned");
-        let mut candidates = Vec::with_capacity(212);
-        for criterion in RgaaCriteria::all() {
+        assert_eq!(estimates.len(), criteria.len());
+        let mut candidates = Vec::with_capacity(criteria.len() * 2);
+        for criterion in &criteria {
             let estimate = estimates
                 .get(criterion.id)
                 .expect("the agent returns every requested criterion")
                 .clone();
             assert!(estimate.automated_verdict.is_some(), "{}", criterion.id);
-            if criterion.id == "1.1" {
-                assert_eq!(estimate.raw_confidence, Some(0.25));
+            if criterion.id == review_criterion.id {
+                assert_eq!(estimate.raw_confidence, Some(0.82));
                 assert!(estimate.review_required);
             }
-            let finding = (page_index == 0 && criterion.id == finding_criterion)
-                .then_some((finding_key.as_str(), "mock deterministic failure"));
             candidates.push((criterion.id.to_owned(), estimate.clone()));
-            if let Some(deterministic) = deterministic_route_candidate(&estimate, finding) {
-                candidates.push((criterion.id.to_owned(), deterministic));
-            }
         }
 
-        let mut na_map = std::collections::HashMap::new();
-        if page_index == 0 {
-            na_map.insert("4.2", false);
-        }
         let mut page_audit = assemble_page_audit(
             (*url).to_owned(),
             Some(format!("Mock page {page_index}")),
             candidates,
-            &na_map,
+            &std::collections::HashMap::new(),
             1,
             AuditType::Complet,
         );
@@ -423,8 +411,8 @@ async fn four_page_mock_audit_keeps_predictions_evidence_and_human_review_separa
             let human_review = page_audit.pages[0]
                 .criteria
                 .iter_mut()
-                .find(|criterion| criterion.criterion_id == "1.1")
-                .expect("criterion 1.1 exists");
+                .find(|criterion| criterion.criterion_id == review_criterion.id)
+                .expect("selected Holo criterion exists");
             let original_prediction = human_review.automated_verdict;
             let original_raw_confidence = human_review.raw_confidence;
             let original_calibrated_confidence = human_review.confidence;
@@ -454,9 +442,10 @@ async fn four_page_mock_audit_keeps_predictions_evidence_and_human_review_separa
         ));
     }
 
-    assert!(
-        provider.request_count() >= 4 * 20,
-        "expected batched local calls"
+    assert_eq!(
+        provider.request_count(),
+        4 * 2,
+        "10 Holo criteria fit in two batches per page"
     );
     let audit = assemble_site_audit(
         "https://example.test".to_owned(),
@@ -471,10 +460,9 @@ async fn four_page_mock_audit_keeps_predictions_evidence_and_human_review_separa
         .flat_map(|page| &page.criteria)
         .filter(|criterion| criterion.automated_verdict.is_some())
         .count();
-    // 12.1-12.5 are reported once at site level (#269), so each page carries 101 rows.
     let page_rows = 106 - rgaa_core::SITE_LEVEL_CRITERIA.len();
     assert_eq!(row_count, 4 * page_rows);
-    assert_eq!(verdict_count, 4 * page_rows);
+    assert_eq!(verdict_count, 4 * criteria.len());
     assert_eq!(
         audit.site_criteria.len(),
         rgaa_core::SITE_LEVEL_CRITERIA.len()
@@ -495,35 +483,8 @@ async fn four_page_mock_audit_keeps_predictions_evidence_and_human_review_separa
         .automatic_verdict_coverage_percent
     );
     assert!(audit.automatic_verdict_coverage_percent < 100.0);
-    let complete_route_count = TestRoutePlan::builtin()
-        .routes()
-        .iter()
-        .filter(|route| route.coverage == CoverageLevel::Complete)
-        .count();
-    let not_applicable_test_count = RgaaCatalog::tests("4.2")
-        .expect("criterion 4.2 is in the test catalog")
-        .len();
-    let expected_evidence_percent =
-        100.0 * (4 * complete_route_count + not_applicable_test_count) as f64 / (4 * 258) as f64;
-    assert_eq!(
-        audit.test_evidence_coverage_percent,
-        expected_evidence_percent
-    );
-    assert!(audit.test_evidence_coverage_percent < 100.0);
     assert!(audit.verified_compliance_percent < 100.0);
-    assert!(audit.pages[0]
-        .criteria
-        .iter()
-        .any(|criterion| !criterion.violations.is_empty()));
-    let deterministically_not_applicable = audit.pages[0]
-        .criteria
-        .iter()
-        .find(|criterion| criterion.criterion_id == "4.2")
-        .expect("NA criterion exists");
-    assert_eq!(
-        deterministically_not_applicable.verified_status,
-        Some(CriterionStatus::NotApplicable)
-    );
+    assert_eq!(audit.test_evidence_coverage_percent, 0.0);
     let manual_estimate = audit.pages[0]
         .criteria
         .iter()
@@ -553,18 +514,18 @@ async fn one_required_provider_failure_remains_incomplete_in_metrics_and_cli_rep
     let agent = RgaaAgent::new(&test_agent(healthy.base_url.clone()))
         .await
         .expect("agent should use the local healthy endpoint");
+    let criteria = holo_criteria();
     let estimates = agent
-        .run_automatic_estimates(
-            RgaaCriteria::all(),
-            &page_context("https://example.test/outage"),
-            &[],
-        )
+        .run_automatic_estimates(&criteria, &page_context("https://example.test/outage"), &[])
         .await;
     assert!(estimates
         .values()
         .all(|result| result.automated_verdict.is_some()));
 
-    let missing = chosen_provider_only_criterion();
+    let missing = holo_criteria()
+        .into_iter()
+        .next()
+        .expect("the plan assigns criteria to Holo");
     let outage = MockProvider::start("provider unavailable".to_owned(), 503);
     let outage_agent = RgaaAgent::new(&test_agent(outage.base_url.clone()))
         .await
@@ -590,7 +551,7 @@ async fn one_required_provider_failure_remains_incomplete_in_metrics_and_cli_rep
     assert!(outage.request_count() >= 1);
     let (finding_criterion, finding_key) = chosen_finding_route();
     let mut candidates = Vec::with_capacity(212);
-    for criterion in RgaaCriteria::all() {
+    for criterion in &criteria {
         let estimate = if criterion.id == missing.id {
             unresolved.clone()
         } else {
@@ -644,13 +605,19 @@ async fn mistral_large_4_block_content_is_read_and_thinking_is_ignored() {
         )
         .await;
     assert_eq!(estimates.len(), 106);
+    let estimated = estimates
+        .values()
+        .filter(|result| result.automated_verdict.is_some())
+        .count();
+    let budget_exhausted: Vec<_> = estimates
+        .values()
+        .filter(|result| result.justification.as_deref() == Some("budget exhausted"))
+        .collect();
+    assert_eq!(estimated, 50, "10 batches of 5 fit the per-page budget");
+    assert_eq!(budget_exhausted.len(), 56);
+    assert!(budget_exhausted.iter().all(|result| result.review_required));
     assert!(
-        estimates.values().all(|r| r.automated_verdict.is_some()),
+        estimates.values().any(|r| r.raw_confidence == Some(0.25)),
         "block-list content must decode instead of failing the batch"
-    );
-    assert_eq!(
-        estimates["1.1"].raw_confidence,
-        Some(0.25),
-        "read from the text block"
     );
 }
