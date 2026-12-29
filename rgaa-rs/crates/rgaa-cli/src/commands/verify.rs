@@ -118,7 +118,7 @@ mod tests {
         RemediationIssue {
             id: id.into(),
             rule: "image-alt".into(),
-            element_html: "import React from \"react\"; <img src=\"hero.png\">".into(),
+            element_html: "import React from \"react\";\n<img src=\"hero.png\" />".into(),
             page_url: "https://example.test".into(),
             source_locations: vec![rgaa_remediation::SourceLocation {
                 file: "src/App.tsx".into(),
@@ -140,9 +140,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(outcomes.len(), 2);
-        assert!(outcomes
-            .iter()
-            .all(|o| matches!(o, RemediationOutcome::Ok(_))));
+        assert!(
+            outcomes
+                .iter()
+                .all(|o| matches!(o, RemediationOutcome::Ok(_))),
+            "unexpected remediation outcomes: {outcomes:?}"
+        );
         let rendered = render_outcomes(&outcomes);
         // The reviewer gets the token from `approve`, not from this output.
         assert!(!rendered.contains("token"));
