@@ -2,7 +2,7 @@ use rgaa_remediation::{
     detect_framework, remediate, Framework, RemediationIssue, RemediationOutcome,
     RemediationPolicy, SourceLocation,
 };
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{env, path::PathBuf};
@@ -59,7 +59,7 @@ impl RemediateTool {
     }
 }
 
-impl PortableTool for RemediateTool {
+impl Tool for RemediateTool {
     const NAME: &str = "remediate";
     type Error = RemediateError;
     type Args = RemediateArgs;
@@ -73,7 +73,11 @@ impl PortableTool for RemediateTool {
         serde_json::to_value(schemars::schema_for!(RemediateArgs)).expect("valid schema")
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let source = if let Some(root) = &self.source_root {
             let probe = RemediationIssue {
                 id: args.finding_id.clone(),

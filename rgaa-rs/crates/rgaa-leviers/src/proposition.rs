@@ -294,11 +294,10 @@ fn verifier(proposition: &Proposition, aujourd_hui: NaiveDate) -> Result<(), Ref
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))
         .and_then(|reste| reste.split(['/', '?', '#']).next());
-    if hote.map_or(true, str::is_empty) || url.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
+    if hote.is_none_or(str::is_empty) || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(Refus::Source);
     }
-    if parse_date(&proposition.consulte_le).map_or(true, |date| date > aujourd_hui) {
+    if parse_date(&proposition.consulte_le).is_none_or(|date| date > aujourd_hui) {
         return Err(Refus::Consultation);
     }
     if proposition.levier_id.trim().is_empty() {

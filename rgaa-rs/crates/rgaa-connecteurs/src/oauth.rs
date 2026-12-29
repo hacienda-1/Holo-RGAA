@@ -128,7 +128,7 @@ impl PassageRecherche<'_> {
         if self
             .dernier
             .as_ref()
-            .map_or(true, |(precedente, signature, export)| {
+            .is_none_or(|(precedente, signature, export)| {
                 precedente != demande
                     || signature != &mandat
                     || export.donnees.tronque

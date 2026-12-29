@@ -10,9 +10,7 @@ use rgaa_core::{
 };
 use rgaa_holo::{HoloClient, HoloResponse, PageContext};
 use rgaa_spider::SpiderTool;
-use rig_agent::agent::Agent;
-use rig_agent::client::AgentClientExt;
-use rig_core::providers::openai;
+use rig_agent::agent::{Agent, AgentBuilder};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -426,17 +424,10 @@ impl RgaaAgent {
         //    MyIA, OpenAI, Groq, a local Ollama, anything in
         //    `rgaa_core::PROVIDERS`. Both tiers share it: they differ by
         //    model, not by endpoint.
-        let client = openai::Client::builder()
-            .base_url(&config.base_url)
-            .api_key(&config.api_key)
-            // Without an explicit HTTP backend, rig builds a default
-            // `reqwest::Client` with no timeout of its own, so the resolved
-            // `RGAA_LLM_TIMEOUT_SECS` (and the 600s local default that slow
-            // CPU inference needs) would never reach the wire.
-            .http_client(config.http_client()?)
-            .build()
-            .map_err(|e| AgentError::RigAgent(e.to_string()))?
-            .completions_api();
+        let client = rig_core::providers::openai::OpenAIConfig::new(config.api_key.clone())
+            .with_base_url(&config.base_url)
+            .with_route(rig_core::providers::openai::Route::Chat)
+            .connect(config.http_client()?.clone());
 
         // 2. Create rate limiter from config (tactical/reasoning RPM)
         let rate_limiter = Arc::new(Ratelimiter::new(config.tactical_rpm, config.reasoning_rpm));
@@ -456,7 +447,7 @@ impl RgaaAgent {
         let params = config.params;
         let extra_body = params.extra_body_without_response_format();
         let build_agent = |model: &str| {
-            let mut builder = client.agent(model);
+            let mut builder = AgentBuilder::new(client.completion(model));
             // Temperature and top_p are alternative sampling controls.
             if params.top_p.is_none() {
                 builder = builder.temperature(params.temperature);
@@ -482,7 +473,7 @@ impl RgaaAgent {
                 .build()
         };
         let build_automatic_agent = |model: &str| {
-            let mut builder = client.agent(model);
+            let mut builder = AgentBuilder::new(client.completion(model));
             if params.top_p.is_none() {
                 builder = builder.temperature(params.temperature);
             }
@@ -576,7 +567,7 @@ impl RgaaAgent {
         tier: ModelTier,
         prompt: &str,
         criteria: &str,
-    ) -> Result<String, rig_agent::completion::PromptError> {
+    ) -> Result<String, Box<rig_agent::completion::PromptError>> {
         let tier_name = match tier {
             ModelTier::Tactical => "tactical",
             ModelTier::Reasoning => "reasoning",
@@ -593,7 +584,7 @@ impl RgaaAgent {
         prompt: &str,
         criteria: &str,
     ) -> (
-        Result<String, rig_agent::completion::PromptError>,
+        Result<String, Box<rig_agent::completion::PromptError>>,
         CallMetrics,
     ) {
         let tier_name = match tier {

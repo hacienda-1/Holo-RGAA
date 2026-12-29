@@ -1,5 +1,5 @@
 use crate::ToolContext;
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext as RigToolContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -35,7 +35,7 @@ impl EvalJsTool {
     }
 }
 
-impl PortableTool for EvalJsTool {
+impl Tool for EvalJsTool {
     const NAME: &str = "eval_js";
     type Error = EvalJsError;
     type Args = EvalJsArgs;
@@ -49,7 +49,11 @@ impl PortableTool for EvalJsTool {
         serde_json::to_value(schemars::schema_for!(EvalJsArgs)).expect("valid schema")
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut RigToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let session = self.ctx.session().lock().clone();
         let result = session
             .eval_js(&args.expression)

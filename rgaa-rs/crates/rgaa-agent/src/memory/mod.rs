@@ -8,13 +8,49 @@ use lancedb::database::CreateTableMode;
 use lancedb::query::{ExecutableQuery, QueryBase};
 use lancedb::Connection;
 use rig_core::completion::Message;
-use rig_core::memory::{ConversationMemory, MemoryError};
 use rig_core::wasm_compat::WasmBoxedFuture;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static MSG_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Backend error from a conversation-memory operation.
+///
+/// `rig-core` 0.45 dropped its `memory` module; the trait and error are kept
+/// here so `LanceDbMemory` retains its public contract.
+#[derive(Debug, thiserror::Error)]
+#[error("memory backend error: {0}")]
+pub struct MemoryError(String);
+
+impl MemoryError {
+    /// Wraps a backend error message.
+    pub fn backend(error: impl std::fmt::Display) -> Self {
+        Self(error.to_string())
+    }
+}
+
+/// Conversation memory backed by a store such as [`LanceDbMemory`].
+pub trait ConversationMemory {
+    /// Loads the message history of one conversation, in chronological order.
+    fn load<'a>(
+        &'a self,
+        conversation_id: &'a str,
+    ) -> WasmBoxedFuture<'a, Result<Vec<Message>, MemoryError>>;
+
+    /// Appends messages to one conversation.
+    fn append<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        messages: Vec<Message>,
+    ) -> WasmBoxedFuture<'a, Result<(), MemoryError>>;
+
+    /// Removes all messages of one conversation.
+    fn clear<'a>(
+        &'a self,
+        conversation_id: &'a str,
+    ) -> WasmBoxedFuture<'a, Result<(), MemoryError>>;
+}
 
 fn escape_single_quotes(s: &str) -> String {
     s.replace('\'', "''")
@@ -24,7 +60,7 @@ fn role_of(message: &Message) -> &'static str {
     match message {
         Message::System { .. } => "system",
         Message::User { .. } => "user",
-        Message::Assistant { .. } => "assistant",
+        Message::Assistant(_) => "assistant",
     }
 }
 

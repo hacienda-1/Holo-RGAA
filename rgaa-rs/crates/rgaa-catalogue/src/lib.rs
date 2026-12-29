@@ -364,7 +364,7 @@ pub fn citable_offers(catalogue: &Catalogue) -> impl Iterator<Item = &Offre> {
             && offre
                 .prix
                 .as_ref()
-                .map_or(true, |prix| prix.validation.is_some())
+                .is_none_or(|prix| prix.validation.is_some())
     })
 }
 

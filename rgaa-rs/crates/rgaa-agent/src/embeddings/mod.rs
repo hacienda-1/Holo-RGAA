@@ -2,8 +2,7 @@ pub mod fastembed;
 
 pub use fastembed::FastEmbedModel;
 
-use rig_core::embeddings::{Embedding, EmbeddingError, EmbeddingModel};
-use rig_core::wasm_compat::WasmCompatSend;
+use rig_core::embeddings::Embedding;
 
 /// Concrete embedding backend implementations usable by the provider.
 #[derive(Clone)]
@@ -54,24 +53,13 @@ impl HybridEmbeddingProvider {
     }
 }
 
-impl EmbeddingModel for HybridEmbeddingProvider {
-    const MAX_DOCUMENTS: usize = 256;
-    type Client = ();
-
-    fn make(_client: &(), _model: impl Into<String>, _dims: Option<usize>) -> Self {
-        panic!("HybridEmbeddingProvider must be built via `new`")
-    }
-
-    fn ndims(&self) -> usize {
-        self.dimensions()
-    }
-
-    fn embed_texts(
+impl HybridEmbeddingProvider {
+    pub async fn embed_texts(
         &self,
-        documents: impl IntoIterator<Item = String> + WasmCompatSend,
-    ) -> impl std::future::Future<Output = Result<Vec<Embedding>, EmbeddingError>> {
+        documents: Vec<String>,
+    ) -> Result<Vec<Embedding>, crate::error::AgentError> {
         match &self.primary {
-            EmbeddingBackend::FastEmbed(m) => m.embed_texts(documents),
+            EmbeddingBackend::FastEmbed(m) => m.embed_texts(documents).await,
         }
     }
 }

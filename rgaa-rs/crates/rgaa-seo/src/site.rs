@@ -149,7 +149,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             let fautifs: Vec<&String> = sm
                 .lastmods
                 .iter()
-                .filter(|l| date_w3c(l).map_or(true, |d| d > instantane.date))
+                .filter(|l| date_w3c(l).is_none_or(|d| d > instantane.date))
                 .collect();
             s.si(
                 "T10",
@@ -270,9 +270,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                 .any(|(_, h)| resoudre(autre.brut.base.as_ref(), h) == moi);
             let sujet = format!("{} -> {cible}", p.page.url);
             s.si("T30", retour, &sujet, json!({ "hreflang": lang }));
-            let canon_ok = autre
-                .canonical()
-                .map_or(true, |c| Some(c) == cle_page(autre));
+            let canon_ok = autre.canonical().is_none_or(|c| Some(c) == cle_page(autre));
             s.si(
                 "T32",
                 autre.page.statut == 200 && canon_ok,

@@ -414,7 +414,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
             // Un `@type` nul, vide ou non textuel ne type rien ; un `@graph` vide non plus.
             let sans_type = racines
                 .iter()
-                .filter(|r| r.as_object().map_or(true, |m| types(m).is_empty()))
+                .filter(|r| r.as_object().is_none_or(|m| types(m).is_empty()))
                 .count();
             s.si(
                 "S03",
@@ -575,7 +575,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                         || (d.len() == 3 && d.chars().all(|c| c.is_ascii_uppercase()))
                 });
                 // Les noms courts (`BackOrder`) valent l'URL schema.org.
-                let dispo = texte(n, "availability").map_or(true, |d| {
+                let dispo = texte(n, "availability").is_none_or(|d| {
                     let nom = d
                         .strip_prefix("https://schema.org/")
                         .or_else(|| d.strip_prefix("http://schema.org/"))
@@ -627,7 +627,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
                         q.get("acceptedAnswer")
                             .and_then(|a| a.get("text"))
                             .and_then(Value::as_str)
-                            .map_or(true, |t| t.trim().is_empty())
+                            .is_none_or(|t| t.trim().is_empty())
                     })
                     .count();
                 s.si(

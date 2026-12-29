@@ -15,7 +15,7 @@ use rgaa_holo::PageContext;
 use rgaa_rules::{AxeMapper, GapFixRules};
 use rgaa_spider::{CrawlSiteArgs, SpiderTool};
 use rgaa_storage::Storage;
-use rig_core::tool::PortableTool;
+use rig_core::tool::Tool;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -1626,7 +1626,7 @@ pub async fn run_crawl_and_audit(
             url_blacklist: None,
         };
         let output = SpiderTool::new()
-            .call(spider_args)
+            .call(&mut rig_core::tool::ToolContext::new(), spider_args)
             .await
             .map_err(|e| e.to_string())?;
         let raw_html = output
@@ -2950,7 +2950,10 @@ async fn discover_rgaa_sample_pages(
             retry_budget: None,
             url_blacklist: None,
         };
-        if let Ok(output) = SpiderTool::new().call(spider_args).await {
+        if let Ok(output) = SpiderTool::new()
+            .call(&mut rig_core::tool::ToolContext::new(), spider_args)
+            .await
+        {
             for page in &output.pages {
                 if pages.len() >= config.max_pages.min(7) {
                     break;

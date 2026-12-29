@@ -1,5 +1,5 @@
 use crate::ToolContext;
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext as RigToolContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -40,7 +40,7 @@ impl TabOrderTool {
     }
 }
 
-impl PortableTool for TabOrderTool {
+impl Tool for TabOrderTool {
     const NAME: &str = "tab_order";
     type Error = TabOrderError;
     type Args = TabOrderArgs;
@@ -54,7 +54,11 @@ impl PortableTool for TabOrderTool {
         serde_json::to_value(schemars::schema_for!(TabOrderArgs)).expect("valid schema")
     }
 
-    async fn call(&self, _args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut RigToolContext,
+        _args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let session = self.ctx.session().lock().clone();
         let raw = session
             .get_tab_order()

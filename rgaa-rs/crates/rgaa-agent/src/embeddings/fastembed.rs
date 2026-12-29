@@ -1,8 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use fastembed::{TextEmbedding, TextInitOptions};
-use rig_core::embeddings::{Embedding, EmbeddingError, EmbeddingModel as RigEmbeddingModel};
-use rig_core::wasm_compat::WasmCompatSend;
+use rig_core::embeddings::Embedding;
 
 use crate::error::AgentError;
 
@@ -79,64 +78,33 @@ impl FastEmbedModel {
     }
 }
 
-impl RigEmbeddingModel for FastEmbedModel {
-    const MAX_DOCUMENTS: usize = 256;
-    type Client = ();
-
-    fn make(_client: &(), model: impl Into<String>, dims: Option<usize>) -> Self {
-        let model_name: String = model.into();
-        let (variant, model_dims) =
-            resolve_model(&model_name).expect("unsupported embedding model in make");
-        if let Some(requested) = dims {
-            if requested != model_dims {
-                panic!(
-                    "requested embedding dimensions {} mismatch resolved model {}",
-                    requested, model_dims
-                );
-            }
-        }
-        let model = init_text_embedding(variant).expect("failed to init fastembed in make");
-        Self {
-            model: Arc::new(Mutex::new(model)),
-            dimensions: model_dims,
-        }
-    }
-
-    fn ndims(&self) -> usize {
-        self.dimensions
-    }
-
-    fn embed_texts(
-        &self,
-        documents: impl IntoIterator<Item = String> + WasmCompatSend,
-    ) -> impl std::future::Future<Output = Result<Vec<Embedding>, EmbeddingError>> {
+impl FastEmbedModel {
+    pub async fn embed_texts(&self, documents: Vec<String>) -> Result<Vec<Embedding>, AgentError> {
         let docs: Vec<String> = documents.into_iter().collect();
         let model = self.model.clone();
-        async move {
-            let (docs, vectors) = tokio::task::spawn_blocking(move || {
-                let mut guard = model.lock().map_err(|e| {
-                    EmbeddingError::ResponseError(format!("fastembed lock poisoned: {e}"))
-                })?;
-                let vectors = guard.embed(docs.clone(), None).map_err(|e| {
-                    EmbeddingError::ResponseError(format!("fastembed embed failed: {e}"))
-                })?;
-                Ok::<_, EmbeddingError>((docs, vectors))
+        let (docs, vectors) = tokio::task::spawn_blocking(move || {
+            let mut guard = model
+                .lock()
+                .map_err(|e| AgentError::Embedding(format!("fastembed lock poisoned: {e}")))?;
+            let vectors = guard
+                .embed(docs.clone(), None)
+                .map_err(|e| AgentError::Embedding(format!("fastembed embed failed: {e}")))?;
+            Ok::<_, AgentError>((docs, vectors))
+        })
+        .await
+        .map_err(|e| AgentError::Embedding(format!("embed task panicked: {e}")))?
+        .map_err(|e| AgentError::Embedding(format!("fastembed embed failed: {e}")))?;
+
+        let embeddings = docs
+            .into_iter()
+            .zip(vectors)
+            .map(|(document, vec)| Embedding {
+                document,
+                vec: vec.into_iter().map(|v| v as f64).collect(),
             })
-            .await
-            .map_err(|e| EmbeddingError::ResponseError(format!("embed task panicked: {e}")))?
-            .map_err(|e| EmbeddingError::ResponseError(format!("fastembed embed failed: {e}")))?;
+            .collect();
 
-            let embeddings = docs
-                .into_iter()
-                .zip(vectors)
-                .map(|(document, vec)| Embedding {
-                    document,
-                    vec: vec.into_iter().map(|v| v as f64).collect(),
-                })
-                .collect();
-
-            Ok(embeddings)
-        }
+        Ok(embeddings)
     }
 }
 

@@ -7,7 +7,7 @@
 //! writer/purger (#129). [`RagReader`], obtained via
 //! [`RagStore::reader`], exposes only the query methods — it has no insert
 //! or delete method at all, so a caller holding a `RagReader` (as every
-//! [`super::tools`] `PortableTool` does) cannot write to either index
+//! [`super::tools`] `Tool` does) cannot write to either index
 //! regardless of what a model asks it to do.
 
 use super::schema::{self, RAG_CRAWL_TABLE, RAG_REFERENTIEL_TABLE};
