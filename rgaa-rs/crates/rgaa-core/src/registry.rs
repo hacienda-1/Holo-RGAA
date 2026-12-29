@@ -553,6 +553,36 @@ mod tests {
     }
 
     #[test]
+    fn documented_partial_criteria_have_partial_mechanisms() {
+        const PAGE: &str = include_str!("../../../../docs/sondes-partielles.md");
+        let criteria: Vec<_> = PAGE
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix('|'))
+            .filter_map(|row| row.split('|').next())
+            .map(str::trim)
+            .filter(|id| {
+                id.split_once('.').is_some_and(|(major, minor)| {
+                    !major.is_empty()
+                        && !minor.is_empty()
+                        && major.bytes().all(|byte| byte.is_ascii_digit())
+                        && minor.bytes().all(|byte| byte.is_ascii_digit())
+                })
+            })
+            .collect();
+
+        assert_eq!(criteria.len(), 23, "la page doit lister 23 critères RGAA");
+        let registry = MechanismRegistry::builtin();
+        for criterion in criteria {
+            assert!(
+                registry.mechanisms().iter().any(|mechanism| {
+                    mechanism.criterion == criterion && mechanism.coverage == AxeCoverage::Partial
+                }),
+                "le critère {criterion} documenté doit avoir un mécanisme partial"
+            );
+        }
+    }
+
+    #[test]
     fn pass_outcome_requires_complete_coverage() {
         let t =
             entry("coverage=\"partial\"\noutcomes=[\"fail\",\"pass\"]\nlegacy=true\nfixtures=[]");
