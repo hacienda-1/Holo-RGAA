@@ -3036,6 +3036,7 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
     let mut criterion_statuses: HashMap<String, Vec<CriterionStatus>> = HashMap::new();
     let mut criterion_raw_statuses: HashMap<String, Vec<CriterionStatus>> = HashMap::new();
     let mut unresolved: HashSet<String> = HashSet::new();
+    let mut raw_criteria = Vec::new();
     let mut validated_total = 0;
     let mut validated_executed = 0;
 
@@ -3044,6 +3045,7 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
             if criterion.source == rgaa_core::TRANSVERSE_REFERENCE_SOURCE {
                 continue;
             }
+            raw_criteria.push(criterion.clone());
             if !criterion_has_decision(criterion) {
                 unresolved.insert(criterion.criterion_id.clone());
             }
@@ -3113,16 +3115,19 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
         0.0
     };
 
-    let etat_conformite = if !unresolved.is_empty() {
-        "incomplet"
-    } else if taux_global >= 100.0 {
-        "totale"
-    } else if taux_global >= 50.0 {
-        "partielle"
+    let report_state =
+        rgaa_report::compute_metrics(&raw_criteria, &rgaa_report::RGAA_41).etat_conformite;
+    let etat_conformite = if rgaa_report::RGAA_41.retrograde_si_non_teste
+        && raw_criteria
+            .iter()
+            .any(|criterion| criterion.status == CriterionStatus::NotTested)
+    {
+        "non conforme".to_string()
+    } else if !unresolved.is_empty() {
+        "incomplet".to_string()
     } else {
-        "non conforme"
-    }
-    .to_string();
+        report_state
+    };
 
     (taux_global, coverage_percent, etat_conformite)
 }

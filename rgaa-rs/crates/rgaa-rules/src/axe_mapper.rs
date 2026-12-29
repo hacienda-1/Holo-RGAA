@@ -881,6 +881,25 @@ mod tests {
             .is_some_and(|reason| reason.contains("tabindex")));
     }
 
+    /// #244 B5 : un contenu hors landmarks ne fait pas échouer un critère portant sur un
+    /// ensemble de pages (12.1, 12.4).
+    #[test]
+    fn a_landmark_violation_never_fails_a_page_set_criterion() {
+        for rule in ["region", "landmark-one-main"] {
+            let axe_json = format!(
+                r#"[{{"id":"{rule}","impact":"moderate","description":"landmark issue","nodes":[{{"html":"<p>x</p>"}}]}}]"#
+            );
+            let results = AxeMapper::map(&axe_json).unwrap();
+            for id in ["12.1", "12.4"] {
+                assert_eq!(
+                    results[id].status,
+                    CriterionStatus::NeedsReview,
+                    "{id} {rule}"
+                );
+            }
+        }
+    }
+
     /// Issue #279 : les entrées sans plafond gardent leur comportement exact — une
     /// violation produit toujours `Fail`.
     #[test]
