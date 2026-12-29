@@ -6,10 +6,10 @@ use rgaa_core::na_detection;
 use rgaa_core::test_plan::CoverageLevel;
 use rgaa_core::types::{is_deterministic_source, TestOutcome, VerdictBasis};
 use rgaa_core::{
-    is_site_level_criterion, pages_with_site_criteria, AuditDomain, AuditResult, AuditType,
-    Classification, CrawlConfig, Criterion, CriterionResult, CriterionStatus, DomainObservation,
-    EnginePlan, LlmCoverage, PageResult, PlanEngine, RgaaCatalog, RgaaCriteria,
-    SITE_LEVEL_NOT_EVALUATED,
+    is_site_level_criterion, pages_with_site_criteria, preuves_plugins_pour_page, AuditDomain,
+    AuditResult, AuditType, Classification, CrawlConfig, Criterion, CriterionResult,
+    CriterionStatus, DomainObservation, EnginePlan, LlmCoverage, PageResult, PlanEngine,
+    RgaaCatalog, RgaaCriteria, SITE_LEVEL_NOT_EVALUATED,
 };
 use rgaa_holo::PageContext;
 use rgaa_rules::{AxeMapper, GapFixRules};
@@ -1775,7 +1775,7 @@ async fn audit_discovered_urls(
                 }
             }
             domain_observations.extend(page_observations);
-            preuves_plugins.extend(audit.preuves_plugins);
+            preuves_plugins.extend(preuves_plugins_pour_page(audit.preuves_plugins, page_url));
             all_pages.extend(audit.pages);
         } else {
             all_pages.push(failed_page_result(
