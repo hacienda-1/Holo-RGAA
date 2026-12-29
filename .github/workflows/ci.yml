@@ -494,6 +494,13 @@ jobs:
           # bounds how many simultaneous links can happen; slower, but
           # doesn't get killed.
           CARGO_BUILD_JOBS: "2"
+          # Even at 2 jobs, fat LTO with codegen-units = 1 ran the runner out
+          # of memory compiling rgaa-analysis-images twice in a row on master
+          # (29 Dec, after the rig 0.45 / lancedb 0.40 bump). This build only
+          # checks the workspace and feeds the CI jobs below; published
+          # binaries come from release.yml, which keeps the full profile.
+          CARGO_PROFILE_RELEASE_LTO: "thin"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           # GitHub Actions cancels a step after ~10 minutes with no log
           # output; a cold-cache release build of this workspace (lancedb/
