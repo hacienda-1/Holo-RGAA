@@ -38,6 +38,9 @@ assert steps, "acceptance ledger must retain its product steps"
 for step in steps:
     assert step["status"] == "blocked", step
     assert step["reason"].strip(), step
+install_step = next(step for step in steps if step["name"] == "install-holo-agency")
+assert install_step["reason"] == "requires clean-host install and host validation", install_step
+assert "#1018" not in install_step["reason"], install_step
 PY
 
 grep -Fq 'test(org_isolation_stale_children_hash_and_cascade)' \

@@ -27,7 +27,7 @@ cat > "$output_path" <<JSON
   "real_client_data": false,
   "accounts": ["client-a-fixture", "client-b-fixture"],
   "steps": [
-    {"name":"install-holo-agency", "status":"blocked", "reason":"requires #1018"},
+    {"name":"install-holo-agency", "status":"blocked", "reason":"requires clean-host install and host validation"},
     {"name":"client-account-and-assets", "status":"blocked", "reason":"requires #1015"},
     {"name":"consented-read-only-context", "status":"blocked", "reason":"requires #1014"},
     {"name":"rgaa-106-criteria-run-and-retention", "status":"blocked", "reason":"requires #1016, #1022"},
