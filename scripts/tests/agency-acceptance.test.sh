@@ -63,4 +63,19 @@ if PATH="$w/bin:$PATH_ORIG" bash "$script" "$w/should-fail.json" >/dev/null 2>&1
 fi
 test ! -e "$w/should-fail.json" || { echo "FAIL: record written despite failing contract"; exit 1; }
 
+real_bash=$(command -v bash)
+cat >"$w/bin/bash" <<S
+#!/bin/bash
+for arg in "\$@"; do
+  if [[ \$arg == */scripts/test-pack-mcpb.sh ]]; then exit 1; fi
+done
+exec "$real_bash" "\$@"
+S
+chmod +x "$w/bin/bash"
+if PATH="$w/bin:$PATH_ORIG" "$real_bash" "$script" "$w/should-fail-pack.json" >/dev/null 2>&1; then
+  echo "FAIL: acceptance succeeded with a failing package contract"
+  exit 1
+fi
+test ! -e "$w/should-fail-pack.json" || { echo "FAIL: record written despite failing package contract"; exit 1; }
+
 echo "Agency acceptance ledger tests passed"
