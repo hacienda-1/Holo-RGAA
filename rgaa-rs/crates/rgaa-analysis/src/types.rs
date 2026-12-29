@@ -77,6 +77,10 @@ pub struct Preuve {
     pub sujet: Subject,
     pub portee: Portee,
     /// Plugin-specific measurements; their JSON Schema lives in `types/`.
+    /// A plugin that documents a threshold declares it as
+    /// `"seuil": {"valeur": <mesure>, "min": <limite>}` (or `"max"`): on a
+    /// `Mesuree` proof for an Automatique test, the orchestrator turns a
+    /// crossed threshold into `fail` (#1175).
     pub mesures: serde_json::Value,
     pub indice: Option<Indice>,
     pub artefacts: Vec<Artefact>,

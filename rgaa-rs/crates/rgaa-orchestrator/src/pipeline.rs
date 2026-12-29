@@ -1,5 +1,5 @@
 use crate::{merge, site_comparison, sitemap_links, transverse};
-use rgaa_agent::agent::RgaaAgent;
+use rgaa_agent::agent::{AuditEstimateBudget, PageEstimateBudget, RgaaAgent};
 use rgaa_browser_tools::{BrowserSession, ToolContext};
 use rgaa_core::catalog::Automatable;
 use rgaa_core::na_detection;
@@ -262,13 +262,14 @@ pub fn assemble_page_audit(
         na_map,
         duration_ms,
         audit_type,
-        &[],
+        &crate::analysis_plugins::ResultatPlugins::default(),
     )
 }
 
-/// [`assemble_page_audit`], after which the criteria served by a failed
-/// analysis plugin go to review « preuve manquante » (P-00 §8, criterion 5),
-/// before the page and site metrics are computed.
+/// [`assemble_page_audit`], after which the plugins' proofs set statuses
+/// (P-00 §5, `analysis_plugins::appliquer_preuves`) and the criteria served by
+/// a failed analysis plugin go to review « preuve manquante » (P-00 §8,
+/// criterion 5), before the page and site metrics are computed.
 pub fn assemble_page_audit_with_missing_proofs(
     url: String,
     title: Option<String>,
@@ -276,7 +277,7 @@ pub fn assemble_page_audit_with_missing_proofs(
     na_map: &HashMap<&'static str, bool>,
     duration_ms: u64,
     audit_type: AuditType,
-    missing_proofs: &[crate::analysis_plugins::PreuveManquante],
+    plugins: &crate::analysis_plugins::ResultatPlugins,
 ) -> AuditResult {
     // Only the criteria in the requested scope are audited. An out-of-scope
     // candidate is evidence produced for a criterion nobody asked about; it
@@ -533,7 +534,10 @@ pub fn assemble_page_audit_with_missing_proofs(
             mark_deterministically_not_applicable(criterion);
         }
     }
-    crate::analysis_plugins::marquer_preuves_manquantes(&mut criteria, missing_proofs);
+    // Proofs first, so a deterministic pass is judged before a missing proof
+    // puts it in review.
+    crate::analysis_plugins::appliquer_preuves(&mut criteria, &plugins.preuves);
+    crate::analysis_plugins::marquer_preuves_manquantes(&mut criteria, &plugins.manquantes);
 
     let coverage_result = validate_automatic_verdict_coverage(&criteria, audit_type);
     if let Err(error) = &coverage_result {
@@ -1220,7 +1224,16 @@ impl Orchestrator {
         observer: BatchObserver,
     ) -> Result<HashMap<String, AuditResult>, String> {
         let (results, failures, _) = self
-            .run_batch_observed_scoped(urls, config, observer, true, None, None, Arc::default())
+            .run_batch_observed_scoped(
+                urls,
+                config,
+                observer,
+                true,
+                None,
+                None,
+                Arc::default(),
+                None,
+            )
             .await?;
         if !failures.is_empty() {
             return Err(format_persistence_failures(&failures));
@@ -1260,6 +1273,7 @@ impl Orchestrator {
                 Some((org_id, compte_id)),
                 None,
                 Arc::default(),
+                None,
             )
             .await?;
         if failures.is_empty() {
@@ -1296,6 +1310,7 @@ impl Orchestrator {
                 Some((org_id, compte_id)),
                 Some(batch_id),
                 Arc::default(),
+                None,
             )
             .await?;
         if failures.is_empty() {
@@ -1317,6 +1332,7 @@ impl Orchestrator {
         org_id: Option<(uuid::Uuid, Option<uuid::Uuid>)>,
         batch_id: Option<&str>,
         transverse_exclusions: Arc<HashMap<String, Vec<String>>>,
+        audit_budget: Option<AuditEstimateBudget>,
     ) -> Result<
         (
             HashMap<String, AuditResult>,
@@ -1364,6 +1380,7 @@ impl Orchestrator {
                     rgaa_storage::batch_item_audit_id(org, compte, batch_id, &url)
                 });
                 let campaign_id = batch_id.map(str::to_owned);
+                let audit_budget = audit_budget.clone();
                 async move {
                     let _permit = semaphore
                         .acquire()
@@ -1391,6 +1408,7 @@ impl Orchestrator {
                             collect_full_seo,
                             excluded,
                             item_audit_id.clone(),
+                            audit_budget.unwrap_or_default(),
                         ))
                         .await
                         .map(|mut audit| {
@@ -1546,6 +1564,7 @@ impl Orchestrator {
                     true,
                     Vec::new(),
                     None,
+                    AuditEstimateBudget::new(),
                 )
                 .await?;
                 audit.navigateur_audit = navigateur_audit;
@@ -1727,6 +1746,7 @@ async fn audit_discovered_urls(
             None,
             None,
             Arc::clone(&transverse_exclusions),
+            Some(AuditEstimateBudget::new()),
         )
         .await?;
     let mut failures = failures
@@ -3196,6 +3216,7 @@ async fn audit_one(
     // rules leave them out.
     transverse_exclusions: Vec<String>,
     audit_id: Option<String>,
+    audit_budget: AuditEstimateBudget,
 ) -> Result<AuditResult, String> {
     let seo_only = est_seo_uniquement(&config.domains);
     let mut timer = PhaseTimer::start(if seo_only { SEO_PHASE } else { SETUP_PHASE });
@@ -3597,6 +3618,7 @@ async fn audit_one(
         &prior_results,
         &na_map,
         LlmCoverage::from_env(),
+        audit_budget.page(),
     )
     .instrument(tracing::info_span!("page_estimates", audit_id, page_id))
     .await;
@@ -3606,7 +3628,8 @@ async fn audit_one(
     on_phase(AuditPhase::AgentPartial);
 
     // P-00 §7: the requested analysis plugins run after axe and the
-    // deterministic probes. Their proofs never set a status.
+    // deterministic probes. Their proofs set a status only through
+    // `analysis_plugins::appliquer_preuves`.
     let plugins = if config.plugins.is_empty() {
         crate::analysis_plugins::ResultatPlugins::default()
     } else {
@@ -3641,7 +3664,7 @@ async fn audit_one(
         &na_map,
         start.elapsed().as_millis() as u64,
         audit_type,
-        &plugins.manquantes,
+        &plugins,
     );
     result.audit_id = audit_id;
     result.preuves_plugins = plugins.preuves;
@@ -3711,6 +3734,7 @@ trait EstimateAgent {
         criteria: &[Criterion],
         page_context: &PageContext,
         prior_results: &[CriterionResult],
+        budget: PageEstimateBudget,
     ) -> HashMap<String, CriterionResult>;
 }
 
@@ -3723,12 +3747,21 @@ impl EstimateAgent for RgaaAgent {
         criteria: &[Criterion],
         page_context: &PageContext,
         prior_results: &[CriterionResult],
+        budget: PageEstimateBudget,
     ) -> HashMap<String, CriterionResult> {
-        RgaaAgent::run_automatic_estimates(self, criteria, page_context, prior_results).await
+        RgaaAgent::run_automatic_estimates_with_budget(
+            self,
+            criteria,
+            page_context,
+            prior_results,
+            budget,
+        )
+        .await
     }
 }
 
 /// Step 4 of a page audit: ask the agent for estimates on Holo's unresolved routes only.
+#[allow(clippy::too_many_arguments)]
 async fn request_holo_estimates(
     agent: &impl EstimateAgent,
     url: &str,
@@ -3737,6 +3770,7 @@ async fn request_holo_estimates(
     prior_results: &[CriterionResult],
     na_map: &HashMap<&'static str, bool>,
     coverage: LlmCoverage,
+    budget: PageEstimateBudget,
 ) -> HashMap<String, CriterionResult> {
     if !agent.allows_model_calls() {
         info!(url, "LLM mode is off: skip model estimates");
@@ -3755,7 +3789,7 @@ async fn request_holo_estimates(
         "Queueing Holo automatic estimates"
     );
     agent
-        .run_automatic_estimates(&holo_criteria, page_context, prior_results)
+        .run_automatic_estimates(&holo_criteria, page_context, prior_results, budget)
         .await
 }
 
@@ -4265,7 +4299,10 @@ mod routing_tests {
             &HashMap::new(),
             0,
             AuditType::Complet,
-            &[manquante],
+            &crate::analysis_plugins::ResultatPlugins {
+                preuves: Vec::new(),
+                manquantes: vec![manquante],
+            },
         );
 
         let statut = |audit: &AuditResult| {
@@ -4736,6 +4773,7 @@ mod routing_tests {
             criteria: &[Criterion],
             _page_context: &PageContext,
             _prior_results: &[CriterionResult],
+            _budget: PageEstimateBudget,
         ) -> HashMap<String, CriterionResult> {
             self.sent
                 .lock()
@@ -4782,6 +4820,7 @@ mod routing_tests {
             &[],
             &HashMap::new(),
             LlmCoverage::Owned,
+            AuditEstimateBudget::new().page(),
         )
         .await;
         assert_eq!(agent.sent(), vec![all_holo.clone()]);
@@ -4800,6 +4839,7 @@ mod routing_tests {
             &settled,
             &HashMap::new(),
             LlmCoverage::Owned,
+            AuditEstimateBudget::new().page(),
         )
         .await;
         let expected: Vec<String> = all_holo.into_iter().filter(|id| id != "1.2").collect();
@@ -4825,6 +4865,7 @@ mod routing_tests {
             &[],
             &na_map,
             LlmCoverage::Owned,
+            AuditEstimateBudget::new().page(),
         )
         .await;
         let sent = &agent.sent()[0];
@@ -4846,6 +4887,7 @@ mod routing_tests {
             &[],
             &na_map,
             LlmCoverage::Exhaustive,
+            AuditEstimateBudget::new().page(),
         )
         .await;
         assert!(agent.sent()[0].contains(&"5.2".to_string()));
@@ -4863,6 +4905,7 @@ mod routing_tests {
             &[],
             &HashMap::new(),
             LlmCoverage::Exhaustive,
+            AuditEstimateBudget::new().page(),
         )
         .await;
 

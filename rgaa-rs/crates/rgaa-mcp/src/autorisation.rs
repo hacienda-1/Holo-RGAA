@@ -69,6 +69,8 @@ pub fn cible_compte_outil(tool: &str, arguments: &serde_json::Value) -> Option<(
         | "audit.batch_result"
         | "audit_url"
         | "a11y.audit_url" => "compte_id",
+        // #1202 : le rejeu porte le compte de l'audit source sous `account_id`.
+        "verify_replay" | "a11y.verify_replay" => "account_id",
         _ => return None,
     };
     let action = match tool {
@@ -127,7 +129,9 @@ pub fn audits_cibles_outil(
     arguments: &serde_json::Value,
 ) -> Option<(Vec<String>, Action)> {
     let (champs, action): (&[&str], Action) = match tool {
-        "get_audit_result" | "a11y.get_audit_result" => (&["audit_id"], Action::Lire),
+        "get_audit_result" | "a11y.get_audit_result" | "verify_replay" | "a11y.verify_replay" => {
+            (&["audit_id"], Action::Lire)
+        }
         "reaudit" | "a11y.reaudit" => (&["audit_id", "reference_audit_id"], Action::Lire),
         "valider_echantillon" | "a11y.valider_echantillon" => (&["audit_id"], Action::PoserRevue),
         _ => return None,
@@ -266,7 +270,43 @@ mod tests {
     }
 
     #[test]
+    fn seul_verify_replay_lit_account_id() {
+        // Un outil compte appelé avec `compte_id` doit rester ciblé : un champ mal
+        // nommé dans la table ferait sauter le contrôle d'accès (`None`).
+        for name in [
+            "ajouter_actif",
+            "connecteur_connecter",
+            "batch_run",
+            "audit_url",
+        ] {
+            assert!(
+                cible_compte_outil(name, &json!({"compte_id": "compte-1"})).is_some(),
+                "{name}"
+            );
+            assert_eq!(
+                cible_compte_outil(name, &json!({"account_id": "compte-1"})),
+                None,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn les_outils_d_audit_stocké_ciblent_leurs_identifiants() {
+        assert_eq!(
+            cible_compte_outil(
+                "a11y.verify_replay",
+                &json!({"account_id": "compte-1", "audit_id": "a1"})
+            ),
+            Some(("compte-1".to_string(), Action::Lire))
+        );
+        assert_eq!(
+            audits_cibles_outil(
+                "a11y.verify_replay",
+                &json!({"account_id": "compte-1", "audit_id": "a1"})
+            ),
+            Some((vec!["a1".to_string()], Action::Lire))
+        );
         assert_eq!(
             audits_cibles_outil("a11y.get_audit_result", &json!({"audit_id": "a1"})),
             Some((vec!["a1".to_string()], Action::Lire))

@@ -43,6 +43,22 @@ pub enum SeoCommand {
         #[clap(long, conflicts_with_all = ["json", "ecarts"])]
         html: bool,
     },
+    /// AEO/GEO score of one site: technical readiness from an audit result and observed
+    /// visibility from imported assistant answers (JSON or CSV), side by side, never merged
+    /// and without effect on the RGAA score.
+    ScoreIa {
+        /// Audit result JSON (`AuditResult`) whose SEO observations feed technical readiness.
+        #[clap(long)]
+        audit: PathBuf,
+        /// Imported observations: `.csv`, otherwise JSON (`version_schema` 1).
+        #[clap(long)]
+        observations: PathBuf,
+        /// Brand name searched in answers besides the domain.
+        #[clap(long)]
+        marque: Option<String>,
+        #[clap(long)]
+        json: bool,
+    },
     /// Sign a batch of explanatory texts with the reviewer's personal key.
     /// Without ids: every text that is unsigned, altered or expired.
     Signer {
@@ -88,14 +104,61 @@ pub enum CleAction {
     Etat,
 }
 
-fn lire_instantane(chemin: &PathBuf) -> Result<rgaa_seo::Instantane, CliError> {
+/// Lit au plus un octet de plus que [`rgaa_seo::INSTANTANE_OCTETS_MAX`].
+fn lire_borne(chemin: &PathBuf) -> Result<Vec<u8>, CliError> {
     let mut octets = Vec::new();
     std::fs::File::open(chemin)
         .map_err(|e| CliError::invalid_input(format!("{}: {e}", chemin.display())))?
         .take(rgaa_seo::INSTANTANE_OCTETS_MAX as u64 + 1)
         .read_to_end(&mut octets)
         .map_err(|e| CliError::execution(e.to_string()))?;
-    rgaa_seo::lire(&octets).map_err(|e| CliError::invalid_input(e.to_string()))
+    Ok(octets)
+}
+
+fn lire_instantane(chemin: &PathBuf) -> Result<rgaa_seo::Instantane, CliError> {
+    rgaa_seo::lire(&lire_borne(chemin)?).map_err(|e| CliError::invalid_input(e.to_string()))
+}
+
+fn score_ia(
+    audit: &PathBuf,
+    observations: &PathBuf,
+    marque: Option<&str>,
+    json: bool,
+) -> Result<String, CliError> {
+    let trop_gros = |c: &PathBuf| {
+        CliError::invalid_input(format!(
+            "{}: au-delà de {} octets",
+            c.display(),
+            rgaa_seo::INSTANTANE_OCTETS_MAX
+        ))
+    };
+    let octets = lire_borne(audit)?;
+    if octets.len() > rgaa_seo::INSTANTANE_OCTETS_MAX {
+        return Err(trop_gros(audit));
+    }
+    let audit: rgaa_core::AuditResult = serde_json::from_slice(&octets)
+        .map_err(|e| CliError::invalid_input(format!("résultat d'audit : {e}")))?;
+    let octets = lire_borne(observations)?;
+    if octets.len() > rgaa_seo::INSTANTANE_OCTETS_MAX {
+        return Err(trop_gros(observations));
+    }
+    let csv = observations
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+    let snapshot = if csv {
+        rgaa_seo::aeo_geo::importer_csv(&audit.url, &octets)
+    } else {
+        rgaa_seo::aeo_geo::importer_json(&audit.url, &octets)
+    }
+    .map_err(|e| CliError::invalid_input(format!("observations : {e}")))?;
+    let score = rgaa_seo::aeo_geo::score_global(&audit.domain_observations, snapshot, marque);
+    if json {
+        serde_json::to_string_pretty(&score)
+            .map(|t| format!("{t}\n"))
+            .map_err(|e| CliError::execution(e.to_string()))
+    } else {
+        Ok(rgaa_seo::aeo_geo::markdown(&score))
+    }
 }
 
 /// Rapport lisible : comptes par famille, puis les écarts.
@@ -216,6 +279,18 @@ pub async fn run(args: SeoArgs, key_file: Option<PathBuf>) -> Result<i32, CliErr
                 .iter()
                 .any(|c| c.verdict == Verdict::NonConforme);
             Ok(i32::from(non_conforme))
+        }
+        SeoCommand::ScoreIa {
+            audit,
+            observations,
+            marque,
+            json,
+        } => {
+            ecrire(
+                &mut sortie,
+                &score_ia(&audit, &observations, marque.as_deref(), json)?,
+            )?;
+            Ok(0)
         }
         SeoCommand::VerifierSources {
             registre,

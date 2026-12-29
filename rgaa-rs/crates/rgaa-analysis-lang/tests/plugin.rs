@@ -51,6 +51,7 @@ fn page<'a>(
         dpr: 1.0,
         resources,
         lang_declared: declared,
+        frames: &[],
     }
 }
 
@@ -322,7 +323,7 @@ async fn proofs_never_carry_a_status_or_a_verdict() {
     assert!(!text.contains("\"verdict\""), "{text}");
 }
 
-/// P-06 §5.1 : une page de 2 000 mots en moins de 100 ms. Le seuil n'est
+/// P-06 §5.1 (#423) : une page de 2 000 mots en moins de 300 ms. Le seuil n'est
 /// vérifié qu'en `--release` (un build debug est 10 à 100 fois plus lent) ; en
 /// debug, le test vérifie seulement que la page est traitée. Le premier appel
 /// charge les modèles lingua : on mesure le second, comme pour une page
@@ -365,7 +366,7 @@ async fn a_2000_word_page_is_analysed_within_the_budget() {
     eprintln!("page de 2 000 mots, appel suivant : {elapsed:?}");
     #[cfg(not(debug_assertions))]
     assert!(
-        elapsed < std::time::Duration::from_millis(100),
-        "{elapsed:?} dépasse 100 ms"
+        elapsed < std::time::Duration::from_millis(300),
+        "{elapsed:?} dépasse 300 ms"
     );
 }

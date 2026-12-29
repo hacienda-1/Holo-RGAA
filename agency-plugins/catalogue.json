@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "id": "agence-exemple",
+      "version": "0.1.0",
+      "chemin": "agency-plugins/agence-exemple"
+    }
+  ]
+}

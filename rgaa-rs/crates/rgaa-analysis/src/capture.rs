@@ -44,6 +44,28 @@ pub struct RgbaImage {
     pub pixels: Vec<u8>,
 }
 
+/// Frame RGBA horodatée, dans l'ordre d'affichage (P-05).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, schemars::JsonSchema)]
+pub struct Frame {
+    pub largeur: u32,
+    pub hauteur: u32,
+    pub rgba: Vec<u8>,
+    pub t_s: f64,
+}
+
+impl Frame {
+    /// Fabrique une frame uniforme, utile aux fixtures et aux tests.
+    #[must_use]
+    pub fn de_couleur(largeur: u32, hauteur: u32, couleur: [u8; 4], t_s: f64) -> Self {
+        Self {
+            largeur,
+            hauteur,
+            rgba: couleur.repeat((largeur * hauteur) as usize),
+            t_s,
+        }
+    }
+}
+
 /// Downloads a page resource (image, media) before a plugin is called.
 #[async_trait]
 pub trait ResourceFetcher: Send + Sync {
@@ -73,4 +95,7 @@ pub struct PageCapture<'a> {
     pub dpr: f32,
     pub resources: &'a dyn ResourceFetcher,
     pub lang_declared: Option<&'a str>,
+    /// Viewport observed over time on the same page. Empty unless the capture
+    /// was asked to observe it (`motion` in scope).
+    pub frames: &'a [Frame],
 }
