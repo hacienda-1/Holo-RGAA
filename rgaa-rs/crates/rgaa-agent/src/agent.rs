@@ -426,6 +426,7 @@ impl RgaaAgent {
         //    model, not by endpoint.
         let client = rig_core::providers::openai::OpenAIConfig::new(config.api_key.clone())
             .with_base_url(&config.base_url)
+            .with_route(rig_core::providers::openai::Route::Chat)
             .connect(config.http_client()?.clone());
 
         // 2. Create rate limiter from config (tactical/reasoning RPM)
