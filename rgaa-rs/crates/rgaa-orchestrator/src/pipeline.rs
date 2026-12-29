@@ -1364,6 +1364,11 @@ impl Orchestrator {
 
         let semaphore = Arc::clone(&AUDIT_SLOTS);
         let storage = self.storage.clone();
+        let domain_observations_by_origin = if collect_full_seo {
+            collecter_domaines_par_origine(urls, &config.domains).await
+        } else {
+            HashMap::new()
+        };
 
         let mut outcomes = stream::iter(urls.iter().cloned())
             .map(|url| {
@@ -1381,13 +1386,17 @@ impl Orchestrator {
                 });
                 let campaign_id = batch_id.map(str::to_owned);
                 let audit_budget = audit_budget.clone();
+                let domain_observations = origine(&url)
+                    .and_then(|origin| domain_observations_by_origin.get(&origin).cloned())
+                    .unwrap_or_default();
+                let domains = config.domains.clone();
                 async move {
                     let _permit = semaphore
                         .acquire()
                         .await
                         .expect("semaphore is never closed");
 
-                    let include_rgaa_run = !est_seo_uniquement(&config.domains);
+                    let include_rgaa_run = !est_audit_domaines_uniquement(&config.domains);
                     // Replay after a crash: the audit committed but its
                     // checkpoint did not. Reuse it rather than audit again.
                     let stored = match (&storage, org_id, &item_audit_id) {
@@ -1433,6 +1442,9 @@ impl Orchestrator {
                             audit
                         }),
                     };
+                    if let Ok(audit) = &mut audit_outcome {
+                        attacher_observations_domaines(audit, &domains, domain_observations);
+                    }
 
                     let mut kept = None;
                     let save = match (&audit_outcome, &storage) {
@@ -1542,6 +1554,8 @@ impl Orchestrator {
 
         let semaphore = Arc::clone(&AUDIT_SLOTS);
         let on_phase = Arc::new(on_phase);
+        let domain_observations_by_origin =
+            collecter_domaines_par_origine(urls, &config.domains).await;
         let mut handles = Vec::new();
 
         for url in urls {
@@ -1552,6 +1566,10 @@ impl Orchestrator {
             let url = url.clone();
             let on_phase = on_phase.clone();
             let navigateur_audit = navigateur_audit.clone();
+            let domain_observations = origine(&url)
+                .and_then(|origin| domain_observations_by_origin.get(&origin).cloned())
+                .unwrap_or_default();
+            let domains = config.domains.clone();
             handles.push(tokio::spawn(async move {
                 let _permit = permit;
                 let url_for_result = url.clone();
@@ -1568,6 +1586,7 @@ impl Orchestrator {
                 )
                 .await?;
                 audit.navigateur_audit = navigateur_audit;
+                attacher_observations_domaines(&mut audit, &domains, domain_observations);
                 Ok::<(String, AuditResult), String>((url_for_result, audit))
             }));
         }
@@ -1642,7 +1661,7 @@ pub async fn run_crawl_and_audit(
         )
     };
 
-    let proposition = if est_seo_uniquement(&config.domains) {
+    let proposition = if est_audit_domaines_uniquement(&config.domains) {
         Vec::new()
     } else {
         proposer_echantillon_audite(url, &urls, &explorees, config.max_pages)
@@ -1693,25 +1712,35 @@ async fn audit_discovered_urls(
     config: &CrawlConfig,
     start: std::time::Instant,
 ) -> Result<AuditResult, String> {
-    if est_seo_uniquement(&config.domains) {
+    if est_audit_domaines_uniquement(&config.domains) {
         let urls: Vec<String> = urls.into_iter().take(config.max_pages).collect();
-        let contexts = capture_seo_contexts(&urls).await;
-        let (mut observations, mut fichiers) = seo_robots_collecte(&urls).await;
-        for page_url in &urls {
-            let rendered = contexts
-                .get(page_url)
-                .and_then(|context| context.get("seo_content"));
-            let mut observation = seo_content_observation(page_url, rendered);
-            compare_raw_and_rendered(&mut observation, raw_html.get(page_url));
-            observations.push(observation);
+        let mut observations = Vec::new();
+        if config.domains.contains(&AuditDomain::Seo) {
+            let contexts = capture_seo_contexts(&urls).await;
+            let (mut seo_observations, mut fichiers) = seo_robots_collecte(&urls).await;
+            for page_url in &urls {
+                let rendered = contexts
+                    .get(page_url)
+                    .and_then(|context| context.get("seo_content"));
+                let mut observation = seo_content_observation(page_url, rendered);
+                compare_raw_and_rendered(&mut observation, raw_html.get(page_url));
+                seo_observations.push(observation);
+            }
+            seo_observations.extend(raw_html.values().map(spider_status_observation));
+            let (llms, llms_fichier) = llms_txt_collecte(url).await;
+            seo_observations.push(llms);
+            fichiers.llms_txt = llms_fichier;
+            seo_observations.extend(crate::seo_controles::observations(
+                url, &raw_html, &fichiers,
+            ));
+            observations.extend(seo_observations);
         }
-        observations.extend(raw_html.values().map(spider_status_observation));
-        let (llms, llms_fichier) = llms_txt_collecte(url).await;
-        observations.push(llms);
-        fichiers.llms_txt = llms_fichier;
-        observations.extend(crate::seo_controles::observations(
-            url, &raw_html, &fichiers,
-        ));
+        observations.extend(
+            collecter_domaines_par_origine(&urls, &config.domains)
+                .await
+                .into_values()
+                .flatten(),
+        );
         return Ok(seo_only_audit(url, observations, config.audit_type));
     }
     let audit_type = config.audit_type;
@@ -1976,6 +2005,11 @@ async fn audit_discovered_urls(
             }
         }
     }
+    let domain_observations_by_origin =
+        collecter_domaines_par_origine(&urls, &config.domains).await;
+    audit
+        .domain_observations
+        .extend(domain_observations_by_origin.into_values().flatten());
     let mut seen_domain_observations = std::collections::HashSet::new();
     domain_observations.retain(|observation| {
         seen_domain_observations
@@ -2015,6 +2049,260 @@ fn seo_only_audit(
         audit_type,
         domain_observations,
         preuves_plugins: Vec::new(),
+    }
+}
+
+fn attacher_observations_domaines(
+    audit: &mut AuditResult,
+    domaines_demandes: &[AuditDomain],
+    observations: Vec<DomainObservation>,
+) {
+    for observation in observations
+        .into_iter()
+        .filter(|observation| domaines_demandes.contains(&observation.domain))
+    {
+        if !audit.domain_observations.iter().any(|current| {
+            current.domain == observation.domain
+                && current.subject_url == observation.subject_url
+                && current.source == observation.source
+        }) {
+            audit.domain_observations.push(observation);
+        }
+    }
+}
+
+async fn collecter_observations_domaines(
+    url: &str,
+    domaines: &[AuditDomain],
+) -> Vec<DomainObservation> {
+    use rgaa_collecteur_domaine::{CollecteurDomaine, Lecture, ResolveurPublic};
+
+    let demandés: Vec<_> = [
+        AuditDomain::Securite,
+        AuditDomain::Delivrabilite,
+        AuditDomain::Obsolescence,
+    ]
+    .into_iter()
+    .filter(|domain| domaines.contains(domain))
+    .collect();
+    if demandés.is_empty() {
+        return Vec::new();
+    }
+
+    let collecte = match ResolveurPublic::cloudflare() {
+        Ok(resolveur) => CollecteurDomaine::collecter(url, &resolveur)
+            .await
+            .map_err(|error| error.to_string()),
+        Err(error) => Err(error.to_string()),
+    };
+    let collecte = match collecte {
+        Ok(collecte) => collecte,
+        Err(error) => {
+            return demandés
+                .into_iter()
+                .map(|domain| DomainObservation {
+                    domain,
+                    subject_url: url.to_owned(),
+                    source: "rgaa-collecteur-domaine".into(),
+                    state: rgaa_core::DomainObservationState::NeedsReview,
+                    detail: serde_json::json!({ "error": error }),
+                    observed_at: chrono::Utc::now().to_rfc3339(),
+                    complete: false,
+                    evidence_sha256: None,
+                })
+                .collect();
+        }
+    };
+    let observed_at = collecte.collectee_le.to_rfc3339();
+    let hash = collecte.sha256.clone();
+    let mut observations = Vec::new();
+
+    if domaines.contains(&AuditDomain::Securite) {
+        let result = rgaa_audit_securite::Referentiel::integre().and_then(|referentiel| {
+            rgaa_audit_securite::AuditeurSecurite::auditer(&referentiel, &collecte)
+        });
+        match result {
+            Ok(verdicts) => observations.extend(verdicts.into_iter().map(|verdict| {
+                observation_verdict(
+                    AuditDomain::Securite,
+                    url,
+                    format!("rgaa-audit-securite:{}", verdict.controle),
+                    verdict.statut.clone(),
+                    serde_json::json!(verdict),
+                    observed_at.clone(),
+                    hash.clone(),
+                )
+            })),
+            Err(error) => observations.push(observation_erreur_domaine(
+                AuditDomain::Securite,
+                url,
+                "rgaa-audit-securite",
+                error.to_string(),
+                observed_at.clone(),
+                Some(hash.clone()),
+            )),
+        }
+    }
+
+    if domaines.contains(&AuditDomain::Delivrabilite) {
+        match rgaa_audit_delivrabilite::DelivrabiliteAuditor::auditer(&collecte) {
+            Ok(rapport) => observations.extend(rapport.verdicts.into_values().map(|verdict| {
+                let status = verdict.statut.clone();
+                let source = format!("rgaa-audit-delivrabilite:{}", verdict.controle);
+                observation_verdict(
+                    AuditDomain::Delivrabilite,
+                    url,
+                    source,
+                    status,
+                    serde_json::json!(verdict),
+                    observed_at.clone(),
+                    hash.clone(),
+                )
+            })),
+            Err(error) => observations.push(observation_erreur_domaine(
+                AuditDomain::Delivrabilite,
+                url,
+                "rgaa-audit-delivrabilite",
+                error.to_string(),
+                observed_at.clone(),
+                Some(hash.clone()),
+            )),
+        }
+    }
+
+    if domaines.contains(&AuditDomain::Obsolescence) {
+        let components = match &collecte.preuve.http {
+            Lecture::Lue(response) => rgaa_collecteur_domaine::DetecteurStack::detecter(
+                rgaa_collecteur_domaine::Observation {
+                    url: &response.url_finale,
+                    en_tetes: &response.en_tetes,
+                    html: "",
+                    requetes: &[],
+                },
+            ),
+            _ => Vec::new(),
+        };
+        let result = rgaa_audit_obsolescence::Referentiel::integre().and_then(|referentiel| {
+            rgaa_audit_obsolescence::AuditeurObsolescence::fins_de_vie_integrees().and_then(
+                |fins| {
+                    rgaa_audit_obsolescence::AuditeurObsolescence::auditer(
+                        &referentiel,
+                        &fins,
+                        &components,
+                        chrono::Utc::now().date_naive(),
+                    )
+                },
+            )
+        });
+        match result {
+            Ok(verdicts) if verdicts.is_empty() => observations.push(observation_erreur_domaine(
+                AuditDomain::Obsolescence,
+                url,
+                "rgaa-audit-obsolescence",
+                "aucun composant de stack n'a été détecté par la collecte domaine".into(),
+                observed_at.clone(),
+                Some(hash.clone()),
+            )),
+            Ok(verdicts) => observations.extend(verdicts.into_iter().map(|verdict| {
+                let status = verdict.statut.clone();
+                let source = format!("rgaa-audit-obsolescence:{}", verdict.controle);
+                observation_verdict(
+                    AuditDomain::Obsolescence,
+                    url,
+                    source,
+                    status,
+                    serde_json::json!(verdict),
+                    observed_at.clone(),
+                    hash.clone(),
+                )
+            })),
+            Err(error) => observations.push(observation_erreur_domaine(
+                AuditDomain::Obsolescence,
+                url,
+                "rgaa-audit-obsolescence",
+                error.to_string(),
+                observed_at,
+                Some(hash),
+            )),
+        }
+    }
+    observations
+}
+
+fn origine(url: &str) -> Option<String> {
+    url::Url::parse(url)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .map(|url| url.origin().ascii_serialization())
+}
+
+async fn collecter_domaines_par_origine(
+    urls: &[String],
+    domaines: &[AuditDomain],
+) -> HashMap<String, Vec<DomainObservation>> {
+    let mut premieres_urls = HashMap::new();
+    for url in urls {
+        if let Some(origin) = origine(url) {
+            premieres_urls.entry(origin).or_insert_with(|| url.clone());
+        }
+    }
+    let mut observations = HashMap::with_capacity(premieres_urls.len());
+    for (origin, url) in premieres_urls {
+        observations.insert(
+            origin,
+            collecter_observations_domaines(&url, domaines).await,
+        );
+    }
+    observations
+}
+
+fn observation_verdict(
+    domain: AuditDomain,
+    subject_url: &str,
+    source: String,
+    status: CriterionStatus,
+    detail: serde_json::Value,
+    observed_at: String,
+    evidence_sha256: String,
+) -> DomainObservation {
+    let state = match status {
+        CriterionStatus::Pass | CriterionStatus::NotApplicable => {
+            rgaa_core::DomainObservationState::Observed
+        }
+        CriterionStatus::Fail => rgaa_core::DomainObservationState::Issue,
+        CriterionStatus::NeedsReview | CriterionStatus::NotTested | CriterionStatus::Error => {
+            rgaa_core::DomainObservationState::NeedsReview
+        }
+    };
+    DomainObservation {
+        domain,
+        subject_url: subject_url.to_owned(),
+        source,
+        state,
+        detail,
+        observed_at,
+        complete: state != rgaa_core::DomainObservationState::NeedsReview,
+        evidence_sha256: Some(evidence_sha256),
+    }
+}
+
+fn observation_erreur_domaine(
+    domain: AuditDomain,
+    subject_url: &str,
+    source: &str,
+    error: String,
+    observed_at: String,
+    evidence_sha256: Option<String>,
+) -> DomainObservation {
+    DomainObservation {
+        domain,
+        subject_url: subject_url.to_owned(),
+        source: source.to_owned(),
+        state: rgaa_core::DomainObservationState::NeedsReview,
+        detail: serde_json::json!({ "error": error }),
+        observed_at,
+        complete: false,
+        evidence_sha256,
     }
 }
 
@@ -3143,8 +3431,8 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
 ///
 /// Takes owned values (not references) so the returned future is `Send` for
 /// all lifetimes — required by `tokio::spawn` and `buffer_unordered`.
-fn est_seo_uniquement(domains: &[AuditDomain]) -> bool {
-    !domains.is_empty() && domains.iter().all(|domain| *domain == AuditDomain::Seo)
+fn est_audit_domaines_uniquement(domains: &[AuditDomain]) -> bool {
+    !domains.is_empty() && !domains.contains(&AuditDomain::A11y)
 }
 
 // First six indices follow AuditPhase::index.
@@ -3226,7 +3514,7 @@ async fn audit_one(
     audit_id: Option<String>,
     audit_budget: AuditEstimateBudget,
 ) -> Result<AuditResult, String> {
-    let seo_only = est_seo_uniquement(&config.domains);
+    let seo_only = est_audit_domaines_uniquement(&config.domains);
     let mut timer = PhaseTimer::start(if seo_only { SEO_PHASE } else { SETUP_PHASE });
     let mut on_phase = |phase: AuditPhase| {
         timer = PhaseTimer::start(phase.index());
@@ -3235,13 +3523,18 @@ async fn audit_one(
     let audit_type = config.audit_type;
     if seo_only {
         let urls = [url.clone()];
-        let contexts = capture_seo_contexts(&urls).await;
-        let rendered = contexts
-            .get(url.as_str())
-            .and_then(|context| context.get("seo_content"));
-        let mut observations = seo_robots_observations(&urls).await;
-        observations.push(seo_content_observation(&url, rendered));
-        observations.push(llms_txt_observation(&url).await);
+        let observations = if config.domains.contains(&AuditDomain::Seo) {
+            let contexts = capture_seo_contexts(&urls).await;
+            let rendered = contexts
+                .get(url.as_str())
+                .and_then(|context| context.get("seo_content"));
+            let mut observations = seo_robots_observations(&urls).await;
+            observations.push(seo_content_observation(&url, rendered));
+            observations.push(llms_txt_observation(&url).await);
+            observations
+        } else {
+            Vec::new()
+        };
         return Ok(seo_only_audit(&url, observations, audit_type));
     }
     let audit_id = audit_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -4007,11 +4300,19 @@ mod routing_tests {
     }
 
     #[test]
-    fn duplicate_seo_domain_selection_keeps_seo_only_routing() {
-        assert!(est_seo_uniquement(&[AuditDomain::Seo]));
-        assert!(est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::Seo]));
-        assert!(!est_seo_uniquement(&[]));
-        assert!(!est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::A11y]));
+    fn domains_without_a11y_use_domain_only_routing() {
+        assert!(est_audit_domaines_uniquement(&[AuditDomain::Seo]));
+        assert!(est_audit_domaines_uniquement(&[
+            AuditDomain::Seo,
+            AuditDomain::Seo,
+            AuditDomain::Securite,
+        ]));
+        assert!(est_audit_domaines_uniquement(&[AuditDomain::Securite]));
+        assert!(!est_audit_domaines_uniquement(&[]));
+        assert!(!est_audit_domaines_uniquement(&[
+            AuditDomain::Seo,
+            AuditDomain::A11y
+        ]));
     }
 
     #[test]
@@ -4086,6 +4387,130 @@ mod routing_tests {
             (0, 0, 0, 0)
         );
         assert_eq!(audit.taux_global, 0.0);
+    }
+
+    #[test]
+    fn requested_domain_observations_are_separate_and_do_not_change_rgaa_rates() {
+        let observation = |domain, source: &str| DomainObservation {
+            domain,
+            subject_url: "https://a.test/".into(),
+            source: source.into(),
+            state: "observed".into(),
+            detail: serde_json::json!({ "control": "fixture" }),
+            observed_at: "2026-12-23T00:00:00Z".into(),
+            complete: true,
+            evidence_sha256: Some("fixture-sha256".into()),
+        };
+        let produced = vec![
+            observation(AuditDomain::Securite, "rgaa-audit-securite"),
+            observation(AuditDomain::Delivrabilite, "rgaa-audit-delivrabilite"),
+            observation(AuditDomain::Obsolescence, "rgaa-audit-obsolescence"),
+        ];
+        let mut audit = seo_only_audit("https://a.test/", Vec::new(), AuditType::Complet);
+        audit.total_criteria = 3;
+        audit.passed = 2;
+        audit.failed = 1;
+        audit.overall_compliance = 66.67;
+        audit.taux_global = 66.67;
+        let taux_avant = (
+            audit.total_criteria,
+            audit.passed,
+            audit.failed,
+            audit.taux_global,
+        );
+
+        attacher_observations_domaines(
+            &mut audit,
+            &[AuditDomain::Securite, AuditDomain::Obsolescence],
+            produced,
+        );
+
+        assert_eq!(
+            audit
+                .domain_observations
+                .iter()
+                .map(|observation| observation.domain)
+                .collect::<Vec<_>>(),
+            [AuditDomain::Securite, AuditDomain::Obsolescence]
+        );
+        assert_eq!(audit.domain_observations[0].source, "rgaa-audit-securite");
+        assert!(audit.domain_observations[0].evidence_sha256.is_some());
+        assert_eq!(
+            (
+                audit.total_criteria,
+                audit.passed,
+                audit.failed,
+                audit.taux_global
+            ),
+            taux_avant
+        );
+    }
+
+    #[tokio::test]
+    async fn requested_domains_materialize_incomplete_results_without_rgaa_criteria() {
+        let observations = collecter_observations_domaines(
+            "file:///not-a-public-http-url",
+            &[
+                AuditDomain::Securite,
+                AuditDomain::Delivrabilite,
+                AuditDomain::Obsolescence,
+            ],
+        )
+        .await;
+        let mut audit = seo_only_audit(
+            "file:///not-a-public-http-url",
+            Vec::new(),
+            AuditType::Complet,
+        );
+
+        attacher_observations_domaines(
+            &mut audit,
+            &[
+                AuditDomain::Securite,
+                AuditDomain::Delivrabilite,
+                AuditDomain::Obsolescence,
+            ],
+            observations,
+        );
+
+        assert_eq!(audit.domain_observations.len(), 3);
+        for domain in [
+            AuditDomain::Securite,
+            AuditDomain::Delivrabilite,
+            AuditDomain::Obsolescence,
+        ] {
+            assert!(audit
+                .domain_observations
+                .iter()
+                .any(|observation| observation.domain == domain));
+        }
+        assert!(audit.domain_observations.iter().all(|observation| {
+            observation.source == "rgaa-collecteur-domaine"
+                && observation.state == rgaa_core::DomainObservationState::NeedsReview
+                && !observation.complete
+        }));
+        assert!(audit.pages.is_empty());
+        assert_eq!(audit.total_criteria, 0);
+        assert_eq!(audit.taux_global, 0.0);
+    }
+
+    #[test]
+    fn unrequested_domain_observations_are_absent() {
+        let observation = DomainObservation {
+            domain: AuditDomain::Securite,
+            subject_url: "https://a.test/".into(),
+            source: "rgaa-audit-securite".into(),
+            state: "observed".into(),
+            detail: serde_json::json!({}),
+            observed_at: "2026-12-23T00:00:00Z".into(),
+            complete: true,
+            evidence_sha256: Some("fixture-sha256".into()),
+        };
+        let mut audit = seo_only_audit("https://a.test/", Vec::new(), AuditType::Complet);
+
+        attacher_observations_domaines(&mut audit, &[AuditDomain::Seo], vec![observation]);
+
+        assert!(audit.domain_observations.is_empty());
     }
 
     #[test]

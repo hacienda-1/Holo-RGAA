@@ -42,7 +42,7 @@ pub struct AnalyzeArgs {
         long,
         value_delimiter = ',',
         default_value = "a11y",
-        help = "Domains to evaluate: a11y,seo"
+        help = "Domains to evaluate: a11y,seo,securite,delivrabilite,obsolescence"
     )]
     pub domains: Vec<AuditDomainArg>,
     #[clap(
@@ -57,6 +57,9 @@ pub struct AnalyzeArgs {
 pub enum AuditDomainArg {
     A11y,
     Seo,
+    Securite,
+    Delivrabilite,
+    Obsolescence,
 }
 
 impl From<AuditDomainArg> for AuditDomain {
@@ -64,6 +67,9 @@ impl From<AuditDomainArg> for AuditDomain {
         match value {
             AuditDomainArg::A11y => Self::A11y,
             AuditDomainArg::Seo => Self::Seo,
+            AuditDomainArg::Securite => Self::Securite,
+            AuditDomainArg::Delivrabilite => Self::Delivrabilite,
+            AuditDomainArg::Obsolescence => Self::Obsolescence,
         }
     }
 }

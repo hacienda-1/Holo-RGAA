@@ -552,6 +552,9 @@ pub enum AuditDomain {
     #[default]
     A11y,
     Seo,
+    Securite,
+    Delivrabilite,
+    Obsolescence,
 }
 
 /// Confidence/state label attached to a domain observation.
@@ -712,6 +715,17 @@ mod tests {
             r#"{"max_pages":1,"max_depth":0,"respect_robots":true,"sample_mode":false,"domains":["seo"]}"#,
         )?;
         assert_eq!(config.domains, vec![AuditDomain::Seo]);
+        let config: CrawlConfig = serde_json::from_str(
+            r#"{"max_pages":1,"max_depth":0,"respect_robots":true,"sample_mode":false,"domains":["securite","delivrabilite","obsolescence"]}"#,
+        )?;
+        assert_eq!(
+            config.domains,
+            vec![
+                AuditDomain::Securite,
+                AuditDomain::Delivrabilite,
+                AuditDomain::Obsolescence,
+            ]
+        );
         Ok(())
     }
 
