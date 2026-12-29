@@ -524,6 +524,10 @@ mod tests {
             .validate()
             .is_ok());
         assert_eq!(
+            batch(vec![]).validate(),
+            Err(ProvenanceError::InvalidWriteBatchSize)
+        );
+        assert_eq!(
             batch((0..51).map(|i| write(format!("key-{i}"))).collect()).validate(),
             Err(ProvenanceError::InvalidWriteBatchSize)
         );
