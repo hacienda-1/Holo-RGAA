@@ -40,11 +40,16 @@ for step in steps:
     assert step["reason"].strip(), step
 PY
 
-grep -Fq 'test(eaa_journal_is_scoped_append_only_and_outlives_its_dossier)' \
+grep -Fq 'test(org_isolation_stale_children_hash_and_cascade)' \
   "$root/.github/workflows/ci.yml" || {
-  echo "FAIL: PostgreSQL CI filter dropped the EAA journal test"
+  echo "FAIL: PostgreSQL CI filter dropped the storage isolation test"
   exit 1
 }
+if grep -Fq 'test(eaa_journal_is_scoped_append_only_and_outlives_its_dossier)' \
+  "$root/.github/workflows/ci.yml"; then
+  echo "FAIL: PostgreSQL CI filter names a test that does not exist"
+  exit 1
+fi
 
 # Déterminisme : deux exécutions avec le même chemin produisent les mêmes octets.
 cp "$out" "$w/first.json"
