@@ -27,9 +27,9 @@ const MAX_ID_LEN: usize = 128;
 
 /// Le rôle qu'une personne de l'agence porte sur un compte client.
 ///
-/// Les rôles d'agence de #1004 et le signataire EAA, distincts par construction (critère d'acceptation #1004) :
+/// Rôles distincts par construction (#1004 ; signataires RGAA #1058 et EAA #1053) :
 /// collecte en lecture seule, revue, approbation, administration et gestion
-/// des connecteurs.
+/// des connecteurs, et le signataire des déclarations RGAA.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -40,9 +40,12 @@ pub enum Role {
     /// Approbation des livrables destinés au compte.
     Approbation,
     /// Gestion complète du compte : actifs, mandat, imports, suivi.
+    /// Ne signe aucune déclaration (#1058, décision 32).
     Administration,
     /// Gestion des connecteurs de fournisseurs du compte.
     Connecteurs,
+    /// Signataire habilité des déclarations RGAA du compte.
+    SignataireRgaa,
     /// Approbation ou rejet d'un dossier EAA (#1053), attribué par
     /// l'administrateur ; l'administration seule ne signe pas.
     SignataireEaa,
@@ -57,8 +60,10 @@ impl Role {
             Role::Revue => matches!(action, Action::Lire | Action::PoserRevue),
             Role::Approbation => matches!(action, Action::Lire | Action::Approuver),
             Role::Connecteurs => matches!(action, Action::Lire | Action::GererConnecteurs),
+            // L'administration ne signe ni déclaration RGAA (#1058) ni dossier EAA (#1053).
+            Role::Administration => !matches!(action, Action::SignerRgaa | Action::SignerEaa),
+            Role::SignataireRgaa => matches!(action, Action::Lire | Action::SignerRgaa),
             Role::SignataireEaa => matches!(action, Action::Lire | Action::SignerEaa),
-            Role::Administration => !matches!(action, Action::SignerEaa),
         }
     }
 }
@@ -79,6 +84,8 @@ pub enum Action {
     Approuver,
     /// Gérer les connecteurs de fournisseurs du compte.
     GererConnecteurs,
+    /// Signer ou révoquer une déclaration RGAA du compte.
+    SignerRgaa,
     /// Approuver ou rejeter un dossier EAA.
     SignerEaa,
 }
@@ -340,6 +347,22 @@ mod tests {
     }
 
     #[test]
+    fn seul_le_role_signataire_signe() {
+        assert!(Role::SignataireRgaa.autorise(Action::SignerRgaa));
+        assert!(!Role::SignataireRgaa.autorise(Action::GererCompte));
+        for role in [
+            Role::Collecte,
+            Role::Revue,
+            Role::Approbation,
+            Role::Administration,
+            Role::Connecteurs,
+            Role::SignataireEaa,
+        ] {
+            assert!(!role.autorise(Action::SignerRgaa), "{role:?}");
+        }
+    }
+
+    #[test]
     fn un_compte_etranger_est_refuse_meme_avec_un_rôle_porteur() {
         let accords = Accords::depuis(vec![accord("alice", "compte-a", Role::Administration)]);
         assert_eq!(
@@ -491,6 +514,7 @@ mod tests {
             Role::Approbation,
             Role::Connecteurs,
             Role::Administration,
+            Role::SignataireRgaa,
         ] {
             assert!(!role.autorise(Action::SignerEaa), "{role:?}");
         }

@@ -1,5 +1,5 @@
 use crate::ToolContext;
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext as RigToolContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +36,7 @@ impl AssertStateTool {
     }
 }
 
-impl PortableTool for AssertStateTool {
+impl Tool for AssertStateTool {
     const NAME: &str = "assert_state";
     type Error = AssertStateError;
     type Args = AssertStateArgs;
@@ -50,7 +50,11 @@ impl PortableTool for AssertStateTool {
         serde_json::to_value(schemars::schema_for!(AssertStateArgs)).expect("valid schema")
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut RigToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let session = self.ctx.session().lock().clone();
         let result = session
             .assert_state(&args.predicate)

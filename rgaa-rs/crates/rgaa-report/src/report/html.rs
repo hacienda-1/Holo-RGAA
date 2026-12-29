@@ -17,6 +17,16 @@ pub fn generate_html_report_with_brand(
     bundle: &AuditBundle,
     brand: Option<&CabinetBrand>,
 ) -> String {
+    generate_html_report_with_sections(bundle, brand, &[])
+}
+
+/// Like [`generate_html_report_with_brand`], with extra `<section>` fragments placed after the
+/// SEO / AEO observations. The fragments are inserted as is: their producer escapes them.
+pub fn generate_html_report_with_sections(
+    bundle: &AuditBundle,
+    brand: Option<&CabinetBrand>,
+    sections: &[String],
+) -> String {
     let mut html = String::new();
     write_html_header(
         &mut html,
@@ -39,6 +49,9 @@ pub fn generate_html_report_with_brand(
         write_html_stats(&mut html, &bundle.summary);
     }
     write_html_domain_observations(&mut html, bundle);
+    for section in sections {
+        html.push_str(section);
+    }
     write_html_provenance(&mut html, bundle);
     write_html_findings(&mut html, bundle);
     crate::environnements::write_html_environnements(&mut html, bundle);
@@ -122,16 +135,16 @@ pub fn generate_campaign_html<'a>(
     let mut html = String::new();
     write_document_start(&mut html, &format!("Rapport de campagne — {id}"), None);
     let gate = if declaration_allowed {
-        "Déclaration autorisée par le contrôle de complétude"
+        "Campagne complète — rapport prêt à l'analyse"
     } else {
-        "Déclaration bloquée"
+        "Campagne incomplète — rapport partiel"
     };
     let _ = writeln!(
         html,
         "<header><h1>Campagne {}</h1><p>Identifiant de campagne — {}</p></header>
 <main><p>Couverture du périmètre audité — {coverage:.2} %</p><p>{gate}</p>
 <p>Score exécutif : {}</p><p>Poids évalué — {evaluated_weight_percent:.0} %</p>
-<p>indicateur interne, pas une déclaration de conformité</p>
+<p>indicateur interne, pas une déclaration de conformité</p><p>Ce rapport de campagne ne vaut pas déclaration de conformité.</p>
 <h2>Pages de la campagne</h2><ul style='overflow-wrap:anywhere'>",
         escape_html(completion),
         escape_html(id),
@@ -150,6 +163,32 @@ pub fn generate_campaign_html<'a>(
     html.push_str("</ul>");
     write_html_footer(&mut html, " par Holo-RGAA");
     html
+}
+
+#[cfg(test)]
+mod campaign_tests {
+    use super::generate_campaign_html;
+
+    #[test]
+    fn campaign_report_never_claims_to_be_a_conformity_declaration() {
+        for (complete, status) in [
+            (true, "Campagne complète — rapport prêt à l'analyse"),
+            (false, "Campagne incomplète — rapport partiel"),
+        ] {
+            let html = generate_campaign_html(
+                "id",
+                "complète",
+                complete,
+                100.0,
+                None,
+                100.0,
+                [].into_iter(),
+            );
+            assert!(html.contains(status));
+            assert!(html.contains("ne vaut pas déclaration de conformité"));
+            assert!(!html.contains("Déclaration autorisée"));
+        }
+    }
 }
 
 fn write_html_header(
@@ -1046,6 +1085,72 @@ mod tests {
         assert!(html.contains("Statut vérifié"));
         assert!(html.contains("Preuve dom"));
         assert!(html.contains("sha256:site"));
+    }
+
+    #[test]
+    fn extra_sections_follow_domain_observations_and_leave_the_default_report_alone() {
+        let mut bundle = sample_bundle();
+        bundle
+            .domain_observations
+            .push(rgaa_core::DomainObservation {
+                domain: rgaa_core::AuditDomain::Seo,
+                subject_url: "https://example.test".into(),
+                source: "test".into(),
+                state: rgaa_core::DomainObservationState::Observed,
+                detail: serde_json::json!({"ok": true}),
+                observed_at: "2026-12-23T00:00:00Z".into(),
+                complete: true,
+                evidence_sha256: None,
+            });
+        let run = rgaa_core::AuditRun {
+            schema_version: rgaa_core::AUDIT_RUN_SCHEMA_VERSION,
+            run_id: "run".into(),
+            organization_id: "org".into(),
+            account_id: "acc".into(),
+            asset_id: "asset".into(),
+            source: rgaa_core::AuditRunSource::Import,
+            created_at: "2026-12-23T00:00:00Z".into(),
+            updated_at: "2026-12-23T00:00:00Z".into(),
+            lifecycle: rgaa_core::AuditRunLifecycle::Completed,
+            captures: vec![],
+            observations: vec![],
+            evidence_bundles: vec![],
+            review_decisions: vec![],
+            remediation_references: vec![],
+            provenance: vec![],
+            report_fingerprint: None,
+        };
+        let record = rgaa_core::AuditRunRecord {
+            domain: "seo".into(),
+            source: "test".into(),
+            completeness: "complete".into(),
+            provenance: String::new(),
+            canonical_hash: format!("sha256:{}", "ab".repeat(32)),
+            payload: None,
+        };
+        bundle
+            .provenance
+            .push(rgaa_core::ObservationProvenance::for_record(
+                &run,
+                &record,
+                "SEO",
+                "1",
+                "https://example.test",
+            ));
+        let section = "<section><h2>Score AEO/GEO</h2></section>\n".to_owned();
+        let html = generate_html_report_with_sections(&bundle, None, &[section]);
+        let observations = html
+            .find("<h2>Observations SEO / AEO</h2>")
+            .expect("observations visibles");
+        let at = html
+            .find("<h2>Score AEO/GEO</h2>")
+            .expect("section insérée");
+        let provenance = html
+            .find("<h2>Provenance des observations</h2>")
+            .expect("provenance visible");
+        assert!(observations < at && at < provenance);
+        let without = generate_html_report(&bundle);
+        assert!(!without.contains("Score AEO/GEO"));
     }
 
     #[test]

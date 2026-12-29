@@ -563,7 +563,7 @@ pub(crate) fn evaluer(instantane: &Instantane, ctx: &Contexte<'_>, s: &mut Sorti
         // O17, O18 : Open Graph.
         let manquants: Vec<&str> = ["og:title", "og:description", "og:image", "og:url"]
             .into_iter()
-            .filter(|k| a.og.get(*k).map_or(true, |v| v.trim().is_empty()))
+            .filter(|k| a.og.get(*k).is_none_or(|v| v.trim().is_empty()))
             .collect();
         s.si(
             "O17",

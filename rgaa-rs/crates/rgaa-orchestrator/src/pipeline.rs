@@ -6,16 +6,16 @@ use rgaa_core::na_detection;
 use rgaa_core::test_plan::CoverageLevel;
 use rgaa_core::types::{is_deterministic_source, TestOutcome, VerdictBasis};
 use rgaa_core::{
-    is_site_level_criterion, pages_with_site_criteria, AuditDomain, AuditResult, AuditType,
-    Classification, CrawlConfig, Criterion, CriterionResult, CriterionStatus, DomainObservation,
-    EnginePlan, LlmCoverage, PageResult, PlanEngine, RgaaCatalog, RgaaCriteria,
-    SITE_LEVEL_NOT_EVALUATED,
+    is_site_level_criterion, pages_with_site_criteria, preuves_plugins_pour_page, AuditDomain,
+    AuditResult, AuditType, Classification, CrawlConfig, Criterion, CriterionResult,
+    CriterionStatus, DomainObservation, EnginePlan, LlmCoverage, PageResult, PlanEngine,
+    RgaaCatalog, RgaaCriteria, SITE_LEVEL_NOT_EVALUATED,
 };
 use rgaa_holo::PageContext;
 use rgaa_rules::{AxeMapper, GapFixRules};
 use rgaa_spider::{CrawlSiteArgs, SpiderTool};
 use rgaa_storage::Storage;
-use rig_core::tool::PortableTool;
+use rig_core::tool::Tool;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -1364,6 +1364,11 @@ impl Orchestrator {
 
         let semaphore = Arc::clone(&AUDIT_SLOTS);
         let storage = self.storage.clone();
+        let domain_observations_by_origin = if collect_full_seo {
+            collecter_domaines_par_origine(urls, &config.domains).await
+        } else {
+            HashMap::new()
+        };
 
         let mut outcomes = stream::iter(urls.iter().cloned())
             .map(|url| {
@@ -1381,13 +1386,17 @@ impl Orchestrator {
                 });
                 let campaign_id = batch_id.map(str::to_owned);
                 let audit_budget = audit_budget.clone();
+                let domain_observations = origine(&url)
+                    .and_then(|origin| domain_observations_by_origin.get(&origin).cloned())
+                    .unwrap_or_default();
+                let domains = config.domains.clone();
                 async move {
                     let _permit = semaphore
                         .acquire()
                         .await
                         .expect("semaphore is never closed");
 
-                    let include_rgaa_run = !est_seo_uniquement(&config.domains);
+                    let include_rgaa_run = !est_audit_domaines_uniquement(&config.domains);
                     // Replay after a crash: the audit committed but its
                     // checkpoint did not. Reuse it rather than audit again.
                     let stored = match (&storage, org_id, &item_audit_id) {
@@ -1433,6 +1442,9 @@ impl Orchestrator {
                             audit
                         }),
                     };
+                    if let Ok(audit) = &mut audit_outcome {
+                        attacher_observations_domaines(audit, &domains, domain_observations);
+                    }
 
                     let mut kept = None;
                     let save = match (&audit_outcome, &storage) {
@@ -1542,6 +1554,8 @@ impl Orchestrator {
 
         let semaphore = Arc::clone(&AUDIT_SLOTS);
         let on_phase = Arc::new(on_phase);
+        let domain_observations_by_origin =
+            collecter_domaines_par_origine(urls, &config.domains).await;
         let mut handles = Vec::new();
 
         for url in urls {
@@ -1552,6 +1566,10 @@ impl Orchestrator {
             let url = url.clone();
             let on_phase = on_phase.clone();
             let navigateur_audit = navigateur_audit.clone();
+            let domain_observations = origine(&url)
+                .and_then(|origin| domain_observations_by_origin.get(&origin).cloned())
+                .unwrap_or_default();
+            let domains = config.domains.clone();
             handles.push(tokio::spawn(async move {
                 let _permit = permit;
                 let url_for_result = url.clone();
@@ -1568,6 +1586,7 @@ impl Orchestrator {
                 )
                 .await?;
                 audit.navigateur_audit = navigateur_audit;
+                attacher_observations_domaines(&mut audit, &domains, domain_observations);
                 Ok::<(String, AuditResult), String>((url_for_result, audit))
             }));
         }
@@ -1626,7 +1645,7 @@ pub async fn run_crawl_and_audit(
             url_blacklist: None,
         };
         let output = SpiderTool::new()
-            .call(spider_args)
+            .call(&mut rig_core::tool::ToolContext::new(), spider_args)
             .await
             .map_err(|e| e.to_string())?;
         let raw_html = output
@@ -1642,7 +1661,7 @@ pub async fn run_crawl_and_audit(
         )
     };
 
-    let proposition = if est_seo_uniquement(&config.domains) {
+    let proposition = if est_audit_domaines_uniquement(&config.domains) {
         Vec::new()
     } else {
         proposer_echantillon_audite(url, &urls, &explorees, config.max_pages)
@@ -1693,25 +1712,68 @@ async fn audit_discovered_urls(
     config: &CrawlConfig,
     start: std::time::Instant,
 ) -> Result<AuditResult, String> {
-    if est_seo_uniquement(&config.domains) {
+    if est_audit_domaines_uniquement(&config.domains) {
         let urls: Vec<String> = urls.into_iter().take(config.max_pages).collect();
-        let contexts = capture_seo_contexts(&urls).await;
-        let (mut observations, mut fichiers) = seo_robots_collecte(&urls).await;
-        for page_url in &urls {
-            let rendered = contexts
-                .get(page_url)
-                .and_then(|context| context.get("seo_content"));
-            let mut observation = seo_content_observation(page_url, rendered);
-            compare_raw_and_rendered(&mut observation, raw_html.get(page_url));
-            observations.push(observation);
+        let mut observations = Vec::new();
+        let traceurs = config.domains.contains(&AuditDomain::Traceurs);
+        let assistants = config.domains.contains(&AuditDomain::AssistantsIa);
+        if traceurs || assistants {
+            let bridge = async {
+                let mut bridge = ObscuraBridge::from_env()
+                    .with_ephemeral_port()
+                    .map_err(|error| error.to_string())?;
+                if traceurs || urls.iter().any(|url| !raw_html.contains_key(url)) {
+                    bridge.start_server().await?;
+                }
+                Ok::<_, String>(bridge)
+            }
+            .await;
+            for page_url in &urls {
+                let spider_html = raw_html.get(page_url).map(|page| page.html.as_str());
+                let page = match &bridge {
+                    Ok(bridge) => {
+                        let html = assistants && spider_html.is_none();
+                        capturer_page(bridge, page_url, false, traceurs, html, None).await
+                    }
+                    Err(error) => CapturePage {
+                        reseau: Some(Err(error.clone())),
+                        ..CapturePage::default()
+                    },
+                };
+                observations.extend(observations_traceurs_assistants(
+                    page_url,
+                    &config.domains,
+                    page.reseau.as_ref(),
+                    spider_html.or(page.html.as_deref()),
+                ));
+            }
         }
-        observations.extend(raw_html.values().map(spider_status_observation));
-        let (llms, llms_fichier) = llms_txt_collecte(url).await;
-        observations.push(llms);
-        fichiers.llms_txt = llms_fichier;
-        observations.extend(crate::seo_controles::observations(
-            url, &raw_html, &fichiers,
-        ));
+        if config.domains.contains(&AuditDomain::Seo) {
+            let contexts = capture_seo_contexts(&urls, false).await;
+            let (mut seo_observations, mut fichiers) = seo_robots_collecte(&urls).await;
+            for page_url in &urls {
+                let rendered = contexts
+                    .get(page_url)
+                    .and_then(|context| context.get("seo_content"));
+                let mut observation = seo_content_observation(page_url, rendered);
+                compare_raw_and_rendered(&mut observation, raw_html.get(page_url));
+                seo_observations.push(observation);
+            }
+            seo_observations.extend(raw_html.values().map(spider_status_observation));
+            let (llms, llms_fichier) = llms_txt_collecte(url).await;
+            seo_observations.push(llms);
+            fichiers.llms_txt = llms_fichier;
+            seo_observations.extend(crate::seo_controles::observations(
+                url, &raw_html, &fichiers,
+            ));
+            observations.extend(seo_observations);
+        }
+        observations.extend(
+            collecter_domaines_par_origine(&urls, &config.domains)
+                .await
+                .into_values()
+                .flatten(),
+        );
         return Ok(seo_only_audit(url, observations, config.audit_type));
     }
     let audit_type = config.audit_type;
@@ -1775,7 +1837,7 @@ async fn audit_discovered_urls(
                 }
             }
             domain_observations.extend(page_observations);
-            preuves_plugins.extend(audit.preuves_plugins);
+            preuves_plugins.extend(preuves_plugins_pour_page(audit.preuves_plugins, page_url));
             all_pages.extend(audit.pages);
         } else {
             all_pages.push(failed_page_result(
@@ -1976,13 +2038,29 @@ async fn audit_discovered_urls(
             }
         }
     }
-    let mut seen_domain_observations = std::collections::HashSet::new();
-    domain_observations.retain(|observation| {
-        seen_domain_observations
-            .insert((observation.subject_url.clone(), observation.source.clone()))
-    });
+    let domain_observations_by_origin =
+        collecter_domaines_par_origine(&urls, &config.domains).await;
+    domain_observations.extend(domain_observations_by_origin.into_values().flatten());
+    dedupliquer_observations_domaines(&mut domain_observations);
     audit.domain_observations = domain_observations;
     Ok(audit)
+}
+
+fn dedupliquer_observations_domaines(observations: &mut Vec<DomainObservation>) {
+    let mut seen = Vec::new();
+    observations.retain(|observation| {
+        let key = (
+            observation.domain,
+            observation.subject_url.clone(),
+            observation.source.clone(),
+        );
+        if seen.contains(&key) {
+            false
+        } else {
+            seen.push(key);
+            true
+        }
+    });
 }
 
 fn seo_only_audit(
@@ -2016,6 +2094,445 @@ fn seo_only_audit(
         domain_observations,
         preuves_plugins: Vec::new(),
     }
+}
+
+fn attacher_observations_domaines(
+    audit: &mut AuditResult,
+    domaines_demandes: &[AuditDomain],
+    observations: Vec<DomainObservation>,
+) {
+    for observation in observations
+        .into_iter()
+        .filter(|observation| domaines_demandes.contains(&observation.domain))
+    {
+        if !audit.domain_observations.iter().any(|current| {
+            current.domain == observation.domain
+                && current.subject_url == observation.subject_url
+                && current.source == observation.source
+        }) {
+            audit.domain_observations.push(observation);
+        }
+    }
+}
+
+async fn collecter_observations_domaines(
+    url: &str,
+    domaines: &[AuditDomain],
+) -> Vec<DomainObservation> {
+    use rgaa_collecteur_domaine::{CollecteurDomaine, Lecture, ResolveurPublic};
+
+    let demandés: Vec<_> = [
+        AuditDomain::Securite,
+        AuditDomain::Delivrabilite,
+        AuditDomain::Obsolescence,
+    ]
+    .into_iter()
+    .filter(|domain| domaines.contains(domain))
+    .collect();
+    if demandés.is_empty() {
+        return Vec::new();
+    }
+
+    let collecte = match ResolveurPublic::cloudflare() {
+        Ok(resolveur) => CollecteurDomaine::collecter(url, &resolveur)
+            .await
+            .map_err(|error| error.to_string()),
+        Err(error) => Err(error.to_string()),
+    };
+    let collecte = match collecte {
+        Ok(collecte) => collecte,
+        Err(error) => {
+            return demandés
+                .into_iter()
+                .map(|domain| DomainObservation {
+                    domain,
+                    subject_url: url.to_owned(),
+                    source: "rgaa-collecteur-domaine".into(),
+                    state: rgaa_core::DomainObservationState::NeedsReview,
+                    detail: serde_json::json!({ "error": error }),
+                    observed_at: chrono::Utc::now().to_rfc3339(),
+                    complete: false,
+                    evidence_sha256: None,
+                })
+                .collect();
+        }
+    };
+    let observed_at = collecte.collectee_le.to_rfc3339();
+    let hash = collecte.sha256.clone();
+    let mut observations = Vec::new();
+
+    if domaines.contains(&AuditDomain::Securite) {
+        let result = rgaa_audit_securite::Referentiel::integre().and_then(|referentiel| {
+            rgaa_audit_securite::AuditeurSecurite::auditer(&referentiel, &collecte)
+        });
+        match result {
+            Ok(verdicts) => observations.extend(verdicts.into_iter().map(|verdict| {
+                observation_verdict(
+                    AuditDomain::Securite,
+                    url,
+                    format!("rgaa-audit-securite:{}", verdict.controle),
+                    verdict.statut.clone(),
+                    serde_json::json!(verdict),
+                    observed_at.clone(),
+                    hash.clone(),
+                )
+            })),
+            Err(error) => observations.push(observation_erreur_domaine(
+                AuditDomain::Securite,
+                url,
+                "rgaa-audit-securite",
+                error.to_string(),
+                observed_at.clone(),
+                Some(hash.clone()),
+            )),
+        }
+    }
+
+    if domaines.contains(&AuditDomain::Delivrabilite) {
+        match rgaa_audit_delivrabilite::DelivrabiliteAuditor::auditer(&collecte) {
+            Ok(rapport) => observations.extend(rapport.verdicts.into_values().map(|verdict| {
+                let status = verdict.statut.clone();
+                let source = format!("rgaa-audit-delivrabilite:{}", verdict.controle);
+                observation_verdict(
+                    AuditDomain::Delivrabilite,
+                    url,
+                    source,
+                    status,
+                    serde_json::json!(verdict),
+                    observed_at.clone(),
+                    hash.clone(),
+                )
+            })),
+            Err(error) => observations.push(observation_erreur_domaine(
+                AuditDomain::Delivrabilite,
+                url,
+                "rgaa-audit-delivrabilite",
+                error.to_string(),
+                observed_at.clone(),
+                Some(hash.clone()),
+            )),
+        }
+    }
+
+    if domaines.contains(&AuditDomain::Obsolescence) {
+        let components = match &collecte.preuve.http {
+            Lecture::Lue(response) => rgaa_collecteur_domaine::DetecteurStack::detecter(
+                rgaa_collecteur_domaine::Observation {
+                    url: &response.url_finale,
+                    en_tetes: &response.en_tetes,
+                    html: "",
+                    requetes: &[],
+                },
+            ),
+            _ => Vec::new(),
+        };
+        let result = rgaa_audit_obsolescence::Referentiel::integre().and_then(|referentiel| {
+            rgaa_audit_obsolescence::AuditeurObsolescence::fins_de_vie_integrees().and_then(
+                |fins| {
+                    rgaa_audit_obsolescence::AuditeurObsolescence::auditer(
+                        &referentiel,
+                        &fins,
+                        &components,
+                        chrono::Utc::now().date_naive(),
+                    )
+                },
+            )
+        });
+        match result {
+            Ok(verdicts) if verdicts.is_empty() => observations.push(observation_erreur_domaine(
+                AuditDomain::Obsolescence,
+                url,
+                "rgaa-audit-obsolescence",
+                "aucun composant de stack n'a été détecté par la collecte domaine".into(),
+                observed_at.clone(),
+                Some(hash.clone()),
+            )),
+            Ok(verdicts) => observations.extend(verdicts.into_iter().map(|verdict| {
+                let status = verdict.statut.clone();
+                let source = format!("rgaa-audit-obsolescence:{}", verdict.controle);
+                observation_verdict(
+                    AuditDomain::Obsolescence,
+                    url,
+                    source,
+                    status,
+                    serde_json::json!(verdict),
+                    observed_at.clone(),
+                    hash.clone(),
+                )
+            })),
+            Err(error) => observations.push(observation_erreur_domaine(
+                AuditDomain::Obsolescence,
+                url,
+                "rgaa-audit-obsolescence",
+                error.to_string(),
+                observed_at,
+                Some(hash),
+            )),
+        }
+    }
+    observations
+}
+
+fn origine(url: &str) -> Option<String> {
+    url::Url::parse(url)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .map(|url| url.origin().ascii_serialization())
+}
+
+async fn collecter_domaines_par_origine(
+    urls: &[String],
+    domaines: &[AuditDomain],
+) -> HashMap<String, Vec<DomainObservation>> {
+    let mut premieres_urls = HashMap::new();
+    for url in urls {
+        if let Some(origin) = origine(url) {
+            premieres_urls.entry(origin).or_insert_with(|| url.clone());
+        }
+    }
+    let mut observations = HashMap::with_capacity(premieres_urls.len());
+    for (origin, url) in premieres_urls {
+        observations.insert(
+            origin,
+            collecter_observations_domaines(&url, domaines).await,
+        );
+    }
+    observations
+}
+
+fn observation_verdict(
+    domain: AuditDomain,
+    subject_url: &str,
+    source: String,
+    status: CriterionStatus,
+    detail: serde_json::Value,
+    observed_at: String,
+    evidence_sha256: String,
+) -> DomainObservation {
+    let state = match status {
+        CriterionStatus::Pass | CriterionStatus::NotApplicable => {
+            rgaa_core::DomainObservationState::Observed
+        }
+        CriterionStatus::Fail => rgaa_core::DomainObservationState::Issue,
+        CriterionStatus::NeedsReview | CriterionStatus::NotTested | CriterionStatus::Error => {
+            rgaa_core::DomainObservationState::NeedsReview
+        }
+    };
+    DomainObservation {
+        domain,
+        subject_url: subject_url.to_owned(),
+        source,
+        state,
+        detail,
+        observed_at,
+        complete: state != rgaa_core::DomainObservationState::NeedsReview,
+        evidence_sha256: Some(evidence_sha256),
+    }
+}
+
+fn observation_erreur_domaine(
+    domain: AuditDomain,
+    subject_url: &str,
+    source: &str,
+    error: String,
+    observed_at: String,
+    evidence_sha256: Option<String>,
+) -> DomainObservation {
+    DomainObservation {
+        domain,
+        subject_url: subject_url.to_owned(),
+        source: source.to_owned(),
+        state: rgaa_core::DomainObservationState::NeedsReview,
+        detail: serde_json::json!({ "error": error }),
+        observed_at,
+        complete: false,
+        evidence_sha256,
+    }
+}
+
+/// The browser calls behind the traceurs and assistants IA domains; a seam so a test can count them.
+trait CapteurPage {
+    async fn analyse(
+        &self,
+        url: &str,
+        observation: Option<Duration>,
+    ) -> Result<rgaa_obscura::AnalysisPageCapture, String>;
+    /// One network capture, with the rendered HTML read in the same navigation.
+    async fn reseau(
+        &self,
+        url: &str,
+    ) -> Result<(rgaa_obscura::NetworkCapture, Option<String>), String>;
+    /// Egress guard applied before an auditor reads a capture.
+    async fn filtrer(
+        &self,
+        capture: rgaa_obscura::NetworkCapture,
+    ) -> Result<rgaa_obscura::NetworkCapture, String>;
+}
+
+impl CapteurPage for ObscuraBridge {
+    async fn analyse(
+        &self,
+        url: &str,
+        observation: Option<Duration>,
+    ) -> Result<rgaa_obscura::AnalysisPageCapture, String> {
+        self.capture_observed_page(url, observation)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn reseau(
+        &self,
+        url: &str,
+    ) -> Result<(rgaa_obscura::NetworkCapture, Option<String>), String> {
+        let (capture, html) = self
+            .capture_network_with_evidence(
+                url,
+                Some(&rgaa_obscura::public_capture_host),
+                "document.documentElement.outerHTML",
+            )
+            .await?;
+        Ok((capture, html.and_then(|v| v.as_str().map(str::to_owned))))
+    }
+
+    async fn filtrer(
+        &self,
+        mut capture: rgaa_obscura::NetworkCapture,
+    ) -> Result<rgaa_obscura::NetworkCapture, String> {
+        crate::egress::retain_public_requests(&mut capture)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(capture)
+    }
+}
+
+#[derive(Default)]
+struct CapturePage {
+    analyse: Option<Result<rgaa_obscura::AnalysisPageCapture, String>>,
+    reseau: Option<Result<rgaa_obscura::NetworkCapture, String>>,
+    html: Option<String>,
+}
+
+/// At most one CDP navigation per page: the plugins' capture also feeds traceurs.
+async fn capturer_page(
+    capteur: &impl CapteurPage,
+    url: &str,
+    plugins: bool,
+    traceurs: bool,
+    html: bool,
+    observation: Option<Duration>,
+) -> CapturePage {
+    let mut page = CapturePage::default();
+    if plugins {
+        let analyse = capteur.analyse(url, observation).await;
+        if traceurs {
+            page.reseau = Some(match &analyse {
+                Ok(capture) => capteur.filtrer(capture.network.clone()).await,
+                Err(error) => Err(error.clone()),
+            });
+        }
+        page.analyse = Some(analyse);
+    } else if traceurs || html {
+        page.reseau = Some(match capteur.reseau(url).await {
+            Ok((capture, rendu)) => {
+                let capture = capteur.filtrer(capture).await;
+                // A refused document means the HTML came from there too.
+                page.html = rendu.filter(|_| capture.is_ok());
+                capture
+            }
+            Err(error) => Err(error),
+        });
+    }
+    page
+}
+
+/// Traceurs (F-AUD-7) and assistants IA (F-AUD-5) observations of one page.
+fn observations_traceurs_assistants(
+    url: &str,
+    domains: &[AuditDomain],
+    reseau: Option<&Result<rgaa_obscura::NetworkCapture, String>>,
+    html: Option<&str>,
+) -> Vec<DomainObservation> {
+    let observed_at = chrono::Utc::now().to_rfc3339();
+    let erreur = |domain, source, detail: String| {
+        observation_erreur_domaine(domain, url, source, detail, observed_at.clone(), None)
+    };
+    let echec_capture = match reseau {
+        Some(Err(error)) => format!("capture de la page impossible : {error}"),
+        _ => "capture de la page impossible".to_owned(),
+    };
+    let capture = reseau.and_then(|r| r.as_ref().ok());
+    let mut observations = Vec::new();
+
+    if domains.contains(&AuditDomain::Traceurs) {
+        observations.push(match capture {
+            Some(capture) => {
+                let inventaire = rgaa_audit_traceurs::TraceursAuditor::auditer(capture);
+                observation_verdict(
+                    AuditDomain::Traceurs,
+                    url,
+                    format!("rgaa-audit-traceurs:{}", inventaire.controle),
+                    inventaire.statut.clone(),
+                    serde_json::json!(inventaire),
+                    observed_at.clone(),
+                    inventaire
+                        .empreinte_capture
+                        .trim_start_matches("sha256:")
+                        .to_owned(),
+                )
+            }
+            None => erreur(
+                AuditDomain::Traceurs,
+                "rgaa-audit-traceurs",
+                echec_capture.clone(),
+            ),
+        });
+    }
+
+    if domains.contains(&AuditDomain::AssistantsIa) {
+        use rgaa_audit_assistants_ia::{AuditeurAssistantsIa, Page, Referentiel};
+        const SOURCE: &str = "rgaa-audit-assistants-ia";
+        let Some(html) = html else {
+            observations.push(erreur(AuditDomain::AssistantsIa, SOURCE, echec_capture));
+            return observations;
+        };
+        let requetes: Vec<String> = capture
+            .iter()
+            .flat_map(|capture| &capture.requests)
+            .map(|requete| requete.url.clone())
+            .collect();
+        let verdicts = Referentiel::integre().and_then(|referentiel| {
+            AuditeurAssistantsIa::auditer(
+                &referentiel,
+                &Page {
+                    url,
+                    html,
+                    requetes: &requetes,
+                },
+            )
+        });
+        match verdicts {
+            Ok(verdicts) if verdicts.is_empty() => observations.push(erreur(
+                AuditDomain::AssistantsIa,
+                SOURCE,
+                "aucun widget d'assistant détecté dans le HTML : aucun verdict rendu".into(),
+            )),
+            Ok(verdicts) => observations.extend(verdicts.into_iter().map(|verdict| {
+                observation_verdict(
+                    AuditDomain::AssistantsIa,
+                    url,
+                    format!("{SOURCE}:{}", verdict.controle),
+                    verdict.statut.clone(),
+                    serde_json::json!(verdict),
+                    observed_at.clone(),
+                    verdict.empreinte_page.clone(),
+                )
+            })),
+            Err(error) => {
+                observations.push(erreur(AuditDomain::AssistantsIa, SOURCE, error.to_string()))
+            }
+        }
+    }
+    observations
 }
 
 async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
@@ -2734,11 +3251,17 @@ fn compare_raw_and_rendered(
     });
 }
 
-async fn capture_seo_contexts(urls: &[String]) -> HashMap<String, serde_json::Value> {
-    let result = ObscuraBridge::extract_page_context_batch_with_seo(
+async fn capture_seo_contexts(
+    urls: &[String],
+    include_html: bool,
+) -> HashMap<String, serde_json::Value> {
+    let result = ObscuraBridge::extract_page_context_batch_scoped(
         ObscuraBridge::from_env().binary_path().to_string(),
         urls.to_vec(),
         1,
+        HashMap::new(),
+        true,
+        include_html,
     )
     .await;
     match result {
@@ -2950,7 +3473,10 @@ async fn discover_rgaa_sample_pages(
             retry_budget: None,
             url_blacklist: None,
         };
-        if let Ok(output) = SpiderTool::new().call(spider_args).await {
+        if let Ok(output) = SpiderTool::new()
+            .call(&mut rig_core::tool::ToolContext::new(), spider_args)
+            .await
+        {
             for page in &output.pages {
                 if pages.len() >= config.max_pages.min(7) {
                     break;
@@ -3036,6 +3562,7 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
     let mut criterion_statuses: HashMap<String, Vec<CriterionStatus>> = HashMap::new();
     let mut criterion_raw_statuses: HashMap<String, Vec<CriterionStatus>> = HashMap::new();
     let mut unresolved: HashSet<String> = HashSet::new();
+    let mut raw_criteria = Vec::new();
     let mut validated_total = 0;
     let mut validated_executed = 0;
 
@@ -3044,6 +3571,7 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
             if criterion.source == rgaa_core::TRANSVERSE_REFERENCE_SOURCE {
                 continue;
             }
+            raw_criteria.push(criterion.clone());
             if !criterion_has_decision(criterion) {
                 unresolved.insert(criterion.criterion_id.clone());
             }
@@ -3113,16 +3641,19 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
         0.0
     };
 
-    let etat_conformite = if !unresolved.is_empty() {
-        "incomplet"
-    } else if taux_global >= 100.0 {
-        "totale"
-    } else if taux_global >= 50.0 {
-        "partielle"
+    let report_state =
+        rgaa_report::compute_metrics(&raw_criteria, &rgaa_report::RGAA_41).etat_conformite;
+    let etat_conformite = if rgaa_report::RGAA_41.retrograde_si_non_teste
+        && raw_criteria
+            .iter()
+            .any(|criterion| criterion.status == CriterionStatus::NotTested)
+    {
+        "non conforme".to_string()
+    } else if !unresolved.is_empty() {
+        "incomplet".to_string()
     } else {
-        "non conforme"
-    }
-    .to_string();
+        report_state
+    };
 
     (taux_global, coverage_percent, etat_conformite)
 }
@@ -3135,8 +3666,8 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
 ///
 /// Takes owned values (not references) so the returned future is `Send` for
 /// all lifetimes — required by `tokio::spawn` and `buffer_unordered`.
-fn est_seo_uniquement(domains: &[AuditDomain]) -> bool {
-    !domains.is_empty() && domains.iter().all(|domain| *domain == AuditDomain::Seo)
+fn est_audit_domaines_uniquement(domains: &[AuditDomain]) -> bool {
+    !domains.is_empty() && !domains.contains(&AuditDomain::A11y)
 }
 
 // First six indices follow AuditPhase::index.
@@ -3218,7 +3749,7 @@ async fn audit_one(
     audit_id: Option<String>,
     audit_budget: AuditEstimateBudget,
 ) -> Result<AuditResult, String> {
-    let seo_only = est_seo_uniquement(&config.domains);
+    let seo_only = est_audit_domaines_uniquement(&config.domains);
     let mut timer = PhaseTimer::start(if seo_only { SEO_PHASE } else { SETUP_PHASE });
     let mut on_phase = |phase: AuditPhase| {
         timer = PhaseTimer::start(phase.index());
@@ -3227,13 +3758,39 @@ async fn audit_one(
     let audit_type = config.audit_type;
     if seo_only {
         let urls = [url.clone()];
-        let contexts = capture_seo_contexts(&urls).await;
-        let rendered = contexts
-            .get(url.as_str())
-            .and_then(|context| context.get("seo_content"));
-        let mut observations = seo_robots_observations(&urls).await;
-        observations.push(seo_content_observation(&url, rendered));
-        observations.push(llms_txt_observation(&url).await);
+        let assistants = config.domains.contains(&AuditDomain::AssistantsIa);
+        let mut seo_html = None;
+        let mut observations = if config.domains.contains(&AuditDomain::Seo) {
+            let contexts = capture_seo_contexts(&urls, assistants).await;
+            let context = contexts.get(url.as_str());
+            seo_html = context
+                .and_then(|context| context.get("html"))
+                .and_then(|html| html.as_str())
+                .map(str::to_owned);
+            let rendered = context.and_then(|context| context.get("seo_content"));
+            let mut observations = seo_robots_observations(&urls).await;
+            observations.push(seo_content_observation(&url, rendered));
+            observations.push(llms_txt_observation(&url).await);
+            observations
+        } else {
+            Vec::new()
+        };
+        let bridge = tool_ctx.session().lock().bridge();
+        let page = capturer_page(
+            &*bridge,
+            &url,
+            false,
+            config.domains.contains(&AuditDomain::Traceurs),
+            assistants && seo_html.is_none(),
+            None,
+        )
+        .await;
+        observations.extend(observations_traceurs_assistants(
+            &url,
+            &config.domains,
+            page.reseau.as_ref(),
+            seo_html.as_deref().or(page.html.as_deref()),
+        ));
         return Ok(seo_only_audit(&url, observations, audit_type));
     }
     let audit_id = audit_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -3577,6 +4134,7 @@ async fn audit_one(
         1,
         exclusions,
         config.domains.contains(&AuditDomain::Seo),
+        config.domains.contains(&AuditDomain::AssistantsIa),
     )
     .await?;
     crate::egress::retain_public_captures(&mut context_by_url).await;
@@ -3584,6 +4142,10 @@ async fn audit_one(
         .remove(url.as_str())
         .ok_or_else(|| format!("page context extraction produced no result for {url} (it is also missing when the browser ended on a non-public URL)"))?;
     let rendered_seo = raw_context.get("seo_content").cloned();
+    let rendered_html = raw_context
+        .get("html")
+        .and_then(|html| html.as_str())
+        .map(str::to_owned);
     let na_map = na_detection::detect_na(&raw_context);
     // A malformed page context must fail the audit, not silently evaluate as
     // an empty page — an all-empty PageContext would otherwise sail through
@@ -3630,11 +4192,36 @@ async fn audit_one(
     // P-00 §7: the requested analysis plugins run after axe and the
     // deterministic probes. Their proofs set a status only through
     // `analysis_plugins::appliquer_preuves`.
-    let plugins = if config.plugins.is_empty() {
-        crate::analysis_plugins::ResultatPlugins::default()
-    } else {
-        crate::analysis_plugins::lancer_sur_la_page(&bridge, &url, &config.plugins, audit_type)
+    let traceurs = config.domains.contains(&AuditDomain::Traceurs);
+    let observation = rgaa_plugins::default_registry().ok().and_then(|registry| {
+        crate::analysis_plugins::duree_observation(&registry, &config.plugins, audit_type)
+    });
+    let page = capturer_page(
+        &*bridge,
+        &url,
+        !config.plugins.is_empty(),
+        traceurs,
+        false,
+        observation,
+    )
+    .await;
+    let domain_observations = observations_traceurs_assistants(
+        &url,
+        &config.domains,
+        page.reseau.as_ref(),
+        rendered_html.as_deref(),
+    );
+    let plugins = match &page.analyse {
+        Some(capture) => {
+            crate::analysis_plugins::lancer_sur_la_page(
+                capture.as_ref().map_err(String::as_str),
+                &url,
+                &config.plugins,
+                audit_type,
+            )
             .await
+        }
+        None => crate::analysis_plugins::ResultatPlugins::default(),
     };
 
     // 5. Merge results
@@ -3682,6 +4269,7 @@ async fn audit_one(
                 .push(llms_txt_observation(&result.url).await);
         }
     }
+    result.domain_observations.extend(domain_observations);
     Ok(result)
 }
 
@@ -3999,11 +4587,19 @@ mod routing_tests {
     }
 
     #[test]
-    fn duplicate_seo_domain_selection_keeps_seo_only_routing() {
-        assert!(est_seo_uniquement(&[AuditDomain::Seo]));
-        assert!(est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::Seo]));
-        assert!(!est_seo_uniquement(&[]));
-        assert!(!est_seo_uniquement(&[AuditDomain::Seo, AuditDomain::A11y]));
+    fn domains_without_a11y_use_domain_only_routing() {
+        assert!(est_audit_domaines_uniquement(&[AuditDomain::Seo]));
+        assert!(est_audit_domaines_uniquement(&[
+            AuditDomain::Seo,
+            AuditDomain::Seo,
+            AuditDomain::Securite,
+        ]));
+        assert!(est_audit_domaines_uniquement(&[AuditDomain::Securite]));
+        assert!(!est_audit_domaines_uniquement(&[]));
+        assert!(!est_audit_domaines_uniquement(&[
+            AuditDomain::Seo,
+            AuditDomain::A11y
+        ]));
     }
 
     #[test]
@@ -4078,6 +4674,323 @@ mod routing_tests {
             (0, 0, 0, 0)
         );
         assert_eq!(audit.taux_global, 0.0);
+    }
+
+    #[test]
+    fn requested_domain_observations_are_separate_and_do_not_change_rgaa_rates() {
+        let observation = |domain, source: &str| DomainObservation {
+            domain,
+            subject_url: "https://a.test/".into(),
+            source: source.into(),
+            state: "observed".into(),
+            detail: serde_json::json!({ "control": "fixture" }),
+            observed_at: "2026-12-23T00:00:00Z".into(),
+            complete: true,
+            evidence_sha256: Some("fixture-sha256".into()),
+        };
+        let produced = vec![
+            observation(AuditDomain::Securite, "rgaa-audit-securite"),
+            observation(AuditDomain::Delivrabilite, "rgaa-audit-delivrabilite"),
+            observation(AuditDomain::Obsolescence, "rgaa-audit-obsolescence"),
+        ];
+        let mut audit = seo_only_audit("https://a.test/", Vec::new(), AuditType::Complet);
+        audit.total_criteria = 3;
+        audit.passed = 2;
+        audit.failed = 1;
+        audit.overall_compliance = 66.67;
+        audit.taux_global = 66.67;
+        let taux_avant = (
+            audit.total_criteria,
+            audit.passed,
+            audit.failed,
+            audit.taux_global,
+        );
+
+        attacher_observations_domaines(
+            &mut audit,
+            &[AuditDomain::Securite, AuditDomain::Obsolescence],
+            produced,
+        );
+
+        assert_eq!(
+            audit
+                .domain_observations
+                .iter()
+                .map(|observation| observation.domain)
+                .collect::<Vec<_>>(),
+            [AuditDomain::Securite, AuditDomain::Obsolescence]
+        );
+        assert_eq!(audit.domain_observations[0].source, "rgaa-audit-securite");
+        assert!(audit.domain_observations[0].evidence_sha256.is_some());
+        assert_eq!(
+            (
+                audit.total_criteria,
+                audit.passed,
+                audit.failed,
+                audit.taux_global
+            ),
+            taux_avant
+        );
+    }
+
+    #[tokio::test]
+    async fn requested_domains_materialize_incomplete_results_without_rgaa_criteria() {
+        let observations = collecter_observations_domaines(
+            "file:///not-a-public-http-url",
+            &[
+                AuditDomain::Securite,
+                AuditDomain::Delivrabilite,
+                AuditDomain::Obsolescence,
+            ],
+        )
+        .await;
+        let mut audit = seo_only_audit(
+            "file:///not-a-public-http-url",
+            Vec::new(),
+            AuditType::Complet,
+        );
+
+        attacher_observations_domaines(
+            &mut audit,
+            &[
+                AuditDomain::Securite,
+                AuditDomain::Delivrabilite,
+                AuditDomain::Obsolescence,
+            ],
+            observations,
+        );
+
+        assert_eq!(audit.domain_observations.len(), 3);
+        for domain in [
+            AuditDomain::Securite,
+            AuditDomain::Delivrabilite,
+            AuditDomain::Obsolescence,
+        ] {
+            assert!(audit
+                .domain_observations
+                .iter()
+                .any(|observation| observation.domain == domain));
+        }
+        assert!(audit.domain_observations.iter().all(|observation| {
+            observation.source == "rgaa-collecteur-domaine"
+                && observation.state == rgaa_core::DomainObservationState::NeedsReview
+                && !observation.complete
+        }));
+        assert!(audit.pages.is_empty());
+        assert_eq!(audit.total_criteria, 0);
+        assert_eq!(audit.taux_global, 0.0);
+    }
+
+    #[test]
+    fn deduplication_keeps_collection_failures_for_each_requested_domain() {
+        let observation = |domain| DomainObservation {
+            domain,
+            subject_url: "https://example.test".into(),
+            source: "rgaa-collecteur-domaine".into(),
+            state: rgaa_core::DomainObservationState::NeedsReview,
+            detail: serde_json::json!({"error": "collection failed"}),
+            observed_at: "2026-12-29T00:00:00Z".into(),
+            complete: false,
+            evidence_sha256: None,
+        };
+        let mut observations = vec![
+            observation(AuditDomain::Securite),
+            observation(AuditDomain::Delivrabilite),
+            observation(AuditDomain::Obsolescence),
+            observation(AuditDomain::Delivrabilite),
+        ];
+
+        dedupliquer_observations_domaines(&mut observations);
+
+        assert_eq!(observations.len(), 3);
+        for domain in [
+            AuditDomain::Securite,
+            AuditDomain::Delivrabilite,
+            AuditDomain::Obsolescence,
+        ] {
+            assert_eq!(
+                observations
+                    .iter()
+                    .filter(|observation| observation.domain == domain)
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn unrequested_domain_observations_are_absent() {
+        let observation = DomainObservation {
+            domain: AuditDomain::Securite,
+            subject_url: "https://a.test/".into(),
+            source: "rgaa-audit-securite".into(),
+            state: "observed".into(),
+            detail: serde_json::json!({}),
+            observed_at: "2026-12-23T00:00:00Z".into(),
+            complete: true,
+            evidence_sha256: Some("fixture-sha256".into()),
+        };
+        let mut audit = seo_only_audit("https://a.test/", Vec::new(), AuditType::Complet);
+
+        attacher_observations_domaines(&mut audit, &[AuditDomain::Seo], vec![observation]);
+
+        assert!(audit.domain_observations.is_empty());
+    }
+
+    #[test]
+    fn empty_domains_keep_rgaa_routing() {
+        assert!(!est_audit_domaines_uniquement(&[]));
+    }
+
+    fn requete(url: &str, third_party: bool) -> rgaa_obscura::NetworkRequest {
+        rgaa_obscura::NetworkRequest {
+            id: url.into(),
+            url: url.into(),
+            status: Some(200),
+            resource_type: Some("Document".into()),
+            transferred_bytes: None,
+            decoded_bytes: None,
+            third_party,
+            response_headers: HashMap::new(),
+            remote_ip: None,
+            tls_protocol: None,
+        }
+    }
+
+    fn capture_fixture() -> rgaa_obscura::NetworkCapture {
+        rgaa_obscura::NetworkCapture {
+            requests: vec![
+                requete("https://a.test/", false),
+                requete("https://www.google-analytics.com/g/collect", true),
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn rgaa_rates(audit: &AuditResult) -> (usize, usize, f64, f64) {
+        (
+            audit.total_criteria,
+            audit.passed,
+            audit.overall_compliance,
+            audit.taux_global,
+        )
+    }
+
+    fn audit_with(requested: &[AuditDomain], observations: Vec<DomainObservation>) -> AuditResult {
+        let mut audit = seo_only_audit("https://a.test/", Vec::new(), AuditType::Complet);
+        (audit.total_criteria, audit.passed) = (3, 2);
+        (audit.overall_compliance, audit.taux_global) = (66.7, 66.7);
+        let before = rgaa_rates(&audit);
+        attacher_observations_domaines(&mut audit, requested, observations);
+        assert_eq!(rgaa_rates(&audit), before);
+        audit
+    }
+
+    #[test]
+    fn traceurs_observation_comes_from_the_auditor() {
+        let reseau = Ok(capture_fixture());
+        let domains = [AuditDomain::Traceurs];
+        let produced =
+            observations_traceurs_assistants("https://a.test/", &domains, Some(&reseau), None);
+        let audit = audit_with(&domains, produced.clone());
+        let [observation] = audit.domain_observations.as_slice() else {
+            panic!("one observation expected");
+        };
+        assert_eq!(
+            observation.source,
+            "rgaa-audit-traceurs:traceurs.avant-consentement"
+        );
+        assert_eq!(observation.state, rgaa_core::DomainObservationState::Issue);
+        assert!(observation.complete && observation.evidence_sha256.is_some());
+        assert!(audit_with(&[AuditDomain::Seo], produced)
+            .domain_observations
+            .is_empty());
+        assert!(
+            observations_traceurs_assistants("https://a.test/", &[], Some(&reseau), None)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn assistants_observations_come_from_the_auditor() {
+        let html = r#"<iframe src="https://widget.intercom.io/frame"></iframe>"#;
+        let domains = [AuditDomain::AssistantsIa];
+        let produced =
+            observations_traceurs_assistants("https://a.test/", &domains, None, Some(html));
+        let audit = audit_with(&domains, produced.clone());
+        assert_eq!(audit.domain_observations.len(), 3);
+        assert!(audit.domain_observations.iter().all(|observation| {
+            observation
+                .source
+                .starts_with("rgaa-audit-assistants-ia:ia.")
+                && observation.evidence_sha256.is_some()
+        }));
+        assert!(audit_with(&[AuditDomain::Seo], produced)
+            .domain_observations
+            .is_empty());
+    }
+
+    #[test]
+    fn failed_capture_is_explicitly_reviewable() {
+        let reseau = Err("boom".to_owned());
+        let produced = observations_traceurs_assistants(
+            "https://a.test/",
+            &[AuditDomain::Traceurs, AuditDomain::AssistantsIa],
+            Some(&reseau),
+            None,
+        );
+        assert_eq!(produced.len(), 2);
+        assert!(produced.iter().all(|observation| {
+            observation.state == rgaa_core::DomainObservationState::NeedsReview
+                && observation.detail["error"] == "capture de la page impossible : boom"
+        }));
+    }
+
+    #[derive(Default)]
+    struct CapteurFactice {
+        navigations: std::cell::Cell<usize>,
+    }
+
+    impl CapteurPage for CapteurFactice {
+        async fn analyse(
+            &self,
+            _: &str,
+            _: Option<Duration>,
+        ) -> Result<rgaa_obscura::AnalysisPageCapture, String> {
+            self.navigations.set(self.navigations.get() + 1);
+            Err("factice".into())
+        }
+
+        async fn reseau(
+            &self,
+            _: &str,
+        ) -> Result<(rgaa_obscura::NetworkCapture, Option<String>), String> {
+            self.navigations.set(self.navigations.get() + 1);
+            Ok((capture_fixture(), None))
+        }
+
+        async fn filtrer(
+            &self,
+            capture: rgaa_obscura::NetworkCapture,
+        ) -> Result<rgaa_obscura::NetworkCapture, String> {
+            Ok(capture)
+        }
+    }
+
+    #[tokio::test]
+    async fn one_capture_per_page_whatever_is_requested() {
+        for (plugins, traceurs, attendu) in [
+            (true, true, 1),
+            (true, false, 1),
+            (false, true, 1),
+            (false, false, 0),
+        ] {
+            let capteur = CapteurFactice::default();
+            let page =
+                capturer_page(&capteur, "https://a.test/", plugins, traceurs, false, None).await;
+            assert_eq!(capteur.navigations.get(), attendu, "{plugins} {traceurs}");
+            assert_eq!(page.reseau.is_some(), traceurs);
+        }
     }
 
     #[test]

@@ -343,6 +343,8 @@ fn assert_cli_report_does_not_claim_conformance(audit: &AuditResult) {
         input,
         marque: None,
         pdf: None,
+        aeo_observations: None,
+        aeo_marque: None,
     })
     .expect("CLI report renderer should succeed");
     assert_eq!(exit, 0);

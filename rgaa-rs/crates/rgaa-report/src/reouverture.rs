@@ -11,8 +11,8 @@
 //!   même critère (`criterion_id`) — `status` est le verdict machine,
 //!   `verified_status` restant la décision du relecteur ;
 //! - **signalée** : `status == Fail`, ou `status == NeedsReview` avec au moins
-//!   un finding ou une preuve rattaché à cette page et ce critère (l'outil a
-//!   attiré l'attention) ;
+//!   un finding ou une preuve rattaché à cette page et ce critère, ou une
+//!   preuve P-00 avec `Indice::Suspect` pour ce couple ;
 //! - **rouverte** : `status == Pass` ou `NotApplicable`, ou `NeedsReview` sans
 //!   aucun finding ni preuve ;
 //! - **indéterminable** : `status == NotTested` ou `Error`, ou aucun résultat
@@ -21,15 +21,14 @@
 //! `taux = rouvertes / (rouvertes + signalees)` ; les indéterminables sont
 //! comptés et exportés à part. En cas de plusieurs résultats machine pour le
 //! même couple page/critère, le premier est retenu — la même convention que
-//! `compute_audit_metrics`. Aucune recherche de la chaîne « suspect » n'est
-//! faite : le contrat P-00 (`Indice::Suspect`, `Preuve.plugin`) n'est pas encore
-//! dans `AuditBundle` ; [`plugin_id_for`] est le point d'extension prévu pour la
-//! ventilation par plugin d'analyse quand il le sera.
+//! `compute_audit_metrics`. Les preuves P-00 sont lues depuis `AuditBundle`;
+//! seules celles qui portent leur page et un test RGAA concordant sont
+//! attribuées. Une preuve historique sans `page_url` n'est pas déduite.
 
 use std::collections::BTreeMap;
 
 use indexmap::IndexMap;
-use rgaa_core::{AuditBundle, CriterionResult, CriterionStatus, NonConformity, PageAudit};
+use rgaa_core::{AuditBundle, CriterionResult, CriterionStatus, PageAudit};
 use serde::{Deserialize, Serialize};
 
 use crate::ReportError;
@@ -128,18 +127,54 @@ pub enum Signal {
     Indeterminable,
 }
 
-/// Point d'extension pour la ventilation par plugin d'analyse.
-///
-/// Le contrat P-00 ajoutera `Indice::Suspect` et `Preuve.plugin` au bundle.
-/// Tant que ces champs n'existent pas, aucun plugin ne peut être attribué à une
-/// non-conformité et `par_plugin` reste vide — la donnée n'existe pas encore.
-fn plugin_id_for(
-    _bundle: &AuditBundle,
-    _page: &PageAudit,
-    _criterion: &CriterionResult,
-    _non_conformity: &NonConformity,
-) -> Option<String> {
-    None
+fn plugin_proofs_for(
+    bundle: &AuditBundle,
+    page_url: &str,
+    criterion_id: &str,
+) -> BTreeMap<String, bool> {
+    let mut plugins = BTreeMap::new();
+    for proof in &bundle.preuves_plugins {
+        let Some(fields) = proof.as_object() else {
+            continue;
+        };
+        if fields.get("page_url").and_then(serde_json::Value::as_str) != Some(page_url)
+            || !fields
+                .get("tests")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|tests| {
+                    // `Preuve.tests` may hold a test id (`3.2.1`) or a criterion id (`4.2`).
+                    tests.iter().any(|test| {
+                        test.as_str()
+                            .map(|test| test.strip_prefix("rgaa:").unwrap_or(test))
+                            .is_some_and(|test| critere_du_test(test) == criterion_id)
+                    })
+                })
+        {
+            continue;
+        }
+        if let Some(plugin) = fields
+            .get("plugin")
+            .and_then(serde_json::Value::as_str)
+            .filter(|plugin| !plugin.is_empty())
+        {
+            let suspect = fields
+                .get("indice")
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|indice| indice.contains_key("Suspect"));
+            plugins
+                .entry(plugin.to_owned())
+                .and_modify(|is_suspect| *is_suspect |= suspect)
+                .or_insert(suspect);
+        }
+    }
+    plugins
+}
+
+fn critere_du_test(test: &str) -> &str {
+    match test.match_indices('.').nth(1) {
+        Some((index, _)) => &test[..index],
+        None => test,
+    }
 }
 
 /// Un finding du bundle global est rattaché par URL et critère ; un finding
@@ -218,22 +253,35 @@ pub fn compute_reouverture(bundles: &[&AuditBundle]) -> ExportReouverture {
                         .find(|criterion| criterion.criterion_id == non_conformity.criterion_id)
                         .map(|criterion| (page, criterion))
                 });
-            let (signal, plugin) = match machine {
-                Some((page, criterion)) => (
-                    signal_pour(criterion, page, bundle),
-                    plugin_id_for(bundle, page, criterion, non_conformity),
-                ),
-                None => (Signal::Indeterminable, None),
+            let plugins = plugin_proofs_for(
+                bundle,
+                &non_conformity.page_url,
+                &non_conformity.criterion_id,
+            );
+            let base_signal = machine.map_or(Signal::Indeterminable, |(page, criterion)| {
+                signal_pour(criterion, page, bundle)
+            });
+            let signal = if plugins.values().any(|suspect| *suspect) {
+                Signal::Signalee
+            } else {
+                base_signal
             };
-
             locaux.ajoute_signal(signal);
             global.ajoute_signal(signal);
             par_critere
                 .entry(non_conformity.criterion_id.clone())
                 .or_default()
                 .ajoute_signal(signal);
-            if let Some(plugin) = plugin {
-                par_plugin.entry(plugin).or_default().ajoute_signal(signal);
+            for (plugin, suspect) in plugins {
+                let plugin_signal = if suspect {
+                    Signal::Signalee
+                } else {
+                    Signal::Reouverte
+                };
+                par_plugin
+                    .entry(plugin)
+                    .or_default()
+                    .ajoute_signal(plugin_signal);
             }
         }
         par_audit.push(AuditReouverture {
@@ -334,7 +382,7 @@ pub fn export_reouverture_json(
 mod tests {
     use super::*;
     use crate::{render, ReportFormat};
-    use rgaa_core::{AuditConfig, EvidenceRef, Finding};
+    use rgaa_core::{AuditConfig, EvidenceRef, Finding, NonConformity};
 
     fn result(criterion_id: &str, status: CriterionStatus) -> CriterionResult {
         CriterionResult {
@@ -367,6 +415,15 @@ mod tests {
 
     fn bundle() -> AuditBundle {
         AuditBundle::new("audit-1", "https://example.test", AuditConfig::default())
+    }
+
+    fn plugin_proof(plugin: &str, url: &str, test: &str, suspect: bool) -> serde_json::Value {
+        serde_json::json!({
+            "plugin": plugin,
+            "page_url": url,
+            "tests": [test],
+            "indice": if suspect { serde_json::json!({"Suspect": {"raison": "signal"}}) } else { serde_json::json!("Neutre") }
+        })
     }
 
     /// Attendus calculés à la main d'après la règle du ticket, jamais avec le code.
@@ -568,6 +625,125 @@ mod tests {
         assert_eq!(export.top_10_criteres.len(), 2);
         assert_eq!(export.top_10_criteres[0].critere_id, "1.1");
         assert_eq!(export.top_10_criteres[1].critere_id, "2.1");
+    }
+
+    #[test]
+    fn ventile_chaque_plugin_du_couple_page_critere_et_suspect_est_un_signal() {
+        let url = "https://example.test/a";
+        let mut bun = bundle();
+        bun.pages.push(PageAudit {
+            page_id: "page-0".into(),
+            url: url.into(),
+            title: None,
+            criteria: vec![result("3.2", CriterionStatus::Pass)],
+            findings: Vec::new(),
+            errors: Vec::new(),
+            completed: true,
+            duration_ms: 0,
+        });
+        bun.non_conformities = vec![nc("nc-1", "3.2", url)];
+        bun.preuves_plugins = vec![
+            plugin_proof("contrast", url, "3.2.1", true),
+            plugin_proof("images", url, "rgaa:3.2.2", false),
+            plugin_proof("lang", "https://example.test/b", "3.2.1", true),
+            plugin_proof("text", url, "3.3.1", true),
+        ];
+
+        let export = compute_reouverture(&[&bun]);
+        assert_eq!(export.global, CompteursReouverture::new(0, 1, 0));
+        assert_eq!(
+            export.par_critere["3.2"],
+            CompteursReouverture::new(0, 1, 0)
+        );
+        assert_eq!(
+            export.par_plugin["contrast"],
+            CompteursReouverture::new(0, 1, 0)
+        );
+        assert_eq!(
+            export.par_plugin["images"],
+            CompteursReouverture::new(1, 0, 0)
+        );
+        assert_eq!(export.par_plugin.len(), 2);
+    }
+
+    #[test]
+    fn legacy_proof_without_page_url_is_readable_but_not_attributed() {
+        let url = "https://example.test/a";
+        let mut bun = bundle();
+        bun.pages.push(PageAudit {
+            page_id: "page-0".into(),
+            url: url.into(),
+            title: None,
+            criteria: vec![result("3.2", CriterionStatus::Pass)],
+            findings: Vec::new(),
+            errors: Vec::new(),
+            completed: true,
+            duration_ms: 0,
+        });
+        bun.non_conformities = vec![nc("nc-1", "3.2", url)];
+        bun.preuves_plugins = vec![serde_json::json!({
+            "plugin": "contrast", "tests": ["3.2.1"], "indice": "Neutre"
+        })];
+        let json = serde_json::to_string(&bun).unwrap();
+        let loaded: AuditBundle = serde_json::from_str(&json).unwrap();
+
+        let export = compute_reouverture(&[&loaded]);
+        assert_eq!(export.global, CompteursReouverture::new(1, 0, 0));
+        assert_eq!(
+            export.par_critere["3.2"],
+            CompteursReouverture::new(1, 0, 0)
+        );
+        assert!(export.par_plugin.is_empty());
+    }
+
+    #[test]
+    fn plugin_proof_with_criterion_id_is_attributed() {
+        let url = "https://example.test/a";
+        let mut bun = bundle();
+        bun.pages.push(PageAudit {
+            page_id: "page-0".into(),
+            url: url.into(),
+            title: None,
+            criteria: vec![result("4.2", CriterionStatus::Pass)],
+            findings: Vec::new(),
+            errors: Vec::new(),
+            completed: true,
+            duration_ms: 0,
+        });
+        bun.non_conformities = vec![nc("nc-1", "4.2", url)];
+        bun.preuves_plugins = vec![plugin_proof("media", url, "4.2", false)];
+
+        let export = compute_reouverture(&[&bun]);
+        assert_eq!(
+            export.par_plugin["media"],
+            CompteursReouverture::new(1, 0, 0)
+        );
+    }
+
+    #[test]
+    fn preuve_neutre_n_herite_pas_le_fail_d_un_autre_moteur() {
+        let url = "https://example.test/a";
+        let mut bun = bundle();
+        bun.pages.push(PageAudit {
+            page_id: "page-0".into(),
+            url: url.into(),
+            title: None,
+            criteria: vec![result("4.2", CriterionStatus::Fail)],
+            findings: Vec::new(),
+            errors: Vec::new(),
+            completed: true,
+            duration_ms: 0,
+        });
+        bun.non_conformities = vec![nc("nc-1", "4.2", url)];
+        bun.preuves_plugins = vec![plugin_proof("media", url, "4.2", false)];
+
+        let export = compute_reouverture(&[&bun]);
+
+        assert_eq!(export.global, CompteursReouverture::new(0, 1, 0));
+        assert_eq!(
+            export.par_plugin["media"],
+            CompteursReouverture::new(1, 0, 0)
+        );
     }
 
     #[test]

@@ -6,8 +6,6 @@
 //! is exercised without a model download, and the real embedder is wired in
 //! once (see [`crate::embeddings::HybridEmbeddingProvider`]'s impl below).
 
-use rig_core::embeddings::EmbeddingModel;
-
 /// Something that can turn a text query into an embedding vector for
 /// [`super::store::RagReader::query_referentiel`]/`query_crawl`.
 pub trait EmbedQuery: Send + Sync {
@@ -20,9 +18,13 @@ pub trait EmbedQuery: Send + Sync {
 impl EmbedQuery for crate::embeddings::HybridEmbeddingProvider {
     async fn embed_query(&self, text: &str) -> Result<Vec<f32>, String> {
         let embedding = self
-            .embed_text(text)
+            .embed_texts(vec![text.to_owned()])
             .await
             .map_err(|e| format!("embedding failed: {e}"))?;
-        Ok(embedding.vec.into_iter().map(|v| v as f32).collect())
+        Ok(embedding
+            .into_iter()
+            .next()
+            .map(|v| v.vec.into_iter().map(|v| v as f32).collect())
+            .unwrap_or_default())
     }
 }

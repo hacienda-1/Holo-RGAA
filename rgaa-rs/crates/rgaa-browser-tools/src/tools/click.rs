@@ -1,5 +1,5 @@
 use crate::ToolContext;
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext as RigToolContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -37,7 +37,7 @@ impl ClickTool {
     }
 }
 
-impl PortableTool for ClickTool {
+impl Tool for ClickTool {
     const NAME: &str = "click";
     type Error = ClickError;
     type Args = ClickArgs;
@@ -51,7 +51,11 @@ impl PortableTool for ClickTool {
         serde_json::to_value(schemars::schema_for!(ClickArgs)).expect("valid schema")
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut RigToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let session = self.ctx.session().lock().clone();
         session
             .click_element(&args.selector)

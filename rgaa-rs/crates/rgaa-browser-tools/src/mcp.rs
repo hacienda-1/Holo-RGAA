@@ -4,7 +4,7 @@ use tokio::sync::Mutex;
 
 use crate::tools::A11yTreeTool;
 use crate::BrowserSession;
-use rig_core::tool::PortableTool;
+use rig_core::tool::Tool;
 
 pub struct BrowserMcpServer {
     #[allow(dead_code)]

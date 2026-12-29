@@ -52,6 +52,11 @@ enum TopCommand {
 enum AuditDomainArg {
     A11y,
     Seo,
+    Securite,
+    Delivrabilite,
+    Obsolescence,
+    Traceurs,
+    AssistantsIa,
 }
 
 impl From<AuditDomainArg> for rgaa_core::AuditDomain {
@@ -59,6 +64,11 @@ impl From<AuditDomainArg> for rgaa_core::AuditDomain {
         match domain {
             AuditDomainArg::A11y => Self::A11y,
             AuditDomainArg::Seo => Self::Seo,
+            AuditDomainArg::Securite => Self::Securite,
+            AuditDomainArg::Delivrabilite => Self::Delivrabilite,
+            AuditDomainArg::Obsolescence => Self::Obsolescence,
+            AuditDomainArg::Traceurs => Self::Traceurs,
+            AuditDomainArg::AssistantsIa => Self::AssistantsIa,
         }
     }
 }

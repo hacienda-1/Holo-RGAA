@@ -1,5 +1,5 @@
 use crate::ToolContext;
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext as RigToolContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +36,7 @@ impl TypeTool {
     }
 }
 
-impl PortableTool for TypeTool {
+impl Tool for TypeTool {
     const NAME: &str = "type_input";
     type Error = TypeError;
     type Args = TypeArgs;
@@ -50,7 +50,11 @@ impl PortableTool for TypeTool {
         serde_json::to_value(schemars::schema_for!(TypeArgs)).expect("valid schema")
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut RigToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let session = self.ctx.session().lock().clone();
         session
             .type_input(&args.selector, &args.text)

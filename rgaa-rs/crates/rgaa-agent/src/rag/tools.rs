@@ -5,7 +5,7 @@
 
 use super::embed::EmbedQuery;
 use super::store::{CrawlQueryOutput, RagReader, ReferentielQueryOutput, DEFAULT_K};
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -44,7 +44,7 @@ impl<E> ReferentielSearchTool<E> {
     }
 }
 
-impl<E: EmbedQuery> PortableTool for ReferentielSearchTool<E> {
+impl<E: EmbedQuery> Tool for ReferentielSearchTool<E> {
     const NAME: &'static str = "search_referentiel";
     type Error = RagToolError;
     type Args = ReferentielSearchArgs;
@@ -62,7 +62,11 @@ impl<E: EmbedQuery> PortableTool for ReferentielSearchTool<E> {
         serde_json::to_value(schemars::schema_for!(ReferentielSearchArgs)).expect("valid schema")
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let embedding = self
             .embedder
             .embed_query(&args.query)
@@ -107,7 +111,7 @@ impl<E> CrawlSearchTool<E> {
     }
 }
 
-impl<E: EmbedQuery> PortableTool for CrawlSearchTool<E> {
+impl<E: EmbedQuery> Tool for CrawlSearchTool<E> {
     const NAME: &'static str = "search_crawl";
     type Error = RagToolError;
     type Args = CrawlSearchArgs;
@@ -125,7 +129,11 @@ impl<E: EmbedQuery> PortableTool for CrawlSearchTool<E> {
         serde_json::to_value(schemars::schema_for!(CrawlSearchArgs)).expect("valid schema")
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let embedding = self
             .embedder
             .embed_query(&args.query)

@@ -30,40 +30,45 @@ des `probe-*` portés par ce snippet (`SNIPPET_PROBES`, `gap_fix_is_routed`), et
 n'admet un résultat axe que si elle cite `axe-<critère>` (`admit_routed_results`).
 La comparaison site (12.1, 12.2, 12.4, 12.5) ne dépend que du type d'audit.
 
-Depuis #1140, toutes les sondes et règles axe décrites ici sont routées : les
-sondes de 1.6, 3.3, 4.12, 4.13, 8.7, 10.9, 10.13, 11.3, 11.8, 12.11 et 13.3, le
-balayage `keydown` de 4.12 et 12.9, les seconds mécanismes de 12.10 et
-13.10–13.12, et `axe-3-3`, `axe-12-1`, `axe-12-4`, `axe-12-8`. Elles restent
-`partial` : aucune ne produit de `Pass`. Le test
+Depuis #1140, les mécanismes non-site listés ici sont cités par les routes
+actuelles ; ils restent `partial` et ne produisent aucun `Pass`. Les comparaisons
+`site-*` des critères 12.1, 12.2, 12.4 et 12.5 sont exécutées hors de
+`test_routes.json`, selon le type d'audit. Le test
 `every_registered_mechanism_is_routed_or_a_listed_exception` fait échouer la CI
-si un mécanisme actif (hors `site`) n'est cité par aucune route sans figurer dans
-sa liste d'exceptions (mécanismes hors de ce document, pas encore routés).
+si un mécanisme actif hors site n'est ni routé ni inscrit parmi les exceptions.
+
+## Critères, mécanismes et limites
+
+`Mécanismes routés` désigne les identifiants présents dans `test_routes.json`.
+Les mécanismes `site-*` sont exécutés par la comparaison de pages de l'audit et
+ne figurent pas dans ce fichier de routes. Tous les mécanismes ci-dessous ont
+`coverage = "partial"` dans `mechanisms.toml`.
 
 ## Thèmes 1 à 4 : images, couleurs, médias
 
-| Critère | Mécanismes | Pourquoi partielle | Ce qui manque | Vers « Couvert » |
-|---|---|---|---|---|
-| 1.6 | `probe-1-6-long-description-candidates` (review) | La sonde inventorie les descriptions détaillées candidates (`longdesc`, `aria-describedby`, lien ou bloc adjacent, `<details>`). | Décider si l'image a *besoin* d'une description détaillée (graphique, schéma) et si celle trouvée est pertinente. | non |
-| 3.3 | `axe-3-3` (fail), `probe-3-3-graphic-contrast` (review) | `color-contrast` d'axe ne mesure que le texte (#256) ; la sonde relève les couleurs des bordures, icônes et focus. | Identifier quels éléments graphiques portent l'information, et mesurer le ratio sur le rendu (pixels), pas seulement sur les styles calculés. | partiel |
-| 4.12 | `probe-4-12-nontemporal-keyboard-control` (fail, review), `probe-4-12-keydown-sweep` (fail) | `criterion_4_12_keyboard_coverage` vérifie sous Obscura qu'un `keydown` Tab annulé par un média produit `Fail` et qu'un balayage propre reste `NeedsReview`. | Prouver que chaque fonction du média non temporel est contrôlable ; le balayage synthétique ne prouve pas toutes les interactions clavier, et les pièges par refocus asynchrone restent hors de portée (la sonde de #802 ne couvre que 12.9). | possible |
-| 4.13 | `probe-4-13-media-accessibility-inventory` (review) | Inventaire des lecteurs et de leurs attributs ARIA (nom, rôle, état). | Compatibilité réelle avec les technologies d'assistance des lecteurs personnalisés : un essai avec lecteur d'écran. | non |
+| Critère | Mécanismes routés / hors routes | Couverture | Pourquoi partielle | Ce qui manque | Vers « Couvert » |
+|---|---|---|---|---|---|
+| 1.6 | `probe-1-6-long-description-candidates` | partial | Inventorie les descriptions détaillées candidates (`longdesc`, `aria-describedby`, lien ou bloc adjacent, `<details>`), sans juger leur nécessité ni leur pertinence. | Décider si l'image a besoin d'une description détaillée (graphique, schéma) et si celle trouvée est pertinente. | non |
+| 3.3 | `axe-3-3`, `probe-3-3-graphic-contrast` | partial | Axe ne mesure que le contraste du texte (#256) ; la sonde relève les couleurs de bordures, icônes et focus. | Identifier les éléments graphiques porteurs d'information et mesurer leur ratio sur le rendu en pixels. | partiel |
+| 4.12 | `probe-4-12-nontemporal-keyboard-control`, `probe-4-12-keydown-sweep` | partial | Sous Obscura, un `keydown` Tab annulé par un média produit `Fail`, mais un balayage propre reste `NeedsReview` ; le balayage synthétique ne couvre pas toutes les interactions. | Prouver que chaque fonction du média non temporel est contrôlable ; la complétion est bloquée par #264. | possible — #264 |
+| 4.13 | `probe-4-13-media-accessibility-inventory` | partial | Inventorie les lecteurs et leurs attributs ARIA (nom, rôle, état), sans tester leur usage avec une technologie d'assistance. | Essayer les lecteurs personnalisés avec un lecteur d'écran. | non |
 
 ## Thèmes 8 à 10 : langue, présentation
 
-| Critère | Mécanismes | Pourquoi partielle | Ce qui manque | Vers « Couvert » |
-|---|---|---|---|---|
-| 8.7 | `probe-8-7-language-change-candidates` (review) | Repère les segments dont la langue détectée diverge du `lang` de l'ancêtre. | Les passages courts ou ambigus (noms propres, emprunts) ne se décident pas par détection de langue. | non |
-| 10.9 | `probe-10-9-visual-cue-inventory` (review) | Inventorie les indices de forme, taille et position dans les styles calculés. | Décider qu'une information n'est donnée *que* par la forme ou la position : lecture visuelle et contexte. | non |
-| 10.12 | `axe-10-12` (fail), `gapfix-10-12` (review) | axe ne voit que l'espacement forcé par `!important` dans un attribut `style`. La sonde injecte déjà les quatre espacements (hauteur de ligne 1,5, lettres 0,12 em, mots 0,16 em, paragraphes 2 em), puis ne relève que les débordements DOM (`overflow: hidden/clip`). | Comparer le rendu avant et après l'injection pour détecter une perte de contenu ou un chevauchement que le DOM ne montre pas. | possible |
-| 10.13 | `probe-10-13-focus-hover-disclosure` (review) | Contrôle statique : compare les sélecteurs CSS `:hover` et `:focus` des feuilles de style ; ne déclenche ni survol, ni focus, ni Échap. | Essais réels : apparition au survol et au focus, maintien quand le pointeur passe sur le contenu, fermeture par Échap, persistance ; puis juger que le contenu ajouté est bien le contenu additionnel visé. | partiel |
+| Critère | Mécanismes routés / hors routes | Couverture | Pourquoi partielle | Ce qui manque | Vers « Couvert » |
+|---|---|---|---|---|---|
+| 8.7 | `probe-8-7-language-change-candidates` | partial | Repère les segments dont la langue détectée diverge du `lang` de l'ancêtre. | Les passages courts ou ambigus (noms propres, emprunts) ne se décident pas par détection de langue. | non |
+| 10.9 | `probe-10-9-visual-cue-inventory` | partial | Inventorie les indices de forme, taille et position dans les styles calculés, sans établir ce qui porte l'information. | Décider qu'une information n'est donnée que par la forme ou la position, ce qui demande lecture visuelle et contexte. | non |
+| 10.12 | `axe-10-12`, `gapfix-10-12` | partial | Axe repère certains styles d'espacement forcés ; la sonde injecte les quatre espacements requis mais ne relève que les débordements DOM. | Comparer le rendu en pixels avant et après l'injection pour détecter perte de contenu ou chevauchement ; Obscura ne fait pas cette comparaison aujourd'hui. | possible |
+| 10.13 | `probe-10-13-focus-hover-disclosure` | partial | Compare statiquement les sélecteurs CSS `:hover` et `:focus`, sans déclencher survol, focus ou Échap. | Tester l'apparition, le maintien sous le pointeur et la fermeture par Échap, puis juger que le contenu est bien celui qui est visé. | partiel |
 
 ## Thème 11 : formulaires
 
-| Critère | Mécanismes | Pourquoi partielle | Ce qui manque | Vers « Couvert » |
-|---|---|---|---|---|
-| 11.3 | `probe-11-3-visible-accessible-labels` (fail, review) | Groupe les champs par `autocomplete` ou `name` et compare les étiquettes de chaque groupe (`aria-label` en repli) ; ne compare pas l'étiquette visible au nom accessible d'un même champ. | Décider que deux champs ont « la même fonction » quand `autocomplete`/`name` ne le disent pas : jugement sémantique. | non |
-| 11.8 | `probe-11-8-list-grouping` (review) | Repère les listes longues sans `<optgroup label>`. | Décider que des items sont « de même nature » et que le regroupement est logique. | non |
-| 11.11 | `gapfix-11-11` (review) | Relève `aria-describedby`, `aria-invalid` et `role=alert` sur les erreurs de saisie. | Provoquer les erreurs, puis juger que la suggestion de correction est utile. | non |
+| Critère | Mécanismes routés / hors routes | Couverture | Pourquoi partielle | Ce qui manque | Vers « Couvert » |
+|---|---|---|---|---|---|
+| 11.3 | `probe-11-3-visible-accessible-labels` | partial | Groupe les champs par `autocomplete` ou `name` et compare les étiquettes du groupe, sans comparer le libellé visible au nom accessible du champ. | Décider que deux champs ont la même fonction quand `autocomplete`/`name` ne le précisent pas : jugement sémantique. | non |
+| 11.8 | `probe-11-8-list-grouping` | partial | Repère les listes longues sans `<optgroup label>`. | Décider que des items sont de même nature et que leur regroupement est logique. | non |
+| 11.11 | `gapfix-11-11` | partial | Repère `aria-describedby`, `aria-invalid` et `role=alert` liés aux erreurs de saisie, sans déclencher une erreur. | Provoquer les erreurs et juger si la suggestion de correction est utile. | non |
 
 ## Thème 12 : navigation
 
@@ -72,25 +77,30 @@ pages d'un même audit ; si l'échantillon est incomplet, un `Fail` observé
 directement est conservé et les autres résultats deviennent `NeedsReview`
 (#269, #270, `site_comparison.rs`).
 
-| Critère | Mécanismes | Pourquoi partielle | Ce qui manque | Vers « Couvert » |
-|---|---|---|---|---|
-| 12.1 | `axe-12-1` (fail), `site-12-1-navigation-systems` (fail, review) | Les règles axe sont mono-page (#256) ; la comparaison site ne voit que les pages crawlées. | Un crawl qui couvre l'ensemble de pages, et la décision qu'un menu, un plan du site ou une recherche est bien un « système de navigation ». | partiel |
-| 12.2 | `site-12-2-navigation-position` (fail, review) | Compare position et ordre du menu sur les pages crawlées (#270). | Même limite d'échantillon ; une variation volontaire (page d'accueil) relève du jugement. | partiel |
-| 12.4 | `axe-12-4` (fail), `site-12-4-sitemap-access` (fail, review) | Règles axe mono-page (#256) ; présence et place du lien « plan du site » sur les pages crawlées. | Couverture de tout l'ensemble de pages ; vérifier que la page cible est bien un plan du site à jour. | partiel |
-| 12.5 | `site-12-5-search-access` (fail, review) | Compare l'accès au champ de recherche sur les pages crawlées (#270). | Couverture de tout l'ensemble de pages. | partiel |
-| 12.8 | `axe-12-8` (review, plafonné #279), `probe-12-8-tab-order` (review) | `tabindex > 0` n'est qu'un indice ; la sonde compare la séquence de tabulation aux coordonnées. | Juger que l'ordre est « cohérent » au regard de la lecture visuelle, notamment en mise en page multicolonne. | non |
-| 12.9 | `probe-12-9-keyboard-trap` (review, fail), `probe-12-9-keydown-sweep` (fail), `probe-12-9-refocus-trap` (fail) | Tabulation répétée, balayage des `keydown` annulables et, après chargement, déplacement du focus vers le focusable suivant puis précédent pour repérer un refocus asynchrone (#802). | Le refocus n'est observé que pendant ~100 ms par élément et sur 40 focusables au plus ; la vraie touche Tab n'est pas simulée par Obscura ; la distinction avec une modale qui retient légitimement le focus reste humaine. | possible |
-| 12.10 | `probe-12-10-listener-inventory` (review), `probe-12-10-single-key-shortcuts` (review) | Inventorie les écouteurs `keydown`/`keypress` (#272) et les raccourcis à une touche. | Prouver qu'un raccourci est désactivable, reconfigurable ou actif seulement au focus : essai réel. | partiel |
-| 12.11 | `probe-12-11-supplemental-keyboard-access` (review) | Contrôle statique : inventorie les déclencheurs candidats (`aria-haspopup`, `aria-expanded`, `title`, `data-tooltip`, `role="tooltip"`) ; ne vérifie pas leur atteignabilité. | Tester au clavier l'atteignabilité du contenu, le déplacement vers lui et sa fermeture. | possible |
+| Critère | Mécanismes routés / hors routes | Couverture | Pourquoi partielle | Ce qui manque | Vers « Couvert » |
+|---|---|---|---|---|---|
+| 12.1 | Routé : `axe-12-1` ; hors routes : `site-12-1-navigation-systems` | partial | Axe ne couvre que la page (#256) ; la comparaison de site ne voit que les pages crawlées. | Un crawl exhaustif et la décision qu'un menu, un plan du site ou une recherche constitue un système de navigation. | partiel |
+| 12.2 | Hors routes : `site-12-2-navigation-position` | partial | Compare la position et l'ordre du menu uniquement sur les pages crawlées (#270). | Couvrir toutes les pages ; une variation volontaire (par exemple la page d'accueil) relève du jugement. | partiel |
+| 12.4 | Routé : `axe-12-4` ; hors routes : `site-12-4-sitemap-access` | partial | Axe ne couvre que la page (#256) ; la comparaison repère la présence et la place du lien vers le plan du site. | Couvrir toutes les pages et vérifier que la cible est un plan du site à jour. | partiel |
+| 12.5 | Hors routes : `site-12-5-search-access` | partial | Compare l'accès au champ de recherche uniquement sur les pages crawlées (#270). | Couvrir toutes les pages de l'audit. | partiel |
+| 12.8 | `axe-12-8`, `probe-12-8-tab-order` | partial | `tabindex > 0` n'est qu'un indice ; la sonde compare la séquence de tabulation aux coordonnées. | Juger si l'ordre est cohérent avec la lecture visuelle, notamment en mise en page multicolonne. | non (sonde traitée dans #802) |
+| 12.9 | `probe-12-9-keyboard-trap`, `probe-12-9-keydown-sweep`, `probe-12-9-refocus-trap` | partial | Vérifie les balayages `keydown` et le refocus asynchrone après chargement (#802), mais pas la vraie navigation Tab ; le refocus est borné à ~100 ms et 40 focusables. | Simuler la navigation Tab et distinguer un piège d'une modale qui retient légitimement le focus ; complétion bloquée par #264. | possible — #264 |
+| 12.10 | `probe-12-10-listener-inventory`, `probe-12-10-single-key-shortcuts` | partial | Inventorie les écouteurs `keydown`/`keypress` (#272) et les raccourcis à une touche. | Essayer si le raccourci est désactivable, reconfigurable ou limité au focus. | partiel |
+| 12.11 | `probe-12-11-supplemental-keyboard-access` | partial | Inventorie statiquement des déclencheurs candidats (`aria-haspopup`, `aria-expanded`, `title`, `data-tooltip`, `role="tooltip"`) sans vérifier leur atteignabilité. | Vérifier au clavier l'atteignabilité du contenu, son maintien et sa fermeture ; une sonde comportementale sous Obscura suffirait pour les cas reconnus, avec les limites décrites plus bas. | possible |
 
 ## Thème 13 : consultation
 
-| Critère | Mécanismes | Pourquoi partielle | Ce qui manque | Vers « Couvert » |
-|---|---|---|---|---|
-| 13.3 | `probe-13-3-document-download-inventory` (review) | Inventorie les téléchargements de documents bureautiques (extension d'URL, attribut `download` ou type MIME déclaré). | Analyser le document lui-même (balisage, titre, langue d'un PDF) ou trouver la version accessible signalée. | partiel |
-| 13.10 | `probe-13-10-listener-inventory` (review), `probe-13-10-gesture-alternatives` (review) | Inventorie les écouteurs pointeur multipoint, tracé et glisser (#272). | Prouver qu'une alternative à geste simple existe et fonctionne. | non |
-| 13.11 | `probe-13-11-listener-inventory` (review), `probe-13-11-pointer-cancellation` (review) | Repère les actions sur `mousedown`/`pointerdown`/`touchstart` (#272). | Prouver que l'action est annulable ou réversible : essai réel. | partiel |
-| 13.12 | `probe-13-12-listener-inventory` (review), `probe-13-12-motion-alternative` (review) | Repère `devicemotion`, `deviceorientation` et accéléromètre (#272). | Prouver qu'une alternative d'interface équivalente existe et que la détection de mouvement se désactive. | non |
+| Critère | Mécanismes routés / hors routes | Couverture | Pourquoi partielle | Ce qui manque | Vers « Couvert » |
+|---|---|---|---|---|---|
+| 13.3 | `probe-13-3-document-download-inventory` | partial | Inventorie les téléchargements de documents bureautiques (extension d'URL, attribut `download` ou type MIME déclaré). | Analyser le document lui-même (balisage, titre, langue d'un PDF) ou trouver la version accessible signalée. | partiel |
+| 13.10 | `probe-13-10-listener-inventory`, `probe-13-10-gesture-alternatives` | partial | Inventorie les écouteurs pointeur multipoint, tracé et glisser (#272), sans prouver l'équivalence d'une alternative. | Prouver qu'une alternative à geste simple existe et fonctionne. | non |
+| 13.11 | `probe-13-11-listener-inventory`, `probe-13-11-pointer-cancellation` | partial | Repère les actions sur `mousedown`/`pointerdown`/`touchstart` (#272), mais ne peut pas établir la réversibilité de l'action. | Essayer que l'action soit annulable ou réversible. | partiel |
+| 13.12 | `probe-13-12-listener-inventory`, `probe-13-12-motion-alternative` | partial | Repère `devicemotion`, `deviceorientation` et l'accéléromètre (#272). | Prouver qu'une alternative d'interface équivalente existe et que la détection de mouvement peut être désactivée. | non |
+
+Avec la définition actuelle de la checklist #799, les critères marqués `non`
+ne peuvent pas être cochés par une automatisation complète seule : le reste
+exige une décision humaine. Il faut redéfinir ce que signifie « Couvert » pour
+ces critères, ou les retirer de cette checklist.
 
 ## Sondes comportementales sous Obscura (#501)
 

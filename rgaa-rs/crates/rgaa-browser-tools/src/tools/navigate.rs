@@ -1,5 +1,5 @@
 use crate::ToolContext;
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext as RigToolContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -35,7 +35,7 @@ impl NavigateTool {
     }
 }
 
-impl PortableTool for NavigateTool {
+impl Tool for NavigateTool {
     const NAME: &str = "navigate";
     type Error = NavigateError;
     type Args = NavigateArgs;
@@ -49,7 +49,11 @@ impl PortableTool for NavigateTool {
         serde_json::to_value(schemars::schema_for!(NavigateArgs)).expect("valid schema")
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut RigToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         // The session is cloned because the lock is synchronous and cannot be
         // held across the await below.
         let mut session = self.ctx.session().lock().clone();

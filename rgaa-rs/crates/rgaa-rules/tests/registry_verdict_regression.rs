@@ -68,6 +68,10 @@ const REMOVED_RULES: &[(&str, &[&str])] = &[
     ("13.5", &["image-alt"]),
 ];
 
+/// #244 B5 : `region` / `landmark-one-main` ne prouvent pas l'échec d'un critère portant sur
+/// un ensemble de pages ; le verdict est plafonné à `review`.
+const NOW_REVIEW_CAPPED: &[&str] = &["12.1", "12.4"];
+
 /// Règles de la table d'avant qu'axe-core 4.9.1 ne contient pas : jamais levées, elles
 /// ne décidaient rien. `aria-tab-name` a quitté 7.1 avec #261 pour cette raison.
 const NOT_INJECTED: &[&str] = &["aria-tab-name"];
@@ -255,6 +259,14 @@ fn reviewed_mapping() -> Vec<Entry> {
             axe_rules: rules.iter().map(|rule| (*rule).into()).collect(),
             review_capped: false,
         });
+    }
+
+    for id in NOW_REVIEW_CAPPED {
+        let entry = mapping
+            .iter_mut()
+            .find(|entry| entry.criterion_id == *id)
+            .expect("reviewed cap must target a legacy criterion");
+        entry.review_capped = true;
     }
 
     // #263 / #279 : ordre de tabulation, indice plafonné à `review`.

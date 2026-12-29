@@ -15,7 +15,7 @@ use std::future::Future;
 use bytes::Bytes;
 use rgaa_core::LlmMode;
 use rig_core::http_client::{
-    self, HttpClientExt, LazyBody, MultipartForm, Request, ReqwestClient, Response,
+    self, DynHttpClient, HttpClientExt, LazyBody, MultipartForm, Request, Response,
     StreamingResponse,
 };
 use rig_core::wasm_compat::WasmCompatSend;
@@ -35,21 +35,21 @@ pub async fn count_model_calls<T>(work: impl Future<Output = T>) -> (T, u64) {
         .await
 }
 
-/// rig's own `reqwest` client (0.13, not the workspace's 0.12) that normalises
-/// list-shaped `message.content`.
-#[derive(Clone, Debug, Default)]
+/// Wraps rig's HTTP client to normalize list-shaped `message.content`.
+#[derive(Clone, Debug)]
 pub struct LlmHttpClient {
-    inner: ReqwestClient,
+    inner: DynHttpClient,
     mode: LlmMode,
 }
 
 impl LlmHttpClient {
     /// Wraps the HTTP backend with the resolved permission for model calls.
     #[must_use]
-    pub fn new(inner: ReqwestClient, mode: LlmMode) -> Self {
+    pub fn new(inner: DynHttpClient, mode: LlmMode) -> Self {
         Self { inner, mode }
     }
 
+    #[allow(clippy::result_large_err)]
     fn guard(&self) -> http_client::Result<()> {
         if self.mode.allows_model_calls() {
             Ok(())
@@ -165,7 +165,10 @@ mod tests {
     async fn concurrent_url_sessions_count_only_their_own_model_calls() {
         let run = |n| {
             count_model_calls(async move {
-                let client = LlmHttpClient::new(ReqwestClient::default(), LlmMode::Byok);
+                let client = LlmHttpClient::new(
+                    DynHttpClient::new(rig_reqwest::ReqwestClient::default()),
+                    LlmMode::Byok,
+                );
                 for _ in 0..n {
                     tokio::task::yield_now().await;
                     // Relative URI fails locally, after dispatch.

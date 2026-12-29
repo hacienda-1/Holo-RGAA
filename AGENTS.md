@@ -1,6 +1,6 @@
 # Rust Best Practices for AI Coding Agents
 
-Comprehensive rules for writing idiomatic, fast, and safe Rust code. Current for Rust 1.80+ (2024 edition).
+Comprehensive rules for writing idiomatic, fast, and safe Rust code. Current for Rust 1.97.1+ (2024 edition).
 
 ## Core Principles
 

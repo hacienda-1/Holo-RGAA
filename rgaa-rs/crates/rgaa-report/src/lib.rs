@@ -39,9 +39,9 @@ pub use auto_research::{
 pub use brand::{BrandLogo, CabinetBrand};
 pub use declaration::{
     environnements_depuis_preuves, environnements_en_texte, environnements_utilises,
-    environnements_utilises_avec_preuves, refuse_partial_declaration, render_declaration_fr,
-    render_declaration_fr_with_brand, DeclarationFrInput, NcEntry, TestEnvironment,
-    ECHANTILLON_NON_VALIDE_FR,
+    environnements_utilises_avec_preuves, gates_declaration_rgaa, refuse_partial_declaration,
+    render_declaration_fr, render_declaration_fr_with_brand, DeclarationFrInput, NcEntry,
+    TestEnvironment, ECHANTILLON_NON_VALIDE_FR,
 };
 pub use depot::url_canonique;
 #[cfg(feature = "pdf-native")]
@@ -595,6 +595,12 @@ pub fn compute_metrics(criteria: &[CriterionResult], referentiel: &Referentiel) 
     let new_metrics = compute_audit_metrics(&one_page);
     let etat_conformite = if !referentiel.taux_juridique {
         String::new()
+    } else if referentiel.retrograde_si_non_teste
+        && criteria
+            .iter()
+            .any(|criterion| criterion.status == CriterionStatus::NotTested)
+    {
+        "non conforme".to_string()
     } else if audit_incomplet {
         "incomplet".to_string()
     } else if taux_global >= referentiel.seuil_total {
@@ -703,6 +709,19 @@ mod tests {
         let low = vec![result("1.1", CriterionStatus::Fail)];
         let m = compute_metrics(&low, &RGAA_41);
         assert_eq!(m.etat_conformite, "non conforme");
+    }
+
+    #[test]
+    fn rgaa_41_retrograde_not_tested_to_non_conforme() {
+        let criteria = vec![
+            result("1.1", CriterionStatus::Pass),
+            result("1.2", CriterionStatus::NotTested),
+        ];
+
+        let metrics = compute_metrics(&criteria, &RGAA_41);
+
+        assert_eq!(metrics.etat_conformite, "non conforme");
+        assert_eq!(metrics.non_testes, 1);
     }
 
     #[test]
@@ -1021,7 +1040,7 @@ mod tests {
         let fr = compute_metrics(&criteria, &RGAA_41);
         assert_eq!(fr.taux_global, 100.0);
         assert!(fr.audit_incomplet);
-        assert_eq!(fr.etat_conformite, "incomplet");
+        assert_eq!(fr.etat_conformite, "non conforme");
 
         let ue = compute_metrics(&criteria, &UE);
         assert!(ue.audit_incomplet);

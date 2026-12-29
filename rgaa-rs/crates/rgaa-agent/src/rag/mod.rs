@@ -101,18 +101,21 @@ mod tests {
 
     #[tokio::test]
     async fn referentiel_search_tool_returns_documents_and_stats() {
-        use rig_core::tool::PortableTool;
+        use rig_core::tool::{Tool, ToolContext};
 
         let dir = TempDir::new().unwrap();
         let store = seeded_store(&dir).await;
         let tool = ReferentielSearchTool::new(store.reader(), FakeEmbedder);
 
         let output = tool
-            .call(ReferentielSearchArgs {
-                query: "alt text image".into(),
-                k: Some(2),
-                test_id: None,
-            })
+            .call(
+                &mut ToolContext::new(),
+                ReferentielSearchArgs {
+                    query: "alt text image".into(),
+                    k: Some(2),
+                    test_id: None,
+                },
+            )
             .await
             .unwrap();
 
@@ -125,18 +128,21 @@ mod tests {
 
     #[tokio::test]
     async fn referentiel_search_narrows_by_test_id() {
-        use rig_core::tool::PortableTool;
+        use rig_core::tool::{Tool, ToolContext};
 
         let dir = TempDir::new().unwrap();
         let store = seeded_store(&dir).await;
         let tool = ReferentielSearchTool::new(store.reader(), FakeEmbedder);
 
         let output = tool
-            .call(ReferentielSearchArgs {
-                query: "anything".into(),
-                k: Some(5),
-                test_id: Some("3.2.1".into()),
-            })
+            .call(
+                &mut ToolContext::new(),
+                ReferentielSearchArgs {
+                    query: "anything".into(),
+                    k: Some(5),
+                    test_id: Some("3.2.1".into()),
+                },
+            )
             .await
             .unwrap();
 
@@ -146,18 +152,21 @@ mod tests {
 
     #[tokio::test]
     async fn crawl_search_tool_returns_documents_and_stats() {
-        use rig_core::tool::PortableTool;
+        use rig_core::tool::{Tool, ToolContext};
 
         let dir = TempDir::new().unwrap();
         let store = seeded_store(&dir).await;
         let tool = CrawlSearchTool::new(store.reader(), FakeEmbedder);
 
         let output = tool
-            .call(CrawlSearchArgs {
-                query: "contact form missing label".into(),
-                k: None,
-                url: None,
-            })
+            .call(
+                &mut ToolContext::new(),
+                CrawlSearchArgs {
+                    query: "contact form missing label".into(),
+                    k: None,
+                    url: None,
+                },
+            )
             .await
             .unwrap();
 
@@ -168,7 +177,7 @@ mod tests {
 
     #[tokio::test]
     async fn empty_index_returns_empty_result_not_an_error() {
-        use rig_core::tool::PortableTool;
+        use rig_core::tool::{Tool, ToolContext};
 
         let dir = TempDir::new().unwrap();
         // A fresh store: both tables exist but are empty — exactly the
@@ -177,11 +186,14 @@ mod tests {
         let store = RagStore::open(dir.path().to_str().unwrap()).await.unwrap();
 
         let referentiel = ReferentielSearchTool::new(store.reader(), FakeEmbedder)
-            .call(ReferentielSearchArgs {
-                query: "anything".into(),
-                k: None,
-                test_id: None,
-            })
+            .call(
+                &mut ToolContext::new(),
+                ReferentielSearchArgs {
+                    query: "anything".into(),
+                    k: None,
+                    test_id: None,
+                },
+            )
             .await
             .unwrap();
         assert_eq!(referentiel.documents.len(), 0);
@@ -189,11 +201,14 @@ mod tests {
         assert_eq!(referentiel.stats.best_score, None);
 
         let crawl = CrawlSearchTool::new(store.reader(), FakeEmbedder)
-            .call(CrawlSearchArgs {
-                query: "anything".into(),
-                k: None,
-                url: None,
-            })
+            .call(
+                &mut ToolContext::new(),
+                CrawlSearchArgs {
+                    query: "anything".into(),
+                    k: None,
+                    url: None,
+                },
+            )
             .await
             .unwrap();
         assert_eq!(crawl.documents.len(), 0);

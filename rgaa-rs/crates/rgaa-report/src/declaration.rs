@@ -4,16 +4,20 @@
 //! comes from the metrics and the pack. Other countries get their own
 //! template from the UE 2018/1523 core.
 
+use std::collections::HashSet;
 use std::fmt::Write;
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use rgaa_analysis::Preuve;
-use rgaa_core::{AuditType, EtatEchantillon, Finding};
+use rgaa_core::{
+    AuditBundle, AuditType, Classification, CriterionResult, CriterionStatus, EtatEchantillon,
+    Finding,
+};
 use serde_json::Value;
 
 use crate::guard::{Contact, ContenuNonSoumis, Derogation, PageEchantillon};
 use crate::packs::{etat_fr, RECOURS_FR};
-use crate::{ReportError, SiteMetrics};
+use crate::{compute_metrics, verified_status_for, ReportError, SiteMetrics, RGAA_41};
 
 /// One test environment actually used during an audit, mirroring Ara's
 /// `TestEnvironment`. Every field is optional: an environment is declared only
@@ -281,6 +285,118 @@ pub(crate) fn echantillon_non_valide(etat: Option<EtatEchantillon>) -> bool {
         etat,
         Some(EtatEchantillon::Propose | EtatEchantillon::Perime)
     )
+}
+
+/// Gates of a signed RGAA declaration (#1058, decision 30): a complete audit
+/// of every sampled page, no blocking error, every criterion verified and every
+/// non-deterministic one decided by a person. Returns the metrics and the
+/// non-conformities the declaration must list.
+///
+/// # Errors
+///
+/// Returns [`ReportError::InvalidInput`] naming the first gate that fails.
+pub fn gates_declaration_rgaa(
+    bundle: &AuditBundle,
+) -> Result<(SiteMetrics, Vec<NcEntry>), ReportError> {
+    refuse_partial_declaration(bundle.config.audit_type)?;
+    let refus = |motif: String| Err(ReportError::invalid_input(motif));
+    if bundle.audit_complete != Some(true) {
+        return refus("audit incomplet ou sans état de complétude".into());
+    }
+    if bundle.summary.errors > 0
+        || bundle.pages.is_empty()
+        || bundle
+            .pages
+            .iter()
+            .any(|page| !page.completed || !page.errors.is_empty())
+    {
+        return refus("erreurs bloquantes : aucune page ou une page en erreur".into());
+    }
+    let attendus = bundle.config.audit_type.criterion_ids();
+    for page in &bundle.pages {
+        let evalues: HashSet<&str> = page
+            .criteria
+            .iter()
+            .chain(&bundle.site_criteria)
+            .map(|c| c.criterion_id.as_str())
+            .collect();
+        if let Some(absent) = attendus.iter().find(|id| !evalues.contains(id.as_str())) {
+            return refus(format!("critère {absent} non évalué sur {}", page.url));
+        }
+    }
+    let criteres: Vec<CriterionResult> = bundle
+        .pages
+        .iter()
+        .flat_map(|page| &page.criteria)
+        .chain(&bundle.site_criteria)
+        .cloned()
+        .collect();
+    for critere in &criteres {
+        if verified_status_for(critere).is_none() {
+            return refus(format!("critère {} non vérifié", critere.criterion_id));
+        }
+        if critere.classification != Classification::Deterministe
+            && critere.review_events.is_empty()
+        {
+            return refus(format!(
+                "critère {} sans validation humaine",
+                critere.criterion_id
+            ));
+        }
+    }
+    // Each failing page needs its own proof; a site criterion (`None`) has no page.
+    let echoue = |c: &&CriterionResult| verified_status_for(c) == Some(CriterionStatus::Fail);
+    let non_conformes: IndexSet<(Option<&str>, &str)> = bundle
+        .pages
+        .iter()
+        .flat_map(|page| {
+            page.criteria
+                .iter()
+                .filter(echoue)
+                .map(|c| (Some(page.url.as_str()), c.criterion_id.as_str()))
+        })
+        .chain(
+            bundle
+                .site_criteria
+                .iter()
+                .filter(echoue)
+                .map(|c| (None, c.criterion_id.as_str())),
+        )
+        .collect();
+    let mut entrees: IndexMap<(&str, &str), NcEntry> = IndexMap::new();
+    let mut prouvees: HashSet<(Option<&str>, &str)> = HashSet::new();
+    for finding in bundle
+        .findings
+        .iter()
+        .chain(bundle.pages.iter().flat_map(|page| &page.findings))
+    {
+        let Some(id) = finding
+            .criterion_id
+            .as_ref()
+            .filter(|q| q.referential() == "rgaa")
+            .map(|q| q.id())
+        else {
+            continue;
+        };
+        let cles = [(Some(finding.url.as_str()), id), (None, id)];
+        if !cles.iter().any(|cle| non_conformes.contains(cle)) {
+            continue;
+        }
+        if let Some(entree) = NcEntry::from_finding(finding) {
+            prouvees.extend(cles);
+            entrees.entry((&finding.url, &finding.id)).or_insert(entree);
+        }
+    }
+    if let Some((page, id)) = non_conformes.iter().find(|cle| !prouvees.contains(*cle)) {
+        return refus(format!(
+            "non-conformité {id} ({}) sans intitulé, preuve et recommandation",
+            page.unwrap_or("site")
+        ));
+    }
+    Ok((
+        compute_metrics(&criteres, &RGAA_41),
+        entrees.into_values().collect(),
+    ))
 }
 
 /// Everything the French template needs, nothing it doesn't.
@@ -619,6 +735,105 @@ mod tests {
             schema_pluriannuel_url: Some("https://example.test/schema"),
             plan_action_url: Some("https://example.test/plan"),
         }
+    }
+
+    fn bundle_complet() -> AuditBundle {
+        let criteres: Vec<Value> = AuditType::Complet
+            .criterion_ids()
+            .into_iter()
+            .map(|id| {
+                serde_json::json!({
+                    "criterion_id": id, "title": "t", "classification": Classification::Deterministe,
+                    "status": CriterionStatus::Pass, "violations": [], "confidence": null,
+                    "justification": null, "source": "axe-core",
+                    "evidence": [rgaa_core::EvidenceRef::new("dom", "abc123")],
+                })
+            })
+            .collect();
+        let mut bundle = AuditBundle::new("a", "https://example.test/", Default::default());
+        bundle.audit_complete = Some(true);
+        bundle.pages.push(rgaa_core::PageAudit {
+            page_id: "P01".into(),
+            url: "https://example.test/".into(),
+            title: None,
+            criteria: serde_json::from_value(Value::Array(criteres)).expect("critères"),
+            findings: Vec::new(),
+            errors: Vec::new(),
+            completed: true,
+            duration_ms: 1,
+        });
+        bundle
+    }
+
+    #[test]
+    fn les_gates_de_la_decision_30_ferment_la_declaration() {
+        let (metrics, ncs) = gates_declaration_rgaa(&bundle_complet()).expect("complet");
+        assert_eq!((metrics.non_testes, ncs.len()), (0, 0));
+
+        let refuse = |modifier: fn(&mut AuditBundle), motif: &str| {
+            let mut bundle = bundle_complet();
+            modifier(&mut bundle);
+            let erreur = gates_declaration_rgaa(&bundle)
+                .err()
+                .expect(motif)
+                .to_string();
+            assert!(erreur.contains(motif), "{erreur}");
+        };
+        refuse(|b| b.audit_complete = None, "incomplet");
+        refuse(|b| b.pages[0].completed = false, "erreurs bloquantes");
+        refuse(
+            |b| {
+                b.pages[0].criteria.pop();
+            },
+            "non évalué",
+        );
+        refuse(
+            |b| b.pages[0].criteria[0].status = CriterionStatus::NeedsReview,
+            "non vérifié",
+        );
+        refuse(
+            |b| b.pages[0].criteria[0].classification = Classification::IaAssiste,
+            "sans validation humaine",
+        );
+        refuse(
+            |b| b.pages[0].criteria[0].status = CriterionStatus::Fail,
+            "sans intitulé, preuve",
+        );
+        // A proof from another referential or another page does not count.
+        refuse(
+            |b| {
+                b.pages[0].criteria[0].status = CriterionStatus::Fail;
+                let mut ailleurs = proved_finding();
+                ailleurs.criterion_id = "rgaa:1.1".parse().ok();
+                b.findings.push(ailleurs);
+                let mut eaa = proved_finding();
+                eaa.url = b.pages[0].url.clone();
+                eaa.criterion_id = "eaa:1.1".parse().ok();
+                b.findings.push(eaa);
+            },
+            "sans intitulé, preuve",
+        );
+    }
+
+    #[test]
+    fn chaque_page_en_echec_exige_sa_propre_preuve() {
+        let mut bundle = bundle_complet();
+        let premiere = bundle.pages[0].url.clone();
+        let mut seconde = bundle.pages[0].clone();
+        seconde.page_id = "P02".into();
+        seconde.url = "https://example.test/autre".into();
+        bundle.pages.push(seconde);
+        bundle.pages[0].criteria[0].status = CriterionStatus::Fail;
+        bundle.pages[1].criteria[0].status = CriterionStatus::Fail;
+        let mut finding = proved_finding();
+        finding.url = premiere;
+        finding.criterion_id = "rgaa:1.1".parse().ok();
+        bundle.findings.push(finding);
+
+        let erreur = gates_declaration_rgaa(&bundle)
+            .err()
+            .expect("la seconde page n'a pas de preuve");
+        assert!(erreur.to_string().contains("https://example.test/autre"));
     }
 
     /// A rendered declaration built from the same fixtures the other tests use.

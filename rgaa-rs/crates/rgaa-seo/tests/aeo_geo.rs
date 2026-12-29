@@ -2,7 +2,7 @@
 
 use rgaa_core::{AuditDomain, AuditResult, DomainObservation, DomainObservationState};
 use rgaa_seo::aeo_geo::{
-    importer_csv, importer_json, markdown, observed_visibility, poids, score_global,
+    html, importer_csv, importer_json, markdown, observed_visibility, poids, score_global,
     technical_readiness, Etat, Snapshot,
 };
 use sha2::{Digest, Sha256};
@@ -274,4 +274,32 @@ fn import_robuste_et_mention_en_mot_entier() {
         {"assistant":"claude","date":"2026-12-01","prompt":"p","reponse":"Voir monexemple.fr ou exemplesite"}]}"#;
     let s = importer_json(SITE, faux).unwrap();
     assert_eq!(observed_visibility(&s, Some("Exemple")).mentions, 0);
+}
+
+/// Rapport HTML client : les deux scores côte à côte, et un texte importé ne devient jamais
+/// du balisage.
+#[test]
+fn le_rapport_html_pose_les_deux_scores_et_echappe_l_import() {
+    let import = r#"{"version_schema": 1, "observations": [
+      {"assistant": "claude", "date": "2026-12-01", "prompt": "p", "reponse": "r",
+       "modele": "<script>alert(1)</script>", "urls_citees": ["https://www.exemple.fr/"]}
+    ]}"#;
+    let s = score_global(
+        &observations_seo(),
+        importer_json(SITE, import.as_bytes()).unwrap(),
+        None,
+    );
+    let h = html(&s);
+    assert!(h.starts_with("<section><h2>Score AEO/GEO</h2>"));
+    assert!(h.contains(
+        "<tr><th scope=\"row\">technical_readiness</th><td>75/100</td><td>75/100 sur 4 axes évalués sur 5</td></tr>"
+    ));
+    assert!(h.contains(
+        "<tr><th scope=\"row\">observed_visibility</th><td>100/100</td><td>100/100 sur 1 assistants évalués sur 6</td></tr>"
+    ));
+    assert!(h.contains("sans effet sur le score RGAA"));
+    assert!(h.contains("<caption>Visibilité par modele</caption>"));
+    assert!(h.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert!(!h.contains("<script>"));
+    assert!(h.contains(&s.snapshot.empreinte));
 }

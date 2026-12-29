@@ -10,6 +10,23 @@ use crate::{
 
 pub const CURRENT_SCHEMA_VERSION: &str = "1.0";
 
+/// Adds the audited page URL to each plugin proof before page proofs are flattened into a bundle.
+#[must_use]
+pub fn preuves_plugins_pour_page(
+    preuves: Vec<serde_json::Value>,
+    page_url: &str,
+) -> Vec<serde_json::Value> {
+    preuves
+        .into_iter()
+        .map(|mut preuve| {
+            if let Some(fields) = preuve.as_object_mut() {
+                fields.insert("page_url".into(), page_url.into());
+            }
+            preuve
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AuditConfig {
     pub max_pages: usize,
@@ -350,7 +367,12 @@ impl From<&CrawlConfig> for AuditConfig {
 impl TryFrom<AuditResult> for AuditBundle {
     type Error = RgaaError;
 
+    // A legacy multi-page result cannot safely infer which page owns an untagged proof.
     fn try_from(result: AuditResult) -> Result<Self, Self::Error> {
+        let single_page_url = match result.pages.as_slice() {
+            [page] => Some(page.url.clone()),
+            _ => None,
+        };
         let mut findings = Vec::new();
         let mut non_conformities = Vec::new();
         let mut page_audits = Vec::with_capacity(result.pages.len());
@@ -460,7 +482,10 @@ impl TryFrom<AuditResult> for AuditBundle {
                 .unwrap_or_default(),
             findings,
             non_conformities,
-            preuves_plugins: result.preuves_plugins,
+            preuves_plugins: match single_page_url {
+                Some(page_url) => preuves_plugins_pour_page(result.preuves_plugins, &page_url),
+                None => result.preuves_plugins,
+            },
             checkpoints: Vec::new(),
             summary: AuditSummary {
                 total_pages: page_count,
@@ -760,10 +785,80 @@ mod tests {
     #[test]
     fn plugin_proofs_of_the_audit_reach_the_bundle() {
         let mut result = sample_audit_result();
+        result.pages[0].url = "https://example.test/page".into();
         let preuve = serde_json::json!({"plugin": "echo", "empreinte_entree": "abc"});
         result.preuves_plugins = vec![preuve.clone()];
         let bundle = AuditBundle::try_from(result).unwrap();
-        assert_eq!(bundle.preuves_plugins, vec![preuve]);
+        assert_eq!(
+            bundle.preuves_plugins,
+            vec![serde_json::json!({
+                "plugin": "echo", "empreinte_entree": "abc", "page_url": "https://example.test/page"
+            })]
+        );
+        assert_eq!(preuve.get("page_url"), None);
+    }
+
+    #[test]
+    fn legacy_plugin_proofs_without_page_url_still_deserialize() {
+        let mut bundle = AuditBundle::new(
+            "audit-legacy",
+            "https://example.com",
+            AuditConfig::default(),
+        );
+        bundle.preuves_plugins = vec![serde_json::json!({"plugin": "echo"})];
+        let json = serde_json::to_value(&bundle).unwrap();
+        bundle = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            bundle.preuves_plugins,
+            vec![serde_json::json!({"plugin": "echo"})]
+        );
+    }
+
+    #[test]
+    fn legacy_multi_page_plugin_proofs_are_not_assigned_to_the_audit_url() {
+        let mut result = sample_audit_result();
+        let page = result.pages[0].clone();
+        result.pages.push(page);
+        result.preuves_plugins = vec![serde_json::json!({"plugin": "echo"})];
+
+        let bundle = AuditBundle::try_from(result).unwrap();
+
+        assert_eq!(
+            bundle.preuves_plugins,
+            vec![serde_json::json!({"plugin": "echo"})]
+        );
+    }
+
+    #[test]
+    fn plugin_proofs_keep_their_page_when_flattened() {
+        let proofs = [
+            (
+                "https://example.com/a",
+                serde_json::json!({"plugin": "contrast"}),
+            ),
+            (
+                "https://example.com/b",
+                serde_json::json!({"plugin": "images"}),
+            ),
+        ]
+        .into_iter()
+        .flat_map(|(url, proof)| preuves_plugins_pour_page(vec![proof], url))
+        .collect::<Vec<_>>();
+        assert_eq!(proofs[0]["page_url"], "https://example.com/a");
+        assert_eq!(proofs[1]["page_url"], "https://example.com/b");
+    }
+
+    #[test]
+    fn plugin_proof_page_url_is_authoritative() {
+        let proofs = preuves_plugins_pour_page(
+            vec![serde_json::json!({
+                "plugin": "echo",
+                "page_url": "https://example.com/other"
+            })],
+            "https://example.com/current",
+        );
+
+        assert_eq!(proofs[0]["page_url"], "https://example.com/current");
     }
 
     #[test]

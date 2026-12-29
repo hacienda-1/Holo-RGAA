@@ -79,6 +79,8 @@ fn report_renders_each_format_without_failing() {
             input: bundle_path.clone(),
             marque: None,
             pdf: None,
+            aeo_observations: None,
+            aeo_marque: None,
         };
         assert_eq!(
             report::run(args).unwrap(),
@@ -97,9 +99,30 @@ fn report_rejects_invalid_bundle_as_invalid_input() {
         input: path,
         marque: None,
         pdf: None,
+        aeo_observations: None,
+        aeo_marque: None,
     };
     let error = report::run(args).expect_err("invalid bundle");
     assert_eq!(error.exit_code(), 2);
+}
+
+#[test]
+fn report_rejects_aeo_brand_without_observations() {
+    let path = temp_path("bundle.json");
+    write_json(&path, &sample_bundle(0, 0));
+    let error = report::run(ReportArgs {
+        common: common(),
+        input: path,
+        marque: None,
+        pdf: None,
+        aeo_observations: None,
+        aeo_marque: Some("Exemple".into()),
+    })
+    .expect_err("AEO brand requires observations");
+    assert_eq!(error.exit_code(), 2);
+    assert!(error
+        .to_string()
+        .contains("--aeo-marque nécessite --aeo-observations"));
 }
 
 #[test]
@@ -109,6 +132,8 @@ fn report_missing_file_is_execution_error() {
         input: PathBuf::from("/nonexistent/bundle.json"),
         marque: None,
         pdf: None,
+        aeo_observations: None,
+        aeo_marque: None,
     };
     let error = report::run(args).expect_err("missing file");
     assert_eq!(error.exit_code(), 3);

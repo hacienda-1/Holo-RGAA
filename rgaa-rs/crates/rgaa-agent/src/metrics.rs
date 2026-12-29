@@ -12,9 +12,8 @@
 //! observation per criterion, parent of rig's own `gen_ai` model-call spans.
 
 use rig_agent::agent::{Agent, PromptResponse};
-use rig_agent::completion::{Prompt, PromptError};
-use rig_core::message::{AssistantContent, Message, ReasoningContent};
-use std::future::IntoFuture;
+use rig_agent::completion::PromptError;
+use rig_core::message::{AssistantContent, Message};
 use std::time::{Duration, Instant};
 use tracing::Instrument;
 
@@ -34,15 +33,10 @@ pub fn capture_thinking(response: &PromptResponse, enabled: bool) -> Vec<String>
         .content
         .iter()
         .filter_map(|content| match content {
-            AssistantContent::Reasoning(reasoning) => Some(reasoning),
-            _ => None,
-        })
-        .flat_map(|reasoning| reasoning.content.iter())
-        .filter_map(|content| match content {
-            ReasoningContent::Text { text, .. } | ReasoningContent::Summary(text) => {
-                Some(text.clone())
+            AssistantContent::Reasoning(reasoning) if !reasoning.redacted => {
+                Some(reasoning.text.clone())
             }
-            ReasoningContent::Encrypted(_) | ReasoningContent::Redacted { .. } => None,
+            _ => None,
         })
         .collect()
 }
@@ -72,9 +66,9 @@ impl CallMetrics {
         let tool_calls = response
             .messages
             .iter()
-            .flatten()
             .map(|m| match m {
-                Message::Assistant { content, .. } => content
+                Message::Assistant(assistant) => assistant
+                    .content
                     .iter()
                     .filter(|c| matches!(c, AssistantContent::ToolCall(_)))
                     .count() as u64,
@@ -82,9 +76,9 @@ impl CallMetrics {
             })
             .sum();
         Self::from_parts(
-            response.usage.input_tokens,
-            response.usage.output_tokens,
-            response.usage.total_tokens,
+            response.usage.input_tokens.unwrap_or_default(),
+            response.usage.output_tokens.unwrap_or_default(),
+            response.usage.total_tokens.unwrap_or_default(),
             response.completion_calls.len() as u64,
             tool_calls,
             elapsed,
@@ -216,7 +210,7 @@ pub async fn measured_prompt(
     tier: &str,
     prompt: &str,
     criteria: &str,
-) -> Result<String, PromptError> {
+) -> Result<String, Box<PromptError>> {
     measured_prompt_with_diagnostics(agent, tier, prompt, criteria, false)
         .await
         .map(|(output, _)| output)
@@ -229,19 +223,19 @@ pub async fn measured_prompt_with_metrics(
     tier: &str,
     prompt: &str,
     criteria: &str,
-) -> (Result<String, PromptError>, CallMetrics) {
+) -> (Result<String, Box<PromptError>>, CallMetrics) {
     let started = Instant::now();
-    match agent.prompt(prompt).extended_details().await {
+    match agent.prompt(prompt).await {
         Ok(response) => {
             let metrics = CallMetrics::from_response(&response, started.elapsed());
             metrics.emit_ok(criteria, tier);
-            (Ok(response.output), metrics)
+            (Ok(response.output()), metrics)
         }
         Err(e) => {
             let elapsed = started.elapsed();
             emit_error(criteria, tier, elapsed);
             let metrics = CallMetrics::from_parts(0, 0, 0, 0, 0, elapsed);
-            (Err(e), metrics)
+            (Err(Box::new(e)), metrics)
         }
     }
 }
@@ -255,22 +249,17 @@ pub async fn measured_prompt_with_diagnostics(
     prompt: &str,
     criteria: &str,
     capture_thinking: bool,
-) -> Result<(String, Vec<String>), PromptError> {
+) -> Result<(String, Vec<String>), Box<PromptError>> {
     let started = Instant::now();
     let span = criterion_span(criteria, tier);
-    let result = agent
-        .prompt(prompt)
-        .extended_details()
-        .into_future()
-        .instrument(span.clone())
-        .await;
+    let result = agent.prompt(prompt).run().instrument(span.clone()).await;
     match result {
         Ok(response) => {
             let metrics = CallMetrics::from_response(&response, started.elapsed());
             metrics.record_on(&span);
             metrics.emit_ok(criteria, tier);
             let thinking = self::capture_thinking(&response, capture_thinking);
-            Ok((response.output, thinking))
+            Ok((response.output(), thinking))
         }
         Err(e) => {
             let elapsed = started.elapsed();
@@ -280,7 +269,7 @@ pub async fn measured_prompt_with_diagnostics(
                 u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
             );
             emit_error(criteria, tier, elapsed);
-            Err(e)
+            Err(Box::new(e))
         }
     }
 }
@@ -291,27 +280,25 @@ mod tests {
 
     #[test]
     fn thinking_capture_is_opt_in_and_separate_from_output() {
-        let response =
-            PromptResponse::new("{\"verdict\":\"pass\"}", rig_core::completion::Usage::new())
-                .with_content(vec![
-                    AssistantContent::Reasoning(rig_core::message::Reasoning {
-                        id: None,
-                        content: vec![
-                            ReasoningContent::Text {
-                                text: "private draft".into(),
-                                signature: None,
-                            },
-                            ReasoningContent::Redacted {
-                                data: "opaque".into(),
-                            },
-                        ],
-                    }),
-                    AssistantContent::text("{\"verdict\":\"pass\"}"),
-                ]);
+        let mut response =
+            PromptResponse::new("{\"verdict\":\"pass\"}", rig_core::completion::Usage::new());
+        response.content = vec![
+            AssistantContent::Reasoning(rig_core::message::Reasoning {
+                text: "private draft".into(),
+                redacted: false,
+                native: None,
+            }),
+            AssistantContent::Reasoning(rig_core::message::Reasoning {
+                text: "opaque".into(),
+                redacted: true,
+                native: None,
+            }),
+            AssistantContent::text("{\"verdict\":\"pass\"}"),
+        ];
 
         assert!(capture_thinking(&response, false).is_empty());
         assert_eq!(capture_thinking(&response, true), ["private draft"]);
-        assert_eq!(response.output, "{\"verdict\":\"pass\"}");
+        assert_eq!(response.output(), "{\"verdict\":\"pass\"}");
     }
 
     /// Collects every field recorded on spans, by name, as debug text.

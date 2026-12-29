@@ -2,7 +2,7 @@ use crate::egress::{public_http_url, PublicResolver};
 use crate::error::SpiderError;
 use crate::types::{CrawlSiteArgs, CrawlSiteOutput, CrawlStats, PageSummary};
 use futures::StreamExt;
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
 use spider::client::redirect::Policy;
 use spider::configuration::RedirectPolicy;
@@ -93,7 +93,7 @@ impl CrawlBodyLimit {
                     io::Error::other("decoded response exceeds crawler byte limit")
                 })?;
                 crawl_remaining
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |budget| {
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |budget| {
                         budget.checked_sub(chunk.len())
                     })
                     .map_err(|_| io::Error::other("crawl exceeds decoded byte budget"))?;
@@ -186,7 +186,7 @@ impl Default for SpiderTool {
     }
 }
 
-impl PortableTool for SpiderTool {
+impl Tool for SpiderTool {
     const NAME: &'static str = "crawl_site";
     type Error = SpiderError;
     type Args = CrawlSiteArgs;
@@ -204,7 +204,11 @@ impl PortableTool for SpiderTool {
         serde_json::to_value(schemars::schema_for!(CrawlSiteArgs)).expect("valid schema")
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let start = std::time::Instant::now();
         let max_pages = args.max_pages.unwrap_or(20);
         let max_depth = args.max_depth.unwrap_or(3);
