@@ -1,11 +1,12 @@
 use crate::evidence::{EvidenceArtifact, EvidenceRef, EvidenceStore};
 use crate::ObscuraError;
 use base64::Engine;
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use tokio::net::TcpStream;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::{tungstenite::Message, MaybeTlsStream, WebSocketStream};
 
 const MAX_STEP_ATTEMPTS: usize = 3;
 const CDP_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -194,7 +195,13 @@ impl GuidedTest {
                 break;
             }
             let action: GuidedAction = step.clone().into();
-            result.action_trace.push(action.clone());
+            result.action_trace.push(match &action {
+                GuidedAction::FillRef { reference, .. } => GuidedAction::FillRef {
+                    reference: reference.clone(),
+                    value: "[REDACTED]".into(),
+                },
+                other => other.clone(),
+            });
             match execute_bounded(executor, &action).await {
                 Ok(observation) => {
                     result.completed_steps += 1;
@@ -357,14 +364,30 @@ fn reason_for(error: &ObscuraError) -> TerminationReason {
     }
 }
 
+fn url_origin(value: &str) -> Option<String> {
+    url::Url::parse(value)
+        .ok()
+        .map(|url| url.origin().ascii_serialization())
+}
+
+fn same_origin(url: &str, expected: &str) -> bool {
+    url_origin(url).as_deref() == Some(expected)
+}
+
 /// Rejeu d'un état de page (#514) : étapes guidées, puis axe-core sur l'état atteint.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct StateReplayRequest {
     pub steps: Vec<GuidedStep>,
     /// Appliqué avant les étapes et de nouveau avant axe-core.
     pub viewport: Option<(u32, u32)>,
     /// Sélecteur de la cible, compté dans l'état rejoué.
     pub target_selector: Option<String>,
+    /// Indices d'accessibilité utilisés si le sélecteur a changé.
+    pub target_role: Option<String>,
+    pub target_name: Option<String>,
+    /// Request headers used only for requests to the reference origin.
+    pub auth_origins: Vec<String>,
+    pub auth_headers: HashMap<String, String>,
     /// Budget du rejeu, borné dans la session pour que l'onglet soit toujours
     /// fermé ; au-delà, le rejeu se termine en `Timeout`. `None` : sans borne.
     pub timeout: Option<std::time::Duration>,
@@ -379,6 +402,15 @@ pub struct StateReplay {
     pub findings: Vec<rgaa_core::Finding>,
     /// Éléments de l'état rejoué qui répondent à `target_selector`.
     pub target_matches: usize,
+    /// Candidats AX uniques, reliés à un sélecteur CSS dans l'état rejoué.
+    pub target_elements: Vec<StateReplayTarget>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct StateReplayTarget {
+    pub selector: String,
+    pub role: Option<String>,
+    pub name: Option<String>,
 }
 
 pub(crate) struct ObscuraGuidedExecutor<'a> {
@@ -389,6 +421,8 @@ pub(crate) struct ObscuraGuidedExecutor<'a> {
     current_url: Option<String>,
     accessibility_refs: HashMap<String, u64>,
     eaa_probes: bool,
+    auth_origins: Vec<String>,
+    auth_headers: HashMap<String, String>,
 }
 
 impl<'a> ObscuraGuidedExecutor<'a> {
@@ -398,6 +432,19 @@ impl<'a> ObscuraGuidedExecutor<'a> {
         &mut self,
         request: &StateReplayRequest,
     ) -> Result<StateReplay, ObscuraError> {
+        self.auth_origins = request
+            .auth_origins
+            .iter()
+            .filter_map(|url| url_origin(url))
+            .collect();
+        self.auth_headers.clone_from(&request.auth_headers);
+        if !self.auth_headers.is_empty() {
+            self.send(
+                "Fetch.enable",
+                serde_json::json!({"patterns": [{"urlPattern": "*", "requestStage": "Request"}]}),
+            )
+            .await?;
+        }
         self.apply_viewport(request.viewport).await?;
         let test = GuidedTest {
             id: "state-replay".into(),
@@ -409,10 +456,16 @@ impl<'a> ObscuraGuidedExecutor<'a> {
         };
         let run = test.run(self, None).await?;
         if run.terminated_reason != TerminationReason::Completed {
+            if !self.auth_headers.is_empty() {
+                self.send("Fetch.disable", serde_json::json!({})).await?;
+            }
             return Ok(StateReplay {
                 run,
                 ..Default::default()
             });
+        }
+        if !self.auth_headers.is_empty() {
+            self.send("Fetch.disable", serde_json::json!({})).await?;
         }
         self.apply_viewport(request.viewport).await?;
         let final_url = self
@@ -432,12 +485,86 @@ impl<'a> ObscuraGuidedExecutor<'a> {
             Some(selector) => self.count_matches(selector).await?,
             None => 0,
         };
+        let target_elements = self
+            .target_elements(
+                request.target_role.as_deref(),
+                request.target_name.as_deref(),
+            )
+            .await?;
         Ok(StateReplay {
             run,
             final_url: Some(final_url),
             findings,
             target_matches,
+            target_elements,
         })
+    }
+
+    async fn target_elements(
+        &mut self,
+        role: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<Vec<StateReplayTarget>, ObscuraError> {
+        if role.is_none_or(str::is_empty) && name.is_none_or(str::is_empty) {
+            return Ok(Vec::new());
+        }
+        self.send("Accessibility.enable", serde_json::json!({}))
+            .await?;
+        self.send("DOM.enable", serde_json::json!({})).await?;
+        let tree = self
+            .send("Accessibility.getFullAXTree", serde_json::json!({}))
+            .await?;
+        let nodes = tree.get("nodes").and_then(serde_json::Value::as_array);
+        let mut targets = Vec::new();
+        for node in nodes.into_iter().flatten() {
+            let node_role = node
+                .pointer("/role/value")
+                .and_then(serde_json::Value::as_str);
+            let node_name = node
+                .pointer("/name/value")
+                .and_then(serde_json::Value::as_str);
+            let matches = role.is_none_or(|wanted| {
+                node_role.is_some_and(|value| value.trim().eq_ignore_ascii_case(wanted.trim()))
+            }) && name.is_none_or(|wanted| {
+                node_name.is_some_and(|value| value.trim().eq_ignore_ascii_case(wanted.trim()))
+            });
+            let Some(backend_id) = node
+                .get("backendDOMNodeId")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|_| matches)
+            else {
+                continue;
+            };
+            let resolved = self
+                .send(
+                    "DOM.resolveNode",
+                    serde_json::json!({"backendNodeId": backend_id}),
+                )
+                .await?;
+            let Some(object_id) = resolved
+                .pointer("/object/objectId")
+                .and_then(serde_json::Value::as_str)
+            else {
+                continue;
+            };
+            let result = self.send("Runtime.callFunctionOn", serde_json::json!({
+                "objectId": object_id,
+                "functionDeclaration": "function(){let e=this,p=[];while(e&&e.nodeType===1){let n=e.tagName.toLowerCase(),i=1;for(let s=e;s=s.previousElementSibling;)if(s.tagName===e.tagName)i++;p.unshift(n+':nth-of-type('+i+')');e=e.parentElement}let s=p.join(' > ');return document.querySelectorAll(s).length===1&&document.querySelector(s)===this?s:null}",
+                "returnByValue": true
+            })).await?;
+            if let Some(selector) = result
+                .pointer("/result/value")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                targets.push(StateReplayTarget {
+                    selector: selector.to_owned(),
+                    role: node_role.map(str::to_owned),
+                    name: node_name.map(str::to_owned),
+                });
+            }
+        }
+        Ok(targets)
     }
 
     async fn apply_viewport(&mut self, viewport: Option<(u32, u32)>) -> Result<(), ObscuraError> {
@@ -536,6 +663,8 @@ impl<'a> ObscuraGuidedExecutor<'a> {
             current_url: None,
             accessibility_refs: HashMap::new(),
             eaa_probes,
+            auth_origins: Vec::new(),
+            auth_headers: HashMap::new(),
         })
     }
 
@@ -550,13 +679,94 @@ impl<'a> ObscuraGuidedExecutor<'a> {
         method: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, ObscuraError> {
-        tokio::time::timeout(
-            CDP_COMMAND_TIMEOUT,
-            crate::ObscuraBridge::cdp_send_session(&mut self.ws, &self.session_id, method, params),
-        )
-        .await
-        .map_err(|_| ObscuraError::Timeout(format!("CDP command {method} timed out")))?
-        .map_err(crate::ObscuraBridge::classify_error)
+        if self.auth_headers.is_empty() {
+            return tokio::time::timeout(
+                CDP_COMMAND_TIMEOUT,
+                crate::ObscuraBridge::cdp_send_session(
+                    &mut self.ws,
+                    &self.session_id,
+                    method,
+                    params,
+                ),
+            )
+            .await
+            .map_err(|_| ObscuraError::Timeout(format!("CDP command {method} timed out")))?
+            .map_err(crate::ObscuraBridge::classify_error);
+        }
+        let id =
+            crate::ObscuraBridge::cdp_issue(&mut self.ws, method, params, Some(&self.session_id))
+                .await
+                .map_err(crate::ObscuraBridge::classify_error)?;
+        let deadline = tokio::time::Instant::now() + CDP_COMMAND_TIMEOUT;
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(ObscuraError::Timeout(format!(
+                    "CDP command {method} timed out"
+                )));
+            }
+            let frame = tokio::time::timeout(remaining, self.ws.next())
+                .await
+                .map_err(|_| ObscuraError::Timeout(format!("CDP command {method} timed out")))?
+                .ok_or_else(|| ObscuraError::CdpTransport("CDP WebSocket stream ended".into()))?
+                .map_err(|error| ObscuraError::CdpTransport(error.to_string()))?;
+            let Message::Text(text) = frame else { continue };
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+                continue;
+            };
+            if value["method"] == "Fetch.requestPaused"
+                && value["sessionId"].as_str() == Some(self.session_id.as_str())
+            {
+                let request_id = value["params"]["requestId"].as_str().unwrap_or_default();
+                let url = value["params"]["request"]["url"]
+                    .as_str()
+                    .unwrap_or_default();
+                let mut headers = value["params"]["request"]["headers"]
+                    .as_object()
+                    .map(|headers| {
+                        headers
+                            .iter()
+                            .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                if self
+                    .auth_origins
+                    .iter()
+                    .any(|origin| same_origin(url, origin))
+                {
+                    for (name, value) in &self.auth_headers {
+                        headers.retain(|header| {
+                            !header["name"]
+                                .as_str()
+                                .is_some_and(|existing| existing.eq_ignore_ascii_case(name))
+                        });
+                        headers.push(serde_json::json!({"name": name, "value": value}));
+                    }
+                }
+                let continue_id = crate::ObscuraBridge::cdp_issue(
+                    &mut self.ws,
+                    "Fetch.continueRequest",
+                    serde_json::json!({"requestId": request_id, "headers": headers}),
+                    Some(&self.session_id),
+                )
+                .await
+                .map_err(crate::ObscuraBridge::classify_error)?;
+                let _ = continue_id;
+                continue;
+            }
+            if value["id"].as_u64() == Some(id) {
+                if let Some(error) = value.get("error") {
+                    return Err(crate::ObscuraBridge::classify_error(format!(
+                        "CDP error: {error}"
+                    )));
+                }
+                return Ok(value
+                    .get("result")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null));
+            }
+        }
     }
 
     async fn run_axe_evidence(&mut self) -> Result<String, String> {
@@ -985,6 +1195,57 @@ mod navigation_scope_tests {
         assert!(!same_navigation_url(
             "ftp://example.test/product",
             "ftp://example.test/product"
+        ));
+    }
+}
+
+#[cfg(test)]
+mod secret_trace_tests {
+    use super::*;
+
+    struct Noop;
+
+    impl GuidedExecutor for Noop {
+        async fn execute(&mut self, _: &GuidedAction) -> Result<GuidedObservation, ObscuraError> {
+            Ok(GuidedObservation::default())
+        }
+    }
+
+    #[tokio::test]
+    async fn filled_values_never_appear_in_the_serialized_trace() {
+        let test = GuidedTest {
+            id: "secret-replay".into(),
+            version: 1,
+            preconditions: Vec::new(),
+            steps: vec![
+                GuidedStep::FillRef {
+                    reference: "ax-role=textbox;name=Password".into(),
+                    value: "sensitive-value".into(),
+                },
+                GuidedStep::AccessibilityTree,
+            ],
+            criterion_mapping: Vec::new(),
+            evidence_requirements: Vec::new(),
+        };
+        let result = test.run(&mut Noop, None).await.expect("guided test");
+        let serialized = serde_json::to_string(&result).expect("serialize result");
+        assert!(!serialized.contains("sensitive-value"));
+        assert!(serialized.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn authentication_headers_are_scoped_to_the_reference_origin() {
+        assert!(same_origin(
+            "https://example.test/next",
+            "https://example.test"
+        ));
+        assert!(!same_origin(
+            "https://third-party.test/pixel",
+            "https://example.test"
+        ));
+        assert!(!same_origin(
+            "http://example.test/next",
+            "https://example.test"
         ));
     }
 }

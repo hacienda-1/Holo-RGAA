@@ -112,6 +112,19 @@ fn plugins_a_lancer<'r>(
     retenus
 }
 
+/// The page is observed over time only for a requested `motion` plugin whose
+/// tests (13.1, 13.7, 13.8) are in scope.
+fn duree_observation(
+    registry: &Registry,
+    demandes: &[String],
+    audit_type: AuditType,
+) -> Option<std::time::Duration> {
+    plugins_a_lancer(registry, demandes, audit_type)
+        .iter()
+        .any(|plugin| plugin.id() == "motion")
+        .then_some(rgaa_obscura::DEFAULT_OBSERVATION)
+}
+
 /// Every plugin that would have run is reported missing for `raison`, used
 /// when the page could not even be captured.
 #[must_use]
@@ -213,7 +226,8 @@ pub async fn lancer_sur_la_page(
             return ResultatPlugins::default();
         }
     };
-    let capture = match bridge.capture_analysis_page(url).await {
+    let observation = duree_observation(&registry, demandes, audit_type);
+    let capture = match bridge.capture_observed_page(url, observation).await {
         Ok(capture) => capture,
         Err(error) => {
             let raison = format!("capture de la page impossible : {error}");
@@ -234,7 +248,8 @@ pub async fn lancer_sur_la_page(
         Ok(fetcher) => fetcher,
         Err(_) => &noop,
     };
-    lancer(&registry, demandes, audit_type, |id| PageCapture {
+    let frames = capture.frames.as_deref().unwrap_or_default();
+    let mut resultat = lancer(&registry, demandes, audit_type, |id| PageCapture {
         url,
         dom_snapshot: match (&dom_images, id) {
             (Some(dom), "images") => dom,
@@ -245,8 +260,18 @@ pub async fn lancer_sur_la_page(
         dpr: capture.dpr,
         resources,
         lang_declared: capture.lang_declared.as_deref(),
+        frames,
     })
-    .await
+    .await;
+    // The plugin still ran on the DOM and media: only the live page is missing.
+    if let (Err(raison), Some(plugin)) = (&capture.frames, registry.get("motion")) {
+        resultat.manquantes.push(PreuveManquante {
+            plugin: plugin.id().to_owned(),
+            tests: tests_rgaa(plugin),
+            raison: format!("observation de la page impossible : {raison}"),
+        });
+    }
+    resultat
 }
 
 /// The threshold a plugin declares in `mesures.seuil` (P-00 §5): the measured
@@ -436,6 +461,23 @@ mod tests {
         DomSnapshot, ModelSpec, NoopResourceFetcher, PluginOptions, Preuve, QualifiedId,
     };
 
+    #[test]
+    fn la_page_nest_observee_que_pour_motion_dans_le_perimetre() {
+        let registry = rgaa_plugins::default_registry().expect("registre");
+        let avec = |ids: &[&str], audit_type| {
+            let demandes: Vec<String> = ids.iter().map(ToString::to_string).collect();
+            duree_observation(&registry, &demandes, audit_type)
+        };
+        assert_eq!(
+            avec(&["motion"], AuditType::Complet),
+            Some(std::time::Duration::from_secs(10))
+        );
+        assert_eq!(avec(&[], AuditType::Complet), None);
+        assert_eq!(avec(&["contrast"], AuditType::Complet), None);
+        // L'audit rapide ne couvre aucun critère 13.x.
+        assert_eq!(avec(&["motion"], AuditType::Rapide), None);
+    }
+
     struct SansModele;
 
     static MODELE: ModelSpec = ModelSpec {
@@ -512,6 +554,7 @@ mod tests {
             dpr: 1.0,
             resources: &resources,
             lang_declared: None,
+            frames: &[],
         })
         .await;
 
