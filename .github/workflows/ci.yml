@@ -45,7 +45,19 @@ jobs:
       - run: python3 scripts/check-tracked-api-keys.py
       - run: bash scripts/tests/check-pinned-actions.test.sh
       - run: bash scripts/tests/diag-disque-basemind.test.sh
+      - run: python3 -m unittest discover -s scripts/tests -p 'test_matrice_clients.py' -v
       - run: bash scripts/check-pinned-actions.sh
+
+  instance-agence:
+    name: Instance agence
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - run: shellcheck -S warning deploy/instance-agence.sh deploy/tests/test-instance-agence.sh deploy/tests/test-instance-agence-reel.sh
+      - run: sh deploy/tests/test-instance-agence.sh
+      - run: sudo sh deploy/tests/test-instance-agence-reel.sh
 
   explore-boundary:
     name: Exploration tool boundary

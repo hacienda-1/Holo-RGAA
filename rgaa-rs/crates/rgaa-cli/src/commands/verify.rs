@@ -117,17 +117,18 @@ mod tests {
     fn issue(id: &str) -> RemediationIssue {
         RemediationIssue {
             id: id.into(),
-            rule: "button-name".into(),
-            element_html: "import React from \"react\";\n<button></button>".into(),
+            // #510 : les corrections d'images restent en revue humaine ; `button-name` reste proposé.
+        rule: "button-name".into(),
+            element_html: "import React from \"react\";\n\nexport function App() {\n  return <button></button>;\n}".into(),
             page_url: "https://example.test".into(),
             source_locations: vec![rgaa_remediation::SourceLocation {
                 file: "src/App.tsx".into(),
                 line: 1,
                 column: None,
             }],
-            summary: "Button has no accessible name".into(),
-            remediation: "Add an accessible name".into(),
-            criteria: vec!["RGAA-7.1".into()],
+            summary: "button without accessible name".into(),
+            remediation: "add aria-label".into(),
+            criteria: vec!["RGAA-11.9".into()],
             framework: Some(rgaa_remediation::Framework::React),
         }
     }
@@ -140,12 +141,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(outcomes.len(), 2);
-        assert!(
-            outcomes
-                .iter()
-                .all(|o| matches!(o, RemediationOutcome::Ok(_))),
-            "unexpected remediation outcomes: {outcomes:?}"
-        );
+        assert!(outcomes
+            .iter()
+            .all(|o| matches!(o, RemediationOutcome::Ok(_))));
         let rendered = render_outcomes(&outcomes);
         // The reviewer gets the token from `approve`, not from this output.
         assert!(!rendered.contains("token"));

@@ -1,8 +1,8 @@
 //! Détection de mouvement et recherche d'un contrôle pause (spec §4).
 //!
-//! La moitié dynamique (screencast CDP et `prefers-reduced-motion`) est une
-//! seconde PR : la preuve porte `reduced_motion_respecte: false` et l'indice
-//! est calculé sur la seule observation disponible des frames.
+//! `prefers-reduced-motion` n'est pas émulé : la preuve porte
+//! `reduced_motion_respecte: false` et l'indice est calculé sur la seule
+//! observation des frames.
 
 use rgaa_analysis::AxTree;
 use schemars::JsonSchema;
@@ -104,7 +104,7 @@ fn mouvement(
         selecteur: selecteur.to_owned(),
         duree_s: duree,
         controle_pause,
-        // L'observation dynamique CDP (Emulation.setEmulatedMedia) est hors PR.
+        // Émulation CDP (Emulation.setEmulatedMedia) non faite.
         reduced_motion_respecte: false,
     }
 }

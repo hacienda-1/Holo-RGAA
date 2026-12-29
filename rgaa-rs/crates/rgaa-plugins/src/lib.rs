@@ -157,9 +157,9 @@ mod tests {
         let ids: Vec<&str> = registry.iter().map(|plugin| plugin.id()).collect();
         assert!(ids.contains(&"motion"), "{ids:?}");
         let motion = registry.get("motion").expect("motion plugin");
-        assert!(motion.tests().contains(&"13.7"));
-        assert!(motion.tests().contains(&"13.8"));
-        assert!(motion.tests().contains(&"13.1"));
+        assert!(motion.tests().iter().any(|test| test.id() == "13.7"));
+        assert!(motion.tests().iter().any(|test| test.id() == "13.8"));
+        assert!(motion.tests().iter().any(|test| test.id() == "13.1"));
         assert!(motion.models().is_empty(), "P-05 needs no model");
     }
 

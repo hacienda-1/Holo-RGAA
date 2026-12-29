@@ -228,6 +228,7 @@ async fn le_rapport_porte_l_avertissement_et_aucun_statut() {
         dpr: 1.0,
         resources: &resources,
         lang_declared: Some("fr"),
+        frames: &[],
     };
     let preuves = MotionPlugin
         .analyze(&page, &PluginOptions::default())
@@ -297,6 +298,7 @@ async fn le_plugin_rend_une_preuve_estimee_pour_un_gif_sans_controle() {
         dpr: 1.0,
         resources: &fetcher,
         lang_declared: None,
+        frames: &[],
     };
     let preuves = MotionPlugin
         .analyze(&page, &PluginOptions::default())
@@ -322,6 +324,38 @@ async fn le_plugin_rend_une_preuve_estimee_pour_un_gif_sans_controle() {
     assert_eq!(preuve.mesures["source"], format!("gif:{GIF_URL}"));
     assert_eq!(preuve.mesures["flash_general"]["max_par_s"], 5);
     assert_eq!(preuve.mesures["avertissement"], AVERTISSEMENT);
+}
+
+#[tokio::test]
+async fn les_frames_de_la_page_observee_donnent_une_preuve_sur_la_page() {
+    let frames: Vec<Frame> = (0..80)
+        .map(|index| {
+            let couleur = if index % 2 == 0 { blanc() } else { noir() };
+            Frame::de_couleur(64, 48, couleur, f64::from(index) / 10.0)
+        })
+        .collect();
+    let snapshot = DomSnapshot::new(r#"{"nodes":[]}"#);
+    let page = PageCapture {
+        url: "https://example.test/page",
+        dom_snapshot: &snapshot,
+        ax_tree: None,
+        screenshot: None,
+        dpr: 1.0,
+        resources: &NoopResourceFetcher,
+        lang_declared: None,
+        frames: &frames,
+    };
+    let preuves = MotionPlugin
+        .analyze(&page, &PluginOptions::default())
+        .await
+        .expect("analyse de la page");
+    assert_eq!(preuves.len(), 1, "{preuves:?}");
+    assert_eq!(preuves[0].sujet, rgaa_analysis::Subject::Page);
+    assert_eq!(
+        preuves[0].mesures["source"],
+        "page:https://example.test/page"
+    );
+    assert_eq!(preuves[0].mesures["mouvement"][0]["selecteur"], "page");
 }
 
 #[test]
