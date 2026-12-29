@@ -9842,6 +9842,7 @@ name = "rgaa-seo"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "csv",
  "ego-tree",
  "rgaa-core",
  "rgaa-remediation",

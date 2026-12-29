@@ -296,7 +296,7 @@ mod contract_tests {
     }
 
     #[test]
-    fn adapters_detect_frameworks_and_propose_fixture_fixes() {
+    fn adapters_detect_frameworks_and_review_semantic_image_fixes() {
         let fixtures = [
             (
                 "import React from \"react\"; <img src=\"hero.png\">",
@@ -329,9 +329,17 @@ mod contract_tests {
             } else {
                 "image-alt".into()
             };
-            let proposal = adapter.propose(&fixture_issue, source).expect("proposal");
-            assert!(proposal.diff.contains(expected));
-            assert_ne!(proposal.diff, source);
+            if framework == Framework::Next {
+                let proposal = adapter.propose(&fixture_issue, source).expect("proposal");
+                assert!(proposal.diff.contains(expected));
+                assert_ne!(proposal.diff, source);
+            } else {
+                assert!(matches!(
+                    adapter.propose(&fixture_issue, source),
+                    Err(RemediationError::NeedsReview { reason, .. })
+                        if reason.contains("semantic")
+                ));
+            }
         }
         assert_eq!(
             ReactAdapter.detect("<template><img src=\"x\"></template>"),

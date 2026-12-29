@@ -20,7 +20,9 @@ on:
       - "rgaa-rs/Cargo.lock"
       - "rgaa-rs/crates/rgaa-test-corpus/**"
       - ".github/workflows/eaa-pdf-probe.yml"
+  # Sans filtre de branche, chaque PR lançait la sonde deux fois (push + pull_request).
   push:
+    branches: [master]
     paths:
       - "rgaa-rs/tools/eaa_*.py"
       - "rgaa-rs/tools/tests/test_eaa_*probe.py"
@@ -40,6 +42,10 @@ on:
       - "rgaa-rs/crates/rgaa-test-corpus/**"
       - ".github/workflows/eaa-pdf-probe.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

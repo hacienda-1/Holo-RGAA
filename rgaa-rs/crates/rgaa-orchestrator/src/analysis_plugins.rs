@@ -688,6 +688,33 @@ mod tests {
     }
 
     #[test]
+    fn image_plugin_proofs_attach_each_served_test_to_review() {
+        let tests = ["1.2.1", "1.3.1", "1.7.1", "1.8.1"];
+        let preuves: Vec<_> = tests
+            .iter()
+            .map(|test| {
+                let mut preuve = preuve(test, Portee::Estimee, 0.5, None);
+                preuve["plugin"] = serde_json::json!("images");
+                preuve
+            })
+            .collect();
+        let mut criteria = ["1.2", "1.3", "1.7", "1.8"]
+            .into_iter()
+            .map(agent)
+            .collect::<Vec<_>>();
+
+        appliquer_preuves(&mut criteria, &preuves);
+
+        for (criterion, test) in criteria.iter().zip(tests) {
+            assert_eq!(criterion.status, CriterionStatus::NeedsReview, "{test}");
+            assert!(criterion.review_required, "{test}");
+            assert_eq!(criterion.evidence.len(), 1, "{test}");
+            assert_eq!(criterion.evidence[0].kind, "preuve:images", "{test}");
+            assert_eq!(criterion.evidence[0].location.as_deref(), Some(test));
+        }
+    }
+
+    #[test]
     fn indice_never_changes_a_status() {
         use rgaa_analysis::Indice;
         for (test, portee, valeur) in [

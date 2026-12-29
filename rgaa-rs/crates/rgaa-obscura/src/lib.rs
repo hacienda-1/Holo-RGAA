@@ -180,7 +180,8 @@ pub use config::{
 pub use evidence::{EvidenceArtifact, EvidenceRef, EvidenceStore};
 pub use guided::{
     is_stable_accessibility_reference, GuidedAction, GuidedExecutor, GuidedObservation,
-    GuidedRunResult, GuidedStep, GuidedTest, StateReplay, StateReplayRequest, TerminationReason,
+    GuidedRunResult, GuidedStep, GuidedTest, StateReplay, StateReplayRequest, StateReplayTarget,
+    TerminationReason,
 };
 pub use results::{AnalyzePageResult, IgtElement, IgtIssue, IgtResult, IgtResults, ObscuraError};
 use rgaa_core::{CriterionStatus, Finding, FindingFingerprint, QualifiedId};

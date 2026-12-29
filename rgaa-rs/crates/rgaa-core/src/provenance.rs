@@ -74,6 +74,60 @@ pub struct ConnectorProvenance {
     pub consent: ConnectorConsent,
 }
 
+/// Auditable record of one connector write batch before and after dispatch.
+///
+/// This is a persistence contract; connectors must still enforce idempotency and
+/// compensation at their dispatch boundary.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConnectorWriteJournal {
+    pub idempotency_key: String,
+    pub provider: String,
+    pub scope: String,
+    pub authorization_reference: String,
+    pub confirmed_by: String,
+    pub dry_run_reference: String,
+    pub before: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compensation_reference: Option<String>,
+    /// RFC 3339 expiration time of the short-lived authorization.
+    pub expires_at: String,
+}
+
+impl ConnectorWriteJournal {
+    /// Validates fields required to audit and safely retry a write batch.
+    pub fn validate(&self) -> Result<(), ProvenanceError> {
+        for (name, value) in [
+            ("idempotency_key", self.idempotency_key.as_str()),
+            ("provider", self.provider.as_str()),
+            ("scope", self.scope.as_str()),
+            (
+                "authorization_reference",
+                self.authorization_reference.as_str(),
+            ),
+            ("confirmed_by", self.confirmed_by.as_str()),
+            ("dry_run_reference", self.dry_run_reference.as_str()),
+            ("before", self.before.as_str()),
+            ("expires_at", self.expires_at.as_str()),
+        ] {
+            if value.trim().is_empty() {
+                return Err(ProvenanceError::MissingField(name));
+            }
+        }
+        if self.provider != "github" || !matches!(self.scope.as_str(), "issues" | "pull_requests") {
+            return Err(ProvenanceError::WriteNotAllowed {
+                provider: self.provider.clone(),
+                scope: self.scope.clone(),
+            });
+        }
+        if chrono::DateTime::parse_from_rfc3339(&self.expires_at).is_err() {
+            return Err(ProvenanceError::MissingField("expires_at"));
+        }
+        Ok(())
+    }
+}
+
 impl ConnectorProvenance {
     /// Consent, scope and external identifier are mandatory; writes are limited to GitHub
     /// issues and pull requests, with a dry-run and a human confirmation (#1054 Q15-Q16).
@@ -367,6 +421,41 @@ mod tests {
         let provenance = ObservationProvenance::for_record(&run(), &record(), "SEO", "1", "u")
             .with_connector(unconfirmed);
         assert!(!provenance.is_consistent());
+    }
+
+    #[test]
+    fn connector_write_journal_requires_idempotency_confirmation_and_compensation_data() {
+        let journal = ConnectorWriteJournal {
+            idempotency_key: "batch-1".into(),
+            provider: "github".into(),
+            scope: "issues".into(),
+            authorization_reference: "installation-1".into(),
+            confirmed_by: "human".into(),
+            dry_run_reference: "dry-1".into(),
+            before: "issue absent".into(),
+            after: Some("issue #5 created".into()),
+            compensation_reference: Some("close issue #5".into()),
+            expires_at: "2026-12-28T12:00:00Z".into(),
+        };
+        assert_eq!(journal.validate(), Ok(()));
+        let mut unkeyed = journal.clone();
+        unkeyed.idempotency_key.clear();
+        assert_eq!(
+            unkeyed.validate(),
+            Err(ProvenanceError::MissingField("idempotency_key"))
+        );
+        let mut expired_format = journal.clone();
+        expired_format.expires_at = "tomorrow".into();
+        assert_eq!(
+            expired_format.validate(),
+            Err(ProvenanceError::MissingField("expires_at"))
+        );
+        let mut destructive = journal;
+        destructive.scope = "contents".into();
+        assert!(matches!(
+            destructive.validate(),
+            Err(ProvenanceError::WriteNotAllowed { .. })
+        ));
     }
 
     #[test]
