@@ -28,7 +28,12 @@ fn toml_value(manifest: &str, key: &str) -> String {
         .find_map(|line| line.strip_prefix(&format!("{key} = ")))
         .unwrap_or_else(|| panic!("missing {key}"))
         .trim()
-        .trim_matches('"')
+        // `{ version = "0.40", ... }` -> `0.40`; a plain `"0.40"` is unchanged.
+        .trim_start_matches("{ version = ")
+        .trim_start_matches('"')
+        .split('"')
+        .next()
+        .unwrap_or_default()
         .to_string()
 }
 
@@ -60,7 +65,7 @@ fn toolchain_is_pinned_to_an_exact_latest_stable() {
     let toolchain = read("rgaa-rs/rust-toolchain.toml");
     let channel = toml_value(&toolchain, "channel");
     assert!(
-        channel.parse::<f32>().is_ok(),
+        channel.split('.').count() == 3,
         "toolchain channel must be an exact version, got {channel}"
     );
     assert!(
