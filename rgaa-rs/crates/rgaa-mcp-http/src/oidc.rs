@@ -298,9 +298,10 @@ impl OidcVerifier {
         {
             let cles = self.cles.lock().await;
             connu = cles.jwks.as_ref().and_then(|set| set.find(kid)).cloned();
-            rafraichir = cles
-                .dernier_rafraichissement
-                .map_or(true, |t| t.elapsed() >= REFETCH_MIN);
+            rafraichir = match cles.dernier_rafraichissement {
+                Some(t) => t.elapsed() >= REFETCH_MIN,
+                None => true,
+            };
             if connu.is_some() && !rafraichir {
                 return Ok(connu.clone().expect("checked above"));
             }
@@ -315,24 +316,24 @@ impl OidcVerifier {
                 });
             }
         }
-        let _refresh = if connu.is_some() && rafraichir {
-            match self.rafraichissement.try_lock() {
+        let _refresh = match (connu, rafraichir) {
+            (Some(jwk), true) => match self.rafraichissement.try_lock() {
                 Ok(lock) => lock,
-                Err(_) => return Ok(connu.expect("checked above")),
-            }
-        } else {
-            self.rafraichissement.lock().await
+                Err(_) => return Ok(jwk),
+            },
+            _ => self.rafraichissement.lock().await,
         };
         // Another request may have completed the refresh while this one waited.
         {
             let cles = self.cles.lock().await;
             let latest = cles.jwks.as_ref().and_then(|set| set.find(kid)).cloned();
-            if latest.is_some()
-                && cles
-                    .dernier_rafraichissement
-                    .is_some_and(|t| t.elapsed() < REFETCH_MIN)
+            if cles
+                .dernier_rafraichissement
+                .is_some_and(|t| t.elapsed() < REFETCH_MIN)
             {
-                return Ok(latest.expect("checked above"));
+                if let Some(jwk) = latest {
+                    return Ok(jwk);
+                }
             }
             if latest.is_none()
                 && cles
