@@ -125,6 +125,7 @@ fn sans_modele_les_regles_deterministes_tournent_et_ocr_clip_sont_preuve_manquan
         dpr: 1.0,
         resources: &resources,
         lang_declared: Some("fr"),
+        frames: &[],
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -195,6 +196,7 @@ async fn un_captcha_n_est_jamais_ocrisé() {
         dpr: 1.0,
         resources: &resources,
         lang_declared: None,
+        frames: &[],
     };
     let preuves = plugin
         .analyze(&page, &PluginOptions::default())
@@ -234,6 +236,7 @@ async fn ocr_texte_suspect_sur_une_image_texte() {
         dpr: 1.0,
         resources: &resources,
         lang_declared: None,
+        frames: &[],
     };
     let preuves = plugin
         .analyze(&page, &PluginOptions::default())
@@ -276,6 +279,7 @@ async fn similarite_clip_under_chance_anchor_is_suspect() {
         dpr: 1.0,
         resources: &resources,
         lang_declared: None,
+        frames: &[],
     };
     let preuves = plugin
         .analyze(&page, &PluginOptions::default())
@@ -325,6 +329,7 @@ async fn logo_repete_sur_41_pages_rejoue_les_preuves_ocr() {
             dpr: 1.0,
             resources: &resources,
             lang_declared: None,
+            frames: &[],
         };
         let preuves = plugin
             .analyze(&page, &PluginOptions::default())
@@ -406,6 +411,7 @@ async fn indice_clip(
         dpr: 1.0,
         resources: &resources,
         lang_declared: None,
+        frames: &[],
     };
     let preuves = plugin
         .analyze(&page, &PluginOptions::default())
