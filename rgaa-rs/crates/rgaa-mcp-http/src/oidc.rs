@@ -5,7 +5,7 @@
 //! (ChatGPT, Codex CLI) and issues JWT access tokens; this module only
 //! verifies them: signature against the provider's JWKS, issuer, audience,
 //! expiry, the organisation claim and the persona scope. Key rotation is
-//! followed by refetching the JWKS when a token names an unknown `kid`;
+//! followed by periodically refetching the JWKS;
 //! revocation is the provider's, bounded by the token lifetime it sets.
 
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
@@ -57,13 +57,8 @@ impl OidcConfig {
             .ok_or_else(|| format!("{OIDC_ISSUER_ENV} needs {OIDC_AUDIENCE_ENV}"))?;
         let organisation = var(OIDC_ORGANISATION_ENV)
             .ok_or_else(|| format!("{OIDC_ISSUER_ENV} needs {OIDC_ORGANISATION_ENV}"))?;
-        let issuer = issuer.trim_end_matches('/').to_owned();
         for (name, value) in [(OIDC_ISSUER_ENV, &issuer), (OIDC_AUDIENCE_ENV, &audience)] {
-            let url = reqwest::Url::parse(value).map_err(|e| format!("{name}: {e}"))?;
-            let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-            if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
-                return Err(format!("{name} must be an https URL"));
-            }
+            url_https_ou_loopback(value).map_err(|e| format!("{name}: {e}"))?;
         }
         Ok(Some(Self {
             issuer,
@@ -165,6 +160,8 @@ pub enum Refus {
     Organisation,
     /// Valid token without a persona scope Holo honours. 403.
     Scope,
+    /// The identity provider could not be reached. 503.
+    Indisponible(String),
 }
 
 impl Refus {
@@ -172,6 +169,7 @@ impl Refus {
         match self {
             Self::Jeton(_) => axum::http::StatusCode::UNAUTHORIZED,
             Self::Organisation | Self::Scope => axum::http::StatusCode::FORBIDDEN,
+            Self::Indisponible(_) => axum::http::StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -183,20 +181,22 @@ impl Refus {
                 "token grants none of the scopes {}",
                 Persona::SCOPES.join(", ")
             ),
+            Self::Indisponible(raison) => format!("OIDC provider unavailable: {raison}"),
         }
     }
 
     /// `WWW-Authenticate` value pointing the client at the metadata (RFC 9728 §5.1).
-    pub fn www_authenticate(&self, config: &OidcConfig) -> String {
+    pub fn www_authenticate(&self, config: &OidcConfig) -> Option<String> {
         let metadata = config.resource_metadata_url();
         match self {
-            Self::Jeton(_) => {
-                format!(r#"Bearer error="invalid_token", resource_metadata="{metadata}""#)
-            }
-            Self::Organisation | Self::Scope => format!(
+            Self::Jeton(_) => Some(format!(
+                r#"Bearer error="invalid_token", resource_metadata="{metadata}""#
+            )),
+            Self::Organisation | Self::Scope => Some(format!(
                 r#"Bearer error="insufficient_scope", scope="{}", resource_metadata="{metadata}""#,
                 Persona::SCOPES[0]
-            ),
+            )),
+            Self::Indisponible(_) => None,
         }
     }
 }
@@ -204,8 +204,9 @@ impl Refus {
 #[derive(Debug, Default)]
 struct Cles {
     jwks: Option<jsonwebtoken::jwk::JwkSet>,
-    /// When a fetch last failed to produce the requested key.
-    dernier_echec: Option<Instant>,
+    dernier_rafraichissement: Option<Instant>,
+    dernier_echec: Option<String>,
+    dernier_inconnu: Option<Instant>,
 }
 
 /// Verifies access tokens against one OIDC provider.
@@ -214,6 +215,7 @@ pub struct OidcVerifier {
     config: OidcConfig,
     http: reqwest::Client,
     cles: tokio::sync::Mutex<Cles>,
+    rafraichissement: tokio::sync::Mutex<()>,
 }
 
 impl OidcVerifier {
@@ -227,6 +229,7 @@ impl OidcVerifier {
             config,
             http,
             cles: tokio::sync::Mutex::default(),
+            rafraichissement: tokio::sync::Mutex::default(),
         }
     }
 
@@ -256,6 +259,7 @@ impl OidcVerifier {
         let key = DecodingKey::from_jwk(&jwk).map_err(jeton)?;
         let mut validation = Validation::new(header.alg);
         validation.leeway = 30;
+        validation.validate_nbf = true;
         validation.set_issuer(&[&self.config.issuer]);
         validation.set_audience(&[&self.config.audience]);
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
@@ -286,29 +290,83 @@ impl OidcVerifier {
         })
     }
 
-    /// The key named `kid`, refetching the JWKS once when it is unknown (rotation).
+    /// Resolve `kid` from a periodically refreshed JWKS, throttling unknown-key fetches.
     async fn cle(&self, kid: &str) -> Result<jsonwebtoken::jwk::Jwk, Refus> {
-        let mut cles = self.cles.lock().await;
-        if let Some(jwk) = cles.jwks.as_ref().and_then(|set| set.find(kid)) {
-            return Ok(jwk.clone());
-        }
-        if cles
-            .dernier_echec
-            .is_some_and(|t| t.elapsed() < REFETCH_MIN)
+        let maintenant = Instant::now();
+        let connu;
+        let rafraichir;
         {
-            return Err(Refus::Jeton(format!("unknown key id {kid}")));
+            let cles = self.cles.lock().await;
+            connu = cles.jwks.as_ref().and_then(|set| set.find(kid)).cloned();
+            rafraichir = cles
+                .dernier_rafraichissement
+                .map_or(true, |t| t.elapsed() >= REFETCH_MIN);
+            if connu.is_some() && !rafraichir {
+                return Ok(connu.clone().expect("checked above"));
+            }
+            if connu.is_none()
+                && cles
+                    .dernier_inconnu
+                    .is_some_and(|t| t.elapsed() < REFETCH_MIN)
+            {
+                return Err(match &cles.dernier_echec {
+                    Some(error) => Refus::Indisponible(error.clone()),
+                    None => Refus::Jeton(format!("unknown key id {kid}")),
+                });
+            }
         }
-        match self.charger_jwks().await {
-            // A failed fetch keeps the previous set: an IdP blip must not log
-            // out every caller whose key is still cached.
-            Ok(set) => cles.jwks = Some(set),
-            Err(error) => tracing::error!(error = %error, "cannot fetch the OIDC provider's JWKS"),
+        let _refresh = if connu.is_some() && rafraichir {
+            match self.rafraichissement.try_lock() {
+                Ok(lock) => lock,
+                Err(_) => return Ok(connu.expect("checked above")),
+            }
+        } else {
+            self.rafraichissement.lock().await
+        };
+        // Another request may have completed the refresh while this one waited.
+        {
+            let cles = self.cles.lock().await;
+            let latest = cles.jwks.as_ref().and_then(|set| set.find(kid)).cloned();
+            if latest.is_some()
+                && cles
+                    .dernier_rafraichissement
+                    .is_some_and(|t| t.elapsed() < REFETCH_MIN)
+            {
+                return Ok(latest.expect("checked above"));
+            }
+            if latest.is_none()
+                && cles
+                    .dernier_inconnu
+                    .is_some_and(|t| t.elapsed() < REFETCH_MIN)
+            {
+                return Err(match &cles.dernier_echec {
+                    Some(error) => Refus::Indisponible(error.clone()),
+                    None => Refus::Jeton(format!("unknown key id {kid}")),
+                });
+            }
         }
-        let jwk = cles.jwks.as_ref().and_then(|set| set.find(kid)).cloned();
-        if jwk.is_none() {
-            cles.dernier_echec = Some(Instant::now());
+        let fetched = self.charger_jwks().await;
+        let mut cles = self.cles.lock().await;
+        cles.dernier_rafraichissement = Some(maintenant);
+        match fetched {
+            Ok(set) => {
+                cles.jwks = Some(set);
+                cles.dernier_echec = None;
+            }
+            Err(error) => {
+                tracing::error!(error = %error, "cannot fetch the OIDC provider's JWKS");
+                cles.dernier_echec = Some(error);
+                cles.dernier_inconnu = Some(Instant::now());
+            }
         }
-        jwk.ok_or_else(|| Refus::Jeton(format!("unknown key id {kid}")))
+        if let Some(jwk) = cles.jwks.as_ref().and_then(|set| set.find(kid)).cloned() {
+            return Ok(jwk);
+        }
+        cles.dernier_inconnu = Some(Instant::now());
+        if let Some(error) = &cles.dernier_echec {
+            return Err(Refus::Indisponible(error.clone()));
+        }
+        Err(Refus::Jeton(format!("unknown key id {kid}")))
     }
 
     async fn charger_jwks(&self) -> Result<jsonwebtoken::jwk::JwkSet, String> {
@@ -316,7 +374,7 @@ impl OidcVerifier {
             .http
             .get(format!(
                 "{}/.well-known/openid-configuration",
-                self.config.issuer
+                self.config.issuer.trim_end_matches('/')
             ))
             .send()
             .await
@@ -326,16 +384,13 @@ impl OidcVerifier {
             .await
             .map_err(|e| e.to_string())?;
         // OIDC Discovery §4.3: the document must name the issuer we trust.
-        if discovery["issuer"]
-            .as_str()
-            .map(|i| i.trim_end_matches('/'))
-            != Some(self.config.issuer.as_str())
-        {
+        if !issuer_correspond(discovery["issuer"].as_str(), &self.config.issuer) {
             return Err("discovery document names another issuer".to_owned());
         }
         let jwks_uri = discovery["jwks_uri"]
             .as_str()
             .ok_or("discovery document has no jwks_uri")?;
+        url_https_ou_loopback(jwks_uri).map_err(|e| format!("discovery jwks_uri: {e}"))?;
         self.http
             .get(jwks_uri)
             .send()
@@ -357,6 +412,19 @@ fn appartient(claim: Option<&Value>, organisation: &str) -> bool {
         Some(Value::Object(o)) => o.contains_key(organisation),
         _ => false,
     }
+}
+
+fn url_https_ou_loopback(value: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(value).map_err(|e| e.to_string())?;
+    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
+        return Err("URL must use HTTPS except on loopback".to_owned());
+    }
+    Ok(url)
+}
+
+fn issuer_correspond(discovered: Option<&str>, trusted: &str) -> bool {
+    discovered == Some(trusted)
 }
 
 #[cfg(test)]
@@ -406,5 +474,39 @@ mod tests {
             config.resource_metadata_url(),
             "https://holo.example.eu/.well-known/oauth-protected-resource/mcp"
         );
+    }
+
+    #[test]
+    fn les_identifiants_issuer_conservent_le_slash_final() {
+        let issuer = "https://id.example.eu/";
+        assert!(issuer_correspond(Some(issuer), issuer));
+        assert!(!issuer_correspond(Some("https://id.example.eu"), issuer));
+        assert_eq!(
+            format!(
+                "{}/.well-known/openid-configuration",
+                issuer.trim_end_matches('/')
+            ),
+            "https://id.example.eu/.well-known/openid-configuration"
+        );
+    }
+
+    #[test]
+    fn les_jwks_sont_https_sauf_sur_loopback() {
+        assert!(url_https_ou_loopback("https://id.example.eu/jwks").is_ok());
+        assert!(url_https_ou_loopback("http://127.0.0.1:8080/jwks").is_ok());
+        assert!(url_https_ou_loopback("http://id.example.eu/jwks").is_err());
+    }
+
+    #[test]
+    fn erreur_de_fournisseur_est_503_sans_challenge_invalid_token() {
+        let refus = Refus::Indisponible("timeout".to_owned());
+        assert_eq!(refus.status(), axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        let config = OidcConfig {
+            issuer: "https://id.example.eu/".into(),
+            audience: "https://holo.example.eu/mcp".into(),
+            organisation: "a".into(),
+            claim_organisation: "organization".into(),
+        };
+        assert_eq!(refus.www_authenticate(&config), None);
     }
 }

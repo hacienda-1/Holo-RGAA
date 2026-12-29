@@ -473,7 +473,10 @@ async fn oidc_guard(oidc: &OidcVerifier, mut req: Request, next: Next) -> Respon
                 Json(rpc_err(None, ErrorCode::INVALID_REQUEST.0, refus.message())),
             )
                 .into_response();
-            if let Ok(value) = HeaderValue::from_str(&refus.www_authenticate(oidc.config())) {
+            if let Some(value) = refus
+                .www_authenticate(oidc.config())
+                .and_then(|value| HeaderValue::from_str(&value).ok())
+            {
                 response
                     .headers_mut()
                     .insert(axum::http::header::WWW_AUTHENTICATE, value);

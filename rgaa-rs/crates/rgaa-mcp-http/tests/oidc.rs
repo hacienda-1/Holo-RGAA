@@ -18,6 +18,7 @@ use rgaa_mcp_http::{app_with_oidc, AppState, OidcConfig, OidcVerifier};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -109,12 +110,24 @@ async fn ecouter(app: axum::Router) -> SocketAddr {
 struct Idp {
     issuer: String,
     cles: Arc<Mutex<Vec<Value>>>,
+    delai_jwks_ms: Arc<AtomicU64>,
+    requetes_jwks: Arc<AtomicUsize>,
+    jwks_indisponible: Arc<AtomicBool>,
 }
 
 async fn idp(cles: Vec<Value>) -> Idp {
     let cles = Arc::new(Mutex::new(cles));
+    let delai_jwks_ms = Arc::new(AtomicU64::new(0));
+    let requetes_jwks = Arc::new(AtomicUsize::new(0));
+    let jwks_indisponible = Arc::new(AtomicBool::new(false));
     let issuer = Arc::new(Mutex::new(String::new()));
-    let (c, i) = (Arc::clone(&cles), Arc::clone(&issuer));
+    let (c, i, d, n, e) = (
+        Arc::clone(&cles),
+        Arc::clone(&issuer),
+        Arc::clone(&delai_jwks_ms),
+        Arc::clone(&requetes_jwks),
+        Arc::clone(&jwks_indisponible),
+    );
     let app = axum::Router::new()
         .route(
             "/.well-known/openid-configuration",
@@ -128,14 +141,31 @@ async fn idp(cles: Vec<Value>) -> Idp {
         .route(
             "/jwks",
             axum::routing::get(move || {
+                let delai = d.load(Ordering::Relaxed);
+                n.fetch_add(1, Ordering::Relaxed);
                 let keys = c.lock().expect("cles").clone();
-                async move { axum::Json(json!({"keys": keys})) }
+                let indisponible = e.load(Ordering::Relaxed);
+                async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(delai)).await;
+                    let status = if indisponible {
+                        axum::http::StatusCode::SERVICE_UNAVAILABLE
+                    } else {
+                        axum::http::StatusCode::OK
+                    };
+                    (status, axum::Json(json!({"keys": keys})))
+                }
             }),
         );
     let addr = ecouter(app).await;
     let url = format!("http://{addr}");
     *issuer.lock().expect("issuer") = url.clone();
-    Idp { issuer: url, cles }
+    Idp {
+        issuer: url,
+        cles,
+        delai_jwks_ms,
+        requetes_jwks,
+        jwks_indisponible,
+    }
 }
 
 fn config(issuer: &str) -> OidcConfig {
@@ -291,6 +321,10 @@ async fn les_jetons_invalides_sont_refuses_en_401() {
             signer(CLE_A, "cle-a", &altere("exp", json!(maintenant() - 3600))),
         ),
         (
+            "pas encore valide",
+            signer(CLE_A, "cle-a", &altere("nbf", json!(maintenant() + 3600))),
+        ),
+        (
             "audience",
             signer(
                 CLE_A,
@@ -398,15 +432,48 @@ async fn la_rotation_des_cles_est_suivie() {
     );
 
     *idp.cles.lock().expect("cles") = vec![jwk("cle-b")];
+    tokio::time::sleep(std::time::Duration::from_secs(31)).await;
+    let appels_jwks = idp.requetes_jwks.load(Ordering::Relaxed);
+    idp.delai_jwks_ms.store(500, Ordering::Relaxed);
+    let ancien_refresh = ancien.clone();
+    let actualisation =
+        tokio::spawn(async move { rpc(addr, Some(&ancien_refresh), liste()).await.0 });
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        while idp.requetes_jwks.load(Ordering::Relaxed) == appels_jwks {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("la récupération JWKS a démarré");
+    let debut = std::time::Instant::now();
+    assert_eq!(
+        rpc(addr, Some(&ancien), liste()).await.0,
+        reqwest::StatusCode::OK,
+        "une lecture de clé en cache ne bloque pas pendant le rafraîchissement"
+    );
+    assert!(debut.elapsed() < std::time::Duration::from_millis(400));
+    assert_eq!(
+        actualisation.await.expect("requête"),
+        reqwest::StatusCode::UNAUTHORIZED
+    );
     let nouveau = signer(CLE_B, "cle-b", &c);
     assert_eq!(
         rpc(addr, Some(&nouveau), liste()).await.0,
         reqwest::StatusCode::OK
     );
-    assert_eq!(
-        rpc(addr, Some(&ancien), liste()).await.0,
-        reqwest::StatusCode::UNAUTHORIZED
-    );
+}
+
+#[tokio::test]
+async fn un_echec_jwks_est_503_sans_challenge_invalid_token_y_compris_en_cooldown() {
+    let idp = idp(vec![]).await;
+    let addr = holo(&idp.issuer).await;
+    idp.jwks_indisponible.store(true, Ordering::Relaxed);
+    let jeton = signer(CLE_A, "cle-a", &claims(&idp.issuer, "holo:auditeur"));
+    for _ in 0..2 {
+        let (status, www, _) = rpc(addr, Some(&jeton), liste()).await;
+        assert_eq!(status, reqwest::StatusCode::SERVICE_UNAVAILABLE);
+        assert!(www.is_none());
+    }
 }
 
 /// Critère « scope compte » : le `sub` du jeton est l'identité des accords
