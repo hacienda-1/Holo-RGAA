@@ -41,7 +41,9 @@ pub struct AnalysisPageCapture {
     pub network: NetworkCapture,
 }
 
-fn public_capture_host(host: &str) -> bool {
+/// First-line host filter for captures; pair it with a resolving egress check.
+#[must_use]
+pub fn public_capture_host(host: &str) -> bool {
     if std::env::var("OBSCURA_ALLOW_PRIVATE_NETWORK")
         .ok()
         .as_deref()
@@ -3129,6 +3131,7 @@ impl ObscuraBridge {
             HashMap::new(),
             HashMap::new(),
             true,
+            false,
         )
         .await
     }
@@ -3147,6 +3150,7 @@ impl ObscuraBridge {
             targets,
             HashMap::new(),
             false,
+            false,
         )
         .await
     }
@@ -3161,6 +3165,7 @@ impl ObscuraBridge {
         concurrency: usize,
         exclusions: HashMap<String, Vec<String>>,
         include_seo: bool,
+        include_html: bool,
     ) -> Result<HashMap<String, serde_json::Value>, String> {
         Self::extract_page_context_batch_options(
             binary_path,
@@ -3169,6 +3174,7 @@ impl ObscuraBridge {
             HashMap::new(),
             exclusions,
             include_seo,
+            include_html,
         )
         .await
     }
@@ -3180,6 +3186,7 @@ impl ObscuraBridge {
         targets: HashMap<String, Vec<(String, String)>>,
         exclusions: HashMap<String, Vec<String>>,
         include_seo: bool,
+        include_html: bool,
     ) -> Result<HashMap<String, serde_json::Value>, String> {
         let mut script = if targets.is_empty() {
             Self::build_page_context_script().to_string()
@@ -3190,6 +3197,9 @@ impl ObscuraBridge {
             let json = serde_json::to_string(&exclusions)
                 .map_err(|error| format!("failed to serialize transverse exclusions: {error}"))?;
             script = format!("globalThis.__rgaa_transverse_exclusions={json};\n{script}");
+        }
+        if include_html {
+            script = format!("globalThis.__rgaa_capture_html=true;\n{script}");
         }
         script = script.replace(
             "__RGAA_SEO_CAPTURE__",
@@ -3806,7 +3816,7 @@ impl ObscuraBridge {
       cadres:[], champs:[], boutons:[], tableaux:[], formulaires:[], alternatives:[], versions:[] };
     return JSON.stringify({ title, lang, dir:document.documentElement.dir || 'ltr', dpr:window.devicePixelRatio || 1,
       headings, landmarks, tables, transverse_landmarks, images, iframes, media, links, navigation, forms,
-      navigation_systems, navigation_positions, sitemap_access, search_access, nodes, seo_content:seoContent,
+      navigation_systems, navigation_positions, sitemap_access, search_access, nodes, seo_content:seoContent, html: globalThis.__rgaa_capture_html ? document.documentElement.outerHTML : null,
       texts:cssTexts, components, images_for_plugins:imageNodes, elements:colorElements,
       documents:[{nodes:colorElements}], transverse_targets, page });
   })()

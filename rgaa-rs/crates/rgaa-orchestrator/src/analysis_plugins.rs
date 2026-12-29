@@ -201,7 +201,7 @@ async fn executer<'a>(
 /// Captures `url` once in the audit's browser and runs the requested plugins
 /// on it. A failed capture is a missing proof for every plugin that would run.
 pub async fn lancer_sur_la_page(
-    bridge: &rgaa_obscura::ObscuraBridge,
+    capture: Result<&rgaa_obscura::AnalysisPageCapture, &str>,
     url: &str,
     demandes: &[String],
     audit_type: AuditType,
@@ -213,7 +213,7 @@ pub async fn lancer_sur_la_page(
             return ResultatPlugins::default();
         }
     };
-    let capture = match bridge.capture_analysis_page(url).await {
+    let capture = match capture {
         Ok(capture) => capture,
         Err(error) => {
             let raison = format!("capture de la page impossible : {error}");

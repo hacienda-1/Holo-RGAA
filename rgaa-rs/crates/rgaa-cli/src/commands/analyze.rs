@@ -42,7 +42,7 @@ pub struct AnalyzeArgs {
         long,
         value_delimiter = ',',
         default_value = "a11y",
-        help = "Domains to evaluate: a11y,seo,securite,delivrabilite,obsolescence,traceurs,assistants_ia"
+        help = "Domains to evaluate: a11y,seo,securite,delivrabilite,obsolescence,traceurs,assistants_ia. traceurs costs one network capture per page (reused from plugins when they run)"
     )]
     pub domains: Vec<AuditDomainArg>,
     #[clap(
