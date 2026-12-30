@@ -1840,11 +1840,15 @@ mod profile_flag_tests {
 
     #[test]
     fn the_configured_profile_narrows_discovery_without_recompiling() {
-        let minimal = profiled_tool_server(Some(CapabilityProfile::Minimal));
+        // Open every group so the result never depends on the installed licence.
+        let server = |profile| {
+            profiled_tool_server(profile).with_group_gate(Arc::new(rgaa_mcp::groups::AllGroups))
+        };
+        let minimal = server(Some(CapabilityProfile::Minimal));
         assert_eq!(minimal.available_tool_names().len(), 8);
         assert!(!minimal.available_tool_names().contains(&"a11y.remediate"));
         // No profile keeps `developer`: a tool outside `minimal` stays listed.
-        assert!(profiled_tool_server(None)
+        assert!(server(None)
             .available_tool_names()
             .contains(&"a11y.remediate"));
     }
