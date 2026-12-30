@@ -78,9 +78,11 @@ fn etat(observation: &DomainObservation) -> EtatRgesn {
 ///
 /// # Errors
 /// [`ReportError`] si l'audit ne porte aucune observation RGESN, ou aucun
-/// critère évalué : on ne produit pas de déclaration vide.
+/// critère évalué (on ne produit pas de déclaration vide), ou si un critère est
+/// observé deux fois pour une même page.
 pub fn pages_rgesn(bundle: &AuditBundle) -> Result<Vec<PageRgesn>, ReportError> {
     let mut pages: Vec<PageRgesn> = Vec::new();
+    let mut doublons: BTreeSet<String> = BTreeSet::new();
     for observation in bundle
         .domain_observations
         .iter()
@@ -102,6 +104,10 @@ pub fn pages_rgesn(bundle: &AuditBundle) -> Result<Vec<PageRgesn>, ReportError> 
         let page = &mut pages[position];
         match observation.source.strip_prefix(PREFIXE_CRITERE) {
             Some(id) => {
+                // Two observations of one criterion could contradict each other.
+                if page.criteres.iter().any(|c| c.id == id) {
+                    doublons.insert(format!("{} ({id})", page.url));
+                }
                 page.empreintes
                     .extend(observation.evidence_sha256.iter().cloned());
                 page.criteres.push(CritereRgesn {
@@ -122,6 +128,12 @@ pub fn pages_rgesn(bundle: &AuditBundle) -> Result<Vec<PageRgesn>, ReportError> 
                 );
             }
         }
+    }
+    if !doublons.is_empty() {
+        return Err(ReportError::invalid_input(format!(
+            "critères RGESN observés plusieurs fois pour la même page : {}",
+            doublons.into_iter().collect::<Vec<_>>().join(", ")
+        )));
     }
     if pages.is_empty() {
         return Err(ReportError::invalid_input(
@@ -324,5 +336,28 @@ mod tests {
         )]);
         let erreur = pages_rgesn(&tout_a_revoir).unwrap_err().to_string();
         assert!(erreur.contains("aucun critère RGESN évalué"), "{erreur}");
+    }
+
+    #[test]
+    fn un_critere_observe_deux_fois_pour_la_meme_page_refuse_la_declaration() {
+        let doublon = bundle(vec![
+            obs(
+                "rgesn:6.1",
+                DomainObservationState::Observed,
+                "pass",
+                Some(H),
+            ),
+            obs(
+                "rgesn:6.1",
+                DomainObservationState::NeedsReview,
+                "needs_review",
+                Some(H),
+            ),
+        ]);
+        let erreur = pages_rgesn(&doublon).unwrap_err().to_string();
+        assert!(
+            erreur.contains("https://exemple.fr/ (rgesn:6.1)"),
+            "{erreur}"
+        );
     }
 }

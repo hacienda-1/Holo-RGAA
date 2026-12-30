@@ -111,7 +111,8 @@ async fn charger_audit(
         })?;
     exiger_signataire(reviewer, compte_id, action)?;
     let data: Value = audit.try_get("data").map_err(interne)?;
-    let bundle: AuditBundle = serde_json::from_value(data.clone()).map_err(|_| {
+    // Native `AuditResult` rows are read like bundles; `data` stays raw for the hash.
+    let bundle: AuditBundle = rgaa_storage::bundle_depuis_data(data.clone()).map_err(|_| {
         refus(
             StatusCode::UNPROCESSABLE_ENTITY,
             "audit sans bundle de revue",
