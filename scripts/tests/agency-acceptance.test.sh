@@ -78,6 +78,19 @@ cmp -s "$w/should-fail.expected" "$w/should-fail.json" || {
 }
 
 rm "$w/bin/python3"
+cat >"$w/bin/python3" <<S
+#!/usr/bin/env bash
+if [[ -n \${PYTHONOPTIMIZE:-} ]]; then exit 1; fi
+exec "$real_python" "\$@"
+S
+chmod +x "$w/bin/python3"
+if ! PYTHONOPTIMIZE=1 PATH="$w/bin:$PATH_ORIG" bash "$script" "$w/optimized.json" >/dev/null 2>&1; then
+  echo "FAIL: acceptance did not neutralize PYTHONOPTIMIZE"
+  exit 1
+fi
+test -s "$w/optimized.json" || { echo "FAIL: optimized-environment record was not written"; exit 1; }
+
+rm "$w/bin/python3"
 real_bash=$(command -v bash)
 cat >"$w/bin/bash" <<S
 #!/bin/bash

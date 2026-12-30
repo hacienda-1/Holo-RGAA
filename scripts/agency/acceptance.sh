@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# The contract checks use Python assertions; never let PYTHONOPTIMIZE turn them off.
+unset PYTHONOPTIMIZE
 
 # Deterministic acceptance ledger; product calls remain gated until dependency PRs merge.
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
