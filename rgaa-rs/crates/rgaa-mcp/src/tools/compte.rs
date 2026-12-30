@@ -297,10 +297,12 @@ pub fn verify_report_bundle(
 ) -> Result<(), McpFailure> {
     let bundle: rgaa_core::AuditBundle = serde_json::from_value(value.clone())
         .map_err(|_| McpFailure::execution("Compte API returned an invalid evidence bundle"))?;
-    let bytes = serde_json::to_vec(&bundle)
-        .map_err(|_| McpFailure::execution("cannot fingerprint evidence bundle"))?;
-    let bundle_fingerprint = rgaa_remediation::deliverable_hash(&bytes);
+    let bundle_fingerprint = bundle
+        .empreinte_bundle
+        .as_deref()
+        .ok_or_else(|| McpFailure::invalid("empreinte du bundle absente"))?;
     if bundle.audit_id != audit_id
+        || bundle.validate().is_err()
         || !report.contains(&bundle.url)
         || proofs.is_empty()
         || proofs.iter().any(|proof| proof.trim().is_empty())
@@ -1549,11 +1551,14 @@ mod tests {
             )],
             summary: String::new(),
         });
+        bundle.actualiser_empreinte();
         let value = serde_json::to_value(&bundle).unwrap();
-        let hash = rgaa_remediation::deliverable_hash(&serde_json::to_vec(&bundle).unwrap());
+        let hash = bundle.empreinte_bundle.as_deref().unwrap();
         let report = format!("Site : https://client.test/\nBundle : {hash}");
         let proof = format!("sha256:{}", "a".repeat(64));
         assert!(verify_report_bundle(&value, "audit-1", &[proof], &report).is_ok());
+        let wrong_fingerprint = report.replace(hash, "sha256:foreign");
+        assert!(verify_report_bundle(&value, "audit-1", &[proof], &wrong_fingerprint).is_err());
         assert!(
             verify_report_bundle(&value, "audit-1", &["sha256:foreign".into()], &report).is_err()
         );
