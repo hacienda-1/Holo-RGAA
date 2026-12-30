@@ -10022,6 +10022,8 @@ dependencies = [
  "rgaa-audit-delivrabilite",
  "rgaa-audit-lisibilite-ia",
  "rgaa-audit-obsolescence",
+ "rgaa-audit-performance",
+ "rgaa-audit-rgesn",
  "rgaa-audit-securite",
  "rgaa-audit-traceurs",
  "rgaa-browser-tools",

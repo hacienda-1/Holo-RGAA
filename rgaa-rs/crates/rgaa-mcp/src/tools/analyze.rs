@@ -98,7 +98,9 @@ impl AuditUrlInput {
                 | AuditDomain::Delivrabilite
                 | AuditDomain::Obsolescence
                 | AuditDomain::Traceurs
-                | AuditDomain::AssistantsIa => None,
+                | AuditDomain::AssistantsIa
+                | AuditDomain::Performance
+                | AuditDomain::Rgesn => None,
             };
             if let Some(feature) = feature.filter(|f| !features.contains(f)) {
                 features.push(feature);
