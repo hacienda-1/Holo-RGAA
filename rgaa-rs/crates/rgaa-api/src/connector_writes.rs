@@ -103,8 +103,14 @@ pub struct DryRun {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BeginWrite {
     Reserved,
-    InProgress,
-    Completed { write: IssueWrite, after: String },
+    /// Carries the reserved payload so a reused key with another payload is still a conflict.
+    InProgress {
+        write: IssueWrite,
+    },
+    Completed {
+        write: IssueWrite,
+        after: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -320,9 +326,14 @@ impl GitHubIssueWrites {
                         }
                         Ok(after)
                     }
-                    BeginWrite::InProgress => Err(WriteError::Journal(
-                        "clé déjà réservée, reprise à vérifier".into(),
-                    )),
+                    BeginWrite::InProgress { write: existing } => {
+                        if existing != *write {
+                            return Err(WriteError::IdempotencyConflict);
+                        }
+                        Err(WriteError::Journal(
+                            "clé déjà réservée, reprise à vérifier".into(),
+                        ))
+                    }
                     BeginWrite::Reserved => {
                         let after = self
                             .github
@@ -360,31 +371,36 @@ impl GitHubIssueWrites {
         if journal.after.is_none() {
             return Err(WriteError::InvalidDryRun);
         }
-        match self
-            .journal
-            .begin_compensation(reviewer.org_id, key)
-            .await
-            .map_err(WriteError::Journal)?
-        {
-            BeginCompensation::Completed { reference } => return Ok(reference),
-            BeginCompensation::InProgress => {
-                return Err(WriteError::Journal("compensation déjà réservée".into()));
-            }
-            BeginCompensation::Reserved => {}
-        }
+        // The grant comes first: a failure here dispatches nothing, so it must not reserve the key.
         let grant = self
             .github
             .grant(reviewer.org_id, write.compte_id, &write.repository)
             .await
             .map_err(WriteError::GitHub)?;
+        let reserved = self
+            .journal
+            .begin_compensation(reviewer.org_id, key)
+            .await
+            .map_err(WriteError::Journal);
+        match reserved {
+            Ok(BeginCompensation::Reserved) => {}
+            other => {
+                let _ = self.github.revoke(grant).await;
+                return match other? {
+                    BeginCompensation::Completed { reference } => Ok(reference),
+                    _ => Err(WriteError::Journal("compensation déjà réservée".into())),
+                };
+            }
+        }
         let result = self.github.compensate(&grant, &journal).await;
         let revoked = self.github.revoke(grant).await;
         let reference = result.map_err(WriteError::GitHub)?;
-        revoked.map_err(WriteError::GitHub)?;
+        // A revocation failure must not lose a compensation that did happen.
         self.journal
             .compensated(reviewer.org_id, key, &reference)
             .await
             .map_err(WriteError::Journal)?;
+        revoked.map_err(WriteError::GitHub)?;
         Ok(reference)
     }
 }
@@ -457,7 +473,13 @@ fn valid_repository(repository: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{collections::HashMap, sync::Mutex};
+    use std::{
+        collections::HashMap,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Mutex,
+        },
+    };
 
     #[derive(Default)]
     struct FakeJournal {
@@ -510,7 +532,9 @@ mod tests {
                         after: after.clone(),
                     });
                 }
-                return Ok(BeginWrite::InProgress);
+                return Ok(BeginWrite::InProgress {
+                    write: row.write.clone(),
+                });
             }
             rows.insert(
                 key,
@@ -602,7 +626,7 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct FakeGitHub(Mutex<Vec<String>>);
+    struct FakeGitHub(Mutex<Vec<String>>, AtomicBool, AtomicBool);
 
     #[async_trait]
     impl GitHubIssueClient for FakeGitHub {
@@ -612,6 +636,9 @@ mod tests {
             _compte_id: Uuid,
             _repository: &str,
         ) -> Result<GitHubAppGrant, String> {
+            if self.1.load(Ordering::SeqCst) {
+                return Err("grant indisponible".into());
+            }
             Ok(GitHubAppGrant::new(
                 "installation-1".into(),
                 Utc::now() + chrono::Duration::minutes(5),
@@ -646,6 +673,9 @@ mod tests {
         }
 
         async fn revoke(&self, _grant: GitHubAppGrant) -> Result<(), String> {
+            if self.2.load(Ordering::SeqCst) {
+                return Err("révocation indisponible".into());
+            }
             Ok(())
         }
     }
@@ -782,6 +812,95 @@ mod tests {
             BeginCompensation::Completed {
                 reference: "closed".into()
             }
+        );
+    }
+
+    async fn confirmed(service: &GitHubIssueWrites, actor: &Reviewer, key: &str) {
+        let plan = service
+            .dry_run(actor.org_id, vec![issue_write(key)], Utc::now())
+            .await
+            .unwrap();
+        service.confirm(actor, plan.id, Utc::now()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_pending_key_reused_for_another_payload_is_a_conflict() {
+        let journal = Arc::new(FakeJournal::default());
+        let service = GitHubIssueWrites::new(journal.clone(), Arc::new(FakeGitHub::default()));
+        let org_id = Uuid::new_v4();
+        let pending = issue_write("pending-key");
+        let reserved = ConnectorWriteJournal {
+            idempotency_key: "pending-key".into(),
+            provider: "github".into(),
+            scope: "issues".into(),
+            authorization_reference: "installation-1".into(),
+            confirmed_by: "alice".into(),
+            dry_run_reference: Uuid::new_v4().to_string(),
+            before: "absent".into(),
+            after: None,
+            compensation_reference: None,
+            expires_at: (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
+        };
+        journal.begin(org_id, &reserved, &pending).await.unwrap();
+        let mut changed = pending.clone();
+        changed.change = IssueChange::Create {
+            title: "Different finding".into(),
+            body: "Different details".into(),
+        };
+        let actor = reviewer(org_id);
+        let plan = service
+            .dry_run(org_id, vec![changed], Utc::now())
+            .await
+            .unwrap();
+        assert_eq!(
+            service.confirm(&actor, plan.id, Utc::now()).await,
+            Err(WriteError::IdempotencyConflict)
+        );
+        let same = service
+            .dry_run(org_id, vec![pending], Utc::now())
+            .await
+            .unwrap();
+        assert!(matches!(
+            service.confirm(&actor, same.id, Utc::now()).await,
+            Err(WriteError::Journal(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_failed_grant_leaves_the_compensation_retryable() {
+        let github = Arc::new(FakeGitHub::default());
+        let service = GitHubIssueWrites::new(Arc::new(FakeJournal::default()), github.clone());
+        let actor = reviewer(Uuid::new_v4());
+        confirmed(&service, &actor, "grant-key").await;
+
+        github.1.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            service.compensate(&actor, "grant-key").await,
+            Err(WriteError::GitHub(_))
+        ));
+        github.1.store(false, Ordering::SeqCst);
+        assert_eq!(
+            service.compensate(&actor, "grant-key").await,
+            Ok("closed-with-comment".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_revocation_still_records_the_compensation() {
+        let github = Arc::new(FakeGitHub::default());
+        let service = GitHubIssueWrites::new(Arc::new(FakeJournal::default()), github.clone());
+        let actor = reviewer(Uuid::new_v4());
+        confirmed(&service, &actor, "revoke-key").await;
+
+        github.2.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            service.compensate(&actor, "revoke-key").await,
+            Err(WriteError::GitHub(_))
+        ));
+        github.2.store(false, Ordering::SeqCst);
+        assert_eq!(
+            service.compensate(&actor, "revoke-key").await,
+            Ok("closed-with-comment".into())
         );
     }
 
