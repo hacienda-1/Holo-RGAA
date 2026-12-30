@@ -1,0 +1,8 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Test 12.11.1 - le focus révèle un autre contenu que le survol</title></head><body><main><h1>Critère 12.11</h1><button type="button" id="t">Aide</button><div id="box" hidden><p id="a" hidden>Aide du survol</p><p id="b" hidden>Aide du clavier</p></div></main><script>
+var t=document.getElementById('t'),box=document.getElementById('box'),a=document.getElementById('a'),b=document.getElementById('b');
+function open(p){box.removeAttribute('hidden');p.removeAttribute('hidden')}
+function close(){box.setAttribute('hidden','');a.setAttribute('hidden','');b.setAttribute('hidden','')}
+t.addEventListener('mouseenter',function(){open(a)});t.addEventListener('mouseleave',close);
+t.addEventListener('focus',function(){open(b)});t.addEventListener('blur',close);
+document.addEventListener('keydown',function(e){if(e.key==='Escape')close()});
+</script></body></html>

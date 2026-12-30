@@ -1,0 +1,5 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Test 12.11.1 - déclencheur non focalisable, le bouton descendant ne révèle rien</title></head><body><main><h1>Critère 12.11</h1><div id="w"><button type="button" id="b">Autre action</button><div id="help" role="tooltip" hidden>Aide au survol du bloc</div></div></main><script>
+var w=document.getElementById('w'),h=document.getElementById('help');
+w.addEventListener('mouseenter',function(){h.removeAttribute('hidden')});
+w.addEventListener('mouseleave',function(){h.setAttribute('hidden','')});
+</script></body></html>

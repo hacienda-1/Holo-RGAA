@@ -864,7 +864,7 @@ mod tests {
         let registry = MechanismRegistry::builtin();
         for criterion_id in [
             "1.6", "3.3", "4.12", "4.13", "8.7", "10.9", "10.12", "10.13", "11.3", "11.8", "11.11",
-            "12.8", "12.9", "12.10", "12.11", "13.3", "13.10", "13.11", "13.12",
+            "12.8", "12.9", "12.10", "13.3", "13.10", "13.11", "13.12",
         ] {
             let mechanism = registry
                 .probe_for(criterion_id)
@@ -1269,7 +1269,7 @@ mod tests {
     /// sans que ce test échoue.
     #[test]
     fn probe_coverage_matches_the_declared_complete_set_after_decision_4() {
-        const STILL_COMPLETE: &[&str] = &["8.3", "8.5"];
+        const STILL_COMPLETE: &[&str] = &["8.3", "8.5", "12.11"];
         for id in GapFixRules::snippets().keys() {
             assert_eq!(
                 GapFixRules::covers_whole_criterion(id),
@@ -1277,5 +1277,26 @@ mod tests {
                 "coverage of probe {id} changed — a complete probe needs test-by-test proof"
             );
         }
+    }
+
+    /// 12.11 (#799) is the one behavioural probe allowed to pass: a verified disclosure
+    /// passes, a failing one fails, and every incomplete proof stays a review.
+    #[test]
+    fn criterion_12_11_passes_only_on_a_complete_behavioural_proof() {
+        assert!(GapFixRules::covers_whole_criterion("12.11"));
+        let pass = parse_one("12.11", json!({"outcome": "pass", "nodes": 1})).expect("pass");
+        assert_eq!(pass.status, CriterionStatus::Pass);
+        let fail = parse_one(
+            "12.11",
+            json!({"outcome": "fail", "details": "span#t", "nodes": 1}),
+        )
+        .expect("fail");
+        assert_eq!(fail.status, CriterionStatus::Fail);
+        let review = parse_one(
+            "12.11",
+            json!({"outcome": "review", "pass": true, "reason": ":hover CSS", "nodes": 0}),
+        )
+        .expect("review");
+        assert_eq!(review.status, CriterionStatus::NeedsReview);
     }
 }
