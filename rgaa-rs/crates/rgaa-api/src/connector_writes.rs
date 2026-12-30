@@ -6,12 +6,12 @@
 //! fakes and no network access.
 
 use crate::reviewer::Reviewer;
-use crate::{AppState, routes::AuthContext};
+use crate::{routes::AuthContext, AppState};
 use async_trait::async_trait;
 use axum::{
-    Json,
     extract::{Extension, Path, State},
     http::StatusCode,
+    Json,
 };
 use chrono::{DateTime, Utc};
 use rgaa_core::{ConnectorWriteJournal, MAX_CONNECTOR_WRITE_BATCH_SIZE};
