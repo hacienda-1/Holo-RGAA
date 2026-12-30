@@ -252,6 +252,8 @@ fn apparier_par_selecteur(
     initial: &AuditBundle,
     courant: &mut AuditBundle,
 ) -> HashMap<String, String> {
+    let hash_initial = phash_par_cible(initial);
+    let hash_courant = phash_par_cible(courant);
     let exacts = empreintes(courant);
     let orphelins: Vec<&Finding> = findings(initial)
         .filter(|f| !exacts.contains(&FindingFingerprint::from_finding(f)))
@@ -269,6 +271,7 @@ fn apparier_par_selecteur(
                 && precedent.url == finding.url
                 && precedent.component_path == finding.component_path
                 && normaliser_cible(&precedent.target) == selecteur
+                && phash_compatible(&hash_initial, &hash_courant, precedent, finding)
             {
                 paires.push((i, j));
             }
@@ -294,6 +297,23 @@ fn apparier_par_selecteur(
         }
     }
     renommes
+}
+
+fn phash_compatible(
+    initial: &HashMap<(String, String), u64>,
+    courant: &HashMap<(String, String), u64>,
+    precedent: &Finding,
+    finding: &Finding,
+) -> bool {
+    let precedents = phashes_de(initial, precedent);
+    let courants = phashes_de(courant, finding);
+    precedents.is_empty()
+        || courants.is_empty()
+        || precedents.iter().any(|a| {
+            courants
+                .iter()
+                .any(|b| phash::distance(*a, *b) <= phash::DISTANCE_MAX_REPETITION)
+        })
 }
 
 fn findings(bundle: &AuditBundle) -> impl Iterator<Item = &Finding> {
@@ -397,9 +417,8 @@ fn cles(bundle: &AuditBundle) -> HashSet<String> {
 }
 
 fn cle_reeaudit(finding: &Finding) -> String {
-    let mut finding = finding.clone();
-    finding.target = normaliser_cible(&finding.target);
-    FindingFingerprint::from_finding(&finding)
+    // Les findings appariés sont alignés plus haut; les cibles brutes distinguent les frères.
+    FindingFingerprint::from_finding(finding)
 }
 
 /// Normalise les espaces, l'ordre des classes et les index numériques `:nth-child`.
@@ -662,6 +681,23 @@ mod tests {
     }
 
     #[test]
+    fn le_taux_d_appariement_distingue_les_freres_nth_child() {
+        use CriterionStatus::Fail;
+        let initial = bundle(
+            "i",
+            vec![
+                finding("1.1", A, "li:nth-child(2)", Fail),
+                finding("1.1", A, "li:nth-child(3)", Fail),
+            ],
+        );
+        let courant = bundle("r", vec![finding("1.1", A, "li:nth-child(3)", Fail)]);
+
+        let result = reaudit(&initial, &courant);
+
+        assert_eq!((result.apparies, result.total_cles), (1, 2));
+    }
+
+    #[test]
     fn un_finding_reformule_par_classes_et_nth_child_reste_present() {
         use CriterionStatus::Fail;
         let initial = bundle(
@@ -822,13 +858,13 @@ mod tests {
     fn image_differente_est_corrigee_et_nouvelle() {
         use CriterionStatus::Fail;
         let initial = avec_images(
-            bundle("i", vec![finding("1.1", A, "#logo", Fail)]),
-            &[("#logo", 0)],
+            bundle("i", vec![finding("1.1", A, "img:nth-child(2)", Fail)]),
+            &[("img:nth-child(2)", 0)],
         );
         // 7 bits d'écart : au-delà du seuil.
         let courant = avec_images(
-            bundle("r", vec![finding("1.1", A, ".autre", Fail)]),
-            &[(".autre", 0b111_1111)],
+            bundle("r", vec![finding("1.1", A, "img:nth-child(3)", Fail)]),
+            &[("img:nth-child(3)", 0b111_1111)],
         );
 
         let r = reaudit(&initial, &courant);
@@ -938,9 +974,11 @@ mod tests {
 
         // Un finding par violation, cible de repli : les totaux ne bougent pas.
         assert_eq!(courant.findings.len(), 2);
-        assert!(courant.findings[0]
-            .target
-            .starts_with("[data-rgaa-criterion"));
+        assert!(
+            courant.findings[0]
+                .target
+                .starts_with("[data-rgaa-criterion")
+        );
         // Les sélecteurs des nœuds permettent pourtant de retrouver chaque pHash.
         let hashes = phash_par_cible(&courant);
         let trouves: Vec<_> = courant
