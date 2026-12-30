@@ -310,6 +310,19 @@ pub(crate) fn unresolved_automatic_results(
         .collect()
 }
 
+/// Estimation non tentée (disjoncteur ouvert, budget épuisé) : aucun appel au modèle n'a eu
+/// lieu, ce que la source dit pour que le rapport ne la compte pas comme un usage du modèle.
+pub(crate) fn skipped_automatic_results(
+    criteria: &[Criterion],
+    reason: &str,
+) -> HashMap<String, CriterionResult> {
+    let mut results = unresolved_automatic_results(criteria, reason);
+    for result in results.values_mut() {
+        result.source = "agent-estimate-skipped".to_owned();
+    }
+    results
+}
+
 fn unresolved_automatic_result(criterion: &Criterion, reason: &str) -> CriterionResult {
     CriterionResult {
         criterion_id: criterion.id.to_owned(),

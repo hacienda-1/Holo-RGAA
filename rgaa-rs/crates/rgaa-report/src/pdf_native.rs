@@ -463,6 +463,12 @@ pub fn declaration_fr_blocks(input: &DeclarationFrInput) -> Result<Vec<Block>, R
             crate::declaration::ECHANTILLON_NON_VALIDE_FR.to_string(),
         ));
     }
+    out.push(Block::Heading(3, crate::methode::TITRE_METHODE.into()));
+    out.extend(
+        crate::declaration::methode_ou_non_renseigne(input.methode)
+            .into_iter()
+            .map(Block::ListItem),
+    );
     out.extend([
         Block::Heading(2, "5. Retour d'information et contact".into()),
         Block::Paragraph(format!("Contact : {destination}.")),
@@ -576,6 +582,7 @@ mod tests {
             environnements: &[],
             navigateur_audit: Some("Obscura"),
             preuves: &[],
+            methode: &[],
             schema_pluriannuel_url: Some("https://example.test/schema"),
             plan_action_url: Some("https://example.test/plan"),
         })
@@ -687,6 +694,7 @@ mod tests {
             environnements: &[],
             navigateur_audit: None,
             preuves: &[],
+            methode: &[],
             schema_pluriannuel_url: None,
             plan_action_url: None,
         })

@@ -4,7 +4,9 @@ use crate::error::AgentError;
 use crate::metrics::CallMetrics;
 use crate::prompts::{page_discovery_preamble, PromptBuilder};
 use crate::ratelimit::{ModelTier, Ratelimiter};
-use crate::verify::{map_automatic_response, map_verdict, unresolved_automatic_results};
+use crate::verify::{
+    map_automatic_response, map_verdict, skipped_automatic_results, unresolved_automatic_results,
+};
 use rgaa_core::{
     Classification, Criterion, CriterionResult, CriterionStatus, LlmProvenance, ResponseFormat,
 };
@@ -363,13 +365,13 @@ impl RgaaAgent {
                         ModelTier::Tactical
                     };
                     if self.breaker_open() {
-                        let results = unresolved_automatic_results(&batch, "automatic estimate circuit breaker is open");
+                        let results = skipped_automatic_results(&batch, "automatic estimate circuit breaker is open");
                         return (results, CallMetrics::default(), true);
                     }
                     let prompt = PromptBuilder::build_automatic_from_rendered(&batch, &rendered, &prior_results);
                     self.rate_limiter.acquire(tier).await;
                     if !budget.try_reserve_completion() {
-                        let results = unresolved_automatic_results(&batch, "budget exhausted");
+                        let results = skipped_automatic_results(&batch, "budget exhausted");
                         return (results, CallMetrics::default(), true);
                     }
                     let (reply, metrics) = self.prompt_automatic_measured(tier, &prompt, &ids).await;
@@ -1098,6 +1100,19 @@ mod batch_tests {
         let result = result.get("1.1").expect("requested criterion is retained");
         assert_eq!(result.status, CriterionStatus::NeedsReview);
         assert_eq!(result.justification.as_deref(), Some("budget exhausted"));
+    }
+
+    #[test]
+    fn skipped_estimate_has_its_own_source_unlike_a_failed_call() {
+        let criterion = rgaa_core::RgaaCriteria::find("1.1")
+            .expect("1.1 is in the catalog")
+            .clone();
+        let skipped =
+            skipped_automatic_results(std::slice::from_ref(&criterion), "budget exhausted");
+        assert_eq!(skipped["1.1"].source, "agent-estimate-skipped");
+        assert_eq!(skipped["1.1"].status, CriterionStatus::NeedsReview);
+        let failed = unresolved_automatic_results(&[criterion], "provider call failed");
+        assert_eq!(failed["1.1"].source, "agent-estimate-incomplete");
     }
 
     fn parse(text: &str) -> Vec<BatchEvaluationResponse> {

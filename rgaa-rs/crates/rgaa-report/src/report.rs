@@ -100,6 +100,7 @@ fn render_markdown(bundle: &AuditBundle) -> String {
 
     write_markdown_sources(&mut out, bundle);
     crate::environnements::write_markdown_environnements(&mut out, bundle);
+    crate::methode::write_markdown_methode(&mut out, bundle);
     crate::non_conformity::write_markdown_non_conformities(&mut out, bundle);
 
     let findings = all_findings(bundle);
@@ -615,6 +616,22 @@ mod tests {
             branded,
             body(render(&bundle, ReportFormat::Html).expect("html"))
         );
+    }
+
+    /// #448 / #450 : la méthode est obligatoire, la marque blanche ne la retire pas.
+    #[test]
+    fn la_methode_et_l_usage_de_l_ia_survivent_a_la_marque_blanche() {
+        let bundle = bundle_with_citations();
+        let brand = CabinetBrand::new("Agence", None, "#123456", "#234567").expect("marque valide");
+        for html in [
+            render_with_brand(&bundle, ReportFormat::Html, Some(&brand)).expect("html marqué"),
+            render(&bundle, ReportFormat::Html).expect("html"),
+        ] {
+            assert!(html.contains("Méthode et usage de l'IA"), "section absente");
+            assert!(html.contains("Décision finale non validée par un auditeur"));
+        }
+        let markdown = render(&bundle, ReportFormat::Markdown).expect("markdown");
+        assert!(markdown.contains("## Méthode et usage de l'IA"));
     }
 
     #[test]

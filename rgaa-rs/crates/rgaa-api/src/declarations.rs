@@ -239,6 +239,7 @@ pub(crate) async fn signer(
         environnements: &environnements,
         navigateur_audit: bundle.navigateur_audit.as_deref(),
         preuves: &[],
+        methode: &rgaa_report::lignes_methode(&bundle),
         schema_pluriannuel_url: demande.schema_pluriannuel_url.as_deref(),
         plan_action_url: demande.plan_action_url.as_deref(),
     })
