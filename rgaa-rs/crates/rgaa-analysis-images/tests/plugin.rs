@@ -344,14 +344,45 @@ async fn logo_repete_sur_41_pages_rejoue_les_preuves_ocr() {
         );
     }
     assert_eq!(appels.load(Ordering::SeqCst), 41);
+    let p_hash =
+        rgaa_analysis_images::phash::calculer(&image::load_from_memory(&octets).expect("png"))
+            .expect("pHash");
     let cache = plugin.cache();
-    assert_eq!(
-        cache.lock().expect("verrou").occurrences(
-            rgaa_analysis_images::phash::calculer(&image::load_from_memory(&octets).expect("png"))
-                .expect("pHash")
-        ),
-        41
-    );
+    assert_eq!(cache.lock().expect("verrou").occurrences(p_hash), 41);
+}
+
+#[tokio::test]
+async fn les_mesures_exposent_le_phash_et_le_selecteur_pour_le_reaudit() {
+    let plugin = ImagesPlugin::with_backends(None, None);
+    let octets = png();
+    let dom = rgaa_analysis::DomSnapshot::new(snapshot_json(ImageNode {
+        selecteur: "img#logo".to_owned(),
+        src: Some("https://exemple.test/logo.png".to_owned()),
+        ..Default::default()
+    }));
+    let resources = PngFetcher {
+        bytes: octets.clone(),
+    };
+    let page = PageCapture {
+        url: "https://exemple.test/",
+        dom_snapshot: &dom,
+        ax_tree: None,
+        screenshot: None,
+        dpr: 1.0,
+        resources: &resources,
+        lang_declared: None,
+        frames: &[],
+    };
+    let preuves = plugin
+        .analyze(&page, &PluginOptions::default())
+        .await
+        .expect("preuves");
+    let attendu =
+        rgaa_analysis_images::phash::calculer(&image::load_from_memory(&octets).expect("png"))
+            .expect("pHash");
+    let mesures = &preuves[0].mesures;
+    assert_eq!(mesures["selecteur"], "img#logo");
+    assert_eq!(mesures["p_hash"], format!("{attendu:016x}"));
 }
 
 #[test]

@@ -26,6 +26,14 @@ pub struct Mesures {
     /// Clé du cache réutilisée : cette image a déjà été analysée cet audit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reutilisation_cache: Option<String>,
+    /// Sélecteur de l'image dans la page, pour relier la preuve à un finding.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selecteur: Option<String>,
+    /// pHash 64 bits en hexadécimal (16 chiffres) ; absent quand l'image n'a
+    /// pas pu être chargée. Sert à apparier un finding d'image entre deux
+    /// audits quand son sélecteur a changé (réaudit, #451).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub p_hash: Option<String>,
 }
 
 /// Résultat OCR, ou raison de l'absence de preuve.

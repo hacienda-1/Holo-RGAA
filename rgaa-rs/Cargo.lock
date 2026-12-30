@@ -9234,6 +9234,7 @@ dependencies = [
  "ocrs",
  "resvg",
  "rgaa-analysis",
+ "rgaa-core",
  "rten",
  "schemars 1.2.3",
  "serde",

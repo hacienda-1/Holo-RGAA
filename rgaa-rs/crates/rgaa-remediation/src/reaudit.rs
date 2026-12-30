@@ -2,14 +2,17 @@
 //!
 //! Le classement s'appuie sur [`compare`](crate::compare) : la clé d'appariement
 //! est l'empreinte canonique d'un finding (règle + critère + page + sélecteur +
-//! chemin de composant), la même que pour `verify_fix`. Ce module ajoute ce que
+//! chemin de composant), la même que pour `verify_fix`. Un finding d'image dont
+//! le sélecteur a changé reste apparié quand les deux audits portent son pHash
+//! (preuves du plugin images) : voir [`apparier_par_phash`]. Ce module ajoute ce que
 //! le diff ne porte pas : le regroupement par critère, par page et pour les
 //! éléments transverses, le taux d'appariement, l'évolution du taux de
 //! conformité et les décisions humaines de l'audit initial, **proposées** pour
 //! les critères inchangés (jamais appliquées : le relecteur confirme, R5).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use rgaa_core::phash;
 use rgaa_core::{
     AuditBundle, CriterionResult, CriterionStatus, Finding, FindingFingerprint, TRANSVERSE_PAGE_URL,
 };
@@ -108,6 +111,9 @@ pub struct Reaudit {
 /// Compare l'audit initial au réaudit.
 #[must_use]
 pub fn reaudit(initial: &AuditBundle, courant: &AuditBundle) -> Reaudit {
+    let mut courant = courant.clone();
+    let renommes = apparier_par_phash(initial, &mut courant);
+    let courant = &courant;
     let diff = compare(initial, courant);
     let ouverte = |f: &Finding| f.status != CriterionStatus::Pass;
 
@@ -141,11 +147,20 @@ pub fn reaudit(initial: &AuditBundle, courant: &AuditBundle) -> Reaudit {
                 .entry(finding.url.clone())
                 .or_default()
                 .ajouter(evolution);
+            // Un finding apparié par pHash porte la cible de l'audit initial pour
+            // la comparaison ; le rapport montre celle de la page actuelle.
+            let cible = match evolution {
+                Evolution::Corrigee => finding.target,
+                _ => renommes
+                    .get(&(finding.url.clone(), finding.target.clone()))
+                    .cloned()
+                    .unwrap_or(finding.target),
+            };
             elements.push(ElementReaudit {
                 evolution,
                 critere,
                 page: finding.url,
-                cible: finding.target,
+                cible,
             });
         }
     }
@@ -168,6 +183,105 @@ pub fn reaudit(initial: &AuditBundle, courant: &AuditBundle) -> Reaudit {
         taux_conformite_reaudit_percent: taux_conformite(courant),
         decisions_proposees: decisions_proposees(initial, courant),
     }
+}
+
+/// pHash des images d'un audit, par (page, cible normalisée), lus dans les
+/// preuves du plugin images (`selecteur` et `p_hash` de leurs mesures).
+fn phash_par_cible(bundle: &AuditBundle) -> HashMap<(String, String), u64> {
+    bundle
+        .preuves_plugins
+        .iter()
+        .filter(|preuve| preuve["plugin"] == "images")
+        .filter_map(|preuve| {
+            let page = preuve["page_url"].as_str()?;
+            let mesures = &preuve["mesures"];
+            let cible = normaliser_cible(mesures["selecteur"].as_str()?);
+            let hash = u64::from_str_radix(mesures["p_hash"].as_str()?, 16).ok()?;
+            Some(((page.to_owned(), cible), hash))
+        })
+        .collect()
+}
+
+/// Empreintes exactes (cibles brutes), la clé de classement de `compare`.
+fn empreintes(bundle: &AuditBundle) -> HashSet<String> {
+    bundle
+        .findings
+        .iter()
+        .chain(bundle.pages.iter().flat_map(|page| page.findings.iter()))
+        .map(FindingFingerprint::from_finding)
+        .collect()
+}
+
+fn findings_mut(bundle: &mut AuditBundle) -> impl Iterator<Item = &mut Finding> {
+    bundle.findings.iter_mut().chain(
+        bundle
+            .pages
+            .iter_mut()
+            .flat_map(|page| page.findings.iter_mut()),
+    )
+}
+
+/// Apparie un finding d'image du réaudit à un finding de l'audit initial sans
+/// homologue exact quand ils partagent règle, critère, page et composant et que
+/// les pHash des deux audits sont à une distance de Hamming
+/// ≤ [`phash::DISTANCE_MAX_REPETITION`] (le seuil du dédoublonnage des images).
+/// Chaque finding initial sert une seule fois, au plus proche d'abord.
+///
+/// Le finding apparié reprend la cible initiale, ce qui laisse `compare` et le
+/// taux d'appariement inchangés. Sans pHash des deux côtés, rien ne bouge.
+/// Renvoie (page, cible initiale) → cible du réaudit, pour le rapport.
+fn apparier_par_phash(
+    initial: &AuditBundle,
+    courant: &mut AuditBundle,
+) -> HashMap<(String, String), String> {
+    let hash_initial = phash_par_cible(initial);
+    let hash_courant = phash_par_cible(courant);
+    let mut renommes = HashMap::new();
+    if hash_initial.is_empty() || hash_courant.is_empty() {
+        return renommes;
+    }
+    let exacts = empreintes(courant);
+    let mut orphelins: Vec<(&Finding, u64)> = initial
+        .findings
+        .iter()
+        .chain(initial.pages.iter().flat_map(|page| page.findings.iter()))
+        .filter(|f| !exacts.contains(&FindingFingerprint::from_finding(f)))
+        .filter_map(|f| {
+            let hash = hash_initial.get(&(f.url.clone(), normaliser_cible(&f.target)))?;
+            Some((f, *hash))
+        })
+        .collect();
+    let deja_presents = empreintes(initial);
+    for finding in findings_mut(courant) {
+        if deja_presents.contains(&FindingFingerprint::from_finding(finding)) {
+            continue;
+        }
+        let Some(&hash) =
+            hash_courant.get(&(finding.url.clone(), normaliser_cible(&finding.target)))
+        else {
+            continue;
+        };
+        let meilleur = orphelins
+            .iter()
+            .enumerate()
+            .filter(|(_, (f, h))| {
+                f.rule == finding.rule
+                    && f.criterion_id == finding.criterion_id
+                    && f.url == finding.url
+                    && f.component_path == finding.component_path
+                    && phash::sont_des_copies(*h, hash)
+            })
+            .min_by_key(|(_, (_, h))| phash::distance(*h, hash))
+            .map(|(i, _)| i);
+        if let Some(i) = meilleur {
+            let (precedent, _) = orphelins.swap_remove(i);
+            renommes.insert(
+                (finding.url.clone(), precedent.target.clone()),
+                std::mem::replace(&mut finding.target, precedent.target.clone()),
+            );
+        }
+    }
+    renommes
 }
 
 fn cles(bundle: &AuditBundle) -> HashSet<String> {
@@ -485,5 +599,106 @@ mod tests {
         assert!(texte.contains("100.0 %"), "{texte}");
         assert!(texte.contains("| 1.1 | 0 | 1 | 0 | 0 |"), "{texte}");
         assert!(texte.contains("à confirmer par le relecteur"), "{texte}");
+    }
+
+    fn preuve_image(page: &str, selecteur: &str, hash: u64) -> serde_json::Value {
+        serde_json::json!({
+            "plugin": "images",
+            "page_url": page,
+            "mesures": {"selecteur": selecteur, "p_hash": format!("{hash:016x}")},
+        })
+    }
+
+    fn avec_images(mut b: AuditBundle, images: &[(&str, u64)]) -> AuditBundle {
+        b.preuves_plugins = images
+            .iter()
+            .map(|(selecteur, hash)| preuve_image(A, selecteur, *hash))
+            .collect();
+        b
+    }
+
+    #[test]
+    fn meme_image_et_selecteur_different_reste_toujours_presente() {
+        use CriterionStatus::Fail;
+        let initial = avec_images(
+            bundle("i", vec![finding("1.1", A, "#logo", Fail)]),
+            &[("#logo", 0)],
+        );
+        // 6 bits d'écart : exactement le seuil du dédoublonnage des images.
+        let courant = avec_images(
+            bundle("r", vec![finding("1.1", A, ".entete img", Fail)]),
+            &[(".entete img", 0b11_1111)],
+        );
+
+        let r = reaudit(&initial, &courant);
+
+        assert_eq!(r.elements.len(), 1);
+        assert_eq!(r.elements[0].evolution, Evolution::ToujoursPresente);
+        assert_eq!(r.elements[0].cible, ".entete img");
+        assert_eq!((r.apparies, r.total_cles), (1, 1));
+    }
+
+    #[test]
+    fn image_differente_est_corrigee_et_nouvelle() {
+        use CriterionStatus::Fail;
+        let initial = avec_images(
+            bundle("i", vec![finding("1.1", A, "#logo", Fail)]),
+            &[("#logo", 0)],
+        );
+        // 7 bits d'écart : au-delà du seuil.
+        let courant = avec_images(
+            bundle("r", vec![finding("1.1", A, ".autre", Fail)]),
+            &[(".autre", 0b111_1111)],
+        );
+
+        let r = reaudit(&initial, &courant);
+
+        let sorts: Vec<_> = r.elements.iter().map(|e| e.evolution).collect();
+        assert!(sorts.contains(&Evolution::Corrigee) && sorts.contains(&Evolution::Nouvelle));
+        assert_eq!((r.apparies, r.total_cles), (0, 2));
+    }
+
+    #[test]
+    fn sans_phash_des_deux_cotes_l_appariement_est_inchange() {
+        use CriterionStatus::Fail;
+        let sans = |id| bundle(id, vec![finding("1.1", A, "#logo", Fail)]);
+        let avec = |id, selecteur| {
+            avec_images(
+                bundle(id, vec![finding("1.1", A, selecteur, Fail)]),
+                &[(selecteur, 0)],
+            )
+        };
+        let mut sans_hash = avec("i", "#logo");
+        sans_hash.preuves_plugins[0]["mesures"]
+            .as_object_mut()
+            .unwrap()
+            .remove("p_hash");
+
+        for (initial, courant) in [
+            (sans("i"), avec("r", ".autre")),
+            (
+                avec("i", "#logo"),
+                bundle("r", vec![finding("1.1", A, ".autre", Fail)]),
+            ),
+            (sans_hash, avec("r", ".autre")),
+        ] {
+            let r = reaudit(&initial, &courant);
+            assert_eq!((r.apparies, r.total_cles), (0, 2));
+            assert_eq!(r.par_critere["1.1"].toujours_presentes, 0);
+        }
+    }
+
+    #[test]
+    fn le_phash_n_apparie_pas_d_une_page_a_l_autre() {
+        use CriterionStatus::Fail;
+        let ailleurs = "https://example.test/b";
+        let initial = avec_images(
+            bundle("i", vec![finding("1.1", A, "#logo", Fail)]),
+            &[("#logo", 0)],
+        );
+        let mut courant = bundle("r", vec![finding("1.1", ailleurs, "#logo2", Fail)]);
+        courant.preuves_plugins = vec![preuve_image(ailleurs, "#logo2", 0)];
+
+        assert_eq!(reaudit(&initial, &courant).apparies, 0);
     }
 }

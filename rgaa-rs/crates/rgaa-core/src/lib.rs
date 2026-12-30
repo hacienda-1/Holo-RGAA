@@ -19,6 +19,7 @@ pub mod methodologies;
 pub mod na_detection;
 pub mod non_conformity;
 pub mod parcours;
+pub mod phash;
 pub mod provenance;
 pub mod provider;
 pub mod qualified_id;
