@@ -1,4 +1,4 @@
-//! Signed RGAA declarations (#1058, decisions 30 to 32).
+//! Signed RGAA and RGESN declarations (#1058, decisions 30 to 32).
 //!
 //! Served only to a personal review session: no API key and no MCP tool can
 //! sign. Signing needs the `signataire_rgaa` role in the client account
@@ -15,8 +15,8 @@ use chrono::{DateTime, Months, Utc};
 use rgaa_core::autorisation::{Accords, Action, Decision, ACCORDS_CLIENTS_ENV};
 use rgaa_core::AuditBundle;
 use rgaa_report::{
-    environnements_du_bundle, gates_declaration_rgaa, render_declaration_fr, validate_export,
-    DeclarationFrInput, ExportPack,
+    environnements_du_bundle, gates_declaration_rgaa, pages_rgesn, render_declaration_fr,
+    render_declaration_rgesn_fr, validate_export, DeclarationFrInput, EtatRgesn, ExportPack,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -41,19 +41,21 @@ fn interne(error: impl std::fmt::Display) -> Refus {
     refus(StatusCode::INTERNAL_SERVER_ERROR, "erreur interne")
 }
 
-fn exiger_signataire(reviewer: &Reviewer, compte_id: Uuid) -> Result<(), Refus> {
+fn exiger_signataire(reviewer: &Reviewer, compte_id: Uuid, action: Action) -> Result<(), Refus> {
     let accords = Accords::depuis_env(ACCORDS_CLIENTS_ENV).map_err(interne)?;
     let habilite = accords.is_some_and(|accords| {
-        accords.decider(
-            &reviewer.id.to_string(),
-            &compte_id.to_string(),
-            Action::SignerRgaa,
-        ) == Decision::Accorde
+        accords.decider(&reviewer.id.to_string(), &compte_id.to_string(), action)
+            == Decision::Accorde
     });
     habilite.then_some(()).ok_or_else(|| {
+        let role = if action == Action::SignerRgesn {
+            "signataire_rgesn"
+        } else {
+            "signataire_rgaa"
+        };
         refus(
             StatusCode::FORBIDDEN,
-            "rôle signataire_rgaa requis sur ce compte",
+            format!("rôle {role} requis sur ce compte"),
         )
     })
 }
@@ -72,23 +74,29 @@ pub(crate) struct Demande {
     hash_approuve: Option<String>,
 }
 
-pub(crate) async fn signer(
-    State(state): State<AppState>,
-    Extension(reviewer): Extension<Reviewer>,
-    Json(demande): Json<Demande>,
-) -> Result<(StatusCode, Json<Value>), Refus> {
-    let mut tx = state
-        .storage
-        .tenant_tx(reviewer.org_id)
-        .await
-        .map_err(interne)?;
+/// What the two signing routes share: the audit, its account, the mandate and
+/// the confirmed assets. `urls` lists what the declaration is about.
+struct AuditCharge {
+    compte_id: Uuid,
+    data: Value,
+    bundle: AuditBundle,
+    organisme: String,
+}
+
+async fn charger_audit(
+    tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    reviewer: &Reviewer,
+    audit_id: &str,
+    action: Action,
+    urls: impl Fn(&AuditBundle) -> Vec<String>,
+) -> Result<AuditCharge, Refus> {
     // FOR SHARE: the evidence cannot change between the gates and the insert.
     let audit = sqlx::query(
         "SELECT compte_id, data FROM audits WHERE audit_id = $1 AND org_id = $2 ORDER BY updated_at DESC LIMIT 1 FOR SHARE",
     )
-    .bind(&demande.audit_id)
+    .bind(audit_id)
     .bind(reviewer.org_id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await
     .map_err(interne)?
     .ok_or_else(|| refus(StatusCode::NOT_FOUND, "audit introuvable"))?;
@@ -101,7 +109,7 @@ pub(crate) async fn signer(
                 "audit rattaché à aucun compte",
             )
         })?;
-    exiger_signataire(&reviewer, compte_id)?;
+    exiger_signataire(reviewer, compte_id, action)?;
     let data: Value = audit.try_get("data").map_err(interne)?;
     let bundle: AuditBundle = serde_json::from_value(data.clone()).map_err(|_| {
         refus(
@@ -117,7 +125,7 @@ pub(crate) async fn signer(
     )
     .bind(reviewer.org_id)
     .bind(compte_id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await
     .map_err(interne)?
     .ok_or_else(|| {
@@ -131,11 +139,11 @@ pub(crate) async fn signer(
     )
     .bind(reviewer.org_id)
     .bind(compte_id)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await
     .map_err(interne)?;
-    let pages: BTreeSet<&str> = bundle.pages.iter().map(|p| p.url.as_str()).collect();
-    for url in pages.iter().copied().chain([bundle.url.as_str()]) {
+    for url in urls(&bundle) {
+        let url = url.as_str();
         // A domain asset also covers its subdomains, as in the MCP asset check.
         let confirme = url::Url::parse(url).ok().is_some_and(|u| {
             u.host_str().is_some_and(|host| {
@@ -155,6 +163,45 @@ pub(crate) async fn signer(
             ));
         }
     }
+    Ok(AuditCharge {
+        compte_id,
+        data,
+        bundle,
+        organisme,
+    })
+}
+
+pub(crate) async fn signer(
+    State(state): State<AppState>,
+    Extension(reviewer): Extension<Reviewer>,
+    Json(demande): Json<Demande>,
+) -> Result<(StatusCode, Json<Value>), Refus> {
+    let mut tx = state
+        .storage
+        .tenant_tx(reviewer.org_id)
+        .await
+        .map_err(interne)?;
+    let AuditCharge {
+        compte_id,
+        data,
+        bundle,
+        organisme,
+    } = charger_audit(
+        &mut tx,
+        &reviewer,
+        &demande.audit_id,
+        Action::SignerRgaa,
+        |bundle| {
+            let pages: BTreeSet<&str> = bundle.pages.iter().map(|p| p.url.as_str()).collect();
+            pages
+                .into_iter()
+                .chain([bundle.url.as_str()])
+                .map(str::to_owned)
+                .collect()
+        },
+    )
+    .await?;
+    let pages: BTreeSet<&str> = bundle.pages.iter().map(|p| p.url.as_str()).collect();
     let declarees: BTreeSet<&str> = demande.pack.pages.iter().map(|p| p.url.as_str()).collect();
     if declarees != pages || declarees.len() != demande.pack.pages.len() {
         return Err(refus(
@@ -196,14 +243,55 @@ pub(crate) async fn signer(
     })
     .map_err(invalide)?;
 
+    publier(
+        tx,
+        &reviewer,
+        Publication {
+            type_: "rgaa",
+            referentiel: "RGAA 4.1.2",
+            audit_id: &demande.audit_id,
+            compte_id,
+            data: &data,
+            html,
+            signee_le,
+            perimetre: json!(pages),
+            exclusions: json!({ "derogations": demande.pack.derogations, "non_soumis": demande.pack.non_soumis }),
+            hash_approuve: demande.hash_approuve.as_deref(),
+        },
+    )
+    .await
+}
+
+struct Publication<'a> {
+    type_: &'static str,
+    referentiel: &'static str,
+    audit_id: &'a str,
+    compte_id: Uuid,
+    data: &'a Value,
+    html: String,
+    signee_le: DateTime<Utc>,
+    perimetre: Value,
+    exclusions: Value,
+    /// Absent: preview. Present: publish, only if it still matches.
+    hash_approuve: Option<&'a str>,
+}
+
+async fn publier(
+    mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    reviewer: &Reviewer,
+    p: Publication<'_>,
+) -> Result<(StatusCode, Json<Value>), Refus> {
     // The approved hash covers the evidence and the exact published document.
     let mut hasher = Sha256::new();
-    hasher.update(serde_json::to_vec(&data).map_err(interne)?);
-    hasher.update(html.as_bytes());
+    hasher.update(serde_json::to_vec(p.data).map_err(interne)?);
+    hasher.update(p.html.as_bytes());
     let hash = format!("sha256:{:x}", hasher.finalize());
-    match demande.hash_approuve.as_deref() {
+    match p.hash_approuve {
         None => {
-            return Ok((StatusCode::OK, Json(json!({ "hash": hash, "html": html }))));
+            return Ok((
+                StatusCode::OK,
+                Json(json!({ "hash": hash, "html": p.html })),
+            ));
         }
         Some(approuve) if approuve != hash => {
             return Err(refus(
@@ -215,25 +303,28 @@ pub(crate) async fn signer(
     }
 
     let id = Uuid::new_v4();
-    let expire_le = signee_le
+    let expire_le = p
+        .signee_le
         .checked_add_months(Months::new(VALIDITE_MOIS))
         .ok_or_else(|| interne("expiry out of range"))?;
     let version: i32 = sqlx::query_scalar(
         "INSERT INTO declarations (id, org_id, compte_id, audit_id, type, version, referentiel, perimetre, exclusions, hash, html, signataire, signee_le, expire_le) \
-         SELECT $1, $2, $3, $4, 'rgaa', COALESCE(MAX(version), 0) + 1, 'RGAA 4.1.2', $5, $6, $7, $8, $9, $10, $11 \
-         FROM declarations WHERE org_id = $2 AND compte_id = $3 AND type = 'rgaa' RETURNING version",
+         SELECT $1, $2, $3, $4, $12, COALESCE(MAX(version), 0) + 1, $13, $5, $6, $7, $8, $9, $10, $11 \
+         FROM declarations WHERE org_id = $2 AND compte_id = $3 AND type = $12 RETURNING version",
     )
     .bind(id)
     .bind(reviewer.org_id)
-    .bind(compte_id)
-    .bind(&demande.audit_id)
-    .bind(json!(pages))
-    .bind(json!({ "derogations": demande.pack.derogations, "non_soumis": demande.pack.non_soumis }))
+    .bind(p.compte_id)
+    .bind(p.audit_id)
+    .bind(&p.perimetre)
+    .bind(&p.exclusions)
     .bind(&hash)
-    .bind(&html)
+    .bind(&p.html)
     .bind(&reviewer.email)
-    .bind(signee_le)
+    .bind(p.signee_le)
     .bind(expire_le)
+    .bind(p.type_)
+    .bind(p.referentiel)
     .fetch_one(&mut *tx)
     .await
     .map_err(interne)?;
@@ -242,6 +333,82 @@ pub(crate) async fn signer(
         StatusCode::CREATED,
         Json(json!({ "id": id, "version": version, "hash": hash, "expire_le": expire_le })),
     ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DemandeRgesn {
+    audit_id: String,
+    service: String,
+    /// Absent: preview. Present: publish, only if it still matches.
+    hash_approuve: Option<String>,
+}
+
+/// RGESN declaration from the `Rgesn` observations of a recorded audit (#1058).
+/// Same circuit as the RGAA one (preview, approved hash, role, mandate, assets),
+/// with the `signataire_rgesn` role.
+pub(crate) async fn signer_rgesn(
+    State(state): State<AppState>,
+    Extension(reviewer): Extension<Reviewer>,
+    Json(demande): Json<DemandeRgesn>,
+) -> Result<(StatusCode, Json<Value>), Refus> {
+    let mut tx = state
+        .storage
+        .tenant_tx(reviewer.org_id)
+        .await
+        .map_err(interne)?;
+    let AuditCharge {
+        compte_id,
+        data,
+        bundle,
+        organisme,
+    } = charger_audit(
+        &mut tx,
+        &reviewer,
+        &demande.audit_id,
+        Action::SignerRgesn,
+        |bundle| {
+            // Every page an observation talks about, plus the audited URL.
+            let mut urls: BTreeSet<String> = bundle
+                .domain_observations
+                .iter()
+                .filter(|o| o.domain == rgaa_core::AuditDomain::Rgesn)
+                .map(|o| o.subject_url.clone())
+                .collect();
+            urls.insert(bundle.url.clone());
+            urls.into_iter().collect()
+        },
+    )
+    .await?;
+    let pages =
+        pages_rgesn(&bundle).map_err(|e| refus(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
+    let signee_le = Utc::now();
+    let html = render_declaration_rgesn_fr(
+        &demande.service,
+        &organisme,
+        &signee_le.format("%Y-%m-%d").to_string(),
+        &pages,
+    );
+    publier(
+        tx,
+        &reviewer,
+        Publication {
+            type_: "rgesn",
+            referentiel: "RGESN 2024",
+            audit_id: &demande.audit_id,
+            compte_id,
+            data: &data,
+            html,
+            signee_le,
+            perimetre: json!(pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>()),
+            exclusions: json!({ "non_evalues": pages.iter().map(|p| (
+                p.url.as_str(),
+                p.criteres.iter().filter(|c| c.etat == EtatRgesn::NonEvalue).map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            )).collect::<std::collections::BTreeMap<_, _>>() }),
+            hash_approuve: demande.hash_approuve.as_deref(),
+        },
+    )
+    .await
 }
 
 #[derive(Debug, Serialize)]
@@ -272,7 +439,11 @@ async fn charger(
         .await
         .map_err(interne)?
         .ok_or_else(|| refus(StatusCode::NOT_FOUND, "déclaration introuvable"))?;
-    exiger_signataire(reviewer, row.try_get("compte_id").map_err(interne)?)?;
+    let action = match row.try_get::<String, _>("type").map_err(interne)?.as_str() {
+        "rgesn" => Action::SignerRgesn,
+        _ => Action::SignerRgaa,
+    };
+    exiger_signataire(reviewer, row.try_get("compte_id").map_err(interne)?, action)?;
     let expire_le: DateTime<Utc> = row.try_get("expire_le").map_err(interne)?;
     let date = |colonne: &str| {
         row.try_get::<Option<DateTime<Utc>>, _>(colonne)
