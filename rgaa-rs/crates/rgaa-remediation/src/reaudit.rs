@@ -212,6 +212,26 @@ fn empreintes(bundle: &AuditBundle) -> HashSet<String> {
         .collect()
 }
 
+/// pHash du finding : la cible axe est le plus souvent `#id`, alors que le
+/// plugin note `img#id` ou un chemin qui se termine par `tag#id` ; un id étant
+/// unique dans la page, on relie aussi les deux. Les autres cibles axe (classes,
+/// `:nth-child`) ne se relient que si elles sont identiques au sélecteur du plugin.
+fn phash_de(hashes: &HashMap<(String, String), u64>, url: &str, cible: &str) -> Option<u64> {
+    let cible = normaliser_cible(cible);
+    if let Some(hash) = hashes.get(&(url.to_owned(), cible.clone())) {
+        return Some(*hash);
+    }
+    let est_id = cible.starts_with('#') && !cible.contains([' ', '>', '.', '[', ':', '|']);
+    est_id
+        .then(|| {
+            hashes.iter().find_map(|((page, selecteur), hash)| {
+                let dernier = selecteur.rsplit(" > ").next().unwrap_or(selecteur);
+                (page == url && dernier.ends_with(&cible)).then_some(*hash)
+            })
+        })
+        .flatten()
+}
+
 fn findings_mut(bundle: &mut AuditBundle) -> impl Iterator<Item = &mut Finding> {
     bundle.findings.iter_mut().chain(
         bundle
@@ -246,19 +266,14 @@ fn apparier_par_phash(
         .iter()
         .chain(initial.pages.iter().flat_map(|page| page.findings.iter()))
         .filter(|f| !exacts.contains(&FindingFingerprint::from_finding(f)))
-        .filter_map(|f| {
-            let hash = hash_initial.get(&(f.url.clone(), normaliser_cible(&f.target)))?;
-            Some((f, *hash))
-        })
+        .filter_map(|f| Some((f, phash_de(&hash_initial, &f.url, &f.target)?)))
         .collect();
     let deja_presents = empreintes(initial);
     for finding in findings_mut(courant) {
         if deja_presents.contains(&FindingFingerprint::from_finding(finding)) {
             continue;
         }
-        let Some(&hash) =
-            hash_courant.get(&(finding.url.clone(), normaliser_cible(&finding.target)))
-        else {
+        let Some(hash) = phash_de(&hash_courant, &finding.url, &finding.target) else {
             continue;
         };
         let meilleur = orphelins
@@ -700,5 +715,24 @@ mod tests {
         courant.preuves_plugins = vec![preuve_image(ailleurs, "#logo2", 0)];
 
         assert_eq!(reaudit(&initial, &courant).apparies, 0);
+    }
+
+    #[test]
+    fn la_cible_axe_en_id_est_reliee_au_selecteur_du_plugin() {
+        use CriterionStatus::Fail;
+        let initial = avec_images(
+            bundle("i", vec![finding("1.1", A, "#logo", Fail)]),
+            &[("div#entete > img#logo", 0)],
+        );
+        let courant = avec_images(
+            bundle("r", vec![finding("1.1", A, "#logo-neuf", Fail)]),
+            &[("img#logo-neuf", 0b1)],
+        );
+
+        let r = reaudit(&initial, &courant);
+
+        assert_eq!(r.elements.len(), 1);
+        assert_eq!(r.elements[0].evolution, Evolution::ToujoursPresente);
+        assert_eq!(r.elements[0].cible, "#logo-neuf");
     }
 }
