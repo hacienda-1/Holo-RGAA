@@ -118,6 +118,12 @@ async fn charger_audit(
             "audit sans bundle de revue",
         )
     })?;
+    bundle.validate().map_err(|_| {
+        refus(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "empreinte du bundle invalide",
+        )
+    })?;
 
     // Organisation and asset confirmed: a mandated client owning every audited host.
     // FOR UPDATE also serialises the version numbers of one account.

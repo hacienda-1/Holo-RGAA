@@ -232,6 +232,7 @@ impl AuditBundle {
             .find(|item| item.id == id)
             .ok_or_else(|| RgaaError::NonConformityNotFound(id.to_owned()))?;
         item.set_proposed_impact(impact);
+        self.empreinte_bundle = Some(self.calculer_empreinte());
         Ok(())
     }
 
@@ -255,7 +256,9 @@ impl AuditBundle {
             .iter_mut()
             .find(|item| item.id == id)
             .ok_or_else(|| RgaaError::NonConformityNotFound(id.to_owned()))?;
-        item.record_review(impact, quick_win, author, reviewed_at)
+        item.record_review(impact, quick_win, author, reviewed_at)?;
+        self.empreinte_bundle = Some(self.calculer_empreinte());
+        Ok(())
     }
 
     /// Records the browser that ran the audit, so the declaration can name
@@ -281,6 +284,13 @@ impl AuditBundle {
             return Err(RgaaError::UnsupportedSchemaVersion(
                 self.schema_version.clone(),
             ));
+        }
+        if self
+            .empreinte_bundle
+            .as_ref()
+            .is_some_and(|empreinte| empreinte != &self.calculer_empreinte())
+        {
+            return Err(RgaaError::InvalidBundleFingerprint);
         }
 
         for page in &self.pages {
@@ -931,6 +941,34 @@ mod tests {
         // Existing page-processing semantics remain independent from verdict coverage.
         assert!(bundle.pages[0].completed);
         assert_eq!(bundle.summary.completed_pages, 1);
+    }
+
+    #[test]
+    fn une_modification_encapsulee_rafraichit_l_empreinte_et_une_modification_directe_est_refusee() {
+        let mut result = sample_audit_result();
+        result.pages[0].criteria[0].criterion_id = "12.9".into();
+        let mut bundle = AuditBundle::try_from(result).unwrap();
+        let id = bundle.non_conformities[0].id.clone();
+        let ancienne = bundle.empreinte_bundle.clone();
+
+        bundle
+            .record_impact_review(
+                &id,
+                UserImpact::Majeur,
+                true,
+                "relectrice",
+                "2026-12-30T10:00:00Z",
+            )
+            .unwrap();
+        assert_ne!(bundle.empreinte_bundle, ancienne);
+        assert_eq!(bundle.empreinte_bundle, Some(bundle.calculer_empreinte()));
+        assert!(bundle.validate().is_ok());
+
+        bundle.url.push_str("/modifie");
+        assert!(matches!(
+            bundle.validate(),
+            Err(RgaaError::InvalidBundleFingerprint)
+        ));
     }
 
     fn reviewed(impact: Option<UserImpact>, quick_win: bool) -> crate::ReviewEvent {

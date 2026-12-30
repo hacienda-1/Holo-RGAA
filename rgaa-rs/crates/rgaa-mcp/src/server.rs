@@ -295,6 +295,7 @@ impl McpFailure {
             | RgaaError::MissingField(_)
             | RgaaError::DuplicateFindingId(_)
             | RgaaError::InvalidStatus(_)
+            | RgaaError::InvalidBundleFingerprint
             | RgaaError::NonConformityNotFound(_)
             | RgaaError::Analysis { .. } => Self::invalid(err.to_string()),
             RgaaError::UnsupportedSchemaVersion(_) => Self::unsupported(err.to_string()),
