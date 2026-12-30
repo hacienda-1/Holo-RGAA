@@ -9,7 +9,9 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use rgaa_core::{AuditBundle, AuditDomain, DomainObservation, DomainObservationState};
+use rgaa_core::{
+    is_verifiable_hash, AuditBundle, AuditDomain, DomainObservation, DomainObservationState,
+};
 
 use crate::declaration::echappe;
 use crate::ReportError;
@@ -55,8 +57,13 @@ pub struct PageRgesn {
 }
 
 fn etat(observation: &DomainObservation) -> EtatRgesn {
-    // Une preuve sans empreinte ou une observation incomplète : non évalué.
-    if !observation.complete || observation.evidence_sha256.is_none() {
+    // Une observation incomplète ou sans empreinte vérifiable (sha256) : non évalué.
+    if !observation.complete
+        || !observation
+            .evidence_sha256
+            .as_deref()
+            .is_some_and(is_verifiable_hash)
+    {
         return EtatRgesn::NonEvalue;
     }
     match (observation.state, observation.detail["statut"].as_str()) {
@@ -221,6 +228,8 @@ mod tests {
     use rgaa_core::AuditConfig;
     use serde_json::json;
 
+    const H: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
     fn obs(
         id: &str,
         state: DomainObservationState,
@@ -252,33 +261,34 @@ mod tests {
                 "rgesn:6.1",
                 DomainObservationState::Observed,
                 "pass",
-                Some("h"),
+                Some(H),
             ),
-            obs(
-                "rgesn:6.3",
-                DomainObservationState::Issue,
-                "fail",
-                Some("h"),
-            ),
+            obs("rgesn:6.3", DomainObservationState::Issue, "fail", Some(H)),
             obs(
                 "rgesn:5.1",
                 DomainObservationState::Observed,
                 "not_applicable",
-                Some("h"),
+                Some(H),
             ),
             obs(
                 "rgesn:4.8",
                 DomainObservationState::NeedsReview,
                 "needs_review",
-                Some("h"),
+                Some(H),
             ),
             obs(
                 "rgesn:6.7",
                 DomainObservationState::Unknown,
                 "pass",
-                Some("h"),
+                Some(H),
             ),
             obs("rgesn:2.5", DomainObservationState::Observed, "pass", None),
+            obs(
+                "rgesn:2.6",
+                DomainObservationState::Observed,
+                "pass",
+                Some("h"),
+            ),
         ]))
         .expect("pages");
         let etats: Vec<_> = pages[0].criteres.iter().map(|c| c.etat).collect();
@@ -291,13 +301,14 @@ mod tests {
                 EtatRgesn::NonEvalue,
                 EtatRgesn::NonEvalue,
                 EtatRgesn::NonEvalue,
+                EtatRgesn::NonEvalue,
             ]
         );
         let html = render_declaration_rgesn_fr("Service", "Org", "2026-12-30", &pages);
-        assert!(html.contains("Critères non évalués (3)"));
-        assert!(html.contains("rgesn:4.8, rgesn:6.7, rgesn:2.5"));
+        assert!(html.contains("Critères non évalués (4)"));
+        assert!(html.contains("rgesn:4.8, rgesn:6.7, rgesn:2.5, rgesn:2.6"));
         assert!(html.contains("<td>rgesn:6.3</td><td>non conforme</td>"));
-        assert!(html.contains("Empreinte de la preuve : h"));
+        assert!(html.contains(&format!("Empreinte de la preuve : {H}")));
         assert!(html.contains("https://exemple.fr/"));
     }
 
@@ -309,7 +320,7 @@ mod tests {
             "rgesn:4.8",
             DomainObservationState::NeedsReview,
             "needs_review",
-            Some("h"),
+            Some(H),
         )]);
         let erreur = pages_rgesn(&tout_a_revoir).unwrap_err().to_string();
         assert!(erreur.contains("aucun critère RGESN évalué"), "{erreur}");
