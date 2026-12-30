@@ -83,6 +83,29 @@ async fn behavioural_12_11_probe_passes_fails_and_reviews_like_the_pipeline() {
             "12.11-t1-disclosure-tabindex-review",
             CriterionStatus::NeedsReview,
         ),
+        // Garde `:hover` : une propriété hors display/visibility/opacity/content (max-height…)
+        // révèle aussi du contenu, et un `Pass` voisin ne doit pas le couvrir.
+        (
+            "12.11-t1-disclosure-hover-maxheight",
+            CriterionStatus::NeedsReview,
+        ),
+        // Un conteneur partagé ne rend pas le contenu du focus équivalent à celui du survol.
+        (
+            "12.11-t1-disclosure-focus-other-content-review",
+            CriterionStatus::NeedsReview,
+        ),
+        // Déclencheur non focalisable : son descendant focalisable ouvre le même contenu (Pass),
+        // ou ne révèle rien de comparable (revue, jamais Fail).
+        ("12.11-t1-disclosure-wrapper-pass", CriterionStatus::Pass),
+        (
+            "12.11-t1-disclosure-wrapper-review",
+            CriterionStatus::NeedsReview,
+        ),
+        // Un contrôle cliquable non natif du contenu révélé est hors de portée du clavier.
+        (
+            "12.11-t1-disclosure-inner-control-fail",
+            CriterionStatus::Fail,
+        ),
         // Le scénario d'origine de #501 (écouteurs `addEventListener`, sans marqueur) reste lu.
         ("12.11-keyboard-access-pass", CriterionStatus::Pass),
         ("12.11-keyboard-access-fail", CriterionStatus::Fail),
