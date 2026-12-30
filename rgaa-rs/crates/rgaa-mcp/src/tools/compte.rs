@@ -782,18 +782,21 @@ async fn compte_brief_to(
     let annexes =
         format!("{prefix}{annexes}\nEmpreinte du rapport (version Markdown) : {fingerprint}");
     let marque = std::env::var_os("RGAA_COMPTE_MARQUE").map(std::path::PathBuf::from);
-    let brand = charger_marque(marque.as_deref())?;
-    if format == BriefFormat::Html {
-        return Ok(brief.to_html(brand.as_ref(), &annexes));
-    }
     let chromium = std::env::var("RGAA_CHROMIUM").unwrap_or_else(|_| "chromium".into());
-    // Chromium et les fichiers temporaires bloquent : hors des workers asynchrones.
-    let pdf =
-        tokio::task::spawn_blocking(move || brief.to_pdf(brand.as_ref(), &annexes, &chromium))
-            .await
-            .map_err(|_| McpFailure::execution("PDF generation was interrupted"))?
+    // Lecture TOML, décodage du logo, Chromium et fichiers temporaires bloquent : hors des
+    // workers asynchrones.
+    tokio::task::spawn_blocking(move || {
+        let brand = charger_marque(marque.as_deref())?;
+        if format == BriefFormat::Html {
+            return Ok(brief.to_html(brand.as_ref(), &annexes));
+        }
+        let pdf = brief
+            .to_pdf(brand.as_ref(), &annexes, &chromium)
             .map_err(|error| McpFailure::execution(error.to_string()))?;
-    Ok(base64::engine::general_purpose::STANDARD.encode(pdf))
+        Ok(base64::engine::general_purpose::STANDARD.encode(pdf))
+    })
+    .await
+    .map_err(|_| McpFailure::execution("brief rendering was interrupted"))?
 }
 
 /// Marque de l'agence, validée comme pour les rapports (contraste 4,5:1 compris) ; aucune marque
