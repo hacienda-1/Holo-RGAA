@@ -252,7 +252,124 @@ impl AuditRun {
             );
         }
         run.provenance.push(provenance);
+        run.attach_performance_observations(audit);
         run
+    }
+
+    /// Builds a run containing only the Performance observations of a domain-only audit.
+    #[must_use]
+    pub fn from_performance_result(
+        audit: &crate::AuditResult,
+        organization_id: impl Into<String>,
+        account_id: impl Into<String>,
+    ) -> Option<Self> {
+        if !audit
+            .domain_observations
+            .iter()
+            .any(|observation| observation.domain == crate::AuditDomain::Performance)
+        {
+            return None;
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        let mut run = Self {
+            schema_version: AUDIT_RUN_SCHEMA_VERSION,
+            run_id: audit.audit_id.clone(),
+            organization_id: organization_id.into(),
+            account_id: account_id.into(),
+            asset_id: audit.url.clone(),
+            source: AuditRunSource::Url,
+            created_at: now.clone(),
+            updated_at: now,
+            lifecycle: AuditRunLifecycle::Completed,
+            captures: Vec::new(),
+            observations: Vec::new(),
+            evidence_bundles: Vec::new(),
+            review_decisions: Vec::new(),
+            remediation_references: Vec::new(),
+            provenance: Vec::new(),
+            report_fingerprint: None,
+        };
+        run.attach_performance_observations(audit);
+        Some(run)
+    }
+
+    /// Adds missing Performance observations to an existing run, including replays.
+    pub fn attach_performance_observations(&mut self, audit: &crate::AuditResult) {
+        for observation in audit
+            .domain_observations
+            .iter()
+            .filter(|observation| observation.domain == crate::AuditDomain::Performance)
+        {
+            let has_verifiable_evidence = observation
+                .evidence_sha256
+                .as_deref()
+                .is_some_and(crate::is_verifiable_hash);
+            let payload = serde_json::json!({
+                "referential_version": "schema 1",
+                "coverage": {
+                    "state": observation.state,
+                    "complete": observation.complete,
+                    "evidence_sha256": observation.evidence_sha256,
+                },
+                "subject_url": observation.subject_url,
+                "observed_at": observation.observed_at,
+                "detail": observation.detail,
+            });
+            let record = AuditRunRecord {
+                domain: "performance".into(),
+                source: observation.source.clone(),
+                completeness: if observation.complete
+                    && observation.state != crate::DomainObservationState::NeedsReview
+                    && observation.state != crate::DomainObservationState::Unknown
+                    && has_verifiable_evidence
+                {
+                    "complete"
+                } else {
+                    "incomplete"
+                }
+                .into(),
+                provenance: observation.subject_url.clone(),
+                canonical_hash: crate::domain_observation_detail_sha256(&payload),
+                payload: Some(payload),
+            };
+            if self.observations.iter().any(|existing| {
+                existing.domain == record.domain
+                    && existing.source == record.source
+                    && existing.canonical_hash == record.canonical_hash
+            }) {
+                continue;
+            }
+            let mut provenance = crate::ObservationProvenance::for_record(
+                self,
+                &record,
+                "F-AUD-8",
+                "schema 1",
+                &observation.subject_url,
+            );
+            provenance.observed_at.clone_from(&observation.observed_at);
+            if !has_verifiable_evidence {
+                provenance = provenance.with_gap(
+                    crate::ObservationStatus::NoEvidence,
+                    "aucune preuve de performance vérifiable collectée",
+                );
+            } else if !observation.complete
+                || matches!(
+                    observation.state,
+                    crate::DomainObservationState::NeedsReview
+                        | crate::DomainObservationState::Unknown
+                )
+            {
+                provenance = provenance.with_gap(
+                    crate::ObservationStatus::Incomplete,
+                    format!(
+                        "observation de performance à revoir (état : {})",
+                        observation.state
+                    ),
+                );
+            }
+            self.observations.push(record);
+            self.provenance.push(provenance);
+        }
     }
 
     /// Ties every observation of the run to the campaign (the batch id, #1087) it was audited in.
