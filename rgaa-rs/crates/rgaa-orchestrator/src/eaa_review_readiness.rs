@@ -174,7 +174,12 @@ where
                     EaaCoverageStatus::NotApplicable
                 }
                 Some(EaaApplicabilityStatus::Applicable) => match requirement.classification {
-                    EaaRequirementClassification::OutOfEngine => EaaCoverageStatus::OutsideEngine,
+                    EaaRequirementClassification::OutOfEngine => {
+                        // Technical coverage OutsideEngine; legal conformity is
+                        // explicitly excluded by this aggregator — no `Conforme`
+                        // / `Non conforme` is ever emitted.
+                        EaaCoverageStatus::OutsideEngine
+                    }
                     _ => match observation.outcome {
                         Some(EaaTechnicalOutcome::NoFindingObserved)
                             if mapping_complete && evidence_complete =>
@@ -188,7 +193,11 @@ where
                     },
                 },
             };
+            // evidence_needed is true when coverage is not NotApplicable
+            // (i.e. when the requirement is in-scope and technically assessable).
             let evidence_needed = coverage != EaaCoverageStatus::NotApplicable;
+            // Per-requirement readiness: applicability reviewed, mapping complete,
+            // evidence complete when needed, and coverage permits human review.
             let ready_for_human_review = applicability_reviewed
                 && mapping_complete
                 && (!evidence_needed || evidence_complete)
@@ -207,6 +216,8 @@ where
         .as_ref()
         .is_some_and(EaaApplicabilityReview::is_complete);
     let service_applicability = service_review.as_ref().map(|review| review.status);
+    // Overall readiness: service reviewed, crosswalk complete, all requirements ready,
+    // profile validated, and service applicability is not a pending ToEstablish decision.
     let ready_for_human_review = !requirements.is_empty()
         && profile.validate().is_ok()
         && profile
@@ -493,5 +504,135 @@ mod tests {
         let item = result.requirements.iter().find(|r| r.id == req.id).unwrap();
         assert!(!item.applicability_reviewed);
         assert!(!item.ready_for_human_review);
+    }
+
+    #[test]
+    fn out_of_engine_with_applicable_applicability_has_outside_engine_coverage() {
+        let mut profile = profile();
+        // Mutate the first requirement to OutOfEngine classification
+        profile.requirement[0].classification = EaaRequirementClassification::OutOfEngine;
+        let req = &profile.requirement[0];
+        let result = aggregate_eaa_review_readiness(
+            &profile,
+            Some(ready_service_review()),
+            [(
+                req.id.clone(),
+                EaaRequirementObservation {
+                    applicability_review: Some(ready_applicability_review(
+                        EaaApplicabilityStatus::Applicable,
+                    )),
+                    outcome: Some(EaaTechnicalOutcome::NoFindingObserved),
+                    mapping_references: vec!["control:fixture".into()],
+                    evidence: vec!["capture:1".into()],
+                    technical_details: Vec::new(),
+                },
+            )],
+        )
+        .unwrap();
+        let item = result.requirements.iter().find(|r| r.id == req.id).unwrap();
+        // OutOfEngine + Applicable => OutsideEngine (technical, not legal conformity)
+        assert_eq!(item.coverage, EaaCoverageStatus::OutsideEngine);
+        // Per-requirement readiness should be true when mapping + evidence are complete
+        assert!(item.ready_for_human_review);
+    }
+
+    #[test]
+    fn exempted_applicability_has_not_applicable_coverage() {
+        let mut profile = profile();
+        profile.requirement[0].classification = EaaRequirementClassification::ManualReview;
+        let req = &profile.requirement[0];
+        let result = aggregate_eaa_review_readiness(
+            &profile,
+            Some(ready_service_review()),
+            [(
+                req.id.clone(),
+                EaaRequirementObservation {
+                    applicability_review: Some(ready_applicability_review(
+                        EaaApplicabilityStatus::Exempted,
+                    )),
+                    outcome: Some(EaaTechnicalOutcome::NoFindingObserved),
+                    mapping_references: vec!["control:fixture".into()],
+                    evidence: vec![],
+                    technical_details: Vec::new(),
+                },
+            )],
+        )
+        .unwrap();
+        let item = result.requirements.iter().find(|r| r.id == req.id).unwrap();
+        // Exempted => NotApplicable coverage (technical, no legal exemption inferred)
+        assert_eq!(item.coverage, EaaCoverageStatus::NotApplicable);
+        // When coverage is NotApplicable, evidence is not needed for readiness
+        assert!(item.ready_for_human_review);
+    }
+
+    #[test]
+    fn to_establish_applicability_has_review_required_coverage() {
+        let mut profile = profile();
+        profile.requirement[0].classification = EaaRequirementClassification::ManualReview;
+        let req = &profile.requirement[0];
+        let result = aggregate_eaa_review_readiness(
+            &profile,
+            Some(ready_service_review()),
+            [(
+                req.id.clone(),
+                EaaRequirementObservation {
+                    applicability_review: Some(ready_applicability_review(
+                        EaaApplicabilityStatus::ToEstablish,
+                    )),
+                    outcome: Some(EaaTechnicalOutcome::NoFindingObserved),
+                    mapping_references: vec!["control:fixture".into()],
+                    evidence: vec!["capture:1".into()],
+                    technical_details: Vec::new(),
+                },
+            )],
+        )
+        .unwrap();
+        let item = result.requirements.iter().find(|r| r.id == req.id).unwrap();
+        // ToEstablish => ReviewRequired coverage
+        assert_eq!(item.coverage, EaaCoverageStatus::ReviewRequired);
+        // With ReviewRequired coverage, readiness depends on mapping + evidence
+        assert!(!item.ready_for_human_review);
+    }
+
+    #[test]
+    fn service_applicability_to_establish_blocks_overall_readiness() {
+        let profile = profile();
+        let result = aggregate_eaa_review_readiness(
+            &profile,
+            Some(ready_applicability_review(
+                EaaApplicabilityStatus::ToEstablish,
+            )),
+            [(profile.requirement[0].id.clone(), ready_observation())],
+        )
+        .unwrap();
+        // Service applicability = ToEstablish should block overall readiness
+        assert!(!result.service_applicability_reviewed);
+        assert!(!result.ready_for_human_review);
+    }
+
+    #[test]
+    fn deterministic_output_across_calls() {
+        let profile = profile_with_one_complete_crosswalk_row();
+        let observations = profile
+            .requirement
+            .iter()
+            .rev()
+            .map(|r| (r.id.clone(), ready_observation()))
+            .collect::<Vec<_>>();
+        let first = aggregate_eaa_review_readiness(
+            &profile,
+            Some(ready_service_review()),
+            observations.clone(),
+        )
+        .unwrap();
+        let second =
+            aggregate_eaa_review_readiness(&profile, Some(ready_service_review()), observations)
+                .unwrap();
+        assert_eq!(first, second);
+        // Requirements should be sorted by ID (BTreeMap guarantees ordering)
+        assert!(first
+            .requirements
+            .windows(2)
+            .all(|pair| pair[0].id < pair[1].id));
     }
 }
