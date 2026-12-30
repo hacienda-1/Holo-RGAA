@@ -3,6 +3,7 @@ pub mod autorisation;
 pub mod batch;
 pub mod campaign;
 pub mod compte;
+pub mod connector_writes;
 mod declarations;
 pub mod eaa_dossiers;
 pub mod metrics;
@@ -38,7 +39,9 @@ use rgaa_orchestrator::Orchestrator;
 use rgaa_storage::Storage;
 
 use crate::batch::BatchService;
-use crate::routes::{admin_auth, audit_auth, compte_auth, ApiKeyValidator, StorageApiKeys};
+use crate::routes::{
+    admin_auth, audit_auth, compte_auth, connector_auth, ApiKeyValidator, StorageApiKeys,
+};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -50,6 +53,8 @@ pub struct AppState {
     pub batches: BatchService,
     /// Operator-configured dossier lifetime; absent means the EAA API is disabled.
     pub eaa_retention_days: Option<u32>,
+    /// Absent until a durable tenant journal and GitHub App adapter are configured.
+    pub connector_writes: Option<Arc<connector_writes::GitHubIssueWrites>>,
 }
 
 #[must_use]
@@ -196,6 +201,7 @@ pub fn classify_route(method: &Method, path: &str) -> Classification {
 
     // A review page view or decision is not an audit: it must not burn quota.
     let review = path == "/review" || path.starts_with("/review/");
+    let connector_writes = path.starts_with("/v1/connectors/github/issues/");
 
     let research = path.starts_with("/v1/research/");
 
@@ -215,6 +221,7 @@ pub fn classify_route(method: &Method, path: &str) -> Classification {
         _ if eaa_dossiers => Classification::Access(Feature::EaaDossier),
         _ if comptes => Classification::Access(Feature::FullAudit),
         _ if memoire || review => Classification::Access(Feature::FullAudit),
+        _ if connector_writes => Classification::Access(Feature::FullAudit),
         "/v1/findings" => Classification::Access(Feature::FullAudit),
         "/v1/policy/evaluate" => Classification::Metered(Feature::Remediation, 1),
         _ if batches => Classification::Access(Feature::Batch),
@@ -371,6 +378,14 @@ pub fn build_app_with_api_keys(
             "/review/seo/:audit",
             get(review_seo::queue).post(review_seo::decide),
         )
+        .route(
+            "/review/connectors/github/issues/:id/confirm",
+            post(connector_writes::confirm),
+        )
+        .route(
+            "/review/connectors/github/issues/compensate",
+            post(connector_writes::compensate),
+        )
         .route_layer(middleware::from_fn_with_state(
             license_layer.clone(),
             enforce,
@@ -402,6 +417,20 @@ pub fn build_app_with_api_keys(
         ))
         .route_layer(middleware::from_fn_with_state(
             audit_auth.clone(),
+            routes::auth_middleware,
+        ));
+
+    let connector_routes = Router::new()
+        .route(
+            "/v1/connectors/github/issues/dry-run",
+            post(connector_writes::dry_run),
+        )
+        .route_layer(middleware::from_fn_with_state(
+            license_layer.clone(),
+            enforce,
+        ))
+        .route_layer(middleware::from_fn_with_state(
+            connector_auth(api_keys.clone()),
             routes::auth_middleware,
         ));
 
@@ -559,6 +588,7 @@ pub fn build_app_with_api_keys(
         .merge(metrics_routes)
         .merge(personal_review)
         .merge(protected_routes)
+        .merge(connector_routes)
         .merge(compte_routes)
         .merge(research_routes)
         .merge(research_cross_check_routes)
