@@ -19,17 +19,22 @@ use crate::declaration::echappe;
 pub const TITRE_METHODE: &str = "Méthode et usage de l'IA";
 const NON_RENSEIGNE: &str = "non renseigné";
 
-/// Sources qui ne désignent pas un outil : décision humaine, renvoi transverse, erreur.
+/// Sources qui ne désignent pas un outil : décision humaine, routage sans moteur, repli
+/// du catalogue, renvoi transverse, erreur.
 fn est_outil(source: &str) -> bool {
-    !est_modele(source)
-        && !matches!(source, "manual" | "manuel" | "transverse-reference")
+    !source.starts_with("agent")
+        && !matches!(
+            source,
+            "manual" | "manuel" | "transverse-reference" | "human-plan" | "unrouted" | "catalogued"
+        )
         && !source.ends_with("-error")
         && !source.trim().is_empty()
 }
 
 /// Source produite par un modèle de langage (`agent`, `agent-estimate`, `agent-batch`…).
+/// Une erreur ou un disjoncteur ouvert n'a pas appelé le modèle.
 fn est_modele(source: &str) -> bool {
-    source.starts_with("agent") && source != "agent-error"
+    source.starts_with("agent") && !matches!(source, "agent-error" | "agent-circuit-breaker")
 }
 
 fn sources(c: &CriterionResult) -> impl Iterator<Item = &str> {
@@ -83,7 +88,7 @@ pub fn lignes_methode(bundle: &AuditBundle) -> Vec<String> {
         .map(|(nom, version)| {
             format!(
                 "{nom} (version {})",
-                version.as_deref().unwrap_or(NON_RENSEIGNE)
+                version.as_deref().unwrap_or("non renseignée")
             )
         })
         .collect();
@@ -134,11 +139,20 @@ pub fn lignes_methode(bundle: &AuditBundle) -> Vec<String> {
 
     // Environnements et technologies d'assistance réellement testés.
     let environnements = crate::environnements::environnements_du_bundle(bundle);
-    let navigateur = environnements.iter().find_map(|e| e.navigateur.as_deref());
-    lignes.push(format!(
-        "Navigateur : {}.",
-        navigateur.unwrap_or(NON_RENSEIGNE)
-    ));
+    let mut navigateurs: Vec<&str> = Vec::new();
+    for navigateur in environnements
+        .iter()
+        .filter_map(|e| e.navigateur.as_deref())
+    {
+        if !navigateurs.contains(&navigateur) {
+            navigateurs.push(navigateur);
+        }
+    }
+    lignes.push(if navigateurs.is_empty() {
+        format!("Navigateur : {NON_RENSEIGNE}.")
+    } else {
+        format!("Navigateurs : {}.", navigateurs.join(" ; "))
+    });
     let assistances: Vec<&str> = environnements
         .iter()
         .filter_map(|e| e.technologie_assistance.as_deref())
@@ -154,7 +168,12 @@ pub fn lignes_methode(bundle: &AuditBundle) -> Vec<String> {
 
     // Décision finale et décisions nominatives.
     let mut relecteurs: BTreeMap<String, usize> = BTreeMap::new();
-    for evenement in criteres.iter().flat_map(|c| c.review_events.iter()) {
+    // Une seule décision finale par résultat : la plus récente (à égalité, la dernière saisie).
+    for evenement in criteres.iter().filter_map(|c| {
+        c.review_events
+            .iter()
+            .max_by(|a, b| a.reviewed_at.cmp(&b.reviewed_at))
+    }) {
         let auteur = evenement.author.trim();
         let auteur = if auteur.is_empty() {
             NON_RENSEIGNE
@@ -337,6 +356,35 @@ mod tests {
             "{texte}"
         );
         assert!(texte.contains("1 avec estimation d'un modèle"), "{texte}");
+    }
+
+    #[test]
+    fn routage_sans_moteur_et_disjoncteur_ne_sont_ni_outil_ni_modele() {
+        let b = bundle(vec![
+            critere("human-plan", CriterionStatus::NeedsReview),
+            critere("unrouted", CriterionStatus::NeedsReview),
+            critere("agent-circuit-breaker", CriterionStatus::NeedsReview),
+        ]);
+        let texte = rendu(&b);
+        assert!(
+            texte.contains("Outils invoqués : non renseigné."),
+            "{texte}"
+        );
+        assert!(texte.contains("Modèles d'IA invoqués : aucun."), "{texte}");
+    }
+
+    #[test]
+    fn seule_la_derniere_relecture_porte_la_decision_finale() {
+        let mut revu = critere("axe-core", CriterionStatus::Pass);
+        let mut ancienne = relecture("Alex");
+        ancienne.reviewed_at = "2026-12-01T10:00:00Z".into();
+        revu.review_events = vec![relecture("Camille"), ancienne];
+        let texte = rendu(&bundle(vec![revu]));
+        assert!(
+            texte.contains("Décision finale prise par : Camille (1 décision)"),
+            "{texte}"
+        );
+        assert!(!texte.contains("Alex"), "{texte}");
     }
 
     #[test]
