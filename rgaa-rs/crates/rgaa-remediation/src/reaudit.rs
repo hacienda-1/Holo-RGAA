@@ -974,11 +974,9 @@ mod tests {
 
         // Un finding par violation, cible de repli : les totaux ne bougent pas.
         assert_eq!(courant.findings.len(), 2);
-        assert!(
-            courant.findings[0]
-                .target
-                .starts_with("[data-rgaa-criterion")
-        );
+        assert!(courant.findings[0]
+            .target
+            .starts_with("[data-rgaa-criterion"));
         // Les sélecteurs des nœuds permettent pourtant de retrouver chaque pHash.
         let hashes = phash_par_cible(&courant);
         let trouves: Vec<_> = courant
