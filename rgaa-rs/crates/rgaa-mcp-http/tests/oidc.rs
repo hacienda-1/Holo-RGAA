@@ -514,6 +514,7 @@ async fn jetons_fixes_et_oidc_incomplet_refusent_le_demarrage() {
         cors_origin: None,
         auth_token: token.map(ToOwned::to_owned),
         stdio: false,
+        profile: None,
     };
     std::env::set_var("RGAA_MCP_OIDC_ISSUER", "https://id.example.eu/realms/a");
     std::env::set_var("RGAA_MCP_OIDC_ORGANISATION", ORGANISATION);

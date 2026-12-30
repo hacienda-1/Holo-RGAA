@@ -1530,6 +1530,13 @@ pub struct McpServerArgs {
     /// the HTTP transport existed keep working unchanged.
     #[arg(long)]
     pub stdio: bool,
+    /// Capability profile whose tools `tools/list` announces and `tools/call`
+    /// admits: `minimal`, `a11y`, `seo`, `account` or `developer` (#1034).
+    ///
+    /// Chosen at start-up, without recompiling. Unset keeps `developer`, the
+    /// whole registry; licence and scopes still apply to every call.
+    #[arg(long, env = "RGAA_MCP_PROFILE")]
+    pub profile: Option<rgaa_mcp::registry::CapabilityProfile>,
 }
 
 /// Why the server stopped early. The variants are separate because the
@@ -1589,6 +1596,11 @@ pub fn default_tool_server() -> ToolServer {
     )
 }
 
+/// [`default_tool_server`] restricted to the configured capability profile (#1034).
+fn profiled_tool_server(profile: Option<rgaa_mcp::registry::CapabilityProfile>) -> ToolServer {
+    default_tool_server().with_capability_profile(profile.unwrap_or_default())
+}
+
 /// Loads the configuration and identity sources for the HTTP server.
 ///
 /// # Safety
@@ -1610,7 +1622,7 @@ pub async fn run(args: McpServerArgs) -> Result<(), ServeError> {
 
 async fn run_inner(args: McpServerArgs, on_ready: impl FnOnce()) -> Result<(), ServeError> {
     if args.stdio {
-        return run_stdio().await;
+        return run_stdio(args.profile).await;
     }
 
     let identites = std::env::var(IDENTITES_ENV)
@@ -1654,7 +1666,10 @@ async fn run_inner(args: McpServerArgs, on_ready: impl FnOnce()) -> Result<(), S
         true,
         rgaa_mcp::upgrade_url_from_env(),
     ));
-    let state = AppState::with_license(default_tool_server(), gate);
+    let state = AppState::with_license(
+        default_tool_server().with_capability_profile(args.profile.unwrap_or_default()),
+        gate,
+    );
     let app = match oidc {
         Some(config) => app_with_oidc(
             state.clone(),
@@ -1703,9 +1718,11 @@ fn is_loopback(host: &str) -> bool {
         })
 }
 
-async fn run_stdio() -> Result<(), ServeError> {
+async fn run_stdio(
+    profile: Option<rgaa_mcp::registry::CapabilityProfile>,
+) -> Result<(), ServeError> {
     use rmcp::ServiceExt;
-    let service = default_tool_server()
+    let service = profiled_tool_server(profile)
         .serve(rmcp::transport::io::stdio())
         .await
         .map_err(|e| ServeError::Stdio(e.to_string()))?;
@@ -1808,6 +1825,41 @@ mod shutdown_tests {
 }
 
 #[cfg(test)]
+mod profile_flag_tests {
+    use super::*;
+    use rgaa_mcp::registry::CapabilityProfile;
+
+    #[derive(clap::Parser)]
+    struct Cli {
+        #[command(flatten)]
+        args: McpServerArgs,
+    }
+
+    #[test]
+    fn profile_flag_selects_a_profile_and_rejects_unknown_ones() {
+        use clap::Parser as _;
+        let parsed = Cli::try_parse_from(["rgaa-mcp-http", "--profile", "minimal"]).unwrap();
+        assert_eq!(parsed.args.profile, Some(CapabilityProfile::Minimal));
+        assert!(Cli::try_parse_from(["rgaa-mcp-http", "--profile", "root"]).is_err());
+    }
+
+    #[test]
+    fn the_configured_profile_narrows_discovery_without_recompiling() {
+        // Open every group so the result never depends on the installed licence.
+        let server = |profile| {
+            profiled_tool_server(profile).with_group_gate(Arc::new(rgaa_mcp::groups::AllGroups))
+        };
+        let minimal = server(Some(CapabilityProfile::Minimal));
+        assert_eq!(minimal.available_tool_names().len(), 8);
+        assert!(!minimal.available_tool_names().contains(&"a11y.remediate"));
+        // No profile keeps `developer`: a tool outside `minimal` stays listed.
+        assert!(server(None)
+            .available_tool_names()
+            .contains(&"a11y.remediate"));
+    }
+}
+
+#[cfg(test)]
 mod startup_auth_tests {
     use super::*;
 
@@ -1820,6 +1872,7 @@ mod startup_auth_tests {
                 cors_origin: None,
                 auth_token: auth_token.map(str::to_owned),
                 stdio: false,
+                profile: None,
             },
             move || {
                 let _ = ready_tx.send(());
@@ -1842,6 +1895,7 @@ mod startup_auth_tests {
             cors_origin: None,
             auth_token: None,
             stdio: false,
+            profile: None,
         })
         .await
         .unwrap_err();
