@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rgaa_core::eaa_approbation::EvenementEaa;
-use rgaa_core::{AuditBundle, AuditResult, ReviewDecision};
+use rgaa_core::{AuditBundle, AuditResult, AuditRun, ReviewDecision};
 use serde_json::Value;
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use sqlx::Executor;
@@ -373,6 +373,34 @@ impl Storage for PostgresStorage {
         insert_bundle_findings(&mut tx, org_id, compte_id, &id, &bundle).await?;
         tx.commit().await?;
         Ok(id)
+    }
+
+    async fn update_audit_run_for_org_and_compte(
+        &self,
+        org_id: Uuid,
+        compte_id: Option<Uuid>,
+        audit_id: &str,
+        audit_run: &AuditRun,
+    ) -> Result<(), StorageError> {
+        let id = Uuid::parse_str(audit_id)
+            .map_err(|_| StorageError::InvalidAuditId)?
+            .to_string();
+        let run = serde_json::to_value(audit_run)?;
+        let mut tx = self.tenant_tx(org_id).await?;
+        let updated = sqlx::query(
+            "UPDATE audits SET data = jsonb_set(data, '{audit_run}', $1, true), updated_at = NOW() WHERE id = $2 AND org_id = $3 AND compte_id IS NOT DISTINCT FROM $4",
+        )
+        .bind(run)
+        .bind(&id)
+        .bind(org_id)
+        .bind(compte_id)
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Err(StorageError::NotFound(id));
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn get_audit_for_org(

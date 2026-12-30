@@ -1429,9 +1429,11 @@ impl Orchestrator {
                             audit
                         }),
                     };
+                    let mut audit_run_changed = false;
                     if let Ok(audit) = &mut audit_outcome {
+                        attacher_observations_domaines(audit, &domains, domain_observations);
                         if let Some((organization_id, Some(account_id))) = org_id {
-                            attacher_run_audit(
+                            audit_run_changed = attacher_run_audit(
                                 audit,
                                 organization_id.to_string(),
                                 account_id.to_string(),
@@ -1439,11 +1441,26 @@ impl Orchestrator {
                                 campaign_id.as_deref(),
                             );
                         }
-                        attacher_observations_domaines(audit, &domains, domain_observations);
                     }
 
                     let mut kept = None;
                     let save = match (&audit_outcome, &storage) {
+                        (Ok(audit), Some(storage)) if replayed && audit_run_changed => {
+                            let result = match (org_id, audit.audit_run.as_ref()) {
+                                (Some((org_id, compte_id)), Some(run)) => {
+                                    storage
+                                        .update_audit_run_for_org_and_compte(
+                                            org_id,
+                                            compte_id,
+                                            &audit.audit_id,
+                                            run,
+                                        )
+                                        .await
+                                }
+                                _ => Ok(()),
+                            };
+                            Some(result)
+                        }
                         _ if replayed => None,
                         (Ok(audit), Some(storage)) => Some(match (org_id, &item_audit_id) {
                             // First writer wins: a former runner that raced
@@ -3770,7 +3787,8 @@ fn attacher_run_audit(
     account_id: String,
     include_rgaa_run: bool,
     campaign_id: Option<&str>,
-) {
+) -> bool {
+    let had_run = audit.audit_run.is_some();
     let run = audit.audit_run.take().or_else(|| {
         if include_rgaa_run {
             Some(rgaa_core::AuditRun::from_rgaa_result(
@@ -3783,11 +3801,35 @@ fn attacher_run_audit(
         }
     });
     if let Some(mut run) = run {
+        let performance_count = run
+            .observations
+            .iter()
+            .filter(|observation| observation.domain == "performance")
+            .count();
         run.attach_performance_observations(audit);
+        let mut changed = if had_run {
+            run.observations
+                .iter()
+                .filter(|observation| observation.domain == "performance")
+                .count()
+                > performance_count
+        } else {
+            run.observations
+                .iter()
+                .any(|observation| observation.domain == "performance")
+        };
+        if let Some(id) = campaign_id {
+            changed |= run.provenance.iter().any(|provenance| {
+                provenance.domain == "performance" && provenance.campaign_id.as_deref() != Some(id)
+            });
+        }
         audit.audit_run = Some(match campaign_id {
             Some(id) => run.with_campaign(id),
             None => run,
         });
+        changed
+    } else {
+        false
     }
 }
 
@@ -5091,11 +5133,24 @@ mod routing_tests {
             .source
             .starts_with("rgaa-audit-performance:"));
         assert!(audit.domain_observations[0].evidence_sha256.is_some());
-        attacher_run_audit(&mut audit, "org-1".into(), "account-1".into(), false, None);
+        assert!(attacher_run_audit(
+            &mut audit,
+            "org-1".into(),
+            "account-1".into(),
+            false,
+            None
+        ));
         let run = audit.audit_run.as_ref().expect("performance-only run");
         assert_eq!(run.observations.len(), 1);
         assert_eq!(run.observations[0].domain, "performance");
         assert_eq!(run.provenance[0].account_id, "account-1");
+        assert!(!attacher_run_audit(
+            &mut audit,
+            "org-1".into(),
+            "account-1".into(),
+            false,
+            None
+        ));
         assert_eq!(rgaa_rates(&audit), (3, 2, 66.7, 66.7));
     }
 
