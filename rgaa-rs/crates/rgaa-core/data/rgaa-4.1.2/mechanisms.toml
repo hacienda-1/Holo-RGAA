@@ -1385,7 +1385,7 @@ engine    = "obscura"
 coverage  = "complete"
 tests     = ["1"]
 outcomes  = ["pass", "fail", "review"]
-fixtures  = ["12.11-t1-disclosure-pass", "12.11-t1-disclosure-fail", "12.11-t1-disclosure-hover-css"]
+fixtures  = ["12.11-t1-disclosure-pass", "12.11-t1-disclosure-fail", "12.11-t1-disclosure-hover-css", "12.11-t1-disclosure-title-review", "12.11-t1-disclosure-tabindex-review"]
 legacy    = false
 
 [[mechanism]]

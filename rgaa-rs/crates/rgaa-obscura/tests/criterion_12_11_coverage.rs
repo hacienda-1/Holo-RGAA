@@ -74,6 +74,15 @@ async fn behavioural_12_11_probe_passes_fails_and_reviews_like_the_pipeline() {
             "12.11-t1-disclosure-hover-css",
             CriterionStatus::NeedsReview,
         ),
+        // Une infobulle native non observable, ou un `tabindex` négatif explicite, ne passent pas.
+        (
+            "12.11-t1-disclosure-title-review",
+            CriterionStatus::NeedsReview,
+        ),
+        (
+            "12.11-t1-disclosure-tabindex-review",
+            CriterionStatus::NeedsReview,
+        ),
         // Le scénario d'origine de #501 (écouteurs `addEventListener`, sans marqueur) reste lu.
         ("12.11-keyboard-access-pass", CriterionStatus::Pass),
         ("12.11-keyboard-access-fail", CriterionStatus::Fail),

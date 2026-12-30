@@ -113,7 +113,7 @@ routée avant `probe-12-11-supplemental-keyboard-access` pour le test 12.11.1. E
 | Résultat | Condition |
 |---|---|
 | `Fail` | un contenu apparaît au survol mais le déclencheur n'est pas focalisable (`tabIndex < 0`, ni natif, sans `tabindex` explicite), ou le contenu n'apparaît pas au focus |
-| `NeedsReview` | une règle `:hover` d'une feuille lisible change `display`, `visibility`, `opacity` ou `content` ; une feuille n'est pas lisible (CSSOM cross-origin, `@import` ou `<link>` sans feuille) ; un déclencheur marqué n'a aucun contenu observable et n'est pas focalisable (ou porte `data-tooltip` / un gestionnaire de survol) ; un contenu ne se masque pas à Échap ; `tabindex` négatif explicite ; page de plus de 2 000 éléments ou 800 composants visibles ; aucun déclencheur exploitable |
+| `NeedsReview` | une règle `:hover` d'une feuille lisible change `display`, `visibility`, `opacity` ou `content` ; une feuille n'est pas lisible (CSSOM cross-origin, `@import` ou `<link>` sans feuille) ; un déclencheur marqué (`aria-haspopup`, `aria-expanded`, `title`, `data-tooltip`, gestionnaire de survol) ne révèle aucun contenu observable (infobulle native, affichage à l'activation) ; le focus révèle un autre contenu que le survol ; un contenu ne se masque pas à Échap ou le contenu au survol n'est jamais refermé ; `tabindex` négatif explicite, même sur un élément natif ; page de plus de 2 000 éléments ou 800 composants visibles ; aucun déclencheur exploitable |
 | `Pass` | au moins un affichage observé, tous focalisables, apparaissant au focus et masqués par Échap, et aucune des conditions de revue ci-dessus |
 
 Limites qui restent acceptées (décision du propriétaire du 30/12/2026) : le « si nécessaire » du critère

@@ -823,13 +823,13 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
       const C = typeof window[Ctor] === 'function' ? window[Ctor] : Event;
       el.dispatchEvent(new C(type, Object.assign({ bubbles: !/^mouse(enter|leave)$/.test(type), cancelable: true }, init || {})));
     };
+    // Created nodes are new objects on every step: only persistent ones can be compared.
+    const sameContent = (a, b) => b.some((el) => a.includes(el)) || (a.every((el) => !known.has(el)) && b.every((el) => !known.has(el)));
     const desc = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '');
 
     const marked = (el) => (el.matches('[aria-haspopup],[aria-expanded],[title],[data-tooltip],[onmouseenter],[onmouseover]')
       && el.getAttribute('aria-haspopup') !== 'false')
       || typeof el.onmouseenter === 'function' || typeof el.onmouseover === 'function';
-    const hoverMarked = (el) => el.hasAttribute('data-tooltip') || el.hasAttribute('onmouseenter')
-      || el.hasAttribute('onmouseover') || typeof el.onmouseenter === 'function' || typeof el.onmouseover === 'function';
     const candidates = elements.filter((el) => !/^(script|style|link|meta|template|noscript)$/i.test(el.tagName) && shown(el));
     if (candidates.length > MAX_CANDIDATES) {
       return review('Trop de composants pour un balayage complet', `${candidates.length} éléments visibles`);
@@ -849,7 +849,8 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
       const residue = () => appeared().filter((el) => !base.has(el));
       if (residue().length > 0) fire(document.activeElement || body, 'keydown', 'KeyboardEvent', { key: 'Escape' });
       const isolated = residue().length === 0;
-      const reachable = t.tabIndex >= 0 || (t.matches(NATIVE) && !t.disabled);
+      // An explicit negative `tabindex` takes even a native control out of the Tab sequence.
+      const reachable = t.tabIndex >= 0 || (!t.hasAttribute('tabindex') && t.matches(NATIVE) && !t.disabled);
       let onFocus = [], dismissed = false;
       if (reachable && isolated && (isMarked || onHover.length > 0)) {
         try { t.focus(); } catch (e) { /* focus refused: no reveal */ }
@@ -863,11 +864,13 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
         else if (!reachable) unresolved.push(`${desc(t)} : tabindex négatif explicite`);
         else if (!isolated) unresolved.push(`${desc(t)} : contenu au survol jamais refermé`);
         else if (onFocus.length === 0) fails.push(`${desc(t)} : contenu au survol absent au focus`);
+        else if (!sameContent(onHover, onFocus)) unresolved.push(`${desc(t)} : le focus révèle un autre contenu que le survol`);
         else if (!dismissed) unresolved.push(`${desc(t)} : contenu non masqué par Échap`);
         else verified++;
       } else if (onFocus.length > 0) {
         if (dismissed) verified++; else unresolved.push(`${desc(t)} : contenu au focus non masqué par Échap`);
-      } else if (isMarked && (!reachable || hoverMarked(t))) {
+      } else if (isMarked) {
+        // Native tooltip, activation-only disclosure…: nothing observed, so nothing proven.
         unresolved.push(`${desc(t)} : déclencheur sans contenu observable`);
       }
     }
