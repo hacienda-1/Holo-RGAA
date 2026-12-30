@@ -99,6 +99,9 @@ pub struct AuditBundle {
     pub schema_version: String,
     pub audit_id: String,
     pub url: String,
+    /// SHA-256 de la représentation canonique du bundle, calculée à sa création.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empreinte_bundle: Option<String>,
     /// Whether automatic verdict coverage passed its completion gate.
     /// `None` means the source bundle predates this field or did not report it.
     #[serde(default)]
@@ -139,6 +142,19 @@ pub struct AuditBundle {
 }
 
 impl AuditBundle {
+    /// Calcule l'empreinte SHA-256 du contenu du bundle, sans inclure l'empreinte elle-même.
+    #[must_use]
+    pub fn calculer_empreinte(&self) -> String {
+        let mut valeur = serde_json::to_value(self).expect("AuditBundle is serializable");
+        if let Some(objet) = valeur.as_object_mut() {
+            objet.remove("empreinte_bundle");
+        }
+        format!(
+            "sha256:{}",
+            crate::domain_observation::detail_sha256(&valeur)
+        )
+    }
+
     /// Returns whether this bundle contains every requested evidence hash.
     pub fn contains_evidence_hashes(&self, hashes: &[String]) -> bool {
         let known: HashSet<&str> = self
@@ -181,6 +197,7 @@ impl AuditBundle {
             schema_version: CURRENT_SCHEMA_VERSION.to_owned(),
             audit_id: audit_id.into(),
             url: url.into(),
+            empreinte_bundle: None,
             audit_complete: None,
             navigateur_audit: None,
             config,
@@ -462,10 +479,11 @@ impl TryFrom<AuditResult> for AuditBundle {
             .filter(|c| c.status == CriterionStatus::Error)
             .count();
 
-        Ok(Self {
+        let mut bundle = Self {
             schema_version: CURRENT_SCHEMA_VERSION.to_owned(),
             audit_id: result.audit_id,
             url: result.url,
+            empreinte_bundle: None,
             audit_complete: Some(result.audit_complete),
             navigateur_audit: result.navigateur_audit,
             config: AuditConfig {
@@ -497,7 +515,9 @@ impl TryFrom<AuditResult> for AuditBundle {
                 na,
                 errors,
             },
-        })
+        };
+        bundle.empreinte_bundle = Some(bundle.calculer_empreinte());
+        Ok(bundle)
     }
 }
 
@@ -891,6 +911,8 @@ mod tests {
         let bundle = AuditBundle::try_from(result).unwrap();
 
         assert_eq!(bundle.schema_version, CURRENT_SCHEMA_VERSION);
+        let empreinte = bundle.calculer_empreinte();
+        assert_eq!(bundle.empreinte_bundle.as_deref(), Some(empreinte.as_str()));
         assert_eq!(bundle.navigateur_audit.as_deref(), Some("obscura 0.2.4"));
         assert_eq!(bundle.audit_id, "audit-1");
         assert_eq!(bundle.pages.len(), 1);

@@ -253,6 +253,10 @@ pub fn lignes_methode(bundle: &AuditBundle) -> Vec<String> {
         );
     }
     lignes.push(format!("Limites : {}.", limites.join(" ; ")));
+    lignes.push(format!(
+        "Empreinte du bundle : {}.",
+        bundle.empreinte_bundle.as_deref().unwrap_or(NON_RENSEIGNE)
+    ));
     lignes
 }
 
@@ -374,6 +378,16 @@ mod tests {
             texte.contains("Aucune technologie d'assistance n'a été testée."),
             "{texte}"
         );
+    }
+
+    #[test]
+    fn l_empreinte_affichee_est_celle_du_bundle() {
+        let mut b = bundle(vec![critere("axe-core", CriterionStatus::Pass)]);
+        b.empreinte_bundle = Some(format!("sha256:{}", "ab".repeat(32)));
+        assert!(rendu(&b).contains(&format!(
+            "Empreinte du bundle : {}.",
+            b.empreinte_bundle.as_deref().expect("empreinte")
+        )));
     }
 
     #[test]
