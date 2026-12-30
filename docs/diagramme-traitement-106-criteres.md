@@ -74,13 +74,13 @@ Chaque identifiant apparaît une seule fois ci-dessous, selon le moteur principa
 
 ## Lecture du statut des critères
 
-### 75 autres critères automatisés ou assistés
+### 76 autres critères automatisés ou assistés
 
-Les 75 critères traités sont ceux des colonnes Axe, Déterministe et Holo **moins les 23 identifiants de la section suivante**. Les 8 critères de la colonne Humain forment la catégorie distincte « manuel ». « Traité » signifie que le moteur principal est raccordé ; cela ne prouve pas que tous les tests sont intégralement automatisés ni qu’un `Pass` est toujours permis.
+Les 76 critères traités sont ceux des colonnes Axe, Déterministe et Holo **moins les 22 identifiants de la section suivante**. Les 8 critères de la colonne Humain forment la catégorie distincte « manuel ». « Traité » signifie que le moteur principal est raccordé ; cela ne prouve pas que tous les tests sont intégralement automatisés ni qu’un `Pass` est toujours permis.
 
-### 23 critères avec sonde partielle raccordée
+### 22 critères avec sonde partielle raccordée
 
-`1.6`, `3.3`, `4.12`, `4.13`, `8.7`, `10.9`, `10.12`, `10.13`, `11.3`, `11.8`, `11.11`, `12.1`, `12.2`, `12.4`, `12.5`, `12.8`, `12.9`, `12.10`, `12.11`, `13.3`, `13.10`, `13.11`, `13.12`.
+`1.6`, `3.3`, `4.12`, `4.13`, `8.7`, `10.9`, `10.12`, `10.13`, `11.3`, `11.8`, `11.11`, `12.1`, `12.2`, `12.4`, `12.5`, `12.8`, `12.9`, `12.10`, `13.3`, `13.10`, `13.11`, `13.12`.
 
 Les sondes concernent les descriptions d’images, contrastes graphiques, médias, changements de langue, indices visuels, espacement du texte, labels et validation de formulaires, navigation clavier/pointeur, raccourcis, gestes et contenus en mouvement. Elles inventorient des indices ou détectent certains échecs ; elles ne concluent pas automatiquement à la conformité complète. Les quatre critères de portée site comparent les pages du même audit et rétrogradent un échantillon incomplet en `NeedsReview`.
 

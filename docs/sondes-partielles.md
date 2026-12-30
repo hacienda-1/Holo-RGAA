@@ -1,10 +1,14 @@
-# Les 23 critères à sonde partielle
+# Les critères à sonde partielle (23 listés, dont 12.11 promu)
 
 Un critère est en **sonde partielle** quand un mécanisme est déclaré pour lui mais ne
 couvre pas tous ses tests : il peut émettre `Fail` ou `NeedsReview`, jamais
 `Pass` (invariant du registre : `pass` dans `outcomes` exige `coverage =
-"complete"`). Ces 23 critères ne passent donc jamais automatiquement, et le
-drapeau `audit_complete` reste faux tant qu'un humain ne les a pas tranchés.
+"complete"`). Cette page liste 23 critères ; 22 d'entre eux ne passent donc jamais
+automatiquement, et le drapeau `audit_complete` reste faux tant qu'un humain ne les a
+pas tranchés. **12.11 est la seule exception** : sa sonde comportementale `gapfix-12-11`
+(#799) est `complete` et peut émettre `Pass`, mais seulement sur une preuve complète,
+sinon `NeedsReview` (voir « Sonde comportementale de 12.11 » plus bas). Son mécanisme
+`probe-12-11-supplemental-keyboard-access` reste partiel, d'où sa présence dans le tableau.
 
 Sources, à tenir à jour ensemble :
 
@@ -31,7 +35,8 @@ n'admet un résultat axe que si elle cite `axe-<critère>` (`admit_routed_result
 La comparaison site (12.1, 12.2, 12.4, 12.5) ne dépend que du type d'audit.
 
 Depuis #1140, les mécanismes non-site listés ici sont cités par les routes
-actuelles ; ils restent `partial` et ne produisent aucun `Pass`. Les comparaisons
+actuelles ; ils restent `partial` et ne produisent aucun `Pass` (sauf `gapfix-12-11`,
+complet, qui est routé avant l'inventaire statique de 12.11). Les comparaisons
 `site-*` des critères 12.1, 12.2, 12.4 et 12.5 sont exécutées hors de
 `test_routes.json`, selon le type d'audit. Le test
 `every_registered_mechanism_is_routed_or_a_listed_exception` fait échouer la CI
@@ -42,7 +47,7 @@ si un mécanisme actif hors site n'est ni routé ni inscrit parmi les exceptions
 `Mécanismes routés` désigne les identifiants présents dans `test_routes.json`.
 Les mécanismes `site-*` sont exécutés par la comparaison de pages de l'audit et
 ne figurent pas dans ce fichier de routes. Tous les mécanismes ci-dessous ont
-`coverage = "partial"` dans `mechanisms.toml`.
+`coverage = "partial"` dans `mechanisms.toml`, sauf `gapfix-12-11` (`complete`, #799).
 
 ## Thèmes 1 à 4 : images, couleurs, médias
 
@@ -112,16 +117,20 @@ routée avant `probe-12-11-supplemental-keyboard-access` pour le test 12.11.1. E
 
 | Résultat | Condition |
 |---|---|
-| `Fail` | un contenu apparaît au survol mais le déclencheur n'est pas focalisable (`tabIndex < 0`, ni natif, sans `tabindex` explicite), ou le contenu n'apparaît pas au focus |
-| `NeedsReview` | une règle `:hover` d'une feuille lisible change `display`, `visibility`, `opacity` ou `content` ; une feuille n'est pas lisible (CSSOM cross-origin, `@import` ou `<link>` sans feuille) ; un déclencheur marqué (`aria-haspopup`, `aria-expanded`, `title`, `data-tooltip`, gestionnaire de survol) ne révèle aucun contenu observable (infobulle native, affichage à l'activation) ; le focus révèle un autre contenu que le survol ; un contenu ne se masque pas à Échap ou le contenu au survol n'est jamais refermé ; `tabindex` négatif explicite, même sur un élément natif ; page de plus de 2 000 éléments ou 800 composants visibles ; aucun déclencheur exploitable |
-| `Pass` | au moins un affichage observé, tous focalisables, apparaissant au focus et masqués par Échap, et aucune des conditions de revue ci-dessus |
+| `Fail` | un contenu apparaît au survol mais le déclencheur n'est pas focalisable (`tabIndex < 0`, ni natif, sans `tabindex` explicite) et aucun de ses descendants focalisables n'existe ; le contenu n'apparaît pas au focus ; un contrôle cliquable non natif du contenu révélé (`onclick`, sans `tabindex`, rôle ni gestionnaire clavier) est hors de portée du clavier |
+| `NeedsReview` | une règle `:hover` d'une feuille lisible, **quelle que soit la propriété** (`max-height`, `clip-path`, `transform`, `overflow`…, y compris dans `@media`), vise un déclencheur candidat, un descendant, un ancêtre ou un frère de celui-ci ; une feuille n'est pas lisible (CSSOM cross-origin, `@import` ou `<link>` sans feuille) ; un déclencheur marqué (`aria-haspopup`, `aria-expanded`, `title`, `data-tooltip`, gestionnaire de survol) ne révèle aucun contenu observable (infobulle native, affichage à l'activation) ; le focus révèle un autre contenu que le survol (mêmes nœuds ou même texte non vide, une fois écartés les conteneurs communs : un seul nœud partagé ne suffit pas) ; un déclencheur non focalisable dont les descendants focalisables (`focusin` remonté) ne révèlent pas le même contenu ; un contrôle du contenu révélé dont l'atteinte au clavier n'est pas établie (`tabindex` négatif, rôle ou gestionnaire clavier sans focalisation) ; un contenu ne se masque pas à Échap ou le contenu au survol n'est jamais refermé ; `tabindex` négatif explicite, même sur un élément natif ; page de plus de 2 000 éléments ou 800 composants visibles ; aucun déclencheur exploitable |
+| `Pass` | au moins un affichage observé, focalisable (ou ouvert par un descendant focalisable), même contenu au focus qu'au survol, contrôles du contenu révélé atteignables au clavier, masqué par Échap, et aucune des conditions de revue ci-dessus |
 
 Limites qui restent acceptées (décision du propriétaire du 30/12/2026) : le « si nécessaire » du critère
 n'est pas évalué ; le contenu affiché par un `:hover` CSS seul n'est pas déclenché par un événement
 synthétique (d'où la revue dès qu'une règle `:hover` de ce type existe) ; seuls les écouteurs posés
 sur l'élément lui-même sont déclenchés, pas une délégation d'événements, ni un affichage différé par
-minuterie. Un `Fail` reste émis malgré un `:hover` CSS, puisque la défaillance est observée.
-Preuve : fixtures `12.11-t1-disclosure-pass` / `-fail` / `-hover-css` et test
+minuterie ; un contrôle du contenu révélé dont le clic n'est posé que par `addEventListener` n'est
+pas détectable. Un `Fail` reste émis malgré un `:hover` CSS, puisque la défaillance est observée.
+Un `Pass` vaut validation de conformité : tout ce que la sonde ne peut pas prouver est `NeedsReview`.
+Preuve : fixtures `12.11-t1-disclosure-*` (`-pass`, `-fail`, `-hover-css`, `-hover-maxheight`,
+`-focus-other-content-review`, `-wrapper-pass`, `-wrapper-review`, `-inner-control-fail`), harnais jsdom
+`rgaa-rules/tests/js/behavioural_12_11_check.js` et test
 `rgaa-obscura/tests/criterion_12_11_coverage.rs` (job `E2E (navigateur)`).
 
 ## Sondes comportementales sous Obscura (#501)
@@ -166,5 +175,5 @@ Passer un critère en « Couvert » demande, dans l'ordre :
    dans `mechanisms.toml` (ou la sélection adaptée) : `probe_for` retient le
    premier mécanisme non axe du critère, et `probe_is_complete` en dépend ;
 4. une vérification que le `Pass` est bien émis de bout en bout ;
-5. la mise à jour de cette page, du tableau §4 et du décompte « 75 / 23 / 8 »
+5. la mise à jour de cette page, du tableau §4 et du décompte « 76 / 22 / 8 »
    des deux pages ci-dessus.
