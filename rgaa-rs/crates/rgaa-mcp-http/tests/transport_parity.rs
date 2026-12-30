@@ -12,6 +12,8 @@
 use axum::body::Body;
 use axum::http::{header, Request};
 use axum::Router;
+use chrono::{TimeZone, Utc};
+use rgaa_license::{GateConfig, LicenseGate, LicenseVerifier, ManualClock, UsageCounter};
 use rgaa_mcp::registry::{CapabilityProfile, TOOLS};
 use rgaa_mcp::{
     AnalyzeService, GuidedService, McpFailure, NoOpStorageService, OrchestrationService,
@@ -38,20 +40,6 @@ const PROFILS: [(&str, CapabilityProfile); 5] = [
 /// dans `tools/list`, mais seul HTTP annonce sa dépréciation (`_meta.deprecation`
 /// et en-têtes `Deprecation`). Choisi sans effet de bord : outil sans service.
 const ALIAS_MARQUE_HTTP_SEULEMENT: &str = "list_criteria";
-
-/// Divergence voulue, imposée par rmcp (SEP-2106) : pour un pair négocié avant
-/// la 2026-07-28, stdio retire l'`outputSchema` dont la racine n'est pas
-/// `type: "object"` (`anyOf`, tableau), alors que HTTP, sans négociation de
-/// version, le sert tel quel. On aligne le côté HTTP sur cette règle avant de
-/// comparer ; tout autre écart reste une erreur.
-fn sans_schema_de_sortie_non_objet(mut listed: Value) -> Value {
-    for tool in listed["result"]["tools"].as_array_mut().expect("tools") {
-        if tool["outputSchema"]["type"] != "object" {
-            tool.as_object_mut().expect("tool").remove("outputSchema");
-        }
-    }
-    listed
-}
 
 /// Divergence voulue : l'historique d'audits (`get_audit_result`, `list_audits`)
 /// exige un jeton porteur en HTTP (401 sans jeton, voir `tests/autorisation.rs`) ;
@@ -109,6 +97,21 @@ fn server(profile: CapabilityProfile) -> ToolServer {
     )
     .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()))
     .with_capability_profile(profile)
+}
+
+fn free_gate() -> Arc<LicenseGate> {
+    Arc::new(LicenseGate::new(
+        LicenseVerifier::new(vec![]),
+        Arc::new(UsageCounter::in_memory()),
+        Arc::new(ManualClock::new(
+            Utc.with_ymd_and_hms(2026, 11, 19, 12, 0, 0).unwrap(),
+        )),
+        GateConfig {
+            enforce_quota: true,
+            upgrade_url: Some("https://example.test/upgrade".into()),
+            ..GateConfig::default()
+        },
+    ))
 }
 
 /// Client JSON-RPC ligne à ligne sur un `tokio::io::duplex`.
@@ -182,6 +185,14 @@ fn router(profile: CapabilityProfile) -> Router {
     app_with_auth(AppState::new(server(profile)), None, Some(JETON_HTTP))
 }
 
+fn router_free(profile: CapabilityProfile) -> Router {
+    app_with_auth(
+        AppState::new(server(profile).with_license(free_gate())),
+        None,
+        Some(JETON_HTTP),
+    )
+}
+
 async fn http(router: &Router, method: &str, params: Value) -> Value {
     http_confirme(router, method, params, true).await
 }
@@ -203,6 +214,21 @@ async fn http_confirme(router: &Router, method: &str, params: Value, confirme: b
         .await
         .expect("corps");
     outcome(serde_json::from_slice(&bytes).expect("JSON-RPC"))
+}
+
+async fn http_sans_jeton(router: &Router, method: &str, params: Value) -> axum::http::StatusCode {
+    let request = Request::post("/mcp")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string(),
+        ))
+        .expect("requête");
+    router
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("réponse")
+        .status()
 }
 
 /// `{"result": …}` ou `{"error": …}` : la part du message qui doit être
@@ -247,12 +273,7 @@ async fn tools_list_is_identical_on_both_transports_for_every_profile() {
         let stdio_list = stdio.request("tools/list", json!({})).await;
         let http_list = http(&router(profile), "tools/list", json!({})).await;
 
-        // Noms, descriptions, schémas d'entrée et de sortie, annotations : tout le contrat.
-        assert_eq!(
-            stdio_list,
-            sans_schema_de_sortie_non_objet(http_list.clone()),
-            "tools/list diverge, profil {label}"
-        );
+        assert_eq!(stdio_list, http_list, "tools/list diverge, profil {label}");
 
         let expected: Vec<&str> = TOOLS
             .iter()
@@ -263,6 +284,11 @@ async fn tools_list_is_identical_on_both_transports_for_every_profile() {
             names(&http_list),
             expected,
             "le catalogue du profil {label} n'est pas celui du registre"
+        );
+        assert_eq!(
+            names(&stdio_list),
+            expected,
+            "catalogue stdio, profil {label}"
         );
         assert!(!expected.is_empty(), "profil {label} vide");
         for tool in http_list["result"]["tools"].as_array().unwrap() {
@@ -278,6 +304,48 @@ async fn tools_list_is_identical_on_both_transports_for_every_profile() {
             );
         }
     }
+}
+
+/// HTTP bearer/OIDC auth and OIDC scopes are transport-specific: stdio is a local process
+/// boundary and has no bearer-token or persona field. OIDC persona filtering is exercised in
+/// `oidc::les_personas_bornent_liste_et_appels`.
+#[tokio::test]
+async fn bearer_auth_is_required_for_http_list_and_call_but_stdio_uses_its_local_boundary() {
+    let mut stdio = Stdio::connect(server(CapabilityProfile::Minimal)).await;
+    assert!(stdio.request("tools/list", json!({})).await["result"]["tools"].is_array());
+
+    let router = router(CapabilityProfile::Minimal);
+    for (method, params) in [
+        ("tools/list", json!({})),
+        (
+            "tools/call",
+            json!({"name": "catalog.search", "arguments": {}}),
+        ),
+    ] {
+        assert_eq!(
+            http_sans_jeton(&router, method, params).await,
+            axum::http::StatusCode::UNAUTHORIZED,
+            "HTTP {method} must require its configured bearer token"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_shared_license_gate_refuses_the_same_call_on_stdio_and_http() {
+    let mut stdio =
+        Stdio::connect(server(CapabilityProfile::Minimal).with_license(free_gate())).await;
+    let params = json!({"name": "a11y.analyze", "arguments": {"url": "https://example.test"}});
+    let over_stdio = stdio.request("tools/call", params.clone()).await;
+    let over_http = http(
+        &router_free(CapabilityProfile::Minimal),
+        "tools/call",
+        params,
+    )
+    .await;
+
+    assert_eq!(over_stdio, over_http);
+    assert_eq!(over_http["error"]["code"], -32002);
+    assert_eq!(over_http["error"]["data"]["code"], "feature_not_in_tier");
 }
 
 #[tokio::test]

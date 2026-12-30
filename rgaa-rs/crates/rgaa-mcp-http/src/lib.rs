@@ -842,6 +842,11 @@ async fn jsonrpc(
             if let Some(Extension(persona)) = persona {
                 tools.retain(|tool| persona.allows(&tool.name));
             }
+            // The fixed 2025-03-26 HTTP version matches rmcp's legacy stdio schema filtering.
+            for tool in &mut tools {
+                tool.output_schema
+                    .take_if(|schema| schema.get("type").and_then(Value::as_str) != Some("object"));
+            }
             rpc_ok(id, json!({"tools": tools}))
         }
         "tools/call" => {
