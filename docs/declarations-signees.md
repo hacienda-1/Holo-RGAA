@@ -1,7 +1,7 @@
 # Déclarations RGAA signées (#1058)
 
-Seule la déclaration RGAA est signable. RGESN attend le contrat de provenance
-(#1043) ; EAA reste un dossier à conclusion proposée, non opposable (#811).
+Les déclarations RGAA et RGESN sont signables. EAA reste un dossier à conclusion
+proposée, non opposable (#811).
 SEO/AEO et campagne ne produisent que des rapports (décision 31).
 
 ## Habilitation
@@ -13,6 +13,8 @@ L'administrateur de l'organisation attribue le rôle par compte dans
 [{"identite": "<uuid du relecteur>", "compte_id": "<uuid du compte>", "role": "signataire_rgaa"}]
 ```
 
+Le rôle `signataire_rgesn` se donne de la même façon et ne signe que les
+déclarations RGESN ; `signataire_rgaa` ne signe pas RGESN, et inversement.
 Sans répertoire, la signature est refusée. `administration` ne signe pas.
 Attention : configurer ce répertoire active aussi le contrôle par compte sur les
 clés d'API (voir `rgaa-core/src/autorisation.rs`).
@@ -39,3 +41,18 @@ mandat ; chaque URL auditée sur un actif du compte.
 
 La validité est de 3 ans. Toute écriture qui change l'audit l'invalide
 définitivement (trigger de la migration 025).
+
+## Déclaration RGESN
+
+`POST /review/declarations/rgesn` (même circuit : aperçu sans `hash_approuve`,
+publication avec, 409 si le dossier a changé). Corps : `audit_id`, `service`,
+`hash_approuve`. La déclaration est rendue à partir des observations de domaine
+`Rgesn` de l'audit enregistré : par page, les critères évalués avec leur état
+(conforme, non conforme, non applicable), les critères non évalués listés à part,
+et l'empreinte de la preuve. Aucun taux n'est calculé (ADR 0008).
+
+Un critère `needs_review` ou `unknown`, une observation incomplète ou sans
+empreinte valent « non évalué ». Un audit sans observation RGESN, ou sans aucun
+critère évalué, est refusé (422) : pas de déclaration vide. Mêmes conditions
+d'organisation et d'actifs que RGAA ; la lecture et la révocation passent par
+les routes `/review/declarations/{id}` existantes. Validité : 3 ans.

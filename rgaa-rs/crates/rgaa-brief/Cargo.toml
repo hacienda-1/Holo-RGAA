@@ -9,3 +9,4 @@ chrono = { workspace = true }
 rgaa-opportunites = { path = "../rgaa-opportunites" }
 rgaa-core = { path = "../rgaa-core" }
 rgaa-catalogue = { path = "../rgaa-catalogue" }
+rgaa-report = { path = "../rgaa-report" }

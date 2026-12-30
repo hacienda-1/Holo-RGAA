@@ -570,6 +570,14 @@ fn finding_from_violation(
     finding.severity = Some(violation.impact.clone());
     finding.description = Some(violation.description.clone());
     finding.source = criterion.source.clone();
+    // Un finding par violation, quel que soit le nombre de nœuds : les sélecteurs
+    // ne servent qu'au réaudit (appariement par pHash).
+    for cible in violation.targets.iter().flatten() {
+        let selecteur = cible.selector.trim();
+        if !selecteur.is_empty() && !finding.cibles_noeuds.iter().any(|s| s == selecteur) {
+            finding.cibles_noeuds.push(selecteur.to_owned());
+        }
+    }
     Ok(finding)
 }
 
@@ -1121,5 +1129,32 @@ mod tests {
         assert!(!config.respect_robots);
         assert!(config.sample_mode);
         assert_eq!(config.audit_type, AuditType::Rapide);
+    }
+    #[test]
+    fn un_finding_par_violation_porte_les_selecteurs_de_ses_noeuds() {
+        let mut result = sample_audit_result();
+        let selecteur = |s: &str| {
+            Some(crate::ViolationTarget {
+                page_url: None,
+                selector: s.into(),
+            })
+        };
+        result.pages[0].criteria[0].violations[0].targets =
+            vec![selecteur("#a"), selecteur("#b"), selecteur("#a"), None];
+        let findings = AuditBundle::try_from(result).unwrap().findings;
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].target, "[data-rgaa-criterion=\"1.1\"]");
+        assert_eq!(findings[0].cibles_noeuds, ["#a", "#b"]);
+        let json = serde_json::to_value(&findings[0]).unwrap();
+        assert_eq!(json["cibles_noeuds"], serde_json::json!(["#a", "#b"]));
+        // Un ancien bundle sans le champ reste lisible, et n'en écrit pas.
+        let mut ancien = json;
+        ancien.as_object_mut().unwrap().remove("cibles_noeuds");
+        let relu: Finding = serde_json::from_value(ancien).unwrap();
+        assert!(relu.cibles_noeuds.is_empty());
+        assert!(serde_json::to_value(&relu)
+            .unwrap()
+            .get("cibles_noeuds")
+            .is_none());
     }
 }
