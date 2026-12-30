@@ -977,4 +977,16 @@ mod tests {
         let error = CabinetBrand::new("Agence", None, "#CCCCCC", "#234567").unwrap_err();
         assert!(error.to_string().contains("contraste"));
     }
+
+    /// Needs a Chromium: `RGAA_CHROMIUM=<bin> cargo nextest run -p rgaa-brief --run-ignored all`.
+    #[test]
+    #[ignore = "needs RGAA_CHROMIUM"]
+    fn brief_pdf_marque_est_balise() {
+        let chromium = std::env::var("RGAA_CHROMIUM").expect("RGAA_CHROMIUM");
+        let brand = CabinetBrand::new("Agence", None, "#123456", "#234567").expect("marque");
+        let pdf = brief_avec_forfaits()
+            .to_pdf(Some(&brand), "Compte Compte : c1", &chromium)
+            .expect("PDF balisé");
+        assert!(pdf.starts_with(b"%PDF-"));
+    }
 }
