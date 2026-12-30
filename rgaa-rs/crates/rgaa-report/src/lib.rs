@@ -15,6 +15,7 @@ pub mod ara;
 pub mod auto_research;
 pub mod brand;
 pub mod declaration;
+pub mod declaration_rgesn;
 pub mod depot;
 pub mod eaa;
 pub mod environnements;
@@ -22,6 +23,7 @@ pub mod format;
 pub mod gouvernance;
 pub mod grille;
 pub mod guard;
+pub mod methode;
 pub mod non_conformity;
 pub mod packs;
 pub mod pdf;
@@ -43,6 +45,7 @@ pub use declaration::{
     render_declaration_fr, render_declaration_fr_with_brand, DeclarationFrInput, NcEntry,
     TestEnvironment, ECHANTILLON_NON_VALIDE_FR,
 };
+pub use declaration_rgesn::{pages_rgesn, render_declaration_rgesn_fr, EtatRgesn, PageRgesn};
 pub use depot::url_canonique;
 #[cfg(feature = "pdf-native")]
 pub use eaa::render_eaa_dossier_pdf;
@@ -61,6 +64,7 @@ pub use guard::{
     Contact, ContenuNonSoumis, Derogation, ExportPack, OpportuniteResume, PageEchantillon,
     PresomptionConformite, RechercheAuto, ECHANTILLON_MIN,
 };
+pub use methode::lignes_methode;
 pub use packs::{mention_fr, pack, PackPays, Pays};
 pub use report::{render, render_with_brand};
 pub use sources::{format_citation, sourced_criteria, sources_line};

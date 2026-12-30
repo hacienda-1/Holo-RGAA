@@ -428,8 +428,20 @@ pub struct DeclarationFrInput<'a> {
     /// run (e.g. "NVDA 2026.3.1 + Firefox 141.0") is declared automatically
     /// (#437, #430).
     pub preuves: &'a [Preuve],
+    /// « Méthode et usage de l'IA » (#448), from `lignes_methode(bundle)`. Always
+    /// rendered: left empty it reads « non renseigné », never a blank.
+    pub methode: &'a [String],
     pub schema_pluriannuel_url: Option<&'a str>,
     pub plan_action_url: Option<&'a str>,
+}
+
+/// The declaration's method lines, or the explicit « non renseigné » when none were given.
+pub(crate) fn methode_ou_non_renseigne(methode: &[String]) -> Vec<String> {
+    if methode.is_empty() {
+        vec!["Méthode et usage de l'IA : non renseigné.".to_owned()]
+    } else {
+        methode.to_vec()
+    }
 }
 
 pub fn echappe(value: &str) -> String {
@@ -635,6 +647,10 @@ pub fn render_declaration_fr_with_brand(
     if echantillon_non_valide(input.etat_echantillon) {
         let _ = writeln!(out, "<p><strong>{ECHANTILLON_NON_VALIDE_FR}</strong></p>");
     }
+    let _ = writeln!(out, "<h3>{}</h3>", crate::methode::TITRE_METHODE);
+    out.push_str(&crate::methode::liste_html(&methode_ou_non_renseigne(
+        input.methode,
+    )));
 
     let justifiees: Vec<&PageEchantillon> = input
         .pages
@@ -732,6 +748,7 @@ mod tests {
             environnements: &[],
             navigateur_audit: None,
             preuves: &[],
+            methode: &[],
             schema_pluriannuel_url: Some("https://example.test/schema"),
             plan_action_url: Some("https://example.test/plan"),
         }
@@ -1191,9 +1208,26 @@ mod tests {
             environnements,
             navigateur_audit,
             preuves: &[],
+            methode: &[],
             schema_pluriannuel_url: Some("https://example.test/schema"),
             plan_action_url: Some("https://example.test/plan"),
         }
+    }
+
+    #[test]
+    fn la_declaration_porte_toujours_la_methode() {
+        let (metrics, contact) = (metrics_80(), contact_test());
+        let mut saisie = input_avec_environnements(&metrics, &[], &contact, None, &[]);
+        let html = render_declaration_fr(&saisie).expect("déclaration");
+        assert!(html.contains("Méthode et usage de l'IA"), "{html}");
+        assert!(
+            html.contains("Méthode et usage de l'IA : non renseigné."),
+            "{html}"
+        );
+        let lignes = vec!["Modèles d'IA invoqués : aucun.".to_owned()];
+        saisie.methode = &lignes;
+        let html = render_declaration_fr(&saisie).expect("déclaration");
+        assert!(html.contains("Modèles d'IA invoqués : aucun."), "{html}");
     }
 
     #[test]

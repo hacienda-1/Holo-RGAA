@@ -1,0 +1,6 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Test 12.11.1 - contenu additionnel par :hover CSS (max-height) à côté d'une infobulle valide</title><style>.tip{position:relative}.tip .help{overflow:hidden;max-height:0}.tip:hover .help{max-height:10rem}</style></head><body><main><h1>Critère 12.11</h1><div class="tip"><button type="button" id="t1" aria-describedby="css-help">Aide CSS</button><div id="css-help" class="help" role="tooltip">Aide au survol</div></div><button type="button" id="t" aria-describedby="help">Aide</button><div id="help" role="tooltip" hidden>Aide disponible au clavier</div></main><script>
+var t=document.getElementById('t'),h=document.getElementById('help');
+function show(){h.removeAttribute('hidden')}function hide(){h.setAttribute('hidden','')}
+t.addEventListener('mouseenter',show);t.addEventListener('focus',show);t.addEventListener('blur',hide);t.addEventListener('mouseleave',hide);
+document.addEventListener('keydown',function(e){if(e.key==='Escape')hide()});
+</script></body></html>

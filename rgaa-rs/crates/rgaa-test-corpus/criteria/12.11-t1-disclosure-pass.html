@@ -1,0 +1,6 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Test 12.11.1 - contenu additionnel atteignable au clavier</title></head><body><main><h1>Critère 12.11</h1><button type="button" id="t" aria-describedby="help">Aide</button><div id="help" role="tooltip" hidden>Aide disponible au clavier <a href="#doc">Documentation</a></div></main><script>
+var t=document.getElementById('t'),h=document.getElementById('help');
+function show(){h.removeAttribute('hidden')}function hide(){h.setAttribute('hidden','')}
+t.addEventListener('mouseenter',show);t.addEventListener('focus',show);t.addEventListener('blur',hide);t.addEventListener('mouseleave',hide);
+document.addEventListener('keydown',function(e){if(e.key==='Escape')hide()});
+</script></body></html>

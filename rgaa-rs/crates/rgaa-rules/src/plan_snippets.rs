@@ -763,16 +763,218 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
         })()
     "#,
     ),
-    // 12.11: hover/focus/activation disclosures overlap 10.13; this criterion
-    // additionally needs keyboard reachability and dismissal evidence.
+    // 12.11: behavioural probe (#799). Every visible element gets a synthetic `mouseenter`
+    // (candidate triggers also `mouseover`); what appears is then re-tried at focus (on the
+    // trigger, or on its focusable descendants when it is not focusable itself), the controls
+    // inside the revealed content are checked for keyboard reach, and it is dismissed with
+    // Escape. `Pass` only when every disclosure found is focusable, shows the same content at
+    // focus as on hover, holds only keyboard-reachable controls and closes on Escape; a
+    // readable `:hover` rule touching a trigger, an unreadable stylesheet (a synthetic event
+    // never fires either), an unobservable trigger or a page too big to sweep is a review.
     (
         "12.11",
         r#"
-        (() => {
-            const triggers=[...document.querySelectorAll('[aria-haspopup], [aria-expanded], [title], [data-tooltip], [role="tooltip"]')];
-            return JSON.stringify({ pass:false, outcome:'review', details:`${triggers.length} supplementary-content trigger/target candidate(s)`, nodes:triggers.length,
-                reason:'Tester au clavier l’atteignabilité, le déplacement vers le contenu et sa fermeture' });
-        })()
+(() => {
+  try {
+    const MAX_ELEMENTS = 2000, MAX_CANDIDATES = 800;
+    const body = document.body;
+    const review = (reason, details) => JSON.stringify({ outcome: 'review', pass: false, details, nodes: 0, reason });
+    if (!body) return review('Document sans <body>', 'aucun déclencheur');
+    const all = () => Array.from(body.querySelectorAll('*'));
+    const elements = all();
+    if (elements.length > MAX_ELEMENTS) {
+      return review('Page trop volumineuse pour un balayage complet', `${elements.length} éléments`);
+    }
+
+    // Readable `:hover` selectors (any property: max-height, clip-path, transform… can reveal).
+    const hoverSelectors = [];
+    let hoverUnknown = false;
+    const unreadable = [];
+    const scan = (container, depth) => {
+      let rules;
+      try { rules = container.cssRules; } catch (e) { rules = null; }
+      if (!rules) { unreadable.push(container.href || 'feuille inline'); return; }
+      for (const rule of Array.from(rules)) {
+        const text = rule.cssText || '';
+        if (/^@import/i.test(text)) {
+          if (rule.styleSheet && depth < 5) scan(rule.styleSheet, depth + 1); else unreadable.push('@import');
+        } else {
+          // Style rules may nest rules (CSS nesting), at-rules (@media…) hold theirs.
+          if (typeof rule.selectorText === 'string') {
+            if (/:hover/i.test(rule.selectorText)) hoverSelectors.push(rule.selectorText);
+          } else if (!rule.cssRules && /:hover/i.test(text)) hoverUnknown = true;
+          if (rule.cssRules && depth < 5) scan(rule, depth + 1);
+        }
+      }
+    };
+    for (const sheet of Array.from(document.styleSheets || [])) scan(sheet, 0);
+    for (const link of document.querySelectorAll('link[rel~="stylesheet"]')) {
+      if (!link.disabled && !link.sheet) unreadable.push(link.href || 'link');
+    }
+
+    const NATIVE = 'a[href],area[href],button,input:not([type="hidden"]),select,textarea,summary,iframe,[contenteditable="true"],[contenteditable=""]';
+    const ACTION = NATIVE + ',[onclick],[role=button],[role=link],[role=menuitem],[role=tab],[role=checkbox],[role=switch],[role=option],[role=radio]';
+    const ownShown = (el) => {
+      if (el.hasAttribute('hidden')) return false;
+      const s = getComputedStyle(el);
+      return s.display !== 'none' && s.visibility !== 'hidden' && parseFloat(s.opacity) !== 0;
+    };
+    const shown = (el) => {
+      if (!body.contains(el)) return false;
+      for (let n = el; n; n = n.parentElement) if (!ownShown(n)) return false;
+      return true;
+    };
+    const known = new Set(elements);
+    const hidden0 = elements.filter((el) => !ownShown(el));
+    // Elements that became visible since load: unhidden ones, or nodes created since.
+    const appeared = () => all().filter((el) => (known.has(el) ? hidden0.includes(el) : true) && shown(el));
+    const fire = (el, type, Ctor, init) => {
+      const C = typeof window[Ctor] === 'function' ? window[Ctor] : Event;
+      el.dispatchEvent(new C(type, Object.assign({ bubbles: !/^mouse(enter|leave)$/.test(type), cancelable: true }, init || {})));
+    };
+    const text = (el) => (el.textContent || '').replace(/\s+/g, ' ').trim();
+    // Same disclosure = same persistent nodes, or the same non-empty text, once the revealed
+    // containers (nodes holding another revealed node) are set aside: a shared wrapper proves nothing.
+    const leaves = (set) => set.filter((el) => !set.some((o) => o !== el && el.contains(o)));
+    const sameContent = (a, b) => {
+      const la = leaves(a), lb = leaves(b);
+      if (la.length === lb.length && la.every((el) => lb.includes(el))) return true;
+      const key = (set) => set.map(text).sort().join('\u0000');
+      return key(la) !== '' && key(la) === key(lb);
+    };
+    const desc = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '');
+
+    const marked = (el) => (el.matches('[aria-haspopup],[aria-expanded],[title],[data-tooltip],[onmouseenter],[onmouseover]')
+      && el.getAttribute('aria-haspopup') !== 'false')
+      || typeof el.onmouseenter === 'function' || typeof el.onmouseover === 'function';
+    const candidates = elements.filter((el) => !/^(script|style|link|meta|template|noscript)$/i.test(el.tagName) && shown(el));
+    if (candidates.length > MAX_CANDIDATES) {
+      return review('Trop de composants pour un balayage complet', `${candidates.length} éléments visibles`);
+    }
+
+    // A `:hover` rule is a review when it touches (itself, a descendant, an ancestor or a
+    // sibling of) an element that can trigger a disclosure, whatever the property it sets.
+    const triggers = candidates.filter((el) => el.matches(NATIVE + ',[tabindex]') || marked(el));
+    const strip = (sel) => sel.replace(/:hover/gi, '').replace(/::[\w-]+(\([^)]*\))?|:(before|after|first-line|first-letter)\b/gi, '').trim();
+    const pick = (sel) => {
+      const clean = strip(sel);
+      return Array.from(document.querySelectorAll(clean === '' || /[>+~]$/.test(clean) ? clean + '*' : clean));
+    };
+    const touchesTrigger = (part) => {
+      const at = part.toLowerCase().lastIndexOf(':hover');
+      const hovered = part.slice(0, at) + (part.slice(at + 6).match(/^[^\s>+~]*/) || [''])[0];
+      const nodes = pick(part).concat(pick(hovered));
+      if (nodes.length > 200) return true;
+      return nodes.some((x) => triggers.some((t) => x === t || t.contains(x) || x.contains(t)
+        || (x.parentElement !== null && x.parentElement === t.parentElement)));
+    };
+    const hoverRule = hoverUnknown || hoverSelectors.some((selector) => selector.split(',').some((part) => {
+      if (!/:hover/i.test(part)) return false;
+      try { return touchesTrigger(part); } catch (e) { return true; }
+    }));
+
+    // Controls inside revealed content: reachable with Tab, or proven out of the keyboard's reach.
+    const innerIssues = (revealed, skip) => {
+      const out = { fail: [], review: [] };
+      const seen = new Set();
+      for (const n of revealed) {
+        for (const c of [n].concat(Array.from(n.querySelectorAll('*')))) {
+          if (seen.has(c) || c === skip || c.disabled || !shown(c)) continue;
+          seen.add(c);
+          if (!(c.matches(ACTION) || typeof c.onclick === 'function') || c.tabIndex >= 0) continue;
+          const keys = typeof c.onkeydown === 'function' || typeof c.onkeyup === 'function' || typeof c.onkeypress === 'function'
+            || c.matches('[onkeydown],[onkeyup],[onkeypress]');
+          if (c.hasAttribute('tabindex') || c.matches(NATIVE) || c.hasAttribute('role') || keys) out.review.push(`${desc(c)} : atteinte au clavier non établie`);
+          else out.fail.push(`${desc(c)} : contrôle cliquable du contenu additionnel hors de portée du clavier`);
+        }
+      }
+      return out;
+    };
+    // Focuses `f` (focusin is replayed when the engine does not fire it), lists what appeared,
+    // checks the controls inside it, then dismisses with Escape.
+    const focusStep = (f, base) => {
+      let native = false;
+      const note = () => { native = true; };
+      f.addEventListener('focusin', note);
+      try { f.focus(); } catch (e) { /* focus refused: no reveal */ }
+      f.removeEventListener('focusin', note);
+      if (!native && document.activeElement === f) fire(f, 'focusin', 'FocusEvent');
+      const revealed = appeared().filter((el) => !base.has(el));
+      const inner = innerIssues(revealed, f);
+      fire(document.activeElement || body, 'keydown', 'KeyboardEvent', { key: 'Escape' });
+      const dismissed = revealed.length > 0 && revealed.every((el) => !shown(el));
+      if (f.blur) f.blur();
+      return { revealed, inner, dismissed };
+    };
+
+    const fails = [], unresolved = [];
+    let verified = 0;
+    const accept = (label, step) => {
+      if (step.inner.fail.length > 0) fails.push(`${label} : ${step.inner.fail.join(', ')}`);
+      else if (step.inner.review.length > 0) unresolved.push(`${label} : ${step.inner.review.join(', ')}`);
+      else if (!step.dismissed) unresolved.push(`${label} : contenu non masqué par Échap`);
+      else verified++;
+    };
+    for (const t of candidates) {
+      const isMarked = marked(t);
+      const base = new Set(appeared());
+      fire(t, 'mouseenter', 'MouseEvent');
+      if (isMarked) fire(t, 'mouseover', 'MouseEvent');
+      const onHover = appeared().filter((el) => !base.has(el));
+      if (isMarked) fire(t, 'mouseout', 'MouseEvent');
+      fire(t, 'mouseleave', 'MouseEvent');
+      // A page that keeps the hovered content open cannot tell hover from focus: try Escape once.
+      const residue = () => appeared().filter((el) => !base.has(el));
+      if (residue().length > 0) fire(document.activeElement || body, 'keydown', 'KeyboardEvent', { key: 'Escape' });
+      const isolated = residue().length === 0;
+      // An explicit negative `tabindex` takes even a native control out of the Tab sequence.
+      const reachable = t.tabIndex >= 0 || (!t.hasAttribute('tabindex') && t.matches(NATIVE) && !t.disabled);
+      const focus = reachable && isolated && (isMarked || onHover.length > 0) ? focusStep(t, base) : null;
+      const onFocus = focus ? focus.revealed : [];
+      if (onHover.length > 0) {
+        if (!reachable && !t.hasAttribute('tabindex')) {
+          // Keyboard path through the trigger's focusable descendants (focusin bubbles up to it).
+          const inside = Array.from(t.querySelectorAll('*')).filter((d) => d.tabIndex >= 0 && !d.disabled && shown(d));
+          if (inside.length === 0) fails.push(`${desc(t)} : contenu au survol, déclencheur non focalisable`);
+          else if (!isolated) unresolved.push(`${desc(t)} : contenu au survol jamais refermé`);
+          else {
+            let step = null;
+            for (const d of inside) {
+              const s = focusStep(d, base);
+              if (s.revealed.length > 0 && sameContent(onHover, s.revealed)) { step = s; break; }
+              if (residue().length > 0) break;
+            }
+            if (step) accept(`${desc(t)} (via descendant)`, step);
+            else unresolved.push(`${desc(t)} : les descendants focalisables ne révèlent pas le même contenu que le survol`);
+          }
+        }
+        else if (!reachable) unresolved.push(`${desc(t)} : tabindex négatif explicite`);
+        else if (!isolated) unresolved.push(`${desc(t)} : contenu au survol jamais refermé`);
+        else if (onFocus.length === 0) fails.push(`${desc(t)} : contenu au survol absent au focus`);
+        else if (!sameContent(onHover, onFocus)) unresolved.push(`${desc(t)} : le focus révèle un autre contenu que le survol`);
+        else accept(desc(t), focus);
+      } else if (onFocus.length > 0) {
+        accept(desc(t), focus);
+      } else if (isMarked) {
+        // Native tooltip, activation-only disclosure…: nothing observed, so nothing proven.
+        unresolved.push(`${desc(t)} : déclencheur sans contenu observable`);
+      }
+    }
+
+    if (fails.length > 0) {
+      return JSON.stringify({ outcome: 'fail', pass: false, details: fails.join(' ; '), nodes: fails.length });
+    }
+    const reasons = [];
+    if (hoverRule) reasons.push('une règle :hover des feuilles de style lisibles touche un déclencheur (propriété non vérifiable par événements synthétiques)');
+    if (unreadable.length > 0) reasons.push(`feuille(s) de style illisible(s) : ${unreadable.join(', ')}`);
+    if (unresolved.length > 0) reasons.push(`déclencheur(s) non vérifiable(s) : ${unresolved.join(' ; ')}`);
+    if (verified === 0 && reasons.length === 0) reasons.push('aucun déclencheur exploitable');
+    if (reasons.length > 0) return review(reasons.join(' | '), `${verified} déclencheur(s) vérifié(s)`);
+    return JSON.stringify({ outcome: 'pass', pass: true, details: `${verified} déclencheur(s) vérifié(s) : focalisables, même contenu au focus, contrôles atteignables, masqué par Échap`, nodes: verified });
+  } catch (e) {
+    return JSON.stringify({ outcome: 'review', pass: false, details: 'sonde interrompue', nodes: 0, reason: String(e && e.message || e) });
+  }
+})()
     "#,
     ),
     // 13.10: detect declarations of pointer/touch gestures without activating them.

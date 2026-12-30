@@ -219,7 +219,7 @@ Un statut « Couvert » ne veut pas dire « testé critère par critère » : vo
 | 12.8 | 2 | Dans chaque page web, l’ordre de tabulation est-il cohérent ? | Déterministe | axe:partiel | oui | **Sonde partielle** | #263 #279 |
 | 12.9 | 1 | Dans chaque page web, la navigation ne doit pas contenir de piège au c | Déterministe | sonde JS:partiel | — | **Sonde partielle** | #264 |
 | 12.10 | 1 | Dans chaque page web, les raccourcis clavier n’utilisant qu’une seule  | Déterministe | — | — | **Sonde partielle** | #272 |
-| 12.11 | 1 | Dans chaque page web, les contenus additionnels apparaissant au survol | Déterministe | — | — | **Sonde partielle** |  |
+| 12.11 | 1 | Dans chaque page web, les contenus additionnels apparaissant au survol | Déterministe | sonde JS:complet | oui | **Couvert** | Sonde comportementale `gapfix-12-11` (#799) : `Pass` seulement sur preuve complète, sinon `NeedsReview` ; détail dans [sondes-partielles.md](sondes-partielles.md). |
 | 13.1 | 4 | Pour chaque page web, l’utilisateur a-t-il le contrôle de chaque limit | Humain | axe:partiel | — | **Manuel** | #265 |
 | 13.2 | 1 | Dans chaque page web, l’ouverture d’une nouvelle fenêtre ne doit pas ê | Déterministe | sonde JS:partiel | — | **Couvert** | #266 |
 | 13.3 | 1 | Dans chaque page web, chaque document bureautique en téléchargement po | Déterministe | — | — | **Sonde partielle** |  |
@@ -233,7 +233,7 @@ Un statut « Couvert » ne veut pas dire « testé critère par critère » : vo
 | 13.11 | 1 | Dans chaque page web, les actions déclenchées au moyen d’un dispositif | Déterministe | — | — | **Sonde partielle** | #272 |
 | 13.12 | 3 | Dans chaque page web, les fonctionnalités qui impliquent un mouvement  | Déterministe | — | — | **Sonde partielle** | #272 |
 
-**État après raccordement :** 75 critères disposent des mécanismes décrits dans l’audit initial ; les 23 critères ci-dessous disposent maintenant d’une sonde partielle ou d’une comparaison site raccordée. Ces 23 résultats restent `Fail` ou `NeedsReview` : aucun mécanisme incomplet ne peut les passer. Le détail par critère (pourquoi la sonde est partielle, ce qui manque) est dans [sondes-partielles.md](sondes-partielles.md), qui précise aussi lesquelles le pipeline exécute réellement : plusieurs sondes déclarées ne sont citées par aucune route de `test_routes.json` et ne tournent pas. Les 8 critères humains restent manuels (4.2, 4.4, 4.6, 7.5, 11.12, 13.1, 13.4, 13.7). Moteurs principaux : axe-core 13 · déterministe 53 · Holo 32 · humain 8.
+**État après raccordement :** 76 critères disposent des mécanismes décrits dans l’audit initial (dont 12.11, promu par #799) ; les 22 critères ci-dessous disposent maintenant d’une sonde partielle ou d’une comparaison site raccordée. Ces 22 résultats restent `Fail` ou `NeedsReview` : aucun mécanisme incomplet ne peut les passer. Le détail par critère (pourquoi la sonde est partielle, ce qui manque) est dans [sondes-partielles.md](sondes-partielles.md), qui précise aussi lesquelles le pipeline exécute réellement : plusieurs sondes déclarées ne sont citées par aucune route de `test_routes.json` et ne tournent pas. Les 8 critères humains restent manuels (4.2, 4.4, 4.6, 7.5, 11.12, 13.1, 13.4, 13.7). Moteurs principaux : axe-core 13 · déterministe 53 · Holo 32 · humain 8.
 
 Cette répartition décrit le **moteur principal qui tranche**, pas l’étiquette `automatable` du catalogue. La classification exposée par `RgaaCriteria` (`automatable_criteres.json`, source autoritative) est **43 FullyAutomatable · 48 PartiallyAutomatable · 15 NotAutomatable** (10.2, 10.11 et 10.14 sont `IaAssiste` par décision #181 : aucune mesure déterministe réelle ne les soutient) sur 106 : un critère `Deterministe` peut être tranché par une sonde partielle, et un critère `IaAssiste` peut utiliser une preuve axe. Les 15 critères `NotAutomatable` ne deviennent pas conformes par automatisation ; le drapeau `audit_complete` reste faux tant que le contrôle de complétude n’est pas franchi.
 
@@ -262,9 +262,9 @@ Neuf critères déclaraient `axe-native / complete` alors que la règle ne véri
 `document-title` à 8.5 et ajouté `button-name` pour 11.9. Reste la règle de fond : **un mécanisme `partial` ne peut
 jamais émettre `Pass`** (invariant du registre). Les critères 10.2 et 11.4 gardent leur sonde JS.
 
-### 6.2 Les 23 critères désormais sondés partiellement
+### 6.2 Les 22 critères désormais sondés partiellement
 
-1.6, 3.3, 4.12, 4.13, 8.7, 10.9, 10.12, 10.13, 11.3, 11.8, 11.11, 12.1, 12.2, 12.4, 12.5, 12.8, 12.9, 12.10, 12.11, 13.3, 13.10, 13.11, 13.12.
+1.6, 3.3, 4.12, 4.13, 8.7, 10.9, 10.12, 10.13, 11.3, 11.8, 11.11, 12.1, 12.2, 12.4, 12.5, 12.8, 12.9, 12.10, 13.3, 13.10, 13.11, 13.12.
 
 Les résultats uniformes ou sans défaut détecté restent à revoir : le rendu exact, la pertinence sémantique, les exceptions RGAA, la compatibilité avec les technologies d’assistance et l’exhaustivité d’un crawl ne sont pas établis par ces signaux.
 
