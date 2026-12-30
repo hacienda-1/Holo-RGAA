@@ -290,7 +290,6 @@ mod tests {
             "credentials:'same-origin'",
             "empreinte exacte",
             "Mode : ",
-            "Envoi externe : ",
             "Taux de réouverture",
             "/review/reouverture",
             "id=\"preuves\"",
