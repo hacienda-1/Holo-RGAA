@@ -61,6 +61,13 @@ fn utilise_un_modele(c: &CriterionResult) -> bool {
     c.verdict_basis.contains(&VerdictBasis::ModelEstimate) || sources(c).any(est_modele)
 }
 
+fn relecture_validee(c: &CriterionResult) -> Option<&rgaa_core::ReviewEvent> {
+    crate::verified_status_for(c)
+        .is_some()
+        .then(|| c.review_events.last())
+        .flatten()
+}
+
 /// `version_modele` n'est une preuve d'usage que si un avis a été rendu : le plugin `text`
 /// l'inscrit même avec son client par défaut, qui ne contacte personne.
 /// shortcut: seul `text` a un client débrayable ; les autres plugins (`lang`) exécutent
@@ -145,7 +152,7 @@ pub fn lignes_methode(bundle: &AuditBundle) -> Vec<String> {
     // Portée, une seule catégorie par résultat de critère : la dernière main.
     let (mut humain, mut assiste, mut auto, mut ouvert) = (0, 0, 0, 0);
     for c in &criteres {
-        if !c.review_events.is_empty() {
+        if relecture_validee(c).is_some() {
             humain += 1;
         } else if utilise_un_modele(c) {
             assiste += 1;
@@ -198,7 +205,7 @@ pub fn lignes_methode(bundle: &AuditBundle) -> Vec<String> {
     let mut relecteurs: BTreeMap<String, usize> = BTreeMap::new();
     // Une seule décision finale par résultat : la dernière, celle dont `verified_status_for`
     // publie le statut.
-    for evenement in criteres.iter().filter_map(|c| c.review_events.last()) {
+    for evenement in criteres.iter().filter_map(|c| relecture_validee(c)) {
         let auteur = evenement.author.trim();
         let auteur = if auteur.is_empty() {
             NON_RENSEIGNE
@@ -252,6 +259,7 @@ pub fn lignes_methode(bundle: &AuditBundle) -> Vec<String> {
 /// Texte brut dans du Markdown : ni HTML, ni lien, ni image distante.
 fn echappe_markdown(ligne: &str) -> String {
     echappe(ligne)
+        .replace(['\r', '\n'], " ")
         .replace('\\', "\\\\")
         .replace('[', "\\[")
         .replace(']', "\\]")
@@ -321,7 +329,7 @@ mod tests {
             author: auteur.into(),
             reviewed_at: "2026-12-30T10:00:00Z".into(),
             reason: "vu".into(),
-            evidence: Vec::new(),
+            evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:review")],
             qualification: None,
         }
     }
@@ -457,6 +465,26 @@ mod tests {
     }
 
     #[test]
+    fn une_relecture_invalide_ne_compte_pas_comme_decision_humaine() {
+        let mut c = critere("axe-core", CriterionStatus::Pass);
+        c.review_events.push(ReviewEvent {
+            status: CriterionStatus::Pass,
+            author: "Camille".into(),
+            reviewed_at: "2026-12-30T10:00:00Z".into(),
+            reason: "vu".into(),
+            evidence: Vec::new(),
+            qualification: None,
+        });
+        let texte = rendu(&bundle(vec![c]));
+        assert!(
+            texte.contains("Décision finale non validée par un auditeur"),
+            "{texte}"
+        );
+        assert!(texte.contains("1 automatisés seuls"), "{texte}");
+        assert!(!texte.contains("Camille"), "{texte}");
+    }
+
+    #[test]
     fn la_version_du_modele_du_plugin_text_sans_avis_n_est_pas_une_preuve_d_usage() {
         let mut b = bundle(vec![critere("axe-core", CriterionStatus::Pass)]);
         b.preuves_plugins.push(serde_json::json!({
@@ -482,12 +510,14 @@ mod tests {
     fn le_markdown_n_embarque_ni_html_ni_image_distante() {
         let mut revu = critere("axe-core", CriterionStatus::Pass);
         revu.review_events.push(relecture(
-            r#"<img src="https://example.invalid/p"> ![x](https://example.invalid/q)"#,
+            r#"<img src="https://example.invalid/p"> ![x](https://example.invalid/q)
+# injection"#,
         ));
         let mut md = String::new();
         write_markdown_methode(&mut md, &bundle(vec![revu.clone()]));
         assert!(!md.contains("<img"), "{md}");
         assert!(!md.contains("!["), "{md}");
+        assert!(!md.contains("\n# injection"), "{md}");
         assert!(md.contains("&lt;img"), "{md}");
         let mut html = String::new();
         write_html_methode(&mut html, &bundle(vec![revu]));
