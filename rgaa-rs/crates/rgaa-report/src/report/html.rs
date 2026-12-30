@@ -55,6 +55,7 @@ pub fn generate_html_report_with_sections(
     write_html_provenance(&mut html, bundle);
     write_html_findings(&mut html, bundle);
     crate::environnements::write_html_environnements(&mut html, bundle);
+    crate::methode::write_html_methode(&mut html, bundle);
     crate::non_conformity::write_html_non_conformities(&mut html, bundle);
     write_html_all_criteria(&mut html, bundle);
     if let Some(brand) = brand {
