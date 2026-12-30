@@ -19,22 +19,36 @@ use crate::declaration::echappe;
 pub const TITRE_METHODE: &str = "Méthode et usage de l'IA";
 const NON_RENSEIGNE: &str = "non renseigné";
 
-/// Sources qui ne désignent pas un outil : décision humaine, routage sans moteur, repli
-/// du catalogue, renvoi transverse, erreur.
+/// Sources qui ne désignent pas un outil : décision humaine, routage sans moteur
+/// (`*-plan`, `partially-automatable`), repli du catalogue, renvoi transverse, erreur.
 fn est_outil(source: &str) -> bool {
     !source.starts_with("agent")
         && !matches!(
             source,
-            "manual" | "manuel" | "transverse-reference" | "human-plan" | "unrouted" | "catalogued"
+            "manual"
+                | "manuel"
+                | "transverse-reference"
+                | "human-plan"
+                | "axe-core-plan"
+                | "deterministic-plan"
+                | "holo-plan"
+                | "partially-automatable"
+                | "unrouted"
+                | "catalogued"
         )
         && !source.ends_with("-error")
         && !source.trim().is_empty()
 }
 
 /// Source produite par un modèle de langage (`agent`, `agent-estimate`, `agent-batch`…).
-/// Une erreur ou un disjoncteur ouvert n'a pas appelé le modèle.
+/// Une erreur, un disjoncteur ouvert ou une estimation sautée (budget épuisé, disjoncteur)
+/// n'a pas appelé le modèle ; `agent-estimate-incomplete` suit un appel réel.
 fn est_modele(source: &str) -> bool {
-    source.starts_with("agent") && !matches!(source, "agent-error" | "agent-circuit-breaker")
+    source.starts_with("agent")
+        && !matches!(
+            source,
+            "agent-error" | "agent-circuit-breaker" | "agent-estimate-skipped"
+        )
 }
 
 fn sources(c: &CriterionResult) -> impl Iterator<Item = &str> {
@@ -45,6 +59,18 @@ fn sources(c: &CriterionResult) -> impl Iterator<Item = &str> {
 
 fn utilise_un_modele(c: &CriterionResult) -> bool {
     c.verdict_basis.contains(&VerdictBasis::ModelEstimate) || sources(c).any(est_modele)
+}
+
+/// `version_modele` n'est une preuve d'usage que si un avis a été rendu : le plugin `text`
+/// l'inscrit même avec son client par défaut, qui ne contacte personne.
+/// shortcut: seul `text` a un client débrayable ; les autres plugins (`lang`) exécutent
+/// leur modèle à chaque preuve. À généraliser si un autre plugin gagne un client.
+fn modele_appele(preuve: &serde_json::Value, plugin: &str) -> bool {
+    plugin != "text"
+        || preuve
+            .get("mesures")
+            .and_then(|m| m.get("avis_modele"))
+            .is_some_and(|avis| !avis.is_null())
 }
 
 fn texte(valeur: &serde_json::Value, champ: &str) -> Option<String> {
@@ -79,7 +105,9 @@ pub fn lignes_methode(bundle: &AuditBundle) -> Vec<String> {
         };
         let version = texte(preuve, "version_plugin");
         outils.insert(plugin.clone(), version);
-        if let Some(modele) = texte(preuve, "version_modele") {
+        if let Some(modele) =
+            texte(preuve, "version_modele").filter(|_| modele_appele(preuve, &plugin))
+        {
             modeles.insert(plugin, modele);
         }
     }
@@ -168,12 +196,9 @@ pub fn lignes_methode(bundle: &AuditBundle) -> Vec<String> {
 
     // Décision finale et décisions nominatives.
     let mut relecteurs: BTreeMap<String, usize> = BTreeMap::new();
-    // Une seule décision finale par résultat : la plus récente (à égalité, la dernière saisie).
-    for evenement in criteres.iter().filter_map(|c| {
-        c.review_events
-            .iter()
-            .max_by(|a, b| a.reviewed_at.cmp(&b.reviewed_at))
-    }) {
+    // Une seule décision finale par résultat : la dernière, celle dont `verified_status_for`
+    // publie le statut.
+    for evenement in criteres.iter().filter_map(|c| c.review_events.last()) {
         let auteur = evenement.author.trim();
         let auteur = if auteur.is_empty() {
             NON_RENSEIGNE
@@ -224,12 +249,21 @@ pub fn lignes_methode(bundle: &AuditBundle) -> Vec<String> {
     lignes
 }
 
+/// Texte brut dans du Markdown : ni HTML, ni lien, ni image distante.
+fn echappe_markdown(ligne: &str) -> String {
+    echappe(ligne)
+        .replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
+        .replace('!', "\\!")
+}
+
 /// Section Markdown.
 pub fn write_markdown_methode(out: &mut String, bundle: &AuditBundle) {
     let _ = writeln!(out, "## {TITRE_METHODE}");
     let _ = writeln!(out);
     for ligne in lignes_methode(bundle) {
-        let _ = writeln!(out, "- {ligne}");
+        let _ = writeln!(out, "- {}", echappe_markdown(&ligne));
     }
     let _ = writeln!(out);
 }
@@ -374,17 +408,90 @@ mod tests {
     }
 
     #[test]
-    fn seule_la_derniere_relecture_porte_la_decision_finale() {
+    fn la_decision_finale_est_celle_de_la_derniere_relecture_saisie() {
+        // Même sélection que `verified_status_for` : `last()`, même si sa date est plus ancienne.
         let mut revu = critere("axe-core", CriterionStatus::Pass);
         let mut ancienne = relecture("Alex");
         ancienne.reviewed_at = "2026-12-01T10:00:00Z".into();
         revu.review_events = vec![relecture("Camille"), ancienne];
         let texte = rendu(&bundle(vec![revu]));
         assert!(
-            texte.contains("Décision finale prise par : Camille (1 décision)"),
+            texte.contains("Décision finale prise par : Alex (1 décision)"),
             "{texte}"
         );
-        assert!(!texte.contains("Alex"), "{texte}");
+        assert!(!texte.contains("Camille"), "{texte}");
+    }
+
+    #[test]
+    fn les_valeurs_de_routage_ne_sont_pas_des_outils() {
+        let b = bundle(
+            [
+                "axe-core-plan",
+                "deterministic-plan",
+                "holo-plan",
+                "partially-automatable",
+            ]
+            .map(|source| critere(source, CriterionStatus::NotTested))
+            .to_vec(),
+        );
+        let texte = rendu(&b);
+        assert!(
+            texte.contains("Outils invoqués : non renseigné."),
+            "{texte}"
+        );
+    }
+
+    #[test]
+    fn une_estimation_sautee_n_est_pas_un_usage_du_modele() {
+        let sautee = bundle(vec![critere(
+            "agent-estimate-skipped",
+            CriterionStatus::NeedsReview,
+        )]);
+        assert!(rendu(&sautee).contains("Modèles d'IA invoqués : aucun."));
+        // Une estimation incomplète après un appel réel reste un usage.
+        let appelee = bundle(vec![critere(
+            "agent-estimate-incomplete",
+            CriterionStatus::NeedsReview,
+        )]);
+        assert!(rendu(&appelee).contains("modèle de langage de l'agent"));
+    }
+
+    #[test]
+    fn la_version_du_modele_du_plugin_text_sans_avis_n_est_pas_une_preuve_d_usage() {
+        let mut b = bundle(vec![critere("axe-core", CriterionStatus::Pass)]);
+        b.preuves_plugins.push(serde_json::json!({
+            "plugin": "text", "version_plugin": "0.1.0", "version_modele": "mistral-large-4",
+            "mesures": {"critere": "6.1"}
+        }));
+        let texte = rendu(&b);
+        assert!(texte.contains("text (version 0.1.0)"), "{texte}");
+        assert!(texte.contains("Modèles d'IA invoqués : aucun."), "{texte}");
+        // Avec un avis rendu, le modèle a bien été appelé.
+        b.preuves_plugins.push(serde_json::json!({
+            "plugin": "text", "version_plugin": "0.1.0", "version_modele": "mistral-large-4",
+            "mesures": {"critere": "6.1", "avis_modele": {"pertinent": "oui", "explication": "x"}}
+        }));
+        assert!(
+            rendu(&b).contains("modèle du plugin text (version mistral-large-4)"),
+            "{}",
+            rendu(&b)
+        );
+    }
+
+    #[test]
+    fn le_markdown_n_embarque_ni_html_ni_image_distante() {
+        let mut revu = critere("axe-core", CriterionStatus::Pass);
+        revu.review_events.push(relecture(
+            r#"<img src="https://example.invalid/p"> ![x](https://example.invalid/q)"#,
+        ));
+        let mut md = String::new();
+        write_markdown_methode(&mut md, &bundle(vec![revu.clone()]));
+        assert!(!md.contains("<img"), "{md}");
+        assert!(!md.contains("!["), "{md}");
+        assert!(md.contains("&lt;img"), "{md}");
+        let mut html = String::new();
+        write_html_methode(&mut html, &bundle(vec![revu]));
+        assert!(!html.contains("<img"), "{html}");
     }
 
     #[test]
