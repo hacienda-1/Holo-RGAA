@@ -70,6 +70,7 @@ fn attach(input: &Path, preuves: &Path, output: &Path) -> Result<i32, CliError> 
             bundle.preuves_plugins.push(value);
         }
     }
+    bundle.actualiser_empreinte();
     let bytes = serde_json::to_vec_pretty(&bundle)
         .map_err(|error| CliError::execution(error.to_string()))?;
     crate::commands::review::write_atomically(output, &bytes)

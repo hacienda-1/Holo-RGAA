@@ -41,6 +41,22 @@ fn interne(error: impl std::fmt::Display) -> Refus {
     refus(StatusCode::INTERNAL_SERVER_ERROR, "erreur interne")
 }
 
+fn exiger_bundle_empreinte(bundle: &AuditBundle) -> Result<(), Refus> {
+    bundle.validate().map_err(|_| {
+        refus(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "empreinte du bundle invalide",
+        )
+    })?;
+    if bundle.empreinte_bundle.is_none() {
+        return Err(refus(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "empreinte du bundle manquante",
+        ));
+    }
+    Ok(())
+}
+
 fn exiger_signataire(reviewer: &Reviewer, compte_id: Uuid, action: Action) -> Result<(), Refus> {
     let accords = Accords::depuis_env(ACCORDS_CLIENTS_ENV).map_err(interne)?;
     let habilite = accords.is_some_and(|accords| {
@@ -118,12 +134,7 @@ async fn charger_audit(
             "audit sans bundle de revue",
         )
     })?;
-    bundle.validate().map_err(|_| {
-        refus(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "empreinte du bundle invalide",
-        )
-    })?;
+    exiger_bundle_empreinte(&bundle)?;
 
     // Organisation and asset confirmed: a mandated client owning every audited host.
     // FOR UPDATE also serialises the version numbers of one account.
@@ -574,7 +585,18 @@ mod tests {
             completed: true,
             duration_ms: 1,
         });
+        bundle.actualiser_empreinte();
         bundle
+    }
+
+    #[test]
+    fn publication_refuse_un_bundle_sans_empreinte() {
+        let mut bundle = bundle("audit-1");
+        bundle.empreinte_bundle = None;
+        assert!(exiger_bundle_empreinte(&bundle).is_err());
+
+        bundle.actualiser_empreinte();
+        assert!(exiger_bundle_empreinte(&bundle).is_ok());
     }
 
     fn demande(audit_id: &str, hash: Option<&str>) -> Json<Demande> {

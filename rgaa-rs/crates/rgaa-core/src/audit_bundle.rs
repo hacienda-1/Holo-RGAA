@@ -155,6 +155,11 @@ impl AuditBundle {
         )
     }
 
+    /// Enregistre l'empreinte du contenu courant avant sa sérialisation ou sa publication.
+    pub fn actualiser_empreinte(&mut self) {
+        self.empreinte_bundle = Some(self.calculer_empreinte());
+    }
+
     /// Returns whether this bundle contains every requested evidence hash.
     pub fn contains_evidence_hashes(&self, hashes: &[String]) -> bool {
         let known: HashSet<&str> = self
@@ -232,7 +237,7 @@ impl AuditBundle {
             .find(|item| item.id == id)
             .ok_or_else(|| RgaaError::NonConformityNotFound(id.to_owned()))?;
         item.set_proposed_impact(impact);
-        self.empreinte_bundle = Some(self.calculer_empreinte());
+        self.actualiser_empreinte();
         Ok(())
     }
 
@@ -257,7 +262,7 @@ impl AuditBundle {
             .find(|item| item.id == id)
             .ok_or_else(|| RgaaError::NonConformityNotFound(id.to_owned()))?;
         item.record_review(impact, quick_win, author, reviewed_at)?;
-        self.empreinte_bundle = Some(self.calculer_empreinte());
+        self.actualiser_empreinte();
         Ok(())
     }
 
@@ -526,7 +531,7 @@ impl TryFrom<AuditResult> for AuditBundle {
                 errors,
             },
         };
-        bundle.empreinte_bundle = Some(bundle.calculer_empreinte());
+        bundle.actualiser_empreinte();
         Ok(bundle)
     }
 }
@@ -944,7 +949,8 @@ mod tests {
     }
 
     #[test]
-    fn une_modification_encapsulee_rafraichit_l_empreinte_et_une_modification_directe_est_refusee() {
+    fn une_modification_encapsulee_rafraichit_l_empreinte_et_une_modification_directe_est_refusee()
+    {
         let mut result = sample_audit_result();
         result.pages[0].criteria[0].criterion_id = "12.9".into();
         let mut bundle = AuditBundle::try_from(result).unwrap();
