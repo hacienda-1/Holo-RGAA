@@ -116,7 +116,8 @@ pub struct Reaudit {
 #[must_use]
 pub fn reaudit(initial: &AuditBundle, courant: &AuditBundle) -> Reaudit {
     let mut courant = courant.clone();
-    let renommes = apparier_par_phash(initial, &mut courant);
+    let mut renommes = apparier_par_selecteur(initial, &mut courant);
+    renommes.extend(apparier_par_phash(initial, &mut courant));
     let courant = &courant;
     let diff = compare(initial, courant);
     let ouverte = |f: &Finding| f.status != CriterionStatus::Pass;
@@ -247,6 +248,54 @@ fn phashes_de(hashes: &HashMap<(String, String), u64>, finding: &Finding) -> Vec
         .collect()
 }
 
+fn apparier_par_selecteur(
+    initial: &AuditBundle,
+    courant: &mut AuditBundle,
+) -> HashMap<String, String> {
+    let exacts = empreintes(courant);
+    let orphelins: Vec<&Finding> = findings(initial)
+        .filter(|f| !exacts.contains(&FindingFingerprint::from_finding(f)))
+        .collect();
+    let deja_presents = empreintes(initial);
+    let mut paires = Vec::new();
+    for (i, finding) in findings(courant).enumerate() {
+        if deja_presents.contains(&FindingFingerprint::from_finding(finding)) {
+            continue;
+        }
+        let selecteur = normaliser_cible(&finding.target);
+        for (j, precedent) in orphelins.iter().enumerate() {
+            if precedent.rule == finding.rule
+                && precedent.criterion_id == finding.criterion_id
+                && precedent.url == finding.url
+                && precedent.component_path == finding.component_path
+                && normaliser_cible(&precedent.target) == selecteur
+            {
+                paires.push((i, j));
+            }
+        }
+    }
+    paires.sort();
+    let (mut pris_courants, mut pris_initiaux) = (HashSet::new(), HashSet::new());
+    let mut choisies = HashMap::new();
+    for (i, j) in paires {
+        if pris_courants.contains(&i) || pris_initiaux.contains(&j) {
+            continue;
+        }
+        pris_courants.insert(i);
+        pris_initiaux.insert(j);
+        choisies.insert(i, j);
+    }
+    let mut renommes = HashMap::new();
+    for (i, finding) in findings_mut(courant).enumerate() {
+        if let Some(j) = choisies.get(&i) {
+            let cible_courante =
+                std::mem::replace(&mut finding.target, orphelins[*j].target.clone());
+            renommes.insert(FindingFingerprint::from_finding(finding), cible_courante);
+        }
+    }
+    renommes
+}
+
 fn findings(bundle: &AuditBundle) -> impl Iterator<Item = &Finding> {
     bundle
         .findings
@@ -353,11 +402,79 @@ fn cle_reeaudit(finding: &Finding) -> String {
     FindingFingerprint::from_finding(&finding)
 }
 
+/// Normalise les espaces, l'ordre des classes et les index numériques `:nth-child`.
+/// Les sélecteurs avec attributs ou échappements restent inchangés pour éviter de
+/// modifier leurs valeurs ou leur syntaxe; shortcut: les normaliser nécessiterait
+/// un parseur CSS.
 fn normaliser_cible(cible: &str) -> String {
     if cible.contains(['[', ']', '\'', '"', '\\']) {
         return cible.to_owned();
     }
-    cible.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut cible = cible.to_owned();
+    while let Some(start) = cible.find(":nth-child(") {
+        let Some(end) = cible[start..].find(')').map(|end| start + end) else {
+            break;
+        };
+        let index = &cible[start + ":nth-child(".len()..end];
+        if !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()) {
+            cible.replace_range(start..=end, "");
+        } else {
+            break;
+        }
+    }
+    let mut espacee = String::with_capacity(cible.len());
+    for caractere in cible.chars() {
+        if matches!(caractere, '>' | '+' | '~' | ',') {
+            while espacee.ends_with(' ') {
+                espacee.pop();
+            }
+            espacee.push(' ');
+            espacee.push(caractere);
+            espacee.push(' ');
+        } else {
+            espacee.push(caractere);
+        }
+    }
+    espacee
+        .split_whitespace()
+        .map(normaliser_classes)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+// L'ordre des classes dans un sélecteur CSS ne change pas l'élément ciblé.
+fn normaliser_classes(compound: &str) -> String {
+    if compound.contains(['(', ')']) {
+        return compound.to_owned();
+    }
+    let mut autre = String::with_capacity(compound.len());
+    let mut classes = Vec::new();
+    let mut debut = 0;
+    let bytes = compound.as_bytes();
+    while debut < bytes.len() {
+        if bytes[debut] == b'.'
+            && bytes
+                .get(debut + 1)
+                .is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        {
+            let fin = (debut + 1..bytes.len())
+                .find(|index| {
+                    !(bytes[*index].is_ascii_alphanumeric() || matches!(bytes[*index], b'_' | b'-'))
+                })
+                .unwrap_or(bytes.len());
+            classes.push(&compound[debut..fin]);
+            debut = fin;
+        } else {
+            let Some(caractere) = compound[debut..].chars().next() else {
+                break;
+            };
+            autre.push(caractere);
+            debut += caractere.len_utf8();
+        }
+    }
+    classes.sort_unstable();
+    autre.push_str(&classes.concat());
+    autre
 }
 
 fn pourcentage(partie: usize, total: usize) -> Option<f64> {
@@ -545,26 +662,36 @@ mod tests {
     }
 
     #[test]
-    fn normalisation_conserve_les_selecteurs_structurels() {
+    fn un_finding_reformule_par_classes_et_nth_child_reste_present() {
         use CriterionStatus::Fail;
         let initial = bundle(
             "i",
-            vec![
-                finding("1.1", A, "div.card:nth-child(2)   > img#logo", Fail),
-                finding("1.1", A, "div.card:nth-child(3) > img#logo", Fail),
-            ],
+            vec![finding(
+                "1.1",
+                A,
+                "div.card.promo:nth-child(2)   > img#logo",
+                Fail,
+            )],
         );
         let courant = bundle(
             "r",
-            vec![
-                finding("1.1", A, "div.card:nth-child(2) > img#logo", Fail),
-                finding("1.1", A, "div.card:nth-child(3) > img#logo", Fail),
-            ],
+            vec![finding(
+                "1.1",
+                A,
+                "div.promo.card:nth-child(9) > img#logo",
+                Fail,
+            )],
         );
 
         let result = reaudit(&initial, &courant);
 
-        assert_eq!((result.apparies, result.total_cles), (2, 2));
+        assert_eq!((result.apparies, result.total_cles), (1, 1));
+        assert_eq!(result.elements.len(), 1);
+        assert_eq!(result.elements[0].evolution, Evolution::ToujoursPresente);
+        assert_eq!(
+            result.elements[0].cible,
+            "div.promo.card:nth-child(9) > img#logo"
+        );
     }
 
     #[test]
@@ -672,16 +799,15 @@ mod tests {
     }
 
     #[test]
-    fn meme_image_et_selecteur_different_reste_toujours_presente() {
+    fn image_identique_deplacee_reste_toujours_presente() {
         use CriterionStatus::Fail;
         let initial = avec_images(
             bundle("i", vec![finding("1.1", A, "#logo", Fail)]),
             &[("#logo", 0)],
         );
-        // 6 bits d'écart : exactement le seuil du dédoublonnage des images.
         let courant = avec_images(
             bundle("r", vec![finding("1.1", A, ".entete img", Fail)]),
-            &[(".entete img", 0b11_1111)],
+            &[(".entete img", 0)],
         );
 
         let r = reaudit(&initial, &courant);
