@@ -271,6 +271,7 @@ impl AuditBundle {
     #[must_use]
     pub fn avec_navigateur_audit(mut self, navigateur: impl Into<String>) -> Self {
         self.navigateur_audit = Some(navigateur.into());
+        self.actualiser_empreinte();
         self
     }
 
@@ -659,6 +660,8 @@ mod tests {
         assert_eq!(bundle.navigateur_audit, None);
 
         let bundle = bundle.avec_navigateur_audit("Obscura");
+        assert_eq!(bundle.empreinte_bundle, Some(bundle.calculer_empreinte()));
+        assert!(bundle.validate().is_ok());
         let json = serde_json::to_string(&bundle).unwrap();
         let decoded: AuditBundle = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded.navigateur_audit.as_deref(), Some("Obscura"));

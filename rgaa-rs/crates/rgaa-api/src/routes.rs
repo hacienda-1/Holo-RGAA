@@ -864,22 +864,30 @@ pub fn validate_bundle(bundle: &AuditBundle) -> Result<(), StatusCode> {
     Ok(())
 }
 
+fn preparer_bundle(mut bundle: AuditBundle) -> Result<AuditBundle, StatusCode> {
+    if bundle.empreinte_bundle.is_none() {
+        bundle.actualiser_empreinte();
+    }
+    validate_bundle(&bundle)?;
+    Ok(bundle)
+}
+
 // Bundle handlers
 pub async fn create_audit_bundle(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
     Json(payload): Json<CreateBundleRequest>,
 ) -> Result<Json<BundleResponse>, StatusCode> {
-    validate_bundle(&payload.bundle)?;
+    let bundle = preparer_bundle(payload.bundle)?;
     state
         .storage
-        .put_bundle_for_org_and_compte(auth.org_id, payload.compte_id, &payload.bundle)
+        .put_bundle_for_org_and_compte(auth.org_id, payload.compte_id, &bundle)
         .await
         .map_err(map_storage_error)?;
 
     Ok(Json(BundleResponse {
-        audit_id: payload.bundle.audit_id.clone(),
-        schema_version: payload.bundle.schema_version.clone(),
+        audit_id: bundle.audit_id.clone(),
+        schema_version: bundle.schema_version.clone(),
         created_at: chrono::Utc::now(),
     }))
 }
@@ -1379,6 +1387,12 @@ mod security_tests {
     #[test]
     fn bundle_validation_accepts_a_plain_bundle() {
         assert_eq!(validate_bundle(&test_bundle()), Ok(()));
+    }
+
+    #[test]
+    fn bundle_ingestion_calculates_a_missing_fingerprint() {
+        let bundle = preparer_bundle(test_bundle()).expect("bundle préparé");
+        assert_eq!(bundle.empreinte_bundle, Some(bundle.calculer_empreinte()));
     }
 
     #[test]
