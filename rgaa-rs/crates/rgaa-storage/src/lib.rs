@@ -2,7 +2,7 @@ pub mod postgres;
 pub mod repository;
 pub mod retention;
 
-pub use postgres::PostgresStorage;
+pub use postgres::{bundle_depuis_data, PostgresStorage};
 pub use repository::{
     compute_bundle_hash, hash_api_key, ApiKeyRow, AuditRow, CriterionResultRow, FindingRow,
     OrganizationRow, Repository,

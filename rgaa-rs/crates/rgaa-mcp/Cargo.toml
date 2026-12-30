@@ -44,6 +44,7 @@ rgaa-analysis = { path = "../rgaa-analysis", default-features = false }
 # Types et contrat de campagne (#1042) réutilisés par `audit.batch_*` (#1038).
 rgaa-api = { path = "../rgaa-api", default-features = false }
 rgaa-brief = { path = "../rgaa-brief" }
+base64 = { workspace = true }
 rgaa-catalogue = { path = "../rgaa-catalogue" }
 rgaa-connecteurs = { path = "../rgaa-connecteurs" }
 rgaa-leviers = { path = "../rgaa-leviers" }

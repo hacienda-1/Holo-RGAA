@@ -149,6 +149,16 @@ fn audit_bundle(audit: &AuditResult) -> Result<AuditBundle, StorageError> {
     AuditBundle::try_from(audit.clone()).map_err(|e| StorageError::InvalidBundle(e.to_string()))
 }
 
+/// Reads an `audits.data` value back as a bundle: `put_bundle` stores a bundle,
+/// `save_audit` an `AuditResult`, and both go through the same mapping (NF-U2,
+/// #1142). Shared with the signing routes, which hash the raw `data` itself.
+pub fn bundle_depuis_data(data: serde_json::Value) -> Result<AuditBundle, StorageError> {
+    match serde_json::from_value::<AuditBundle>(data.clone()) {
+        Ok(bundle) => Ok(bundle),
+        Err(_) => audit_bundle(&serde_json::from_value(data)?),
+    }
+}
+
 /// Writes the `findings` rows of a freshly inserted audit, in its transaction,
 /// with the same columns as `put_bundle_for_org`. Checkpoints are skipped:
 /// the mapping from an `AuditResult` never produces any.
@@ -778,15 +788,7 @@ impl Storage for PostgresStorage {
         .fetch_optional(&mut *tx)
         .await?;
 
-        // `put_bundle` stores a bundle in `data`, `save_audit` an `AuditResult`:
-        // both are read back through the same mapping (NF-U2, #1142).
-        row.map(
-            |(data,)| match serde_json::from_value::<AuditBundle>(data.clone()) {
-                Ok(bundle) => Ok(bundle),
-                Err(_) => audit_bundle(&serde_json::from_value(data)?),
-            },
-        )
-        .transpose()
+        row.map(|(data,)| bundle_depuis_data(data)).transpose()
     }
 
     // Research plan methods (T1, #824)
@@ -1211,6 +1213,46 @@ async fn insert_eaa_event(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A native `AuditResult` (what `save_audit` stores) is read back as a
+    /// bundle, RGESN observations included; a bundle is read as itself.
+    #[test]
+    fn bundle_depuis_data_accepte_audit_result_et_bundle() {
+        let audit = AuditResult {
+            echantillon_propose: Vec::new(),
+            cost: None,
+            audit_run: None,
+            audit_id: "a".into(),
+            navigateur_audit: None,
+            url: "https://exemple.fr/".into(),
+            pages: Vec::new(),
+            site_criteria: Vec::new(),
+            total_criteria: 0,
+            passed: 0,
+            failed: 0,
+            na: 0,
+            overall_compliance: 0.0,
+            taux_global: 0.0,
+            coverage_percent: 0.0,
+            automatic_verdict_coverage_percent: 0.0,
+            test_evidence_coverage_percent: 0.0,
+            verified_compliance_percent: 0.0,
+            etat_conformite: "partielle".into(),
+            duration_ms: 1,
+            audit_complete: false,
+            audit_type: rgaa_core::AuditType::Complet,
+            domain_observations: Vec::new(),
+            preuves_plugins: Vec::new(),
+        };
+        let data = serde_json::to_value(&audit).unwrap();
+        let bundle = bundle_depuis_data(data).expect("AuditResult natif");
+        assert_eq!(bundle.url, "https://exemple.fr/");
+        let again = bundle_depuis_data(serde_json::to_value(&bundle).unwrap()).expect("bundle");
+        assert_eq!(again.url, bundle.url);
+        assert!(bundle_depuis_data(serde_json::json!({"x": 1})).is_err());
+    }
+
     /// `compte_fk_error` only recognizes constraints named `*_compte`; an unnamed FK
     /// would be auto-named by PostgreSQL and turn an unknown account into a 500.
     #[test]

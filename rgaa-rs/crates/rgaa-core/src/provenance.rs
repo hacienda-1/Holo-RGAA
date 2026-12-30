@@ -234,7 +234,8 @@ pub struct ObservationProvenance {
 }
 
 /// `sha256:<64 hex>` or bare 64-hex digest.
-fn is_verifiable_hash(reference: &str) -> bool {
+#[must_use]
+pub fn is_verifiable_hash(reference: &str) -> bool {
     let digest = reference.strip_prefix("sha256:").unwrap_or(reference);
     digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
 }

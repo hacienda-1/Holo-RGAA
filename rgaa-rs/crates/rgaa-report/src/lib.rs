@@ -15,6 +15,7 @@ pub mod ara;
 pub mod auto_research;
 pub mod brand;
 pub mod declaration;
+pub mod declaration_rgesn;
 pub mod depot;
 pub mod eaa;
 pub mod environnements;
@@ -44,6 +45,7 @@ pub use declaration::{
     render_declaration_fr, render_declaration_fr_with_brand, DeclarationFrInput, NcEntry,
     TestEnvironment, ECHANTILLON_NON_VALIDE_FR,
 };
+pub use declaration_rgesn::{pages_rgesn, render_declaration_rgesn_fr, EtatRgesn, PageRgesn};
 pub use depot::url_canonique;
 #[cfg(feature = "pdf-native")]
 pub use eaa::render_eaa_dossier_pdf;
