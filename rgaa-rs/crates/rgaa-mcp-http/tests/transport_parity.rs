@@ -41,8 +41,6 @@ const PROFILS: [(&str, CapabilityProfile); 5] = [
 /// et en-têtes `Deprecation`). Choisi sans effet de bord : outil sans service.
 const ALIAS_MARQUE_HTTP_SEULEMENT: &str = "list_criteria";
 
-/// Contrat de schéma : HTTP annonce MCP 2025-03-26, donc doit reprendre le filtre
-/// rmcp qui retire les `outputSchema` à racine non objet utilisé par stdio.
 /// Divergence voulue : l'historique d'audits (`get_audit_result`, `list_audits`)
 /// exige un jeton porteur en HTTP (401 sans jeton, voir `tests/autorisation.rs`) ;
 /// stdio est local et n'authentifie rien. Le routeur de ce fichier est donc
