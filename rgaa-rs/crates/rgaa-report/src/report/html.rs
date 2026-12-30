@@ -327,28 +327,72 @@ fn write_html_domain_observations(html: &mut String, bundle: &AuditBundle) {
     if visibles.is_empty() {
         return;
     }
-    html.push_str("<section><h2>Observations SEO / AEO</h2><ul>\n");
-    for observation in visibles {
-        let detail = observation.detail.to_string();
-        let evidence = observation
-            .evidence_sha256
-            .as_deref()
-            .map(|hash| format!("<br>Empreinte SHA-256 : {}", escape_html(hash)))
-            .unwrap_or_default();
+    for domain in [
+        rgaa_core::AuditDomain::A11y,
+        rgaa_core::AuditDomain::Seo,
+        rgaa_core::AuditDomain::Securite,
+        rgaa_core::AuditDomain::Delivrabilite,
+        rgaa_core::AuditDomain::Obsolescence,
+        rgaa_core::AuditDomain::Traceurs,
+        rgaa_core::AuditDomain::AssistantsIa,
+        rgaa_core::AuditDomain::Performance,
+        rgaa_core::AuditDomain::Rgesn,
+    ] {
+        let group: Vec<_> = visibles
+            .iter()
+            .copied()
+            .filter(|observation| observation.domain == domain)
+            .collect();
+        if group.is_empty() {
+            continue;
+        }
+        let title = match domain {
+            rgaa_core::AuditDomain::A11y => "Accessibilité",
+            rgaa_core::AuditDomain::Seo => "SEO / AEO",
+            rgaa_core::AuditDomain::Securite => "Sécurité",
+            rgaa_core::AuditDomain::Delivrabilite => "Délivrabilité",
+            rgaa_core::AuditDomain::Obsolescence => "Obsolescence",
+            rgaa_core::AuditDomain::Traceurs => "Traceurs",
+            rgaa_core::AuditDomain::AssistantsIa => "Assistants IA",
+            rgaa_core::AuditDomain::Performance => "Performance",
+            rgaa_core::AuditDomain::Rgesn => "RGESN",
+        };
+        let count = |state| group.iter().filter(|o| o.state == state).count();
         let _ = writeln!(
             html,
-            "<li><strong>{:?} — {}</strong><br>URL : {}<br>Source : {}<br>Collectée : {}<br>Complète : {}<br>Preuve : {}{}</li>",
-            observation.domain,
-            observation.state,
-            escape_html(&observation.subject_url),
-            escape_html(&observation.source),
-            escape_html(&observation.observed_at),
-            observation.complete,
-            escape_html(&detail),
-            evidence,
+            "<section><h2>{}</h2><p>observed : {} · issue : {} · needs_review : {} (non évalué) · unknown : {} (non évalué)</p><ul>",
+            title,
+            count(rgaa_core::DomainObservationState::Observed),
+            count(rgaa_core::DomainObservationState::Issue),
+            count(rgaa_core::DomainObservationState::NeedsReview),
+            count(rgaa_core::DomainObservationState::Unknown),
         );
+        for observation in group {
+            let detail = observation.detail.to_string();
+            let state = match observation.state {
+                rgaa_core::DomainObservationState::NeedsReview
+                | rgaa_core::DomainObservationState::Unknown => "non évalué",
+                _ => observation.state.as_str(),
+            };
+            let evidence = observation
+                .evidence_sha256
+                .as_deref()
+                .map(|hash| format!("<br>Empreinte SHA-256 : {}", escape_html(hash)))
+                .unwrap_or_default();
+            let _ = writeln!(
+                html,
+                "<li><strong>{}</strong><br>URL : {}<br>Source : {}<br>Collectée : {}<br>Complète : {}<br>Preuve : {}{}</li>",
+                state,
+                escape_html(&observation.subject_url),
+                escape_html(&observation.source),
+                escape_html(&observation.observed_at),
+                observation.complete,
+                escape_html(&detail),
+                evidence,
+            );
+        }
+        html.push_str("</ul></section>\n");
     }
-    html.push_str("</ul></section>\n");
 }
 
 /// Provenance contract of each observation, with its evidence id (same data as the JSON export).
@@ -1140,7 +1184,7 @@ mod tests {
         let section = "<section><h2>Score AEO/GEO</h2></section>\n".to_owned();
         let html = generate_html_report_with_sections(&bundle, None, &[section]);
         let observations = html
-            .find("<h2>Observations SEO / AEO</h2>")
+            .find("<h2>SEO / AEO</h2>")
             .expect("observations visibles");
         let at = html
             .find("<h2>Score AEO/GEO</h2>")
@@ -1179,8 +1223,8 @@ mod tests {
             });
 
         let html = generate_html_report(&bundle);
-        assert!(html.contains("Observations SEO / AEO"));
-        assert!(html.contains("Seo — issue"));
+        assert!(html.contains("<h2>SEO / AEO</h2>"));
+        assert!(html.contains("issue</strong>"));
         assert!(html.contains("https://example.test/&lt;page&gt;"));
         assert!(html.contains("spider &lt;HTTP&gt; response"));
         assert!(html.contains("Aucune métrique RGAA n’a été calculée"));
@@ -1188,6 +1232,53 @@ mod tests {
         assert!(!html.contains(">Aucun problème détecté</div>"));
         assert!(!html.contains("Conformité vérifiée</h2>"));
         assert!(!html.contains("Statut brut"));
+    }
+
+    #[test]
+    fn domain_sections_keep_review_observations_and_bundle_domains() {
+        let mut bundle = AuditBundle::new(
+            "domain-audit",
+            "https://example.test",
+            AuditConfig::default(),
+        );
+        for (domain, state) in [
+            (
+                rgaa_core::AuditDomain::Securite,
+                rgaa_core::DomainObservationState::NeedsReview,
+            ),
+            (
+                rgaa_core::AuditDomain::Performance,
+                rgaa_core::DomainObservationState::Observed,
+            ),
+        ] {
+            bundle
+                .domain_observations
+                .push(rgaa_core::DomainObservation {
+                    domain,
+                    subject_url: "https://example.test".into(),
+                    source: "collector".into(),
+                    state,
+                    detail: serde_json::json!({}),
+                    observed_at: "2026-12-13T00:00:00Z".into(),
+                    complete: false,
+                    evidence_sha256: None,
+                });
+        }
+
+        let html = generate_html_report(&bundle);
+        assert!(html.contains("<h2>Sécurité</h2>"));
+        assert!(html.contains("<h2>Performance</h2>"));
+        assert!(html.contains("needs_review : 1 (non évalué)"));
+        assert!(html.contains("<li><strong>non évalué</strong>"));
+
+        let json = serde_json::to_value(&bundle).expect("bundle JSON");
+        let domains: Vec<_> = json["domain_observations"]
+            .as_array()
+            .expect("domain observations")
+            .iter()
+            .map(|observation| observation["domain"].as_str().expect("domain"))
+            .collect();
+        assert_eq!(domains, ["securite", "performance"]);
     }
 
     #[test]

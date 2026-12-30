@@ -95,7 +95,7 @@ pub fn executive_score_with_weights(
         domain_weights_percent,
         evaluated_weight_percent,
         weights_version: weights.version,
-        notice: "indicateur interne, pas une déclaration de conformité",
+        notice: "indicateur interne, pas une déclaration de conformité ; score domaine = 100 × observed / (observed + issue), needs_review et unknown exclus",
     }
 }
 
@@ -103,6 +103,36 @@ pub fn executive_score_with_weights(
 #[must_use]
 pub fn executive_score(scores: &BTreeMap<String, f64>) -> ExecutiveScore {
     executive_score_with_weights(scores, &default_campaign_weights())
+}
+
+/// Score domaine = 100 × observed / (observed + issue), sans les états non évalués.
+pub fn observation_domain_scores(digests: &[UrlDigest]) -> BTreeMap<String, f64> {
+    let mut scores = BTreeMap::new();
+    for (domain, key) in [
+        (AuditDomain::Securite, "securite"),
+        (AuditDomain::Performance, "performance"),
+        (AuditDomain::Rgesn, "rgesn"),
+    ] {
+        let (observed, issues) = digests
+            .iter()
+            .flat_map(|digest| &digest.observations)
+            .filter(|observation| observation.domain == domain)
+            .fold(
+                (0_u64, 0_u64),
+                |(observed, issues), observation| match observation.state {
+                    DomainObservationState::Observed => (observed + 1, issues),
+                    DomainObservationState::Issue => (observed, issues + 1),
+                    DomainObservationState::NeedsReview | DomainObservationState::Unknown => {
+                        (observed, issues)
+                    }
+                },
+            );
+        let evaluated = observed + issues;
+        if evaluated > 0 {
+            scores.insert(key.to_owned(), observed as f64 * 100.0 / evaluated as f64);
+        }
+    }
+    scores
 }
 
 #[cfg(test)]
@@ -144,7 +174,54 @@ mod executive_score_tests {
         assert_eq!(result.score, None);
         assert_eq!(
             result.notice,
-            "indicateur interne, pas une déclaration de conformité"
+            "indicateur interne, pas une déclaration de conformité ; score domaine = 100 × observed / (observed + issue), needs_review et unknown exclus"
+        );
+    }
+
+    #[test]
+    fn observation_domain_scores_exclude_unevaluated_and_keep_rgaa_score() {
+        let observation = |domain, state| ObservationDigest {
+            domain,
+            asset: "https://example.test/".into(),
+            source: "test".into(),
+            state,
+            provenance: None,
+        };
+        let digests = [UrlDigest {
+            observations: vec![
+                observation(AuditDomain::Securite, DomainObservationState::Observed),
+                observation(AuditDomain::Securite, DomainObservationState::Observed),
+                observation(AuditDomain::Securite, DomainObservationState::Issue),
+                observation(AuditDomain::Performance, DomainObservationState::Observed),
+                observation(AuditDomain::Performance, DomainObservationState::Issue),
+                observation(AuditDomain::Rgesn, DomainObservationState::Issue),
+                observation(AuditDomain::Rgesn, DomainObservationState::Issue),
+                observation(AuditDomain::Rgesn, DomainObservationState::Issue),
+                observation(AuditDomain::Securite, DomainObservationState::NeedsReview),
+            ],
+            ..UrlDigest::default()
+        }];
+        let scores = observation_domain_scores(&digests);
+        assert_eq!(scores["securite"], 200.0 / 3.0);
+        assert_eq!(scores["performance"], 50.0);
+        assert_eq!(scores["rgesn"], 0.0);
+        assert!(!scores.contains_key("seo_aeo"));
+        assert!(!scores.contains_key("eaa"));
+
+        let review_only = [UrlDigest {
+            observations: vec![observation(
+                AuditDomain::Securite,
+                DomainObservationState::NeedsReview,
+            )],
+            ..UrlDigest::default()
+        }];
+        assert!(!observation_domain_scores(&review_only).contains_key("securite"));
+
+        let mut executive_scores = scores;
+        executive_scores.insert("rgaa".into(), 73.5);
+        assert_eq!(
+            executive_score(&executive_scores).domain_scores["rgaa"],
+            Some(73.5)
         );
     }
 

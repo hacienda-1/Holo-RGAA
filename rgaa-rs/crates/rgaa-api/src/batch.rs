@@ -27,8 +27,8 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
 
 use crate::campaign::{
-    aggregate, executive_score, CampaignAggregate, CampaignConfig, ExcludedPage, ExecutiveScore,
-    SamplingDeclaration, UrlDigest, CAMPAIGN_CONTRACT_VERSION,
+    aggregate, executive_score, observation_domain_scores, CampaignAggregate, CampaignConfig,
+    ExcludedPage, ExecutiveScore, SamplingDeclaration, UrlDigest, CAMPAIGN_CONTRACT_VERSION,
 };
 use rgaa_core::{AuditResult, AuditType, CrawlConfig};
 use rgaa_license::{Feature, LicenseGate};
@@ -1992,11 +1992,11 @@ impl BatchRecord {
         } else {
             Some(scores.iter().sum::<f64>() / scores.len() as f64)
         };
-        let score_executif = executive_score(
-            &taux_global_moyen
-                .map(|score| [("rgaa".to_owned(), score)].into())
-                .unwrap_or_default(),
-        );
+        let mut scores = observation_domain_scores(&self.digests);
+        if let Some(score) = taux_global_moyen {
+            scores.insert("rgaa".to_owned(), score);
+        }
+        let score_executif = executive_score(&scores);
 
         let audited = count_state(&self, UrlState::Completed);
         let failed = count_state(&self, UrlState::Failed);

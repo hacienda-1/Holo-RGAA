@@ -291,18 +291,62 @@ fn render_table(result: &rgaa_core::AuditResult) -> String {
         }
     }
     if !result.domain_observations.is_empty() {
-        let _ = writeln!(&mut out, "\n--- SEO / AEO Observations ---");
-        for observation in &result.domain_observations {
+        for domain in [
+            AuditDomain::A11y,
+            AuditDomain::Seo,
+            AuditDomain::Securite,
+            AuditDomain::Delivrabilite,
+            AuditDomain::Obsolescence,
+            AuditDomain::Traceurs,
+            AuditDomain::AssistantsIa,
+            AuditDomain::Performance,
+            AuditDomain::Rgesn,
+        ] {
+            let group: Vec<_> = result
+                .domain_observations
+                .iter()
+                .filter(|observation| observation.domain == domain)
+                .collect();
+            if group.is_empty() {
+                continue;
+            }
+            let title = match domain {
+                AuditDomain::A11y => "Accessibilité",
+                AuditDomain::Seo => "SEO / AEO",
+                AuditDomain::Securite => "Sécurité",
+                AuditDomain::Delivrabilite => "Délivrabilité",
+                AuditDomain::Obsolescence => "Obsolescence",
+                AuditDomain::Traceurs => "Traceurs",
+                AuditDomain::AssistantsIa => "Assistants IA",
+                AuditDomain::Performance => "Performance",
+                AuditDomain::Rgesn => "RGESN",
+            };
+            let count = |state| group.iter().filter(|o| o.state == state).count();
             let _ = writeln!(
                 &mut out,
-                "{:?} — {:?}: {} (source: {}, complete: {})\n  Evidence: {}",
-                observation.domain,
-                observation.state,
-                observation.subject_url,
-                observation.source,
-                observation.complete,
-                observation.detail
+                "\n--- {} ---\nobserved : {} | issue : {} | needs_review : {} (non évalué) | unknown : {} (non évalué)",
+                title,
+                count(rgaa_core::DomainObservationState::Observed),
+                count(rgaa_core::DomainObservationState::Issue),
+                count(rgaa_core::DomainObservationState::NeedsReview),
+                count(rgaa_core::DomainObservationState::Unknown),
             );
+            for observation in group {
+                let state = match observation.state {
+                    rgaa_core::DomainObservationState::NeedsReview
+                    | rgaa_core::DomainObservationState::Unknown => "non évalué",
+                    _ => observation.state.as_str(),
+                };
+                let _ = writeln!(
+                    &mut out,
+                    "{}: {} (source: {}, complete: {})\n  Evidence: {}",
+                    state,
+                    observation.subject_url,
+                    observation.source,
+                    observation.complete,
+                    observation.detail
+                );
+            }
         }
     }
     out
@@ -478,21 +522,36 @@ mod tests {
             duration_ms: 0,
             audit_complete: true,
             audit_type: AuditType::Complet,
-            domain_observations: vec![rgaa_core::DomainObservation {
-                domain: AuditDomain::Seo,
-                subject_url: "https://example.test/robots.txt".into(),
-                source: "robots".into(),
-                state: rgaa_core::DomainObservationState::Observed,
-                detail: serde_json::json!({"allowed": true}),
-                observed_at: "2026-12-13T00:00:00Z".into(),
-                complete: true,
-                evidence_sha256: None,
-            }],
+            domain_observations: vec![
+                rgaa_core::DomainObservation {
+                    domain: AuditDomain::Seo,
+                    subject_url: "https://example.test/robots.txt".into(),
+                    source: "robots".into(),
+                    state: rgaa_core::DomainObservationState::Observed,
+                    detail: serde_json::json!({"allowed": true}),
+                    observed_at: "2026-12-13T00:00:00Z".into(),
+                    complete: true,
+                    evidence_sha256: None,
+                },
+                rgaa_core::DomainObservation {
+                    domain: AuditDomain::Securite,
+                    subject_url: "https://example.test/secure".into(),
+                    source: "headers".into(),
+                    state: rgaa_core::DomainObservationState::NeedsReview,
+                    detail: serde_json::json!({}),
+                    observed_at: "2026-12-13T00:00:00Z".into(),
+                    complete: false,
+                    evidence_sha256: None,
+                },
+            ],
             preuves_plugins: Vec::new(),
         };
 
         let output = render_table(&result);
-        assert!(output.contains("SEO / AEO Observations"));
+        assert!(output.contains("--- SEO / AEO ---"));
+        assert!(output.contains("--- Sécurité ---"));
+        assert!(output.contains("needs_review : 1 (non évalué)"));
+        assert!(output.contains("non évalué: https://example.test/secure"));
         assert!(output.contains("https://example.test/robots.txt"));
         assert!(!output.contains("Global Rate:"));
         assert!(!output.contains("Conformity:"));

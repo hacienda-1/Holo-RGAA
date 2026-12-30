@@ -327,6 +327,28 @@ fn domains_label(domains: &[rgaa_core::AuditDomain]) -> &'static str {
     }
 }
 
+fn audit_domain_title(domain: rgaa_core::AuditDomain) -> &'static str {
+    match domain {
+        rgaa_core::AuditDomain::A11y => "Accessibilité",
+        rgaa_core::AuditDomain::Seo => "SEO / AEO",
+        rgaa_core::AuditDomain::Securite => "Sécurité",
+        rgaa_core::AuditDomain::Delivrabilite => "Délivrabilité",
+        rgaa_core::AuditDomain::Obsolescence => "Obsolescence",
+        rgaa_core::AuditDomain::Traceurs => "Traceurs",
+        rgaa_core::AuditDomain::AssistantsIa => "Assistants IA",
+        rgaa_core::AuditDomain::Performance => "Performance",
+        rgaa_core::AuditDomain::Rgesn => "RGESN",
+    }
+}
+
+fn observation_state_label(state: rgaa_core::DomainObservationState) -> &'static str {
+    match state {
+        rgaa_core::DomainObservationState::NeedsReview
+        | rgaa_core::DomainObservationState::Unknown => "non évalué",
+        _ => state.as_str(),
+    }
+}
+
 fn status_color(status: &rgaa_core::CriterionStatus) -> Color {
     match status {
         rgaa_core::CriterionStatus::Pass => Color::Green,
@@ -448,30 +470,35 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
                 lines.push(Line::from(label));
             }
             if !audit.domain_observations.is_empty() {
-                let issues = audit
-                    .domain_observations
-                    .iter()
-                    .filter(|observation| {
-                        observation.state == rgaa_core::DomainObservationState::Issue
-                    })
-                    .count();
-                let review = audit
-                    .domain_observations
-                    .iter()
-                    .filter(|observation| {
-                        matches!(
-                            observation.state,
-                            rgaa_core::DomainObservationState::NeedsReview
-                                | rgaa_core::DomainObservationState::Unknown
-                        )
-                    })
-                    .count();
-                lines.push(Line::from(format!(
-                    "SEO/AEO: {} observations | {} issues | {} à revoir",
-                    audit.domain_observations.len(),
-                    issues,
-                    review
-                )));
+                for domain in [
+                    rgaa_core::AuditDomain::A11y,
+                    rgaa_core::AuditDomain::Seo,
+                    rgaa_core::AuditDomain::Securite,
+                    rgaa_core::AuditDomain::Delivrabilite,
+                    rgaa_core::AuditDomain::Obsolescence,
+                    rgaa_core::AuditDomain::Traceurs,
+                    rgaa_core::AuditDomain::AssistantsIa,
+                    rgaa_core::AuditDomain::Performance,
+                    rgaa_core::AuditDomain::Rgesn,
+                ] {
+                    let group: Vec<_> = audit
+                        .domain_observations
+                        .iter()
+                        .filter(|observation| observation.domain == domain)
+                        .collect();
+                    if group.is_empty() {
+                        continue;
+                    }
+                    let count = |state| group.iter().filter(|o| o.state == state).count();
+                    lines.push(Line::from(format!(
+                        "{}: observed {} | issue {} | needs_review {} (non évalué) | unknown {} (non évalué)",
+                        audit_domain_title(domain),
+                        count(rgaa_core::DomainObservationState::Observed),
+                        count(rgaa_core::DomainObservationState::Issue),
+                        count(rgaa_core::DomainObservationState::NeedsReview),
+                        count(rgaa_core::DomainObservationState::Unknown),
+                    )));
+                }
             }
             frame.render_widget(Paragraph::new(Text::from(lines)).fg(color), chunks[0]);
 
@@ -520,7 +547,8 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
                     .iter()
                     .map(|observation| {
                         Row::new(vec![
-                            observation.state.to_string(),
+                            audit_domain_title(observation.domain).to_owned(),
+                            observation_state_label(observation.state).to_owned(),
                             observation.source.clone(),
                             observation.subject_url.clone(),
                         ])
@@ -529,13 +557,14 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
                 let table = Table::new(
                     rows,
                     [
+                        Constraint::Length(18),
                         Constraint::Length(14),
                         Constraint::Length(30),
                         Constraint::Fill(1),
                     ],
                 )
                 .header(
-                    Row::new(vec!["State", "Source", "URL"])
+                    Row::new(vec!["Domaine", "État", "Source", "URL"])
                         .style(ratatui::style::Style::default().fg(Color::White).bold()),
                 )
                 .block(
