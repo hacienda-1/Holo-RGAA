@@ -113,10 +113,24 @@ pub fn observation_domain_scores(digests: &[UrlDigest]) -> BTreeMap<String, f64>
         (AuditDomain::Performance, "performance"),
         (AuditDomain::Rgesn, "rgesn"),
     ] {
+        let mut seen = Vec::new();
         let (observed, issues) = digests
             .iter()
             .flat_map(|digest| &digest.observations)
             .filter(|observation| observation.domain == domain)
+            .filter(|observation| {
+                let identity = (
+                    observation.asset.as_str(),
+                    observation.source.as_str(),
+                    observation.state,
+                );
+                if seen.contains(&identity) {
+                    false
+                } else {
+                    seen.push(identity);
+                    true
+                }
+            })
             .fold(
                 (0_u64, 0_u64),
                 |(observed, issues), observation| match observation.state {
@@ -180,24 +194,49 @@ mod executive_score_tests {
 
     #[test]
     fn observation_domain_scores_exclude_unevaluated_and_keep_rgaa_score() {
-        let observation = |domain, state| ObservationDigest {
-            domain,
-            asset: "https://example.test/".into(),
-            source: "test".into(),
-            state,
-            provenance: None,
-        };
+        let observation =
+            |domain: AuditDomain, state: DomainObservationState, source: &str| ObservationDigest {
+                domain,
+                asset: "https://example.test/".into(),
+                source: source.into(),
+                state,
+                provenance: None,
+            };
         let digests = [UrlDigest {
             observations: vec![
-                observation(AuditDomain::Securite, DomainObservationState::Observed),
-                observation(AuditDomain::Securite, DomainObservationState::Observed),
-                observation(AuditDomain::Securite, DomainObservationState::Issue),
-                observation(AuditDomain::Performance, DomainObservationState::Observed),
-                observation(AuditDomain::Performance, DomainObservationState::Issue),
-                observation(AuditDomain::Rgesn, DomainObservationState::Issue),
-                observation(AuditDomain::Rgesn, DomainObservationState::Issue),
-                observation(AuditDomain::Rgesn, DomainObservationState::Issue),
-                observation(AuditDomain::Securite, DomainObservationState::NeedsReview),
+                observation(
+                    AuditDomain::Securite,
+                    DomainObservationState::Observed,
+                    "security-1",
+                ),
+                observation(
+                    AuditDomain::Securite,
+                    DomainObservationState::Observed,
+                    "security-2",
+                ),
+                observation(
+                    AuditDomain::Securite,
+                    DomainObservationState::Issue,
+                    "security-3",
+                ),
+                observation(
+                    AuditDomain::Performance,
+                    DomainObservationState::Observed,
+                    "perf-1",
+                ),
+                observation(
+                    AuditDomain::Performance,
+                    DomainObservationState::Issue,
+                    "perf-2",
+                ),
+                observation(AuditDomain::Rgesn, DomainObservationState::Issue, "rgesn-1"),
+                observation(AuditDomain::Rgesn, DomainObservationState::Issue, "rgesn-2"),
+                observation(AuditDomain::Rgesn, DomainObservationState::Issue, "rgesn-3"),
+                observation(
+                    AuditDomain::Securite,
+                    DomainObservationState::NeedsReview,
+                    "review",
+                ),
             ],
             ..UrlDigest::default()
         }];
@@ -212,10 +251,31 @@ mod executive_score_tests {
             observations: vec![observation(
                 AuditDomain::Securite,
                 DomainObservationState::NeedsReview,
+                "review",
             )],
             ..UrlDigest::default()
         }];
         assert!(!observation_domain_scores(&review_only).contains_key("securite"));
+
+        let replicated = observation(
+            AuditDomain::Securite,
+            DomainObservationState::Observed,
+            "same",
+        );
+        let replicated_digests = [
+            UrlDigest {
+                observations: vec![replicated.clone()],
+                ..UrlDigest::default()
+            },
+            UrlDigest {
+                observations: vec![replicated],
+                ..UrlDigest::default()
+            },
+        ];
+        assert_eq!(
+            observation_domain_scores(&replicated_digests)["securite"],
+            100.0
+        );
 
         let mut executive_scores = scores;
         executive_scores.insert("rgaa".into(), 73.5);
