@@ -110,18 +110,57 @@ pub fn export_html(audit: &rgaa_core::AuditResult, path: &Path) -> std::io::Resu
         .iter()
         .filter(|o| !o.est_controle_seo())
         .collect();
-    if !visibles.is_empty() {
-        observations.push_str("<section><h2>Observations SEO / AEO</h2><ul>");
-        for observation in visibles {
+    for domain in [
+        rgaa_core::AuditDomain::A11y,
+        rgaa_core::AuditDomain::Seo,
+        rgaa_core::AuditDomain::Securite,
+        rgaa_core::AuditDomain::Delivrabilite,
+        rgaa_core::AuditDomain::Obsolescence,
+        rgaa_core::AuditDomain::Traceurs,
+        rgaa_core::AuditDomain::AssistantsIa,
+        rgaa_core::AuditDomain::Performance,
+        rgaa_core::AuditDomain::Rgesn,
+    ] {
+        let group: Vec<_> = visibles
+            .iter()
+            .copied()
+            .filter(|observation| observation.domain == domain)
+            .collect();
+        if group.is_empty() {
+            continue;
+        }
+        let title = match domain {
+            rgaa_core::AuditDomain::A11y => "Accessibilité",
+            rgaa_core::AuditDomain::Seo => "SEO / AEO",
+            rgaa_core::AuditDomain::Securite => "Sécurité",
+            rgaa_core::AuditDomain::Delivrabilite => "Délivrabilité",
+            rgaa_core::AuditDomain::Obsolescence => "Obsolescence",
+            rgaa_core::AuditDomain::Traceurs => "Traceurs",
+            rgaa_core::AuditDomain::AssistantsIa => "Assistants IA",
+            rgaa_core::AuditDomain::Performance => "Performance",
+            rgaa_core::AuditDomain::Rgesn => "RGESN",
+        };
+        let count = |state| group.iter().filter(|o| o.state == state).count();
+        observations.push_str(&format!(
+            "<section><h2>{title}</h2><p>observed : {} · issue : {} · needs_review : {} (non évalué) · unknown : {} (non évalué)</p><ul>",
+            count(rgaa_core::DomainObservationState::Observed),
+            count(rgaa_core::DomainObservationState::Issue),
+            count(rgaa_core::DomainObservationState::NeedsReview),
+            count(rgaa_core::DomainObservationState::Unknown),
+        ));
+        for observation in group {
+            let state = match observation.state {
+                rgaa_core::DomainObservationState::NeedsReview
+                | rgaa_core::DomainObservationState::Unknown => "non évalué",
+                _ => observation.state.as_str(),
+            };
             let evidence = observation
                 .evidence_sha256
                 .as_deref()
                 .map(|hash| format!("<br>Empreinte SHA-256 : {}", echappe(hash)))
                 .unwrap_or_default();
             observations.push_str(&format!(
-                "<li><strong>{:?} — {}</strong><br>URL : {}<br>Source : {}<br>Collectée : {}<br>Complète : {}<br>Preuve : {}{}</li>",
-                observation.domain,
-                observation.state,
+                "<li><strong>{state}</strong><br>URL : {}<br>Source : {}<br>Collectée : {}<br>Complète : {}<br>Preuve : {}{}</li>",
                 echappe(&observation.subject_url),
                 echappe(&observation.source),
                 echappe(&observation.observed_at),
@@ -263,16 +302,28 @@ mod tests {
             duration_ms: 0,
             audit_complete: false,
             audit_type: AuditType::Complet,
-            domain_observations: vec![rgaa_core::DomainObservation {
-                domain: rgaa_core::AuditDomain::Seo,
-                subject_url: "https://example.test/page".into(),
-                source: "spider HTTP response".into(),
-                state: rgaa_core::DomainObservationState::Issue,
-                detail: serde_json::json!({"http_status": 404}),
-                observed_at: "2026-12-13T00:00:00Z".into(),
-                complete: true,
-                evidence_sha256: Some("c".repeat(64)),
-            }],
+            domain_observations: vec![
+                rgaa_core::DomainObservation {
+                    domain: rgaa_core::AuditDomain::Seo,
+                    subject_url: "https://example.test/page".into(),
+                    source: "spider HTTP response".into(),
+                    state: rgaa_core::DomainObservationState::Issue,
+                    detail: serde_json::json!({"http_status": 404}),
+                    observed_at: "2026-12-13T00:00:00Z".into(),
+                    complete: true,
+                    evidence_sha256: Some("c".repeat(64)),
+                },
+                rgaa_core::DomainObservation {
+                    domain: rgaa_core::AuditDomain::Securite,
+                    subject_url: "https://example.test/secure".into(),
+                    source: "header scan".into(),
+                    state: rgaa_core::DomainObservationState::NeedsReview,
+                    detail: serde_json::json!({"missing": "evidence"}),
+                    observed_at: "2026-12-13T00:00:00Z".into(),
+                    complete: false,
+                    evidence_sha256: None,
+                },
+            ],
             preuves_plugins: Vec::new(),
         };
 
@@ -281,7 +332,10 @@ mod tests {
         let _ = std::fs::remove_file(path);
         assert!(html.contains("Critères de niveau site"));
         assert!(html.contains("12.2</td><td>FAIL</td><td>Plan du site"));
-        assert!(html.contains("Observations SEO / AEO"));
+        assert!(html.contains("<h2>SEO / AEO</h2>"));
+        assert!(html.contains("<h2>Sécurité</h2>"));
+        assert!(html.contains("needs_review : 1 (non évalué)"));
+        assert!(html.contains("<li><strong>non évalué</strong>"));
         assert!(html.contains("spider HTTP response"));
         assert!(html.contains("http_status&quot;:404"));
 

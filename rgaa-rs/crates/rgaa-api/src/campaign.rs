@@ -11,7 +11,7 @@
 //! restent dans leur propre liste et ne touchent ni `taux_global` ni le gate.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
 use rgaa_core::{
@@ -95,7 +95,7 @@ pub fn executive_score_with_weights(
         domain_weights_percent,
         evaluated_weight_percent,
         weights_version: weights.version,
-        notice: "indicateur interne, pas une déclaration de conformité",
+        notice: "indicateur interne, pas une déclaration de conformité ; score domaine = 100 × observed / (observed + issue), needs_review, unknown et non applicable exclus",
     }
 }
 
@@ -103,6 +103,47 @@ pub fn executive_score_with_weights(
 #[must_use]
 pub fn executive_score(scores: &BTreeMap<String, f64>) -> ExecutiveScore {
     executive_score_with_weights(scores, &default_campaign_weights())
+}
+
+/// Score domaine = 100 × observed / (observed + issue), sans les états non évalués
+/// (`needs_review`, `unknown`) ni les contrôles non applicables : un contrôle non
+/// applicable n'est ni conforme ni non conforme, il sort du numérateur et du
+/// dénominateur. Sans observation évaluable, le domaine n'a pas de score.
+pub fn observation_domain_scores(digests: &[UrlDigest]) -> BTreeMap<String, f64> {
+    let mut scores = BTreeMap::new();
+    for (domain, key) in [
+        (AuditDomain::Securite, "securite"),
+        (AuditDomain::Performance, "performance"),
+        (AuditDomain::Rgesn, "rgesn"),
+    ] {
+        let mut seen = HashSet::new();
+        let (observed, issues) = digests
+            .iter()
+            .flat_map(|digest| &digest.observations)
+            .filter(|observation| observation.domain == domain && !observation.not_applicable)
+            .filter(|observation| {
+                seen.insert((
+                    observation.asset.as_str(),
+                    observation.source.as_str(),
+                    observation.state.as_str(),
+                ))
+            })
+            .fold(
+                (0_u64, 0_u64),
+                |(observed, issues), observation| match observation.state {
+                    DomainObservationState::Observed => (observed + 1, issues),
+                    DomainObservationState::Issue => (observed, issues + 1),
+                    DomainObservationState::NeedsReview | DomainObservationState::Unknown => {
+                        (observed, issues)
+                    }
+                },
+            );
+        let evaluated = observed + issues;
+        if evaluated > 0 {
+            scores.insert(key.to_owned(), observed as f64 * 100.0 / evaluated as f64);
+        }
+    }
+    scores
 }
 
 #[cfg(test)]
@@ -144,7 +185,135 @@ mod executive_score_tests {
         assert_eq!(result.score, None);
         assert_eq!(
             result.notice,
-            "indicateur interne, pas une déclaration de conformité"
+            "indicateur interne, pas une déclaration de conformité ; score domaine = 100 × observed / (observed + issue), needs_review, unknown et non applicable exclus"
+        );
+    }
+
+    #[test]
+    fn observation_domain_scores_exclude_unevaluated_and_keep_rgaa_score() {
+        let observation =
+            |domain: AuditDomain, state: DomainObservationState, source: &str| ObservationDigest {
+                domain,
+                asset: "https://example.test/".into(),
+                source: source.into(),
+                state,
+                not_applicable: false,
+                provenance: None,
+            };
+        let digests = [UrlDigest {
+            observations: vec![
+                observation(
+                    AuditDomain::Securite,
+                    DomainObservationState::Observed,
+                    "security-1",
+                ),
+                observation(
+                    AuditDomain::Securite,
+                    DomainObservationState::Observed,
+                    "security-2",
+                ),
+                observation(
+                    AuditDomain::Securite,
+                    DomainObservationState::Issue,
+                    "security-3",
+                ),
+                observation(
+                    AuditDomain::Performance,
+                    DomainObservationState::Observed,
+                    "perf-1",
+                ),
+                observation(
+                    AuditDomain::Performance,
+                    DomainObservationState::Issue,
+                    "perf-2",
+                ),
+                observation(AuditDomain::Rgesn, DomainObservationState::Issue, "rgesn-1"),
+                observation(AuditDomain::Rgesn, DomainObservationState::Issue, "rgesn-2"),
+                observation(AuditDomain::Rgesn, DomainObservationState::Issue, "rgesn-3"),
+                observation(
+                    AuditDomain::Securite,
+                    DomainObservationState::NeedsReview,
+                    "review",
+                ),
+            ],
+            ..UrlDigest::default()
+        }];
+        let scores = observation_domain_scores(&digests);
+        assert_eq!(scores["securite"], 200.0 / 3.0);
+        assert_eq!(scores["performance"], 50.0);
+        assert_eq!(scores["rgesn"], 0.0);
+        assert!(!scores.contains_key("seo_aeo"));
+        assert!(!scores.contains_key("eaa"));
+
+        let review_only = [UrlDigest {
+            observations: vec![observation(
+                AuditDomain::Securite,
+                DomainObservationState::NeedsReview,
+                "review",
+            )],
+            ..UrlDigest::default()
+        }];
+        assert!(!observation_domain_scores(&review_only).contains_key("securite"));
+
+        let replicated = observation(
+            AuditDomain::Securite,
+            DomainObservationState::Observed,
+            "same",
+        );
+        let issue = observation(
+            AuditDomain::Securite,
+            DomainObservationState::Issue,
+            "distinct",
+        );
+        let replicated_digests = [
+            UrlDigest {
+                observations: vec![replicated.clone(), issue],
+                ..UrlDigest::default()
+            },
+            UrlDigest {
+                observations: vec![replicated],
+                ..UrlDigest::default()
+            },
+        ];
+        // Sans dédoublonnage : 2 observed / 3 évaluées ≈ 66,67.
+        assert_eq!(
+            observation_domain_scores(&replicated_digests)["securite"],
+            50.0
+        );
+
+        let not_applicable = |source: &str| ObservationDigest {
+            not_applicable: true,
+            ..observation(
+                AuditDomain::Securite,
+                DomainObservationState::Observed,
+                source,
+            )
+        };
+        let only_na = [UrlDigest {
+            observations: vec![not_applicable("na-1"), not_applicable("na-2")],
+            ..UrlDigest::default()
+        }];
+        assert!(!observation_domain_scores(&only_na).contains_key("securite"));
+        let mixed = [UrlDigest {
+            observations: vec![
+                not_applicable("na-1"),
+                not_applicable("na-2"),
+                observation(
+                    AuditDomain::Securite,
+                    DomainObservationState::Observed,
+                    "ok",
+                ),
+                observation(AuditDomain::Securite, DomainObservationState::Issue, "ko"),
+            ],
+            ..UrlDigest::default()
+        }];
+        assert_eq!(observation_domain_scores(&mixed)["securite"], 50.0);
+
+        let mut executive_scores = scores;
+        executive_scores.insert("rgaa".into(), 73.5);
+        assert_eq!(
+            executive_score(&executive_scores).domain_scores["rgaa"],
+            Some(73.5)
         );
     }
 
@@ -259,6 +428,10 @@ pub struct ObservationDigest {
     pub asset: String,
     pub source: String,
     pub state: DomainObservationState,
+    /// Contrôle non applicable (`detail.statut == "not_applicable"`) : l'état reste
+    /// `observed` pour les rapports, mais le score de domaine l'exclut.
+    #[serde(default)]
+    pub not_applicable: bool,
     #[serde(default)]
     pub provenance: Option<serde_json::Value>,
 }
@@ -321,6 +494,8 @@ impl UrlDigest {
                     asset: o.subject_url.clone(),
                     source: o.source.clone(),
                     state: o.state,
+                    not_applicable: o.detail.get("statut").and_then(|s| s.as_str())
+                        == Some("not_applicable"),
                     provenance: o.detail.get("provenance").cloned(),
                 })
                 .collect(),
@@ -591,6 +766,7 @@ mod tests {
                 asset: "https://a.test/".into(),
                 source: "controles-seo:titre".into(),
                 state: DomainObservationState::Issue,
+                not_applicable: false,
                 provenance: Some(serde_json::json!({"collector": "x"})),
             }],
             ..UrlDigest::default()
@@ -604,6 +780,34 @@ mod tests {
             out.grouped_findings.is_empty(),
             "SEO never becomes an RGAA finding"
         );
+    }
+
+    #[test]
+    fn digest_marks_not_applicable_from_the_verdict_detail() {
+        let mut audit: AuditResult = serde_json::from_str(
+            r#"{"audit_id":"a","url":"https://a.test","pages":[],"total_criteria":0,"passed":0,"failed":0,"na":0,"overall_compliance":0.0,"taux_global":0.0,"coverage_percent":0.0,"etat_conformite":"non conforme","duration_ms":0}"#,
+        )
+        .unwrap();
+        for statut in ["not_applicable", "pass"] {
+            audit
+                .domain_observations
+                .push(rgaa_core::DomainObservation {
+                    domain: AuditDomain::Securite,
+                    subject_url: "https://a.test/".into(),
+                    source: format!("rgaa-audit-securite:{statut}"),
+                    state: DomainObservationState::Observed,
+                    detail: serde_json::json!({ "statut": statut }),
+                    observed_at: String::new(),
+                    complete: true,
+                    evidence_sha256: None,
+                });
+        }
+        let flags: Vec<bool> = UrlDigest::of(&audit)
+            .observations
+            .iter()
+            .map(|o| o.not_applicable)
+            .collect();
+        assert_eq!(flags, [true, false]);
     }
 
     #[test]
