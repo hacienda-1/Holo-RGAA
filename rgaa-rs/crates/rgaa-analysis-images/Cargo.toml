@@ -21,6 +21,7 @@ oar-ocr = "0.11"
 ocrs = "0.14"
 resvg = "0.50"
 rgaa-analysis = { path = "../rgaa-analysis", default-features = false }
+rgaa-core = { path = "../rgaa-core" }
 rten = "0.28"
 schemars = { workspace = true }
 serde = { workspace = true }

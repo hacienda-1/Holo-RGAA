@@ -42,7 +42,7 @@ pub struct AnalyzeArgs {
         long,
         value_delimiter = ',',
         default_value = "a11y",
-        help = "Domains to evaluate: a11y,seo,securite,delivrabilite,obsolescence,traceurs,assistants_ia. traceurs costs one network capture per page (reused from plugins when they run)"
+        help = "Domains to evaluate: a11y,seo,securite,delivrabilite,obsolescence,traceurs,assistants_ia,performance,rgesn. These network domains capture once per page, reusing a plugins capture when available"
     )]
     pub domains: Vec<AuditDomainArg>,
     #[clap(
@@ -63,6 +63,8 @@ pub enum AuditDomainArg {
     Traceurs,
     #[value(name = "assistants_ia", alias = "assistants-ia")]
     AssistantsIa,
+    Performance,
+    Rgesn,
 }
 
 impl From<AuditDomainArg> for AuditDomain {
@@ -75,6 +77,8 @@ impl From<AuditDomainArg> for AuditDomain {
             AuditDomainArg::Obsolescence => Self::Obsolescence,
             AuditDomainArg::Traceurs => Self::Traceurs,
             AuditDomainArg::AssistantsIa => Self::AssistantsIa,
+            AuditDomainArg::Performance => Self::Performance,
+            AuditDomainArg::Rgesn => Self::Rgesn,
         }
     }
 }

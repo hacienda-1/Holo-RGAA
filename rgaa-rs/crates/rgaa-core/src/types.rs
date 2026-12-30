@@ -557,6 +557,8 @@ pub enum AuditDomain {
     Obsolescence,
     Traceurs,
     AssistantsIa,
+    Performance,
+    Rgesn,
 }
 
 /// Confidence/state label attached to a domain observation.
@@ -734,6 +736,13 @@ mod tests {
         assert_eq!(
             config.domains,
             vec![AuditDomain::Traceurs, AuditDomain::AssistantsIa]
+        );
+        let config: CrawlConfig = serde_json::from_str(
+            r#"{"max_pages":1,"max_depth":0,"respect_robots":true,"sample_mode":false,"domains":["performance","rgesn"]}"#,
+        )?;
+        assert_eq!(
+            config.domains,
+            vec![AuditDomain::Performance, AuditDomain::Rgesn]
         );
         Ok(())
     }
