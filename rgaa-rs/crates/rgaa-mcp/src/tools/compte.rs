@@ -2,6 +2,7 @@ use crate::{
     secrets::{COMPTE_API_KEY_ENV, COMPTE_BASE_URL_ENV},
     server::McpFailure,
 };
+use base64::Engine as _;
 use chrono::Utc;
 use rgaa_connecteurs::{Periode, LIGNES_PAR_PAGE_MAX};
 use rgaa_research::{estimer, Estimation, EtatPlan, PlanRecherche};
@@ -57,6 +58,18 @@ pub struct CompteBriefInput {
     pub passage_precedent: Option<BriefPassageInput>,
     pub opportunites: Vec<BriefOpportunityReference>,
     pub date: String,
+    /// `markdown` (défaut), `html` ou `pdf` (PDF balisé encodé en base64). `html` et `pdf`
+    /// portent la marque de l'agence (`RGAA_COMPTE_MARQUE`, même profil que les rapports).
+    #[serde(default)]
+    pub format: BriefFormat,
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BriefFormat {
+    #[default]
+    Markdown,
+    Html,
+    Pdf,
 }
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -731,21 +744,59 @@ async fn compte_brief_to(
         Some(paths) => Some(evaluate_brief_opportunities(&input.opportunites, date, paths).await?),
         None => None,
     };
+    let catalogue = match catalogue_paths.as_ref() {
+        Some(paths) => Some(charger_catalogue(paths).await?),
+        None => None,
+    };
     let memoire_value =
         compte_request_to(base, key, reqwest::Method::GET, "/v1/agence/memoire", None).await?;
     let memoire: MemoireAgence = serde_json::from_value(memoire_value)
         .map_err(|_| McpFailure::execution("Compte API returned invalid agency memory"))?;
     let compte_id = input.compte_id.clone();
-    let mut report = build_compte_brief(input, account, date, opportunites, memoire)?;
-    report.insert_str(0, &format!("Compte Compte : {compte_id}\n\n"));
+    let format = input.format;
+    let (brief, mut annexes) = build_compte_brief(
+        input,
+        account,
+        date,
+        opportunites,
+        catalogue.as_ref(),
+        memoire,
+    )?;
     for fingerprint in bundle_fingerprints {
-        report.push_str("\n- Empreinte du bundle de preuves : ");
-        report.push_str(&fingerprint);
+        annexes.push_str("\n- Empreinte du bundle de preuves : ");
+        annexes.push_str(&fingerprint);
     }
-    let fingerprint = rgaa_remediation::deliverable_hash(report.as_bytes());
-    report.push_str("\nEmpreinte du rapport : ");
-    report.push_str(&fingerprint);
-    Ok(report)
+    let prefix = format!("Compte Compte : {compte_id}\n\n");
+    let fingerprint = rgaa_remediation::deliverable_hash(
+        format!("{prefix}{}{annexes}", brief.to_markdown()).as_bytes(),
+    );
+    if format == BriefFormat::Markdown {
+        return Ok(format!(
+            "{prefix}{}{annexes}\nEmpreinte du rapport : {fingerprint}",
+            brief.to_markdown()
+        ));
+    }
+    let annexes =
+        format!("{prefix}{annexes}\nEmpreinte du rapport (version Markdown) : {fingerprint}");
+    let marque = std::env::var_os("RGAA_COMPTE_MARQUE").map(std::path::PathBuf::from);
+    let brand = charger_marque(marque.as_deref())?;
+    if format == BriefFormat::Html {
+        return Ok(brief.to_html(brand.as_ref(), &annexes));
+    }
+    let chromium = std::env::var("RGAA_CHROMIUM").unwrap_or_else(|_| "chromium".into());
+    let pdf = brief
+        .to_pdf(brand.as_ref(), &annexes, &chromium)
+        .map_err(|error| McpFailure::execution(error.to_string()))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(pdf))
+}
+
+/// Marque de l'agence, validée comme pour les rapports (contraste 4,5:1 compris) ; aucune marque
+/// configurée donne un brief neutre.
+fn charger_marque(path: Option<&Path>) -> Result<Option<rgaa_brief::CabinetBrand>, McpFailure> {
+    path.filter(|path| !path.as_os_str().is_empty())
+        .map(rgaa_brief::CabinetBrand::charger)
+        .transpose()
+        .map_err(|error| McpFailure::invalid(error.to_string()))
 }
 
 fn validate_brief_assets(
@@ -770,8 +821,9 @@ fn build_compte_brief(
     account: CompteBriefAccount,
     date: chrono::NaiveDate,
     opportunites: Option<Vec<rgaa_opportunites::Opportunite>>,
+    catalogue: Option<&rgaa_catalogue::Catalogue>,
     memoire: MemoireAgence,
-) -> Result<String, McpFailure> {
+) -> Result<(rgaa_brief::Brief, String), McpFailure> {
     let compte = rgaa_brief::Compte {
         nom: account.nom,
         prospect: account.statut == "prospect",
@@ -795,14 +847,20 @@ fn build_compte_brief(
     };
     let courant = passage(input.passage_courant)?;
     let precedent = input.passage_precedent.map(passage).transpose()?;
-    let mut markdown = rgaa_brief::assemble(
+    let mut brief = rgaa_brief::assemble(
         &compte,
         &courant,
         precedent.as_ref(),
         opportunites.as_deref().unwrap_or_default(),
         date,
-    )
-    .to_markdown();
+    );
+    // Seul le prix validé du catalogue d'instance est repris (R9) ; une offre non citable refuse le brief.
+    if let Some(catalogue) = catalogue {
+        brief = brief
+            .avec_forfaits(catalogue, None)
+            .map_err(|error| McpFailure::execution(error.to_string()))?;
+    }
+    let mut markdown = String::new();
     if !input.opportunites.is_empty() {
         markdown.push_str("\n\nChaîne de preuves — compte ");
         markdown.push_str(&input.compte_id);
@@ -837,7 +895,7 @@ fn build_compte_brief(
             markdown.push_str(&memoire.references.join(", "));
         }
     }
-    Ok(markdown)
+    Ok((brief, markdown))
 }
 
 fn parse_brief_date(value: &str) -> Result<chrono::NaiveDate, McpFailure> {
@@ -901,21 +959,27 @@ fn no_follow_flag() -> i32 {
     libc::O_NOFOLLOW
 }
 
+async fn charger_catalogue(
+    paths: &CataloguePaths,
+) -> Result<rgaa_catalogue::Catalogue, McpFailure> {
+    let source = read_catalogue_file(&paths.catalogue, rgaa_catalogue::MAX_CATALOGUE_BYTES).await?;
+    let catalogue = rgaa_catalogue::depuis_toml(&source)
+        .map_err(|_| McpFailure::execution("configured opportunity catalogue is invalid"))?;
+    rgaa_catalogue::validate(&catalogue)
+        .map_err(|_| McpFailure::execution("configured opportunity catalogue is invalid"))?;
+    Ok(catalogue)
+}
+
 async fn evaluate_brief_opportunities(
     references: &[BriefOpportunityReference],
     _date: chrono::NaiveDate,
     paths: &CataloguePaths,
 ) -> Result<Vec<rgaa_opportunites::Opportunite>, McpFailure> {
-    let catalogue_source =
-        read_catalogue_file(&paths.catalogue, rgaa_catalogue::MAX_CATALOGUE_BYTES).await?;
+    let catalogue = charger_catalogue(paths).await?;
     let leviers_source =
         read_catalogue_file(&paths.leviers, rgaa_leviers::MAX_REGISTRE_BYTES).await?;
     let regles_source =
         read_catalogue_file(&paths.regles, rgaa_opportunites::MAX_OPPORTUNITES_BYTES).await?;
-    let catalogue = rgaa_catalogue::depuis_toml(&catalogue_source)
-        .map_err(|_| McpFailure::execution("configured opportunity catalogue is invalid"))?;
-    rgaa_catalogue::validate(&catalogue)
-        .map_err(|_| McpFailure::execution("configured opportunity catalogue is invalid"))?;
     let leviers = rgaa_leviers::charger(&leviers_source)
         .map_err(|_| McpFailure::execution("configured opportunity levers are invalid"))?;
     let regles = rgaa_opportunites::depuis_toml(&regles_source)
@@ -1179,6 +1243,17 @@ pub(crate) fn validate_account_id(value: &str) -> Result<(), McpFailure> {
 mod tests {
     use super::*;
 
+    fn build_markdown(
+        input: CompteBriefInput,
+        account: CompteBriefAccount,
+        date: chrono::NaiveDate,
+        opportunites: Option<Vec<rgaa_opportunites::Opportunite>>,
+        memoire: MemoireAgence,
+    ) -> Result<String, McpFailure> {
+        build_compte_brief(input, account, date, opportunites, None, memoire)
+            .map(|(brief, suite)| format!("{}{suite}", brief.to_markdown()))
+    }
+
     fn recherche_input() -> CompteProposerRechercheInput {
         serde_json::from_value(serde_json::json!({
             "compte_id": "compte-1",
@@ -1363,6 +1438,20 @@ mod tests {
     }
 
     #[test]
+    fn une_marque_sous_le_contraste_minimal_refuse_le_brief_html() {
+        let directory = tempfile::tempdir().expect("dossier");
+        let marque = directory.path().join("marque.toml");
+        std::fs::write(
+            &marque,
+            "nom = \"Agence\"\ncouleur_principale = \"#CCCCCC\"\ncouleur_secondaire = \"#234567\"\n",
+        )
+        .expect("marque fixture");
+        let error = charger_marque(Some(&marque)).expect_err("contraste insuffisant");
+        assert!(error.into_error_data().message.contains("contraste"));
+        assert!(charger_marque(None).expect("sans marque").is_none());
+    }
+
+    #[test]
     fn brief_is_stable_for_identical_structured_input() {
         let input: CompteBriefInput = serde_json::from_str(
             r#"{
@@ -1378,7 +1467,7 @@ mod tests {
             mandat_present: false,
         };
         let date = parse_brief_date("2026-12-04").expect("fixture date");
-        let markdown = build_compte_brief(
+        let markdown = build_markdown(
             input.clone(),
             account.clone(),
             date,
@@ -1393,7 +1482,7 @@ mod tests {
         assert!(markdown.contains("aucun catalogue d’instance configuré"));
         assert_eq!(
             markdown,
-            build_compte_brief(
+            build_markdown(
                 input,
                 account,
                 date,
@@ -1602,7 +1691,8 @@ origine = "verdict_automatique"
             "date":"2026-12-04"
         }))
         .expect("brief input fixture");
-        let markdown = build_compte_brief(
+        let (input_forfaits, opportunities_forfaits) = (input.clone(), opportunities.clone());
+        let markdown = build_markdown(
             input,
             CompteBriefAccount {
                 nom: "Compte fixture".into(),
@@ -1622,6 +1712,37 @@ origine = "verdict_automatique"
         assert!(markdown.contains("prix catalogue : 0–0 fixture"));
         assert!(markdown.contains("audit-fixture"));
         assert!(markdown.contains("relecture : à effectuer"));
+        assert!(!markdown.contains("Forfaits proposés"));
+        let catalogue_charge = charger_catalogue(&paths).await.expect("catalogue fixture");
+        let (brief, annexes) = build_compte_brief(
+            input_forfaits,
+            CompteBriefAccount {
+                nom: "Compte fixture".into(),
+                statut: "prospect".into(),
+                mandat_present: false,
+            },
+            date,
+            Some(opportunities_forfaits),
+            Some(&catalogue_charge),
+            MemoireAgence {
+                ton: String::new(),
+                secteurs: vec![],
+                references: vec![],
+            },
+        )
+        .expect("brief avec forfaits");
+        assert!(brief.to_markdown().contains("## Forfaits proposés"));
+        let marque = directory.join("marque.toml");
+        fs::write(
+            &marque,
+            "nom = \"Agence fixture\"\ncouleur_principale = \"#123456\"\ncouleur_secondaire = \"#234567\"\n",
+        )
+        .expect("marque fixture");
+        let marque = charger_marque(Some(&marque)).expect("marque valide");
+        let html = brief.to_html(marque.as_ref(), &annexes);
+        assert!(html.contains("Agence fixture"));
+        assert!(html.contains("<h2>Forfaits proposés</h2>"));
+        assert!(html.contains("prix catalogue : 0–0 fixture"));
         let unknown = BriefOpportunityReference {
             audit_id: "audit-fixture".into(),
             regle_id: "regle-inconnue-fixture".into(),

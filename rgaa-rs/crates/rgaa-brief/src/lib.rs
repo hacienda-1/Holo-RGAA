@@ -7,6 +7,8 @@ use rgaa_catalogue::Catalogue;
 use rgaa_core::AuditBundle;
 use rgaa_opportunites::forfait::{BaseCompetences, ErreurForfait, Forfait, Forfaits};
 use rgaa_opportunites::Opportunite;
+use rgaa_report::declaration::echappe;
+pub use rgaa_report::CabinetBrand;
 
 /// Données minimales d'un compte nécessaires à l'assemblage du brief.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +156,187 @@ impl Brief {
             base,
         )?);
         Ok(self)
+    }
+
+    /// Rendu HTML autonome ; avec une marque, l'en-tête, le pied et les couleurs de l'agence sont
+    /// ceux des rapports (même profil validé, contraste 4,5:1 déjà contrôlé par [`CabinetBrand`]).
+    ///
+    /// `annexes` : lignes de texte brut de traçabilité, une par paragraphe.
+    #[must_use]
+    pub fn to_html(&self, brand: Option<&CabinetBrand>, annexes: &str) -> String {
+        fn liste(out: &mut String, items: &[String], vide: &str) {
+            if items.is_empty() {
+                out.push_str(&format!("<p>{vide}</p>\n"));
+                return;
+            }
+            out.push_str("<ul>\n");
+            for item in items {
+                out.push_str(&format!("<li>{item}</li>\n"));
+            }
+            out.push_str("</ul>\n");
+        }
+        fn prix(prix: &rgaa_catalogue::FourchettePrix) -> String {
+            format!(
+                "{}–{} {}",
+                prix.minimum,
+                prix.maximum,
+                echappe(&prix.devise)
+            )
+        }
+        let preuve = |h: &str| format!("<code>{}</code>", echappe(h));
+        let etat = |e: &EtatProuve| {
+            format!(
+                "<strong>{} / {}</strong> : {} (preuve : {})",
+                echappe(&e.actif),
+                echappe(&e.sujet),
+                echappe(&e.description),
+                preuve(&e.empreinte_preuve)
+            )
+        };
+        let titre = format!("Brief de compte — {}", echappe(&self.compte));
+        let mut out = format!(
+            "<!DOCTYPE html>\n<html lang=\"fr\">\n<head><meta charset=\"utf-8\">{}<title>{titre}</title></head>\n<body><main>\n",
+            brand.map_or_else(String::new, |b| format!(
+                "{}<style>header, footer {{ padding: 1rem; }}</style>",
+                b.style_html()
+            ))
+        );
+        if let Some(brand) = brand {
+            out.push_str(&format!("<header>{}</header>\n", brand.identity_html()));
+            out.push_str(&brand.header_details_html());
+        }
+        out.push_str(&format!(
+            "<h1>{titre}</h1>\n<p>Date : {}</p>\n<p><em>Brouillon rédigé avec un modèle ; l'agence reste éditrice avant envoi.</em></p>\n<h2>État prouvé</h2>\n",
+            self.date
+        ));
+        let items: Vec<_> = self.etat_prouve.iter().map(etat).collect();
+        liste(&mut out, &items, "Aucun constat avec empreinte de preuve.");
+        if let Some(ecarts) = &self.ecarts {
+            out.push_str("<h2>Écarts depuis le passage précédent</h2>\n");
+            let items: Vec<_> = ecarts
+                .iter()
+                .map(|ecart| match ecart {
+                    Ecart::Ajout(apres) => format!("Ajout : {}", etat(apres)),
+                    Ecart::Retrait(avant) => format!("Retrait : {}", etat(avant)),
+                    Ecart::Modification { avant, apres } => format!(
+                        "Modification : <strong>{} / {}</strong> — {} → {} (preuves : {}, {})",
+                        echappe(&apres.actif),
+                        echappe(&apres.sujet),
+                        echappe(&avant.description),
+                        echappe(&apres.description),
+                        preuve(&avant.empreinte_preuve),
+                        preuve(&apres.empreinte_preuve)
+                    ),
+                })
+                .collect();
+            liste(
+                &mut out,
+                &items,
+                "Aucun écart constaté entre les deux passages.",
+            );
+        }
+        out.push_str("<h2>Opportunités</h2>\n");
+        let items: Vec<_> = self
+            .opportunites
+            .iter()
+            .map(|o| {
+                format!(
+                    "<strong>{}</strong> — {} ({}) ; actif : {} ; levier : {} ; preuves fournies par l’appelant, non vérifiées par le moteur : {}{}",
+                    echappe(&o.offre.intitule),
+                    echappe(&o.offre.description),
+                    echappe(&o.offre.unite),
+                    echappe(&o.actif),
+                    echappe(&o.levier_id),
+                    o.preuves.iter().map(|p| preuve(p)).collect::<Vec<_>>().join(", "),
+                    o.prix.as_ref().map_or_else(String::new, |p| format!(" ; prix catalogue : {}", prix(p)))
+                )
+            })
+            .collect();
+        liste(
+            &mut out,
+            &items,
+            "Aucune opportunité issue des règles et offres validées.",
+        );
+        if let Some(forfaits) = &self.forfaits {
+            out.push_str("<h2>Forfaits proposés</h2>\n");
+            let items: Vec<_> = forfaits
+                .iter()
+                .map(|f| {
+                    let competences = match &f.competences {
+                        None => String::new(),
+                        Some(c) if c.is_empty() => " ; compétences : aucune disponible".into(),
+                        Some(c) => format!(
+                            " ; compétences : {}",
+                            c.iter().map(|c| echappe(c)).collect::<Vec<_>>().join(", ")
+                        ),
+                    };
+                    format!(
+                        "<strong>{}</strong> ({}) ; actif : {} ; prix catalogue : {}{competences}",
+                        echappe(&f.intitule),
+                        echappe(&f.unite),
+                        echappe(&f.actif),
+                        f.prix
+                            .as_ref()
+                            .map_or_else(|| "non renseigné ou non validé".to_owned(), prix)
+                    )
+                })
+                .collect();
+            liste(
+                &mut out,
+                &items,
+                "Aucun forfait : aucune opportunité retenue.",
+            );
+        }
+        out.push_str("<h2>Questions à poser</h2>\n");
+        let items: Vec<_> = self
+            .questions
+            .iter()
+            .map(|q| match q {
+                Question::Mandat => "Prérequis avant toute action active : quel mandat écrit couvre les actifs concernés ?".to_owned(),
+                Question::PassageActif(actif) => {
+                    format!("Un passage est-il prévu pour l’actif « {} » ?", echappe(actif))
+                }
+            })
+            .collect();
+        liste(&mut out, &items, "Aucune question issue des règles fixes.");
+        let lignes: Vec<_> = annexes
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        if !lignes.is_empty() {
+            out.push_str("<h2>Traçabilité</h2>\n");
+            for ligne in lignes {
+                out.push_str(&format!(
+                    "<p>{}</p>\n",
+                    echappe(ligne.trim_start_matches("- "))
+                ));
+            }
+        }
+        out.push_str("</main>\n");
+        // Marque blanche : le nom du produit ne signe jamais un livrable de l'agence.
+        if let Some(brand) = brand {
+            out.push_str(&format!(
+                "<footer>{}</footer>\n",
+                brand.closing_details_html()
+            ));
+        }
+        out.push_str("</body></html>\n");
+        out
+    }
+
+    /// Même rendu que [`Brief::to_html`], imprimé en PDF balisé par Chromium comme les rapports.
+    ///
+    /// # Errors
+    ///
+    /// Erreur si Chromium échoue ou si le PDF produit n'est pas balisé.
+    pub fn to_pdf(
+        &self,
+        brand: Option<&CabinetBrand>,
+        annexes: &str,
+        chromium_bin: &str,
+    ) -> Result<Vec<u8>, rgaa_report::ReportError> {
+        rgaa_report::pdf::html_to_tagged_pdf(chromium_bin, &self.to_html(brand, annexes))
     }
 
     /// Produit un rendu Markdown stable pour une même entrée.
@@ -750,5 +933,48 @@ mod tests {
         bundle.findings.push(finding);
         let brief = assemble_from_bundles(&compte(false, true), &bundle, None, &[], date(9));
         assert!(brief.etat_prouve.is_empty());
+    }
+
+    fn brief_avec_forfaits() -> Brief {
+        let catalogue = Catalogue {
+            offres: vec![opportunite("audit", 101).offre],
+        };
+        let passage = Passage {
+            date: date(1),
+            constats: vec![constat("<b>gras</b>", Some("sha256:abc"))],
+        };
+        assemble_test(
+            &compte(false, true),
+            &passage,
+            None,
+            &[opportunite("audit", 101)],
+        )
+        .avec_forfaits(&catalogue, None)
+        .expect("offre citable")
+    }
+
+    #[test]
+    fn brief_html_marque_porte_la_marque_et_les_forfaits_du_catalogue() {
+        let brand = CabinetBrand::new("Agence <Test>", None, "#123456", "#234567").expect("marque");
+        let html =
+            brief_avec_forfaits().to_html(Some(&brand), "Compte Compte : c1\n- Empreinte : x");
+        assert!(html.contains("<header>Agence &lt;Test&gt;</header>"));
+        assert!(html.contains("#123456"));
+        assert!(html.contains("<html lang=\"fr\">"));
+        assert!(html.contains("<h2>Forfaits proposés</h2>"));
+        assert!(html.contains("<strong>audit</strong> (unité-fixture) ; actif : site-fixture ; prix catalogue : 101–102 EUR-fixture"));
+        assert!(html.contains("<p>Empreinte : x</p>"));
+        // Le texte dynamique est échappé.
+        assert!(html.contains("&lt;b&gt;gras&lt;/b&gt;") && !html.contains("<b>gras"));
+        // Sans marque : ni en-tête de marque ni couleur.
+        let neutre = brief_avec_forfaits().to_html(None, "");
+        assert!(!neutre.contains("<header>") && neutre.contains("Forfaits proposés"));
+    }
+
+    #[test]
+    fn une_couleur_de_marque_sous_4_5_est_refusee_comme_pour_le_rapport() {
+        // Gris clair : ~1,6:1 avec le texte blanc de l'en-tête.
+        let error = CabinetBrand::new("Agence", None, "#CCCCCC", "#234567").unwrap_err();
+        assert!(error.to_string().contains("contraste"));
     }
 }

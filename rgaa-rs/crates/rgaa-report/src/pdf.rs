@@ -53,6 +53,33 @@ pub fn print_to_pdf_chromium(
     Ok(())
 }
 
+/// Prints `html` to a PDF and returns its bytes, refusing a PDF without a structure tree: the
+/// accessible output is the point, an untagged file must never pass for it.
+pub fn html_to_tagged_pdf(chromium_bin: &str, html: &str) -> Result<Vec<u8>, ReportError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let io = |error: std::io::Error| ReportError::execution(format!("PDF : {error}"));
+    // `create_dir` fails on an existing path, so a pre-planted name in /tmp is never reused.
+    let dir = std::env::temp_dir().join(format!(
+        "rgaa-pdf-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir(&dir).map_err(io)?;
+    let result = (|| {
+        let (source, output) = (dir.join("source.html"), dir.join("sortie.pdf"));
+        std::fs::write(&source, html).map_err(io)?;
+        print_to_pdf_chromium(chromium_bin, &source, &output)?;
+        std::fs::read(&output).map_err(io)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    let bytes = result?;
+    if !bytes.starts_with(b"%PDF-") || !bytes.windows(15).any(|w| w == b"/StructTreeRoot") {
+        return Err(ReportError::execution("PDF non balisé refusé"));
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,6 +88,12 @@ mod tests {
     fn le_bac_a_sable_chromium_n_est_desactive_que_sur_demande() {
         assert!(!chromium_flags(false).contains(&"--no-sandbox"));
         assert!(chromium_flags(true).contains(&"--no-sandbox"));
+    }
+
+    #[test]
+    fn le_pdf_balise_signale_un_binaire_manquant_sans_laisser_de_fichier() {
+        let error = html_to_tagged_pdf("chromium-inexistant-xyz", "<p>x</p>").unwrap_err();
+        assert!(error.to_string().contains("chromium-inexistant-xyz"));
     }
 
     #[test]

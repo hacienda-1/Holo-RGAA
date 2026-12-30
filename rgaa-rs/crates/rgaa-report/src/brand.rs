@@ -239,7 +239,7 @@ impl CabinetBrand {
     }
 
     /// Renders optional header details as escaped HTML text.
-    pub(crate) fn header_details_html(&self) -> String {
+    pub fn header_details_html(&self) -> String {
         let mut html = String::new();
         for (class, value) in [
             ("brand-introduction", self.introduction.as_deref()),
@@ -254,7 +254,7 @@ impl CabinetBrand {
     }
 
     /// Renders optional closing details as escaped HTML text.
-    pub(crate) fn closing_details_html(&self) -> String {
+    pub fn closing_details_html(&self) -> String {
         let mut html = self
             .conclusion
             .as_deref()
