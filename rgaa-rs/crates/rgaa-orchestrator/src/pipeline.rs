@@ -6171,6 +6171,30 @@ mod routing_tests {
         assert!(results["1.2"].tests.is_empty());
     }
 
+    /// 12.11 (#799): the behavioural probe's `pass` is admitted on the audit path and
+    /// materializes the 12.11.1 test, while a review (e.g. `:hover` CSS) never does.
+    #[test]
+    fn criterion_12_11_pass_is_admitted_and_attached_but_a_review_is_not() {
+        assert!(gap_fix_is_routed("12.11"));
+        assert!(routed_gap_fix_snippets().contains_key("12.11"));
+        let probe = |outcome: &str| {
+            let raw = HashMap::from([(
+                "12.11".to_string(),
+                serde_json::json!({"outcome": outcome, "nodes": 1}),
+            )]);
+            let mut results = GapFixRules::parse_results(&raw);
+            attach_complete_mechanism_passes(results.values_mut());
+            results.remove("12.11").expect("12.11 result")
+        };
+        let pass = probe("pass");
+        assert_eq!(pass.status, CriterionStatus::Pass);
+        assert_eq!(pass.tests.len(), 1);
+        assert_eq!(pass.tests[0].test_key, "1");
+        let review = probe("review");
+        assert_eq!(review.status, CriterionStatus::NeedsReview);
+        assert!(review.tests.is_empty());
+    }
+
     /// #252 theme 10: a mechanism only counts at runtime if its `{prefix}-{criterion}` id is
     /// in the route of each test it decides; otherwise `admit_routed_results` drops it.
     #[test]

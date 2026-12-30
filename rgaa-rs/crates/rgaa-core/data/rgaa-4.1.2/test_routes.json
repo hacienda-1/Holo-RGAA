@@ -1910,9 +1910,10 @@
     "criterion_id": "12.11",
     "test_key": "1",
     "mechanisms": [
+      "gapfix-12-11",
       "probe-12-11-supplemental-keyboard-access"
     ],
-    "coverage": "partial",
+    "coverage": "complete",
     "fallback": "holo_estimate"
   },
   {

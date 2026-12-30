@@ -123,9 +123,11 @@ fn every_catalog_test_has_one_valid_route() {
 /// Décision 4 (audit : relecture + exécution d'axe 4.9.1 et des sondes sur du HTML
 /// minimal) : 2.1, 4.3, 10.2, 10.14, 11.1 et 11.4 pouvaient rendre `Pass` alors qu'un
 /// test échoue. Leurs 12 routes sont passées en `partial`, de 15 routes `complete` à 3.
-/// Une nouvelle route `complete` sans preuve test par test doit échouer ici.
+/// Une nouvelle route `complete` sans preuve test par test doit échouer ici. 12.11.1 les
+/// a rejointes avec une sonde comportementale (#799, `gapfix-12-11`) : fixtures
+/// `-pass`/`-fail`/`-hover-css` et `Pass` vérifié de bout en bout.
 #[test]
-fn only_three_test_routes_remain_complete_after_decision_4() {
+fn only_four_test_routes_remain_complete_after_decision_4() {
     let complete: Vec<String> = rgaa_core::TestRoutePlan::builtin()
         .routes()
         .iter()
@@ -134,8 +136,8 @@ fn only_three_test_routes_remain_complete_after_decision_4() {
         .collect();
     assert_eq!(
         complete,
-        ["6.2.1", "8.3.1", "8.5.1"],
-        "decision 4 must leave exactly three complete test routes"
+        ["6.2.1", "8.3.1", "8.5.1", "12.11.1"],
+        "decision 4 plus 12.11 (#799) must leave exactly four complete test routes"
     );
 }
 
@@ -525,7 +527,8 @@ fn every_declared_fixture_exists() {
     assert!(missing.is_empty(), "missing fixture files: {missing:?}");
 }
 
-/// The 23 formerly untested routes all have an active partial mechanism. This
+/// The formerly untested routes all have an active partial mechanism, except 12.11 which
+/// graduated to a complete behavioural mechanism (#799, `gapfix-12-11`). This
 /// invariant prevents the report/diagram from drifting back to an uncovered list
 /// and makes sure none of these heuristic probes can claim a criterion-level Pass.
 #[test]
@@ -534,8 +537,7 @@ fn all_formerly_untested_criteria_have_partial_controls() {
 
     let expected = [
         "1.6", "3.3", "4.12", "4.13", "8.7", "10.9", "10.12", "10.13", "11.3", "11.8", "11.11",
-        "12.1", "12.2", "12.4", "12.5", "12.8", "12.9", "12.10", "12.11", "13.3", "13.10", "13.11",
-        "13.12",
+        "12.1", "12.2", "12.4", "12.5", "12.8", "12.9", "12.10", "13.3", "13.10", "13.11", "13.12",
     ];
     let registry = MechanismRegistry::builtin();
 

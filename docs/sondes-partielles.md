@@ -86,7 +86,7 @@ directement est conservé et les autres résultats deviennent `NeedsReview`
 | 12.8 | `axe-12-8`, `probe-12-8-tab-order` | partial | `tabindex > 0` n'est qu'un indice ; la sonde compare la séquence de tabulation aux coordonnées. | Juger si l'ordre est cohérent avec la lecture visuelle, notamment en mise en page multicolonne. | non (sonde traitée dans #802) |
 | 12.9 | `probe-12-9-keyboard-trap`, `probe-12-9-keydown-sweep`, `probe-12-9-refocus-trap` | partial | Vérifie les balayages `keydown` et le refocus asynchrone après chargement (#802), mais pas la vraie navigation Tab ; le refocus est borné à ~100 ms et 40 focusables. | Simuler la navigation Tab et distinguer un piège d'une modale qui retient légitimement le focus ; complétion bloquée par #264. | possible — #264 |
 | 12.10 | `probe-12-10-listener-inventory`, `probe-12-10-single-key-shortcuts` | partial | Inventorie les écouteurs `keydown`/`keypress` (#272) et les raccourcis à une touche. | Essayer si le raccourci est désactivable, reconfigurable ou limité au focus. | partiel |
-| 12.11 | `probe-12-11-supplemental-keyboard-access` | partial | Inventorie statiquement des déclencheurs candidats (`aria-haspopup`, `aria-expanded`, `title`, `data-tooltip`, `role="tooltip"`) sans vérifier leur atteignabilité. | Vérifier au clavier l'atteignabilité du contenu, son maintien et sa fermeture ; une sonde comportementale sous Obscura suffirait pour les cas reconnus, avec les limites décrites plus bas. | possible |
+| 12.11 | `gapfix-12-11` (complet, #799), `probe-12-11-supplemental-keyboard-access` | **complete** | Plus partielle : `gapfix-12-11` est une sonde comportementale qui peut émettre `Pass`, `Fail` ou `NeedsReview` (voir « Sonde comportementale de 12.11 » plus bas). Le mécanisme `probe-12-11-supplemental-keyboard-access` reste l'inventaire statique, en revue seulement. | Le « si nécessaire » du critère et un contenu affiché par un `:hover` CSS seul restent non vérifiés (limite acceptée par le propriétaire le 30/12/2026) : ils donnent `NeedsReview`, jamais `Pass`. | **fait** (sous réserve des limites ci-dessous) |
 
 ## Thème 13 : consultation
 
@@ -101,6 +101,28 @@ Avec la définition actuelle de la checklist #799, les critères marqués `non`
 ne peuvent pas être cochés par une automatisation complète seule : le reste
 exige une décision humaine. Il faut redéfinir ce que signifie « Couvert » pour
 ces critères, ou les retirer de cette checklist.
+
+## Sonde comportementale de 12.11 (#799)
+
+`gapfix-12-11` (`js-behavioural`, Obscura, `coverage = "complete"`, issues `pass` / `fail` / `review`) est
+routée avant `probe-12-11-supplemental-keyboard-access` pour le test 12.11.1. Elle envoie à chaque
+élément visible un `mouseenter` synthétique (aux déclencheurs candidats `aria-haspopup`,
+`aria-expanded`, `title`, `data-tooltip` ou à gestionnaire `onmouseenter`/`onmouseover`, aussi un
+`mouseover`), relève ce qui apparaît, puis rejoue le scénario au focus et à `keydown` Échap. Jamais de `click`.
+
+| Résultat | Condition |
+|---|---|
+| `Fail` | un contenu apparaît au survol mais le déclencheur n'est pas focalisable (`tabIndex < 0`, ni natif, sans `tabindex` explicite), ou le contenu n'apparaît pas au focus |
+| `NeedsReview` | une règle `:hover` d'une feuille lisible change `display`, `visibility`, `opacity` ou `content` ; une feuille n'est pas lisible (CSSOM cross-origin, `@import` ou `<link>` sans feuille) ; un déclencheur marqué n'a aucun contenu observable et n'est pas focalisable (ou porte `data-tooltip` / un gestionnaire de survol) ; un contenu ne se masque pas à Échap ; `tabindex` négatif explicite ; page de plus de 2 000 éléments ou 800 composants visibles ; aucun déclencheur exploitable |
+| `Pass` | au moins un affichage observé, tous focalisables, apparaissant au focus et masqués par Échap, et aucune des conditions de revue ci-dessus |
+
+Limites qui restent acceptées (décision du propriétaire du 30/12/2026) : le « si nécessaire » du critère
+n'est pas évalué ; le contenu affiché par un `:hover` CSS seul n'est pas déclenché par un événement
+synthétique (d'où la revue dès qu'une règle `:hover` de ce type existe) ; seuls les écouteurs posés
+sur l'élément lui-même sont déclenchés, pas une délégation d'événements, ni un affichage différé par
+minuterie. Un `Fail` reste émis malgré un `:hover` CSS, puisque la défaillance est observée.
+Preuve : fixtures `12.11-t1-disclosure-pass` / `-fail` / `-hover-css` et test
+`rgaa-obscura/tests/criterion_12_11_coverage.rs` (job `E2E (navigateur)`).
 
 ## Sondes comportementales sous Obscura (#501)
 

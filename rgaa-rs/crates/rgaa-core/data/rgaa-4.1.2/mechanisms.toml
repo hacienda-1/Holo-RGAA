@@ -1378,6 +1378,17 @@ fixtures  = ["12.10-shortcuts-pass", "12.10-shortcuts-fail"]
 legacy    = false
 
 [[mechanism]]
+id        = "gapfix-12-11"
+criterion = "12.11"
+kind      = "js-behavioural"
+engine    = "obscura"
+coverage  = "complete"
+tests     = ["1"]
+outcomes  = ["pass", "fail", "review"]
+fixtures  = ["12.11-t1-disclosure-pass", "12.11-t1-disclosure-fail", "12.11-t1-disclosure-hover-css"]
+legacy    = false
+
+[[mechanism]]
 id        = "probe-12-11-supplemental-keyboard-access"
 criterion = "12.11"
 kind      = "js-behavioural"
