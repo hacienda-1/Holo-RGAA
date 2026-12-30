@@ -119,7 +119,7 @@ fn modified_evidence_is_rejected() {
 #[test]
 fn missing_evidence_in_bundle_is_rejected() {
     // Create an empty bundle
-    let bundle = AuditBundle::new("audit-empty", "https://client.fr/", Default::default());
+    let mut bundle = AuditBundle::new("audit-empty", "https://client.fr/", Default::default());
 
     bundle.actualiser_empreinte();
     let bundle_json = serde_json::to_value(&bundle).unwrap();
