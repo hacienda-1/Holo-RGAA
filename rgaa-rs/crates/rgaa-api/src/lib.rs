@@ -358,6 +358,10 @@ pub fn build_app_with_api_keys(
         .route("/review/reouverture", get(review::reouverture))
         .route("/review/preuves/:audit", get(review::preuves))
         .route("/review/declarations", post(declarations::signer))
+        .route(
+            "/review/declarations/rgesn",
+            post(declarations::signer_rgesn),
+        )
         .route("/review/declarations/:id", get(declarations::lire))
         .route(
             "/review/declarations/:id/revocation",

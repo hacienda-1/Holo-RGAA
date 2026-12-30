@@ -46,6 +46,8 @@ pub enum Role {
     Connecteurs,
     /// Signataire habilité des déclarations RGAA du compte.
     SignataireRgaa,
+    /// Signataire habilité des déclarations RGESN du compte (#1058, décision 32).
+    SignataireRgesn,
     /// Approbation ou rejet d'un dossier EAA (#1053), attribué par
     /// l'administrateur ; l'administration seule ne signe pas.
     SignataireEaa,
@@ -61,8 +63,12 @@ impl Role {
             Role::Approbation => matches!(action, Action::Lire | Action::Approuver),
             Role::Connecteurs => matches!(action, Action::Lire | Action::GererConnecteurs),
             // L'administration ne signe ni déclaration RGAA (#1058) ni dossier EAA (#1053).
-            Role::Administration => !matches!(action, Action::SignerRgaa | Action::SignerEaa),
+            Role::Administration => !matches!(
+                action,
+                Action::SignerRgaa | Action::SignerRgesn | Action::SignerEaa
+            ),
             Role::SignataireRgaa => matches!(action, Action::Lire | Action::SignerRgaa),
+            Role::SignataireRgesn => matches!(action, Action::Lire | Action::SignerRgesn),
             Role::SignataireEaa => matches!(action, Action::Lire | Action::SignerEaa),
         }
     }
@@ -86,6 +92,8 @@ pub enum Action {
     GererConnecteurs,
     /// Signer ou révoquer une déclaration RGAA du compte.
     SignerRgaa,
+    /// Signer ou révoquer une déclaration RGESN du compte.
+    SignerRgesn,
     /// Approuver ou rejeter un dossier EAA.
     SignerEaa,
 }
@@ -357,8 +365,17 @@ mod tests {
             Role::Administration,
             Role::Connecteurs,
             Role::SignataireEaa,
+            Role::SignataireRgesn,
         ] {
             assert!(!role.autorise(Action::SignerRgaa), "{role:?}");
+        }
+        assert!(Role::SignataireRgesn.autorise(Action::SignerRgesn));
+        for role in [
+            Role::Administration,
+            Role::SignataireRgaa,
+            Role::SignataireEaa,
+        ] {
+            assert!(!role.autorise(Action::SignerRgesn), "{role:?}");
         }
     }
 
