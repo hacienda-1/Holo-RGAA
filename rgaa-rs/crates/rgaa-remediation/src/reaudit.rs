@@ -121,7 +121,11 @@ pub fn reaudit(initial: &AuditBundle, courant: &AuditBundle) -> Reaudit {
         (Evolution::Corrigee, diff.resolved_findings),
         (
             Evolution::ToujoursPresente,
-            diff.unchanged.into_iter().filter(ouverte).collect(),
+            diff.unchanged
+                .into_iter()
+                .filter(ouverte)
+                .chain(diff.unresolved_findings)
+                .collect(),
         ),
         (Evolution::Regressee, diff.regressions),
         (
@@ -148,14 +152,12 @@ pub fn reaudit(initial: &AuditBundle, courant: &AuditBundle) -> Reaudit {
                 .or_default()
                 .ajouter(evolution);
             // Un finding apparié par pHash porte la cible de l'audit initial pour
-            // la comparaison ; le rapport montre celle de la page actuelle.
-            let cible = match evolution {
-                Evolution::Corrigee => finding.target,
-                _ => renommes
-                    .get(&(finding.url.clone(), finding.target.clone()))
-                    .cloned()
-                    .unwrap_or(finding.target),
-            };
+            // la comparaison ; le rapport montre celle de la page actuelle. La clé
+            // est l'identité complète : un finding disparu n'y figure jamais.
+            let cible = renommes
+                .get(&FindingFingerprint::from_finding(&finding))
+                .cloned()
+                .unwrap_or(finding.target);
             elements.push(ElementReaudit {
                 evolution,
                 critere,
@@ -232,6 +234,13 @@ fn phash_de(hashes: &HashMap<(String, String), u64>, url: &str, cible: &str) -> 
         .flatten()
 }
 
+fn findings(bundle: &AuditBundle) -> impl Iterator<Item = &Finding> {
+    bundle
+        .findings
+        .iter()
+        .chain(bundle.pages.iter().flat_map(|page| page.findings.iter()))
+}
+
 fn findings_mut(bundle: &mut AuditBundle) -> impl Iterator<Item = &mut Finding> {
     bundle.findings.iter_mut().chain(
         bundle
@@ -245,15 +254,14 @@ fn findings_mut(bundle: &mut AuditBundle) -> impl Iterator<Item = &mut Finding> 
 /// homologue exact quand ils partagent règle, critère, page et composant et que
 /// les pHash des deux audits sont à une distance de Hamming
 /// ≤ [`phash::DISTANCE_MAX_REPETITION`] (le seuil du dédoublonnage des images).
-/// Chaque finding initial sert une seule fois, au plus proche d'abord.
+/// Chaque finding initial sert une seule fois, au plus proche d'abord : les
+/// paires sont prises par distance croissante, départagées par empreinte, donc
+/// indépendamment de l'ordre des findings.
 ///
 /// Le finding apparié reprend la cible initiale, ce qui laisse `compare` et le
 /// taux d'appariement inchangés. Sans pHash des deux côtés, rien ne bouge.
-/// Renvoie (page, cible initiale) → cible du réaudit, pour le rapport.
-fn apparier_par_phash(
-    initial: &AuditBundle,
-    courant: &mut AuditBundle,
-) -> HashMap<(String, String), String> {
+/// Renvoie empreinte du finding réécrit → cible du réaudit, pour le rapport.
+fn apparier_par_phash(initial: &AuditBundle, courant: &mut AuditBundle) -> HashMap<String, String> {
     let hash_initial = phash_par_cible(initial);
     let hash_courant = phash_par_cible(courant);
     let mut renommes = HashMap::new();
@@ -261,39 +269,48 @@ fn apparier_par_phash(
         return renommes;
     }
     let exacts = empreintes(courant);
-    let mut orphelins: Vec<(&Finding, u64)> = initial
-        .findings
-        .iter()
-        .chain(initial.pages.iter().flat_map(|page| page.findings.iter()))
+    let orphelins: Vec<(&Finding, u64)> = findings(initial)
         .filter(|f| !exacts.contains(&FindingFingerprint::from_finding(f)))
         .filter_map(|f| Some((f, phash_de(&hash_initial, &f.url, &f.target)?)))
         .collect();
     let deja_presents = empreintes(initial);
-    for finding in findings_mut(courant) {
-        if deja_presents.contains(&FindingFingerprint::from_finding(finding)) {
+    // (distance, empreinte courante, empreinte initiale, rang courant, rang initial)
+    let mut paires = Vec::new();
+    for (i, finding) in findings(courant).enumerate() {
+        let empreinte = FindingFingerprint::from_finding(finding);
+        if deja_presents.contains(&empreinte) {
             continue;
         }
         let Some(hash) = phash_de(&hash_courant, &finding.url, &finding.target) else {
             continue;
         };
-        let meilleur = orphelins
-            .iter()
-            .enumerate()
-            .filter(|(_, (f, h))| {
-                f.rule == finding.rule
-                    && f.criterion_id == finding.criterion_id
-                    && f.url == finding.url
-                    && f.component_path == finding.component_path
-                    && phash::sont_des_copies(*h, hash)
-            })
-            .min_by_key(|(_, (_, h))| phash::distance(*h, hash))
-            .map(|(i, _)| i);
-        if let Some(i) = meilleur {
-            let (precedent, _) = orphelins.swap_remove(i);
-            renommes.insert(
-                (finding.url.clone(), precedent.target.clone()),
-                std::mem::replace(&mut finding.target, precedent.target.clone()),
-            );
+        for (j, (precedent, h)) in orphelins.iter().enumerate() {
+            if precedent.rule == finding.rule
+                && precedent.criterion_id == finding.criterion_id
+                && precedent.url == finding.url
+                && precedent.component_path == finding.component_path
+                && phash::sont_des_copies(*h, hash)
+            {
+                let initiale = FindingFingerprint::from_finding(precedent);
+                paires.push((phash::distance(*h, hash), empreinte.clone(), initiale, i, j));
+            }
+        }
+    }
+    paires.sort();
+    let (mut pris_courants, mut pris_initiaux) = (HashSet::new(), HashSet::new());
+    let mut choisies = HashMap::new();
+    for (_, _, _, i, j) in paires {
+        if pris_courants.contains(&i) || pris_initiaux.contains(&j) {
+            continue;
+        }
+        pris_courants.insert(i);
+        pris_initiaux.insert(j);
+        choisies.insert(i, j);
+    }
+    for (i, finding) in findings_mut(courant).enumerate() {
+        if let Some(j) = choisies.get(&i) {
+            let ancienne = std::mem::replace(&mut finding.target, orphelins[*j].0.target.clone());
+            renommes.insert(FindingFingerprint::from_finding(finding), ancienne);
         }
     }
     renommes
@@ -734,5 +751,197 @@ mod tests {
         assert_eq!(r.elements.len(), 1);
         assert_eq!(r.elements[0].evolution, Evolution::ToujoursPresente);
         assert_eq!(r.elements[0].cible, "#logo-neuf");
+    }
+    /// Audit tel que le produisent la CLI et le MCP : un `AuditResult` converti
+    /// par `AuditBundle::try_from`, avec une violation `image-alt` par image.
+    fn bundle_de_production(id: &str, images: &[(&str, u64)]) -> AuditBundle {
+        let violation = |selecteur: &str| {
+            serde_json::json!({
+                "rule_id": "image-alt", "impact": "critical", "description": "alt manquant",
+                "nodes_affected": 1, "targets": [{"selector": selecteur}],
+            })
+        };
+        let resultat: rgaa_core::AuditResult = serde_json::from_value(serde_json::json!({
+            "audit_id": id, "url": A,
+            "pages": [{
+                "url": A, "title": null, "compliance_rate": 0.0, "crawl_depth": 0,
+                "criteria": [{
+                    "criterion_id": "1.1", "title": "t", "classification": "Deterministe",
+                    "status": "fail", "confidence": null, "justification": null, "source": "axe",
+                    "violations": images.iter().map(|(s, _)| violation(s)).collect::<Vec<_>>(),
+                }],
+            }],
+            "site_criteria": [], "total_criteria": 106, "passed": 0, "failed": 1, "na": 0,
+            "overall_compliance": 0.0, "taux_global": 0.0, "coverage_percent": 100.0,
+            "automatic_verdict_coverage_percent": 0.0, "test_evidence_coverage_percent": 0.0,
+            "verified_compliance_percent": 0.0, "etat_conformite": "non_conforme",
+            "duration_ms": 1, "audit_complete": true, "audit_type": "complet",
+            "domain_observations": [],
+            "preuves_plugins": images.iter().map(|(s, h)| preuve_image(A, s, *h)).collect::<Vec<_>>(),
+        }))
+        .unwrap();
+        AuditBundle::try_from(resultat).unwrap()
+    }
+
+    #[test]
+    fn le_phash_apparie_les_images_d_un_audit_converti_comme_en_production() {
+        let initial = bundle_de_production("i", &[("#logo", 0), ("#banniere", 0xff00)]);
+        let courant = bundle_de_production("r", &[(".entete img", 0b1), ("#banniere", 0xff00)]);
+
+        let r = reaudit(&initial, &courant);
+
+        let mut elements: Vec<_> = r
+            .elements
+            .iter()
+            .map(|e| (e.evolution, e.cible.as_str()))
+            .collect();
+        elements.sort_by_key(|(_, cible)| *cible);
+        assert_eq!(
+            elements,
+            [
+                (Evolution::ToujoursPresente, "#banniere"),
+                (Evolution::ToujoursPresente, ".entete img"),
+            ]
+        );
+        assert_eq!((r.apparies, r.total_cles), (2, 2));
+    }
+
+    #[test]
+    fn un_finding_apparie_devenu_conforme_montre_la_cible_actuelle() {
+        use CriterionStatus::{Fail, Pass};
+        let initial = avec_images(
+            bundle("i", vec![finding("1.1", A, "#logo", Fail)]),
+            &[("#logo", 0)],
+        );
+        let courant = avec_images(
+            bundle("r", vec![finding("1.1", A, ".entete img", Pass)]),
+            &[(".entete img", 0b1)],
+        );
+
+        let r = reaudit(&initial, &courant);
+
+        assert_eq!(r.elements.len(), 1);
+        assert_eq!(r.elements[0].evolution, Evolution::Corrigee);
+        assert_eq!(r.elements[0].cible, ".entete img");
+    }
+
+    #[test]
+    fn la_paire_la_plus_proche_gagne_quel_que_soit_l_ordre() {
+        use CriterionStatus::Fail;
+        let initial = avec_images(
+            bundle("i", vec![finding("1.1", A, "#old", Fail)]),
+            &[("#old", 0x100)],
+        );
+        let images = [("#near", 0x11f), ("#same", 0x100)];
+        for ordre in [[0, 1], [1, 0]] {
+            let courant = avec_images(
+                bundle(
+                    "r",
+                    ordre.map(|i| finding("1.1", A, images[i].0, Fail)).to_vec(),
+                ),
+                &images,
+            );
+
+            let r = reaudit(&initial, &courant);
+
+            let sort_de = |cible: &str| {
+                r.elements
+                    .iter()
+                    .find(|e| e.cible == cible)
+                    .unwrap()
+                    .evolution
+            };
+            assert_eq!(sort_de("#same"), Evolution::ToujoursPresente, "{ordre:?}");
+            assert_eq!(sort_de("#near"), Evolution::Nouvelle, "{ordre:?}");
+            assert_eq!(r.apparies, 1);
+        }
+    }
+
+    #[test]
+    fn la_cible_restauree_depend_de_l_identite_complete_du_finding() {
+        use CriterionStatus::Fail;
+        // 1.1 change de sélecteur ; 1.2, sur la même cible initiale, reste exact.
+        let initial = avec_images(
+            bundle(
+                "i",
+                vec![
+                    finding("1.1", A, "#old", Fail),
+                    finding("1.2", A, "#old", Fail),
+                ],
+            ),
+            &[("#old", 0)],
+        );
+        let courant = avec_images(
+            bundle(
+                "r",
+                vec![
+                    finding("1.1", A, "#new", Fail),
+                    finding("1.2", A, "#old", Fail),
+                ],
+            ),
+            &[("#new", 0b1), ("#old", 0)],
+        );
+
+        let r = reaudit(&initial, &courant);
+
+        let cible_de = |critere: &str| {
+            r.elements
+                .iter()
+                .find(|e| e.critere == critere)
+                .unwrap()
+                .cible
+                .clone()
+        };
+        assert_eq!(cible_de("1.1"), "#new");
+        assert_eq!(cible_de("1.2"), "#old");
+    }
+
+    #[test]
+    fn les_transitions_a_relire_sont_classees_et_comptees() {
+        use CriterionStatus::{Fail, NeedsReview, Pass};
+        // Cibles identiques (sans pHash), puis cible changée et appariée par pHash.
+        let initial = avec_images(
+            bundle(
+                "i",
+                vec![
+                    finding("1.1", A, "#a", NeedsReview),
+                    finding("1.2", A, "#b", Fail),
+                    finding("1.3", A, "#c", NeedsReview),
+                    finding("1.4", A, "#d", NeedsReview),
+                ],
+            ),
+            &[("#d", 0)],
+        );
+        let courant = avec_images(
+            bundle(
+                "r",
+                vec![
+                    finding("1.1", A, "#a", Fail),
+                    finding("1.2", A, "#b", NeedsReview),
+                    finding("1.3", A, "#c", Pass),
+                    finding("1.4", A, "#d2", Fail),
+                ],
+            ),
+            &[("#d2", 0b1)],
+        );
+
+        let r = reaudit(&initial, &courant);
+
+        let sorts: BTreeMap<_, _> = r
+            .elements
+            .iter()
+            .map(|e| (e.critere.as_str(), e.evolution))
+            .collect();
+        assert_eq!(sorts.len(), 4, "{:?}", r.elements);
+        assert_eq!(sorts["1.1"], Evolution::ToujoursPresente);
+        assert_eq!(sorts["1.2"], Evolution::ToujoursPresente);
+        assert_eq!(sorts["1.3"], Evolution::Corrigee);
+        assert_eq!(sorts["1.4"], Evolution::ToujoursPresente);
+        let total = r
+            .par_critere
+            .values()
+            .map(|c| c.corrigees + c.toujours_presentes + c.regressees + c.nouvelles)
+            .sum::<usize>();
+        assert_eq!(total, 4);
     }
 }

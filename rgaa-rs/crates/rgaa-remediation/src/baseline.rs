@@ -56,14 +56,19 @@ pub fn compare(
         let fp = fingerprint(&curr);
         match prev_map.get(&fp) {
             Some(prev) => {
-                if prev.status == CriterionStatus::Fail && curr.status == CriterionStatus::Pass {
-                    diff.resolved_findings.push(curr);
-                } else if prev.status == curr.status {
+                // Ouvert = en échec ou à relire : ni l'un ni l'autre n'est conforme.
+                let ouvert = |s: &CriterionStatus| {
+                    matches!(s, CriterionStatus::Fail | CriterionStatus::NeedsReview)
+                };
+                if prev.status == curr.status {
                     diff.unchanged.push(curr);
-                } else if prev.status == CriterionStatus::Pass
-                    && curr.status == CriterionStatus::Fail
-                {
+                } else if ouvert(&prev.status) && curr.status == CriterionStatus::Pass {
+                    diff.resolved_findings.push(curr);
+                } else if prev.status == CriterionStatus::Pass && ouvert(&curr.status) {
                     diff.regressions.push(curr);
+                } else if ouvert(&prev.status) && ouvert(&curr.status) {
+                    // Fail <-> NeedsReview : toujours ouvert, mais plus au même statut.
+                    diff.unresolved_findings.push(curr);
                 }
             }
             None => {
@@ -513,5 +518,38 @@ mod tests {
         assert!(
             matches!(&diff.resolved_controls[0].citations[0], rgaa_core::Citation::Crawl { evidence_hash, .. } if evidence_hash == &format!("sha256:{hash}"))
         );
+    }
+    #[test]
+    fn les_transitions_entre_a_relire_et_echec_ne_sont_jamais_perdues() {
+        use CriterionStatus::{Fail, NeedsReview, Pass};
+        let bundle = |findings| {
+            let mut b = rgaa_core::AuditBundle::new("b", "u", Default::default());
+            b.findings = findings;
+            b
+        };
+        let cas = [
+            (NeedsReview, Fail, "unresolved"),
+            (Fail, NeedsReview, "unresolved"),
+            (NeedsReview, Pass, "resolved"),
+            (Pass, NeedsReview, "regression"),
+        ];
+        for (avant, apres, attendu) in cas {
+            let diff = compare(
+                &bundle(vec![make_finding("a", avant.clone(), "x")]),
+                &bundle(vec![make_finding("a", apres.clone(), "x")]),
+            );
+            let range = (
+                diff.unresolved_findings.len(),
+                diff.resolved_findings.len(),
+                diff.regressions.len(),
+                diff.unchanged.len() + diff.new_findings.len(),
+            );
+            let voulu = match attendu {
+                "unresolved" => (1, 0, 0, 0),
+                "resolved" => (0, 1, 0, 0),
+                _ => (0, 0, 1, 0),
+            };
+            assert_eq!(range, voulu, "{avant:?} -> {apres:?}");
+        }
     }
 }
