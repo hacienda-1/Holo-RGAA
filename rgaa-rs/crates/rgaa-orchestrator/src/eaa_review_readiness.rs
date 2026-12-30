@@ -508,8 +508,8 @@ mod tests {
 
     #[test]
     fn out_of_engine_with_applicable_applicability_has_outside_engine_coverage() {
-        let mut profile = profile();
-        // Mutate the first requirement to OutOfEngine classification
+        let mut profile = profile_with_complete_requirement_mappings();
+        // Override classification to OutOfEngine while keeping complete mappings
         profile.requirement[0].classification = EaaRequirementClassification::OutOfEngine;
         let req = &profile.requirement[0];
         let result = aggregate_eaa_review_readiness(
@@ -532,13 +532,14 @@ mod tests {
         let item = result.requirements.iter().find(|r| r.id == req.id).unwrap();
         // OutOfEngine + Applicable => OutsideEngine (technical, not legal conformity)
         assert_eq!(item.coverage, EaaCoverageStatus::OutsideEngine);
-        // Per-requirement readiness should be true when mapping + evidence are complete
+        // Per-requirement readiness: mapping complete + evidence complete
         assert!(item.ready_for_human_review);
     }
 
     #[test]
     fn exempted_applicability_has_not_applicable_coverage() {
-        let mut profile = profile();
+        let mut profile = profile_with_complete_requirement_mappings();
+        // Override classification to ManualReview (exempted-like) while keeping complete mappings
         profile.requirement[0].classification = EaaRequirementClassification::ManualReview;
         let req = &profile.requirement[0];
         let result = aggregate_eaa_review_readiness(
@@ -605,8 +606,13 @@ mod tests {
             [(profile.requirement[0].id.clone(), ready_observation())],
         )
         .unwrap();
-        // Service applicability = ToEstablish should block overall readiness
-        assert!(!result.service_applicability_reviewed);
+        // is_complete() returns true for ToEstablish (pending decision can be recorded),
+        // but global readiness is blocked because status == ToEstablish is not allowed.
+        assert!(result.service_applicability_reviewed);
+        assert_eq!(
+            result.service_applicability,
+            Some(EaaApplicabilityStatus::ToEstablish)
+        );
         assert!(!result.ready_for_human_review);
     }
 
