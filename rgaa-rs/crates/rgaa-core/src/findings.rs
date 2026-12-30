@@ -29,6 +29,11 @@ pub struct Finding {
     /// yet resolvable. The criterion status is `NeedsReview`.
     #[serde(default)]
     pub previously_incomplete: bool,
+    /// Sélecteurs des nœuds que couvre ce finding, quand l'audit les a relevés.
+    /// Hors empreinte et hors totaux : seul le réaudit s'en sert, pour retrouver
+    /// le pHash d'une image dont la cible a changé (#451).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cibles_noeuds: Vec<String>,
 }
 
 /// Keeps legacy RGAA identifiers bare on the wire while qualifying other referentials.
@@ -73,6 +78,7 @@ impl Finding {
             details: None,
             source: String::new(),
             previously_incomplete: false,
+            cibles_noeuds: Vec::new(),
         }
     }
 }

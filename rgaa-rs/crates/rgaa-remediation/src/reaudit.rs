@@ -9,6 +9,10 @@
 //! éléments transverses, le taux d'appariement, l'évolution du taux de
 //! conformité et les décisions humaines de l'audit initial, **proposées** pour
 //! les critères inchangés (jamais appliquées : le relecteur confirme, R5).
+//!
+//! Politique de classement des transitions (voir `compare`) : `NeedsReview` et
+//! `Fail` sont deux états ouverts. `NeedsReview`↔`Fail` = toujours présente,
+//! `NeedsReview`→`Pass` = corrigée, `Pass`→`NeedsReview` = régressée.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -234,6 +238,15 @@ fn phash_de(hashes: &HashMap<(String, String), u64>, url: &str, cible: &str) -> 
         .flatten()
 }
 
+/// pHash des images d'un finding : sa cible et les sélecteurs de ses nœuds
+/// (`Finding::cibles_noeuds`, que seul le réaudit lit).
+fn phashes_de(hashes: &HashMap<(String, String), u64>, finding: &Finding) -> Vec<u64> {
+    std::iter::once(&finding.target)
+        .chain(&finding.cibles_noeuds)
+        .filter_map(|cible| phash_de(hashes, &finding.url, cible))
+        .collect()
+}
+
 fn findings(bundle: &AuditBundle) -> impl Iterator<Item = &Finding> {
     bundle
         .findings
@@ -269,9 +282,10 @@ fn apparier_par_phash(initial: &AuditBundle, courant: &mut AuditBundle) -> HashM
         return renommes;
     }
     let exacts = empreintes(courant);
-    let orphelins: Vec<(&Finding, u64)> = findings(initial)
+    let orphelins: Vec<(&Finding, Vec<u64>)> = findings(initial)
         .filter(|f| !exacts.contains(&FindingFingerprint::from_finding(f)))
-        .filter_map(|f| Some((f, phash_de(&hash_initial, &f.url, &f.target)?)))
+        .map(|f| (f, phashes_de(&hash_initial, f)))
+        .filter(|(_, hashes)| !hashes.is_empty())
         .collect();
     let deja_presents = empreintes(initial);
     // (distance, empreinte courante, empreinte initiale, rang courant, rang initial)
@@ -281,18 +295,26 @@ fn apparier_par_phash(initial: &AuditBundle, courant: &mut AuditBundle) -> HashM
         if deja_presents.contains(&empreinte) {
             continue;
         }
-        let Some(hash) = phash_de(&hash_courant, &finding.url, &finding.target) else {
+        let hashes = phashes_de(&hash_courant, finding);
+        if hashes.is_empty() {
             continue;
-        };
-        for (j, (precedent, h)) in orphelins.iter().enumerate() {
-            if precedent.rule == finding.rule
-                && precedent.criterion_id == finding.criterion_id
-                && precedent.url == finding.url
-                && precedent.component_path == finding.component_path
-                && phash::sont_des_copies(*h, hash)
+        }
+        for (j, (precedent, hashes_initiaux)) in orphelins.iter().enumerate() {
+            if precedent.rule != finding.rule
+                || precedent.criterion_id != finding.criterion_id
+                || precedent.url != finding.url
+                || precedent.component_path != finding.component_path
             {
+                continue;
+            }
+            // Un finding peut couvrir plusieurs images : la plus proche décide.
+            let plus_proche = hashes_initiaux
+                .iter()
+                .flat_map(|a| hashes.iter().map(move |b| phash::distance(*a, *b)))
+                .min();
+            if let Some(distance) = plus_proche.filter(|d| *d <= phash::DISTANCE_MAX_REPETITION) {
                 let initiale = FindingFingerprint::from_finding(precedent);
-                paires.push((phash::distance(*h, hash), empreinte.clone(), initiale, i, j));
+                paires.push((distance, empreinte.clone(), initiale, i, j));
             }
         }
     }
@@ -784,26 +806,50 @@ mod tests {
     }
 
     #[test]
-    fn le_phash_apparie_les_images_d_un_audit_converti_comme_en_production() {
+    fn un_audit_converti_comme_en_production_garde_ses_totaux_et_expose_les_phash() {
         let initial = bundle_de_production("i", &[("#logo", 0), ("#banniere", 0xff00)]);
         let courant = bundle_de_production("r", &[(".entete img", 0b1), ("#banniere", 0xff00)]);
 
+        // Un finding par violation, cible de repli : les totaux ne bougent pas.
+        assert_eq!(courant.findings.len(), 2);
+        assert!(courant.findings[0]
+            .target
+            .starts_with("[data-rgaa-criterion"));
+        // Les sélecteurs des nœuds permettent pourtant de retrouver chaque pHash.
+        let hashes = phash_par_cible(&courant);
+        let trouves: Vec<_> = courant
+            .findings
+            .iter()
+            .map(|f| phashes_de(&hashes, f))
+            .collect();
+        assert_eq!(trouves, [vec![0b1], vec![0xff00]]);
+
+        let r = reaudit(&initial, &courant);
+        assert_eq!(r.par_critere["1.1"].toujours_presentes, 2);
+    }
+
+    #[test]
+    fn le_phash_d_un_finding_multi_noeuds_apparie_sur_l_image_la_plus_proche() {
+        use CriterionStatus::Fail;
+        let avec_noeuds = |critere, cible: &str, noeuds: &[&str]| {
+            let mut f = finding(critere, A, cible, Fail);
+            f.cibles_noeuds = noeuds.iter().map(|s| (*s).to_owned()).collect();
+            f
+        };
+        let initial = avec_images(
+            bundle("i", vec![avec_noeuds("1.1", "[repli-i]", &["#a", "#b"])]),
+            &[("#a", 0xf0f0), ("#b", 0)],
+        );
+        let courant = avec_images(
+            bundle("r", vec![avec_noeuds("1.1", "[repli-r]", &[".x", ".y"])]),
+            &[(".x", 0xffff_0000), (".y", 0b11)],
+        );
+
         let r = reaudit(&initial, &courant);
 
-        let mut elements: Vec<_> = r
-            .elements
-            .iter()
-            .map(|e| (e.evolution, e.cible.as_str()))
-            .collect();
-        elements.sort_by_key(|(_, cible)| *cible);
-        assert_eq!(
-            elements,
-            [
-                (Evolution::ToujoursPresente, "#banniere"),
-                (Evolution::ToujoursPresente, ".entete img"),
-            ]
-        );
-        assert_eq!((r.apparies, r.total_cles), (2, 2));
+        assert_eq!(r.elements.len(), 1);
+        assert_eq!(r.elements[0].evolution, Evolution::ToujoursPresente);
+        assert_eq!(r.elements[0].cible, "[repli-r]");
     }
 
     #[test]

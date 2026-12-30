@@ -384,17 +384,14 @@ impl TryFrom<AuditResult> for AuditBundle {
             for criterion in &page.criteria {
                 non_conformities.extend(non_conformities_of(&page_id, &page.url, criterion)?);
                 for violation in &criterion.violations {
-                    for cible in cibles_de(violation) {
-                        let finding = finding_from_violation(
-                            violation,
-                            criterion,
-                            &page.url,
-                            &page_id,
-                            findings.len() + page_findings.len(),
-                            cible,
-                        )?;
-                        page_findings.push(finding);
-                    }
+                    let finding = finding_from_violation(
+                        violation,
+                        criterion,
+                        &page.url,
+                        &page_id,
+                        findings.len() + page_findings.len(),
+                    )?;
+                    page_findings.push(finding);
                 }
             }
 
@@ -427,17 +424,14 @@ impl TryFrom<AuditResult> for AuditBundle {
                 continue;
             }
             for violation in &criterion.violations {
-                for cible in cibles_de(violation) {
-                    let finding = finding_from_violation(
-                        violation,
-                        criterion,
-                        crate::types::TRANSVERSE_PAGE_URL,
-                        "site",
-                        findings.len(),
-                        cible,
-                    )?;
-                    findings.push(finding);
-                }
+                let finding = finding_from_violation(
+                    violation,
+                    criterion,
+                    crate::types::TRANSVERSE_PAGE_URL,
+                    "site",
+                    findings.len(),
+                )?;
+                findings.push(finding);
             }
         }
 
@@ -557,34 +551,12 @@ fn non_conformities_of(
         .collect()
 }
 
-/// Sélecteurs distincts des nœuds d'une violation, un finding chacun (#451 : le
-/// réaudit apparie les images par nœud). `None` = cible de repli
-/// `[data-rgaa-criterion]`, pour une violation sans sélecteur et pour les
-/// nœuds dont l'audit n'en a pas relevé : aucun nœud ne disparaît.
-fn cibles_de(violation: &Violation) -> Vec<Option<&str>> {
-    let mut cibles: Vec<Option<&str>> = Vec::new();
-    for cible in &violation.targets {
-        let selecteur = cible
-            .as_ref()
-            .map(|t| t.selector.trim())
-            .filter(|s| !s.is_empty());
-        if !cibles.contains(&selecteur) {
-            cibles.push(selecteur);
-        }
-    }
-    if cibles.is_empty() {
-        cibles.push(None);
-    }
-    cibles
-}
-
 fn finding_from_violation(
     violation: &Violation,
     criterion: &CriterionResult,
     page_url: &str,
     page_id: &str,
     index: usize,
-    cible: Option<&str>,
 ) -> Result<Finding, RgaaError> {
     let id = format!("{page_id}-{}-{}", criterion.criterion_id, index);
     let mut finding = Finding::new(id);
@@ -593,14 +565,19 @@ fn finding_from_violation(
         RgaaError::InvalidCriterion(format!("{}: {error}", criterion.criterion_id))
     })?);
     finding.url = page_url.to_string();
-    finding.target = cible.map_or_else(
-        || format!("[data-rgaa-criterion=\"{}\"]", criterion.criterion_id),
-        str::to_owned,
-    );
+    finding.target = format!("[data-rgaa-criterion=\"{}\"]", criterion.criterion_id);
     finding.status = criterion.status.clone();
     finding.severity = Some(violation.impact.clone());
     finding.description = Some(violation.description.clone());
     finding.source = criterion.source.clone();
+    // Un finding par violation, quel que soit le nombre de nœuds : les sélecteurs
+    // ne servent qu'au réaudit (appariement par pHash).
+    for cible in violation.targets.iter().flatten() {
+        let selecteur = cible.selector.trim();
+        if !selecteur.is_empty() && !finding.cibles_noeuds.iter().any(|s| s == selecteur) {
+            finding.cibles_noeuds.push(selecteur.to_owned());
+        }
+    }
     Ok(finding)
 }
 
@@ -1154,7 +1131,7 @@ mod tests {
         assert_eq!(config.audit_type, AuditType::Rapide);
     }
     #[test]
-    fn chaque_noeud_garde_son_selecteur_et_les_noeuds_sans_selecteur_gardent_le_repli() {
+    fn un_finding_par_violation_porte_les_selecteurs_de_ses_noeuds() {
         let mut result = sample_audit_result();
         let selecteur = |s: &str| {
             Some(crate::ViolationTarget {
@@ -1164,12 +1141,20 @@ mod tests {
         };
         result.pages[0].criteria[0].violations[0].targets =
             vec![selecteur("#a"), selecteur("#b"), selecteur("#a"), None];
-        let cibles: Vec<_> = AuditBundle::try_from(result)
+        let findings = AuditBundle::try_from(result).unwrap().findings;
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].target, "[data-rgaa-criterion=\"1.1\"]");
+        assert_eq!(findings[0].cibles_noeuds, ["#a", "#b"]);
+        let json = serde_json::to_value(&findings[0]).unwrap();
+        assert_eq!(json["cibles_noeuds"], serde_json::json!(["#a", "#b"]));
+        // Un ancien bundle sans le champ reste lisible, et n'en écrit pas.
+        let mut ancien = json;
+        ancien.as_object_mut().unwrap().remove("cibles_noeuds");
+        let relu: Finding = serde_json::from_value(ancien).unwrap();
+        assert!(relu.cibles_noeuds.is_empty());
+        assert!(serde_json::to_value(&relu)
             .unwrap()
-            .findings
-            .into_iter()
-            .map(|f| f.target)
-            .collect();
-        assert_eq!(cibles, ["#a", "#b", "[data-rgaa-criterion=\"1.1\"]"]);
+            .get("cibles_noeuds")
+            .is_none());
     }
 }
