@@ -65,7 +65,11 @@ pub fn html_to_tagged_pdf(chromium_bin: &str, html: &str) -> Result<Vec<u8>, Rep
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::create_dir(&dir).map_err(io)?;
+    let mut builder = std::fs::DirBuilder::new();
+    // Le brief porte des données de compte : dossier réservé au propriétaire.
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&dir).map_err(io)?;
     let result = (|| {
         let (source, output) = (dir.join("source.html"), dir.join("sortie.pdf"));
         std::fs::write(&source, html).map_err(io)?;

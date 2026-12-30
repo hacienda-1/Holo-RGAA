@@ -740,13 +740,16 @@ async fn compte_brief_to(
             bundle_fingerprints.push(bundle_fingerprint);
         }
     }
-    let opportunites = match catalogue_paths.as_ref() {
-        Some(paths) => Some(evaluate_brief_opportunities(&input.opportunites, date, paths).await?),
-        None => None,
-    };
+    // Un seul chargement : opportunités et forfaits lisent le même catalogue.
     let catalogue = match catalogue_paths.as_ref() {
         Some(paths) => Some(charger_catalogue(paths).await?),
         None => None,
+    };
+    let opportunites = match (catalogue_paths.as_ref(), catalogue.as_ref()) {
+        (Some(paths), Some(catalogue)) => {
+            Some(evaluer_opportunites(&input.opportunites, paths, catalogue).await?)
+        }
+        _ => None,
     };
     let memoire_value =
         compte_request_to(base, key, reqwest::Method::GET, "/v1/agence/memoire", None).await?;
@@ -784,9 +787,12 @@ async fn compte_brief_to(
         return Ok(brief.to_html(brand.as_ref(), &annexes));
     }
     let chromium = std::env::var("RGAA_CHROMIUM").unwrap_or_else(|_| "chromium".into());
-    let pdf = brief
-        .to_pdf(brand.as_ref(), &annexes, &chromium)
-        .map_err(|error| McpFailure::execution(error.to_string()))?;
+    // Chromium et les fichiers temporaires bloquent : hors des workers asynchrones.
+    let pdf =
+        tokio::task::spawn_blocking(move || brief.to_pdf(brand.as_ref(), &annexes, &chromium))
+            .await
+            .map_err(|_| McpFailure::execution("PDF generation was interrupted"))?
+            .map_err(|error| McpFailure::execution(error.to_string()))?;
     Ok(base64::engine::general_purpose::STANDARD.encode(pdf))
 }
 
@@ -970,12 +976,21 @@ async fn charger_catalogue(
     Ok(catalogue)
 }
 
+#[cfg(test)]
 async fn evaluate_brief_opportunities(
     references: &[BriefOpportunityReference],
     _date: chrono::NaiveDate,
     paths: &CataloguePaths,
 ) -> Result<Vec<rgaa_opportunites::Opportunite>, McpFailure> {
     let catalogue = charger_catalogue(paths).await?;
+    evaluer_opportunites(references, paths, &catalogue).await
+}
+
+async fn evaluer_opportunites(
+    references: &[BriefOpportunityReference],
+    paths: &CataloguePaths,
+    catalogue: &rgaa_catalogue::Catalogue,
+) -> Result<Vec<rgaa_opportunites::Opportunite>, McpFailure> {
     let leviers_source =
         read_catalogue_file(&paths.leviers, rgaa_leviers::MAX_REGISTRE_BYTES).await?;
     let regles_source =
@@ -984,7 +999,7 @@ async fn evaluate_brief_opportunities(
         .map_err(|_| McpFailure::execution("configured opportunity levers are invalid"))?;
     let regles = rgaa_opportunites::depuis_toml(&regles_source)
         .map_err(|_| McpFailure::execution("configured opportunity rules are invalid"))?;
-    rgaa_opportunites::validate(&regles, &catalogue)
+    rgaa_opportunites::validate(&regles, catalogue)
         .map_err(|_| McpFailure::execution("configured opportunity rules are invalid"))?;
 
     let now = chrono::Utc::now().date_naive();
@@ -1066,7 +1081,7 @@ async fn evaluate_brief_opportunities(
                 }
             }
             let mut evaluation =
-                rgaa_opportunites::evaluate(&regles, &catalogue, &leviers, &constats, now);
+                rgaa_opportunites::evaluate(&regles, catalogue, &leviers, &constats, now);
             evaluation.retain(|opportunite| {
                 opportunite.regle_id == reference.regle_id && opportunite.actif == reference.actif
             });
