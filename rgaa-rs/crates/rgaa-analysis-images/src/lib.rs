@@ -160,11 +160,8 @@ impl AnalysisPlugin for ImagesPlugin {
                 noeud.legende.as_deref().unwrap_or_default()
             );
             let image = charger_image(page, noeud).await?;
-            let p_hash = image
-                .as_ref()
-                .map(phash::calculer)
-                .transpose()?
-                .unwrap_or_default();
+            let p_hash_mesure = image.as_ref().map(phash::calculer).transpose()?;
+            let p_hash = p_hash_mesure.unwrap_or_default();
             self.cache
                 .lock()
                 .map_err(|_| analysis_error("images", "verrou du cache de décision empoisonné"))?
@@ -176,7 +173,12 @@ impl AnalysisPlugin for ImagesPlugin {
                 .occurrences(p_hash);
             let empreinte = empreinte_entree(page.url, noeud, p_hash);
 
-            preuves.push(preuve_deterministe(noeud, occurrences, &empreinte)?);
+            preuves.push(preuve_deterministe(
+                noeud,
+                occurrences,
+                &empreinte,
+                p_hash_mesure,
+            )?);
 
             if est_captcha(noeud) {
                 preuves.push(preuve_captcha(noeud, &empreinte)?);
@@ -337,7 +339,12 @@ fn preuve(
     })
 }
 
-fn preuve_deterministe(noeud: &ImageNode, occurrences: usize, empreinte: &str) -> Result<Preuve> {
+fn preuve_deterministe(
+    noeud: &ImageNode,
+    occurrences: usize,
+    empreinte: &str,
+    p_hash: Option<u64>,
+) -> Result<Preuve> {
     let regles = regles::appliquer(noeud);
     let indice = regles.first().map(|raison| Indice::Suspect {
         raison: (*raison).to_owned(),
@@ -349,6 +356,8 @@ fn preuve_deterministe(noeud: &ImageNode, occurrences: usize, empreinte: &str) -
             dans_lien: noeud.dans_lien,
             occurrences_site: occurrences,
             regles: regles.into_iter().map(str::to_owned).collect(),
+            selecteur: Some(noeud.selecteur.clone()).filter(|s| !s.is_empty()),
+            p_hash: p_hash.map(|h| format!("{h:016x}")),
             ..Mesures::default()
         },
         &["1.2.1", "1.3.1", "1.7.1"],
