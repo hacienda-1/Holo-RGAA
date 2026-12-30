@@ -57,6 +57,8 @@ enum AuditDomainArg {
     Obsolescence,
     Traceurs,
     AssistantsIa,
+    Performance,
+    Rgesn,
 }
 
 impl From<AuditDomainArg> for rgaa_core::AuditDomain {
@@ -69,6 +71,8 @@ impl From<AuditDomainArg> for rgaa_core::AuditDomain {
             AuditDomainArg::Obsolescence => Self::Obsolescence,
             AuditDomainArg::Traceurs => Self::Traceurs,
             AuditDomainArg::AssistantsIa => Self::AssistantsIa,
+            AuditDomainArg::Performance => Self::Performance,
+            AuditDomainArg::Rgesn => Self::Rgesn,
         }
     }
 }
@@ -228,5 +232,27 @@ async fn run() {
                 std::process::exit(1);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audit_accepts_performance_and_rgesn_domains() {
+        let cli = Cli::try_parse_from(["rgaa", "audit", "--domains", "performance,rgesn"])
+            .expect("performance and rgesn must parse");
+        let Some(TopCommand::Audit { domains, .. }) = cli.command else {
+            panic!("expected the audit command");
+        };
+        let domains: Vec<rgaa_core::AuditDomain> = domains.into_iter().map(Into::into).collect();
+        assert_eq!(
+            domains,
+            [
+                rgaa_core::AuditDomain::Performance,
+                rgaa_core::AuditDomain::Rgesn
+            ]
+        );
     }
 }
