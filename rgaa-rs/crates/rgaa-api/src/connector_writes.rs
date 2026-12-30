@@ -6,12 +6,12 @@
 //! fakes and no network access.
 
 use crate::reviewer::Reviewer;
-use crate::{routes::AuthContext, AppState};
+use crate::{AppState, routes::AuthContext};
 use async_trait::async_trait;
 use axum::{
+    Json,
     extract::{Extension, Path, State},
     http::StatusCode,
-    Json,
 };
 use chrono::{DateTime, Utc};
 use rgaa_core::{ConnectorWriteJournal, MAX_CONNECTOR_WRITE_BATCH_SIZE};
@@ -62,6 +62,7 @@ fn status_for(error: WriteError) -> StatusCode {
         WriteError::InvalidBatch | WriteError::DuplicateKey | WriteError::InvalidWrite => {
             StatusCode::BAD_REQUEST
         }
+        WriteError::IdempotencyConflict => StatusCode::CONFLICT,
         WriteError::InvalidDryRun | WriteError::ForeignReviewer | WriteError::ForeignAccount => {
             StatusCode::NOT_FOUND
         }
@@ -103,7 +104,14 @@ pub struct DryRun {
 pub enum BeginWrite {
     Reserved,
     InProgress,
-    Completed { after: String },
+    Completed { write: IssueWrite, after: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BeginCompensation {
+    Reserved,
+    InProgress,
+    Completed { reference: String },
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -112,6 +120,8 @@ pub enum WriteError {
     InvalidBatch,
     #[error("clé d’idempotence vide ou dupliquée")]
     DuplicateKey,
+    #[error("clé d’idempotence déjà utilisée pour une autre écriture")]
+    IdempotencyConflict,
     #[error("dry-run inconnu, expiré ou non confirmé")]
     InvalidDryRun,
     #[error("relecteur d’une autre organisation")]
@@ -182,7 +192,14 @@ pub trait ConnectorWriteJournalStore: Send + Sync {
         &self,
         org_id: Uuid,
         journal: &ConnectorWriteJournal,
+        write: &IssueWrite,
     ) -> Result<BeginWrite, String>;
+    /// Atomically claim compensation so concurrent requests cannot call GitHub twice.
+    async fn begin_compensation(
+        &self,
+        org_id: Uuid,
+        key: &str,
+    ) -> Result<BeginCompensation, String>;
     async fn finish(&self, org_id: Uuid, key: &str, after: &str) -> Result<(), String>;
     async fn load_write(
         &self,
@@ -290,11 +307,19 @@ impl GitHubIssueWrites {
                     .map_err(|err| WriteError::Journal(err.to_string()))?;
                 match self
                     .journal
-                    .begin(reviewer.org_id, &journal)
+                    .begin(reviewer.org_id, &journal, write)
                     .await
                     .map_err(WriteError::Journal)?
                 {
-                    BeginWrite::Completed { after } => Ok(after),
+                    BeginWrite::Completed {
+                        write: existing,
+                        after,
+                    } => {
+                        if existing != *write {
+                            return Err(WriteError::IdempotencyConflict);
+                        }
+                        Ok(after)
+                    }
                     BeginWrite::InProgress => Err(WriteError::Journal(
                         "clé déjà réservée, reprise à vérifier".into(),
                     )),
@@ -335,8 +360,17 @@ impl GitHubIssueWrites {
         if journal.after.is_none() {
             return Err(WriteError::InvalidDryRun);
         }
-        if let Some(reference) = journal.compensation_reference {
-            return Ok(reference);
+        match self
+            .journal
+            .begin_compensation(reviewer.org_id, key)
+            .await
+            .map_err(WriteError::Journal)?
+        {
+            BeginCompensation::Completed { reference } => return Ok(reference),
+            BeginCompensation::InProgress => {
+                return Err(WriteError::Journal("compensation déjà réservée".into()));
+            }
+            BeginCompensation::Reserved => {}
         }
         let grant = self
             .github
@@ -428,7 +462,15 @@ mod tests {
     #[derive(Default)]
     struct FakeJournal {
         plans: Mutex<HashMap<(Uuid, Uuid), DryRun>>,
-        writes: Mutex<HashMap<(Uuid, String), Option<String>>>,
+        writes: Mutex<HashMap<(Uuid, String), FakeWriteRow>>,
+    }
+
+    #[derive(Clone)]
+    struct FakeWriteRow {
+        write: IssueWrite,
+        after: Option<String>,
+        compensation_in_progress: bool,
+        compensation_reference: Option<String>,
     }
 
     #[async_trait]
@@ -457,26 +499,59 @@ mod tests {
             &self,
             org_id: Uuid,
             journal: &ConnectorWriteJournal,
+            write: &IssueWrite,
         ) -> Result<BeginWrite, String> {
             let mut rows = self.writes.lock().unwrap();
             let key = (org_id, journal.idempotency_key.clone());
-            if let Some(Some(after)) = rows.get(&key) {
-                return Ok(BeginWrite::Completed {
-                    after: after.clone(),
-                });
-            }
-            if rows.contains_key(&key) {
+            if let Some(row) = rows.get(&key) {
+                if let Some(after) = &row.after {
+                    return Ok(BeginWrite::Completed {
+                        write: row.write.clone(),
+                        after: after.clone(),
+                    });
+                }
                 return Ok(BeginWrite::InProgress);
             }
-            rows.insert(key, None);
+            rows.insert(
+                key,
+                FakeWriteRow {
+                    write: write.clone(),
+                    after: None,
+                    compensation_in_progress: false,
+                    compensation_reference: None,
+                },
+            );
             Ok(BeginWrite::Reserved)
+        }
+
+        async fn begin_compensation(
+            &self,
+            org_id: Uuid,
+            key: &str,
+        ) -> Result<BeginCompensation, String> {
+            let mut rows = self.writes.lock().unwrap();
+            let Some(row) = rows.get_mut(&(org_id, key.into())) else {
+                return Err("missing write".into());
+            };
+            if let Some(reference) = &row.compensation_reference {
+                return Ok(BeginCompensation::Completed {
+                    reference: reference.clone(),
+                });
+            }
+            if row.compensation_in_progress {
+                return Ok(BeginCompensation::InProgress);
+            }
+            row.compensation_in_progress = true;
+            Ok(BeginCompensation::Reserved)
         }
 
         async fn finish(&self, org_id: Uuid, key: &str, after: &str) -> Result<(), String> {
             self.writes
                 .lock()
                 .unwrap()
-                .insert((org_id, key.into()), Some(after.into()));
+                .get_mut(&(org_id, key.into()))
+                .ok_or_else(|| "missing write".to_owned())?
+                .after = Some(after.into());
             Ok(())
         }
 
@@ -485,38 +560,43 @@ mod tests {
             org_id: Uuid,
             key: &str,
         ) -> Result<Option<(IssueWrite, ConnectorWriteJournal)>, String> {
-            let after = self
+            let row = self
                 .writes
                 .lock()
                 .unwrap()
                 .get(&(org_id, key.into()))
-                .cloned()
-                .flatten();
-            Ok(after.map(|after| {
-                (
-                    issue_write(key),
-                    ConnectorWriteJournal {
-                        idempotency_key: key.into(),
-                        provider: "github".into(),
-                        scope: "issues".into(),
-                        authorization_reference: "installation-1".into(),
-                        confirmed_by: "alice".into(),
-                        dry_run_reference: "dry-1".into(),
-                        before: "absent".into(),
-                        after: Some(after),
-                        compensation_reference: None,
-                        expires_at: (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
-                    },
-                )
+                .cloned();
+            Ok(row.and_then(|row| {
+                row.after.map(|after| {
+                    (
+                        row.write,
+                        ConnectorWriteJournal {
+                            idempotency_key: key.into(),
+                            provider: "github".into(),
+                            scope: "issues".into(),
+                            authorization_reference: "installation-1".into(),
+                            confirmed_by: "alice".into(),
+                            dry_run_reference: "dry-1".into(),
+                            before: "absent".into(),
+                            after: Some(after),
+                            compensation_reference: row.compensation_reference,
+                            expires_at: (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
+                        },
+                    )
+                })
             }))
         }
 
         async fn compensated(
             &self,
-            _org_id: Uuid,
-            _key: &str,
-            _reference: &str,
+            org_id: Uuid,
+            key: &str,
+            reference: &str,
         ) -> Result<(), String> {
+            let mut rows = self.writes.lock().unwrap();
+            let row = rows.get_mut(&(org_id, key.into())).ok_or("missing write")?;
+            row.compensation_reference = Some(reference.into());
+            row.compensation_in_progress = false;
             Ok(())
         }
     }
@@ -610,6 +690,98 @@ mod tests {
         assert_eq!(
             service.compensate(&actor, "idempotent-1").await,
             Ok("closed-with-comment".into())
+        );
+        assert_eq!(
+            service.compensate(&actor, "idempotent-1").await,
+            Ok("closed-with-comment".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn an_idempotency_key_cannot_be_reused_for_another_issue_payload() {
+        let journal = Arc::new(FakeJournal::default());
+        let github = Arc::new(FakeGitHub::default());
+        let service = GitHubIssueWrites::new(journal, github.clone());
+        let org_id = Uuid::new_v4();
+        let actor = reviewer(org_id);
+        let first = service
+            .dry_run(org_id, vec![issue_write("same-key")], Utc::now())
+            .await
+            .unwrap();
+        service.confirm(&actor, first.id, Utc::now()).await.unwrap();
+
+        let mut changed = issue_write("same-key");
+        changed.change = IssueChange::Create {
+            title: "Different finding".into(),
+            body: "Different details".into(),
+        };
+        let second = service
+            .dry_run(org_id, vec![changed], Utc::now())
+            .await
+            .unwrap();
+        assert_eq!(
+            service.confirm(&actor, second.id, Utc::now()).await,
+            Err(WriteError::IdempotencyConflict)
+        );
+        assert_eq!(*github.0.lock().unwrap(), ["same-key"]);
+    }
+
+    #[tokio::test]
+    async fn compensation_reservation_blocks_concurrent_replays() {
+        let store = FakeJournal::default();
+        let org_id = Uuid::new_v4();
+        let write = issue_write("compensate-key");
+        let plan = DryRun {
+            id: Uuid::new_v4(),
+            org_id,
+            writes: vec![write.clone()],
+            expires_at: Utc::now() + chrono::Duration::minutes(5),
+        };
+        store.save_dry_run(&plan).await.unwrap();
+        let journal = ConnectorWriteJournal {
+            idempotency_key: write.idempotency_key.clone(),
+            provider: "github".into(),
+            scope: "issues".into(),
+            authorization_reference: "installation-1".into(),
+            confirmed_by: "alice".into(),
+            dry_run_reference: plan.id.to_string(),
+            before: "absent".into(),
+            after: Some("created".into()),
+            compensation_reference: None,
+            expires_at: (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
+        };
+        store.begin(org_id, &journal, &write).await.unwrap();
+        store
+            .finish(org_id, "compensate-key", "created")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            store
+                .begin_compensation(org_id, "compensate-key")
+                .await
+                .unwrap(),
+            BeginCompensation::Reserved
+        );
+        assert_eq!(
+            store
+                .begin_compensation(org_id, "compensate-key")
+                .await
+                .unwrap(),
+            BeginCompensation::InProgress
+        );
+        store
+            .compensated(org_id, "compensate-key", "closed")
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .begin_compensation(org_id, "compensate-key")
+                .await
+                .unwrap(),
+            BeginCompensation::Completed {
+                reference: "closed".into()
+            }
         );
     }
 
