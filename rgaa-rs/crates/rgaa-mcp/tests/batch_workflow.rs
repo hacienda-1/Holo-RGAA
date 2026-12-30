@@ -194,7 +194,7 @@ async fn one_call_runs_the_campaign_and_a_failed_url_keeps_its_error_and_blocks_
     assert_eq!(result["score_executif"]["weights_version"], 1);
     assert_eq!(
         result["score_executif"]["notice"],
-        "indicateur interne, pas une déclaration de conformité ; score domaine = 100 × observed / (observed + issue), needs_review et unknown exclus"
+        "indicateur interne, pas une déclaration de conformité ; score domaine = 100 × observed / (observed + issue), needs_review, unknown et non applicable exclus"
     );
 
     // Each audit is readable through the ordinary audit store by its id.
