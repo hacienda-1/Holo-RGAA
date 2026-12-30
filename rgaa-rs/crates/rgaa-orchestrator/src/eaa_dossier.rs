@@ -241,6 +241,13 @@ where
                 mapping_status: requirement.technical_mapping_status.clone(),
                 mapping_references,
                 applicability,
+                outside_engine_evidence: if requirement.classification
+                    == rgaa_core::EaaRequirementClassification::OutOfEngine
+                {
+                    observation.map_or_else(Vec::new, |value| value.evidence.clone())
+                } else {
+                    Vec::new()
+                },
                 measurement,
                 exception: None,
             }
@@ -359,6 +366,7 @@ mod tests {
                     mapping_status: requirement.technical_mapping_status.clone(),
                     mapping_references: requirement.technical_mapping_references.clone(),
                     applicability: Some(applicability()),
+                    outside_engine_evidence: Vec::new(),
                     measurement: None,
                     exception: None,
                 })
@@ -541,6 +549,44 @@ mod tests {
             .requirements
             .iter()
             .any(|item| item.measurement.is_none()));
+    }
+
+    #[test]
+    fn dossier_conserve_les_preuves_hors_moteur_sans_inventer_de_resultat() {
+        let profile = EaaProfile::embedded().expect("profil embarqué valide");
+        let requirement = profile
+            .requirement
+            .iter()
+            .find(|item| {
+                item.classification == rgaa_core::EaaRequirementClassification::OutOfEngine
+            })
+            .expect("exigence hors moteur");
+        let evidence = rgaa_report::eaa::hashed_evidence_reference("inventaire", b"produit");
+
+        let assembly = assemble_eaa_dossier(
+            &profile,
+            context(),
+            Some(review(EaaApplicabilityStatus::Applicable)),
+            [(
+                requirement.id.clone(),
+                EaaRequirementObservation {
+                    applicability_review: Some(review(EaaApplicabilityStatus::Applicable)),
+                    outcome: None,
+                    mapping_references: vec!["control:inventory".into()],
+                    evidence: vec![evidence.clone()],
+                    technical_details: Vec::new(),
+                },
+            )],
+        )
+        .expect("observation valide");
+        let record = assembly
+            .dossier
+            .requirements
+            .iter()
+            .find(|item| item.requirement_id == requirement.id.to_string())
+            .expect("exigence dans le dossier");
+        assert_eq!(record.outside_engine_evidence, vec![evidence]);
+        assert!(record.measurement.is_none());
     }
 
     #[test]
