@@ -341,6 +341,45 @@ fn audit_domain_title(domain: rgaa_core::AuditDomain) -> &'static str {
     }
 }
 
+/// Two short rows per domain (≤ 80 columns): evaluated counts, then the unevaluated ones.
+fn domain_count_lines(observations: &[rgaa_core::DomainObservation]) -> Vec<String> {
+    use rgaa_core::{AuditDomain as D, DomainObservationState as S};
+    let mut lines = Vec::new();
+    for domain in [
+        D::A11y,
+        D::Seo,
+        D::Securite,
+        D::Delivrabilite,
+        D::Obsolescence,
+        D::Traceurs,
+        D::AssistantsIa,
+        D::Performance,
+        D::Rgesn,
+    ] {
+        let count = |state| {
+            observations
+                .iter()
+                .filter(|o| o.domain == domain && o.state == state)
+                .count()
+        };
+        if !observations.iter().any(|o| o.domain == domain) {
+            continue;
+        }
+        lines.push(format!(
+            "{}: observed {} | issue {}",
+            audit_domain_title(domain),
+            count(S::Observed),
+            count(S::Issue)
+        ));
+        lines.push(format!(
+            "  needs_review {} (non évalué) | unknown {} (non évalué)",
+            count(S::NeedsReview),
+            count(S::Unknown)
+        ));
+    }
+    lines
+}
+
 fn observation_state_label(state: rgaa_core::DomainObservationState) -> &'static str {
     match state {
         rgaa_core::DomainObservationState::NeedsReview
@@ -381,10 +420,21 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
         ..
     } = wizard;
     let area = frame.area();
+    // URL + score + passed/failed, then the domain counts: the summary needs its rows.
+    let summary_height = match &*step {
+        AuditStep::ResultsSummary { audit } => {
+            3 + domain_count_lines(&audit.domain_observations).len() as u16
+        }
+        _ => 0,
+    };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Fill(1),
+            if summary_height > 0 {
+                Constraint::Min(summary_height)
+            } else {
+                Constraint::Fill(1)
+            },
             Constraint::Length(5),
             Constraint::Fill(1),
         ])
@@ -469,37 +519,11 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
             } else {
                 lines.push(Line::from(label));
             }
-            if !audit.domain_observations.is_empty() {
-                for domain in [
-                    rgaa_core::AuditDomain::A11y,
-                    rgaa_core::AuditDomain::Seo,
-                    rgaa_core::AuditDomain::Securite,
-                    rgaa_core::AuditDomain::Delivrabilite,
-                    rgaa_core::AuditDomain::Obsolescence,
-                    rgaa_core::AuditDomain::Traceurs,
-                    rgaa_core::AuditDomain::AssistantsIa,
-                    rgaa_core::AuditDomain::Performance,
-                    rgaa_core::AuditDomain::Rgesn,
-                ] {
-                    let group: Vec<_> = audit
-                        .domain_observations
-                        .iter()
-                        .filter(|observation| observation.domain == domain)
-                        .collect();
-                    if group.is_empty() {
-                        continue;
-                    }
-                    let count = |state| group.iter().filter(|o| o.state == state).count();
-                    lines.push(Line::from(format!(
-                        "{}: observed {} | issue {} | needs_review {} (non évalué) | unknown {} (non évalué)",
-                        audit_domain_title(domain),
-                        count(rgaa_core::DomainObservationState::Observed),
-                        count(rgaa_core::DomainObservationState::Issue),
-                        count(rgaa_core::DomainObservationState::NeedsReview),
-                        count(rgaa_core::DomainObservationState::Unknown),
-                    )));
-                }
-            }
+            lines.extend(
+                domain_count_lines(&audit.domain_observations)
+                    .into_iter()
+                    .map(Line::from),
+            );
             frame.render_widget(Paragraph::new(Text::from(lines)).fg(color), chunks[0]);
 
             if !audit.pages.is_empty() || !audit.site_criteria.is_empty() {
@@ -660,5 +684,48 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
                 .split(chunks[1])[0];
             frame.render_widget(Paragraph::new(Text::from(lines)), inner);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn domain_counts_fit_in_80_columns() {
+        let observation = |domain, state| rgaa_core::DomainObservation {
+            domain,
+            subject_url: "https://a.test/".into(),
+            source: "s".into(),
+            state,
+            detail: serde_json::Value::Null,
+            observed_at: String::new(),
+            complete: true,
+            evidence_sha256: None,
+        };
+        let observations: Vec<_> = (0..1000)
+            .flat_map(|_| {
+                [
+                    rgaa_core::DomainObservationState::Observed,
+                    rgaa_core::DomainObservationState::Issue,
+                    rgaa_core::DomainObservationState::NeedsReview,
+                    rgaa_core::DomainObservationState::Unknown,
+                ]
+            })
+            .flat_map(|state| {
+                [
+                    observation(rgaa_core::AuditDomain::Seo, state),
+                    observation(rgaa_core::AuditDomain::AssistantsIa, state),
+                ]
+            })
+            .collect();
+        let lines = domain_count_lines(&observations);
+        assert_eq!(lines.len(), 4);
+        assert!(
+            lines.iter().all(|line| line.chars().count() <= 80),
+            "{lines:?}"
+        );
+        assert!(lines[1].contains("needs_review 1000 (non évalué)"));
+        assert!(lines[1].contains("unknown 1000 (non évalué)"));
     }
 }
