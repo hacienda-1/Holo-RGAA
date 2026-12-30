@@ -1556,7 +1556,9 @@ mod tests {
         let hash = bundle.empreinte_bundle.as_deref().unwrap();
         let report = format!("Site : https://client.test/\nBundle : {hash}");
         let proof = format!("sha256:{}", "a".repeat(64));
-        assert!(verify_report_bundle(&value, "audit-1", &[proof.clone()], &report).is_ok());
+        assert!(
+            verify_report_bundle(&value, "audit-1", std::slice::from_ref(&proof), &report).is_ok()
+        );
         let wrong_fingerprint = report.replace(hash, "sha256:foreign");
         assert!(verify_report_bundle(&value, "audit-1", &[proof], &wrong_fingerprint).is_err());
         assert!(
