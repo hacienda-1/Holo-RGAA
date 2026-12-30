@@ -77,6 +77,7 @@ fn state_with_storage(storage: Arc<dyn rgaa_storage::Storage>) -> AppState {
             Arc::new(LicenseGate::unrestricted()),
         ),
         eaa_retention_days: None,
+        connector_writes: None,
     }
 }
 

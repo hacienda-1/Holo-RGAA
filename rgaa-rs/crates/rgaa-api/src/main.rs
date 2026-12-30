@@ -145,6 +145,7 @@ async fn run() -> anyhow::Result<()> {
         storage,
         batches,
         eaa_retention_days,
+        connector_writes: None,
     };
 
     spawn_retention_job(postgres);

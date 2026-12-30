@@ -1,0 +1,674 @@
+//! Controlled GitHub issue writes (#1054).
+//!
+//! The service deliberately depends on a journal and a GitHub adapter: the
+//! application supplies tenant-scoped durable storage and a short-lived App
+//! installation token, while tests can exercise the whole decision flow with
+//! fakes and no network access.
+
+use crate::reviewer::Reviewer;
+use crate::{routes::AuthContext, AppState};
+use async_trait::async_trait;
+use axum::{
+    extract::{Extension, Path, State},
+    http::StatusCode,
+    Json,
+};
+use chrono::{DateTime, Utc};
+use rgaa_core::{ConnectorWriteJournal, MAX_CONNECTOR_WRITE_BATCH_SIZE};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use thiserror::Error;
+use uuid::Uuid;
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct DryRunRequest {
+    writes: Vec<IssueWrite>,
+}
+
+pub(crate) async fn dry_run(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Json(input): Json<DryRunRequest>,
+) -> Result<Json<DryRun>, StatusCode> {
+    let service = state
+        .connector_writes
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    service
+        .dry_run(auth.org_id, input.writes, Utc::now())
+        .await
+        .map(Json)
+        .map_err(status_for)
+}
+
+pub(crate) async fn confirm(
+    State(state): State<AppState>,
+    Extension(reviewer): Extension<Reviewer>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<String>>, StatusCode> {
+    let service = state
+        .connector_writes
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    service
+        .confirm(&reviewer, id, Utc::now())
+        .await
+        .map(Json)
+        .map_err(status_for)
+}
+
+fn status_for(error: WriteError) -> StatusCode {
+    match error {
+        WriteError::InvalidBatch | WriteError::DuplicateKey | WriteError::InvalidWrite => {
+            StatusCode::BAD_REQUEST
+        }
+        WriteError::InvalidDryRun | WriteError::ForeignReviewer | WriteError::ForeignAccount => {
+            StatusCode::NOT_FOUND
+        }
+        WriteError::GitHub(_) => StatusCode::BAD_GATEWAY,
+        WriteError::Journal(_) => StatusCode::SERVICE_UNAVAILABLE,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum IssueChange {
+    Create {
+        title: String,
+        body: String,
+    },
+    Update {
+        issue_number: u64,
+        title: Option<String>,
+        body: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IssueWrite {
+    pub idempotency_key: String,
+    pub compte_id: Uuid,
+    pub repository: String,
+    pub change: IssueChange,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DryRun {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub writes: Vec<IssueWrite>,
+    pub expires_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BeginWrite {
+    Reserved,
+    InProgress,
+    Completed { after: String },
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum WriteError {
+    #[error("lot vide ou supérieur à 50 écritures")]
+    InvalidBatch,
+    #[error("clé d’idempotence vide ou dupliquée")]
+    DuplicateKey,
+    #[error("dry-run inconnu, expiré ou non confirmé")]
+    InvalidDryRun,
+    #[error("relecteur d’une autre organisation")]
+    ForeignReviewer,
+    #[error("compte client absent ou étranger à l’organisation")]
+    ForeignAccount,
+    #[error("écriture GitHub invalide")]
+    InvalidWrite,
+    #[error("écriture GitHub refusée: {0}")]
+    GitHub(String),
+    #[error("journal connecteur indisponible: {0}")]
+    Journal(String),
+}
+
+pub struct GitHubAppGrant {
+    pub installation_reference: String,
+    pub expires_at: DateTime<Utc>,
+    token: String,
+}
+
+impl GitHubAppGrant {
+    pub fn new(installation_reference: String, expires_at: DateTime<Utc>, token: String) -> Self {
+        Self {
+            installation_reference,
+            expires_at,
+            token,
+        }
+    }
+
+    /// The adapter uses this token only in the authenticated GitHub request.
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+}
+
+#[async_trait]
+pub trait GitHubIssueClient: Send + Sync {
+    /// Must resolve the tenant's installation and reject repositories outside it.
+    async fn grant(
+        &self,
+        org_id: Uuid,
+        compte_id: Uuid,
+        repository: &str,
+    ) -> Result<GitHubAppGrant, String>;
+    async fn snapshot(&self, grant: &GitHubAppGrant, write: &IssueWrite) -> Result<String, String>;
+    async fn apply(
+        &self,
+        grant: &GitHubAppGrant,
+        write: &IssueWrite,
+        idempotency_key: &str,
+    ) -> Result<String, String>;
+    async fn compensate(
+        &self,
+        grant: &GitHubAppGrant,
+        journal: &ConnectorWriteJournal,
+    ) -> Result<String, String>;
+    async fn revoke(&self, grant: GitHubAppGrant) -> Result<(), String>;
+}
+
+#[async_trait]
+pub trait ConnectorWriteJournalStore: Send + Sync {
+    /// Must use the tenant boundary and hide a foreign account as absent.
+    async fn account_belongs_to_org(&self, org_id: Uuid, compte_id: Uuid) -> Result<bool, String>;
+    async fn save_dry_run(&self, plan: &DryRun) -> Result<(), String>;
+    async fn load_dry_run(&self, org_id: Uuid, id: Uuid) -> Result<Option<DryRun>, String>;
+    /// Atomically reserve a key scoped by organization and persist `before` before any write.
+    async fn begin(
+        &self,
+        org_id: Uuid,
+        journal: &ConnectorWriteJournal,
+    ) -> Result<BeginWrite, String>;
+    async fn finish(&self, org_id: Uuid, key: &str, after: &str) -> Result<(), String>;
+    async fn load_write(
+        &self,
+        org_id: Uuid,
+        key: &str,
+    ) -> Result<Option<(IssueWrite, ConnectorWriteJournal)>, String>;
+    async fn compensated(&self, org_id: Uuid, key: &str, reference: &str) -> Result<(), String>;
+}
+
+pub struct GitHubIssueWrites {
+    journal: Arc<dyn ConnectorWriteJournalStore>,
+    github: Arc<dyn GitHubIssueClient>,
+}
+
+impl GitHubIssueWrites {
+    pub fn new(
+        journal: Arc<dyn ConnectorWriteJournalStore>,
+        github: Arc<dyn GitHubIssueClient>,
+    ) -> Self {
+        Self { journal, github }
+    }
+
+    /// Persist a preview only; this method has no GitHub write path.
+    pub async fn dry_run(
+        &self,
+        org_id: Uuid,
+        writes: Vec<IssueWrite>,
+        now: DateTime<Utc>,
+    ) -> Result<DryRun, WriteError> {
+        validate_writes(&writes)?;
+        for write in &writes {
+            if !self
+                .journal
+                .account_belongs_to_org(org_id, write.compte_id)
+                .await
+                .map_err(WriteError::Journal)?
+            {
+                return Err(WriteError::ForeignAccount);
+            }
+        }
+        let plan = DryRun {
+            id: Uuid::new_v4(),
+            org_id,
+            writes,
+            expires_at: now + chrono::Duration::minutes(15),
+        };
+        self.journal
+            .save_dry_run(&plan)
+            .await
+            .map_err(WriteError::Journal)?;
+        Ok(plan)
+    }
+
+    /// A `Reviewer` can only be constructed by the authenticated review session middleware.
+    pub(crate) async fn confirm(
+        &self,
+        reviewer: &Reviewer,
+        dry_run_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<String>, WriteError> {
+        let plan = self
+            .journal
+            .load_dry_run(reviewer.org_id, dry_run_id)
+            .await
+            .map_err(WriteError::Journal)?
+            .ok_or(WriteError::InvalidDryRun)?;
+        if plan.org_id != reviewer.org_id {
+            return Err(WriteError::ForeignReviewer);
+        }
+        if plan.expires_at <= now {
+            return Err(WriteError::InvalidDryRun);
+        }
+
+        let mut results = Vec::with_capacity(plan.writes.len());
+        for write in &plan.writes {
+            let grant = self
+                .github
+                .grant(reviewer.org_id, write.compte_id, &write.repository)
+                .await
+                .map_err(WriteError::GitHub)?;
+            if grant.expires_at <= now {
+                let _ = self.github.revoke(grant).await;
+                return Err(WriteError::GitHub("grant GitHub déjà expiré".into()));
+            }
+            let operation = async {
+                let before = self
+                    .github
+                    .snapshot(&grant, write)
+                    .await
+                    .map_err(WriteError::GitHub)?;
+                let journal = ConnectorWriteJournal {
+                    idempotency_key: write.idempotency_key.clone(),
+                    provider: "github".into(),
+                    scope: "issues".into(),
+                    authorization_reference: grant.installation_reference.clone(),
+                    confirmed_by: format!("{}:{}", reviewer.id, reviewer.email),
+                    dry_run_reference: plan.id.to_string(),
+                    before,
+                    after: None,
+                    compensation_reference: None,
+                    expires_at: grant.expires_at.to_rfc3339(),
+                };
+                journal
+                    .validate()
+                    .map_err(|err| WriteError::Journal(err.to_string()))?;
+                match self
+                    .journal
+                    .begin(reviewer.org_id, &journal)
+                    .await
+                    .map_err(WriteError::Journal)?
+                {
+                    BeginWrite::Completed { after } => Ok(after),
+                    BeginWrite::InProgress => Err(WriteError::Journal(
+                        "clé déjà réservée, reprise à vérifier".into(),
+                    )),
+                    BeginWrite::Reserved => {
+                        let after = self
+                            .github
+                            .apply(&grant, write, &write.idempotency_key)
+                            .await
+                            .map_err(WriteError::GitHub)?;
+                        self.journal
+                            .finish(reviewer.org_id, &write.idempotency_key, &after)
+                            .await
+                            .map_err(WriteError::Journal)?;
+                        Ok(after)
+                    }
+                }
+            }
+            .await;
+            let revoked = self.github.revoke(grant).await.map_err(WriteError::GitHub);
+            results.push(operation?);
+            revoked?;
+        }
+        Ok(results)
+    }
+
+    /// Compensation follows the v1 issue rule: close it and leave a comment.
+    pub(crate) async fn compensate(
+        &self,
+        reviewer: &Reviewer,
+        key: &str,
+    ) -> Result<String, WriteError> {
+        let (write, journal) = self
+            .journal
+            .load_write(reviewer.org_id, key)
+            .await
+            .map_err(WriteError::Journal)?
+            .ok_or(WriteError::InvalidDryRun)?;
+        if journal.after.is_none() {
+            return Err(WriteError::InvalidDryRun);
+        }
+        if let Some(reference) = journal.compensation_reference {
+            return Ok(reference);
+        }
+        let grant = self
+            .github
+            .grant(reviewer.org_id, write.compte_id, &write.repository)
+            .await
+            .map_err(WriteError::GitHub)?;
+        let result = self.github.compensate(&grant, &journal).await;
+        let revoked = self.github.revoke(grant).await;
+        let reference = result.map_err(WriteError::GitHub)?;
+        revoked.map_err(WriteError::GitHub)?;
+        self.journal
+            .compensated(reviewer.org_id, key, &reference)
+            .await
+            .map_err(WriteError::Journal)?;
+        Ok(reference)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct CompensateRequest {
+    idempotency_key: String,
+}
+
+pub(crate) async fn compensate(
+    State(state): State<AppState>,
+    Extension(reviewer): Extension<Reviewer>,
+    Json(input): Json<CompensateRequest>,
+) -> Result<Json<String>, StatusCode> {
+    let service = state
+        .connector_writes
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    service
+        .compensate(&reviewer, &input.idempotency_key)
+        .await
+        .map(Json)
+        .map_err(status_for)
+}
+
+fn validate_writes(writes: &[IssueWrite]) -> Result<(), WriteError> {
+    if writes.is_empty() || writes.len() > MAX_CONNECTOR_WRITE_BATCH_SIZE {
+        return Err(WriteError::InvalidBatch);
+    }
+    let mut keys = std::collections::HashSet::with_capacity(writes.len());
+    for write in writes {
+        if write.idempotency_key.trim().is_empty()
+            || !valid_repository(&write.repository)
+            || match &write.change {
+                IssueChange::Create { title, .. } => title.trim().is_empty(),
+                IssueChange::Update {
+                    issue_number,
+                    title,
+                    body,
+                } => {
+                    *issue_number == 0
+                        || (title.is_none() && body.is_none())
+                        || title.as_ref().is_some_and(|title| title.trim().is_empty())
+                }
+            }
+        {
+            return Err(WriteError::InvalidWrite);
+        }
+        if !keys.insert(write.idempotency_key.as_str()) {
+            return Err(WriteError::DuplicateKey);
+        }
+    }
+    Ok(())
+}
+
+fn valid_repository(repository: &str) -> bool {
+    let Some((owner, repo)) = repository.split_once('/') else {
+        return false;
+    };
+    !owner.is_empty()
+        && !repo.is_empty()
+        && !repo.contains('/')
+        && [owner, repo].iter().all(|part| {
+            part.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+            })
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{collections::HashMap, sync::Mutex};
+
+    #[derive(Default)]
+    struct FakeJournal {
+        plans: Mutex<HashMap<(Uuid, Uuid), DryRun>>,
+        writes: Mutex<HashMap<(Uuid, String), Option<String>>>,
+    }
+
+    #[async_trait]
+    impl ConnectorWriteJournalStore for FakeJournal {
+        async fn account_belongs_to_org(
+            &self,
+            _org_id: Uuid,
+            compte_id: Uuid,
+        ) -> Result<bool, String> {
+            Ok(compte_id.is_nil())
+        }
+
+        async fn save_dry_run(&self, plan: &DryRun) -> Result<(), String> {
+            self.plans
+                .lock()
+                .unwrap()
+                .insert((plan.org_id, plan.id), plan.clone());
+            Ok(())
+        }
+
+        async fn load_dry_run(&self, org_id: Uuid, id: Uuid) -> Result<Option<DryRun>, String> {
+            Ok(self.plans.lock().unwrap().get(&(org_id, id)).cloned())
+        }
+
+        async fn begin(
+            &self,
+            org_id: Uuid,
+            journal: &ConnectorWriteJournal,
+        ) -> Result<BeginWrite, String> {
+            let mut rows = self.writes.lock().unwrap();
+            let key = (org_id, journal.idempotency_key.clone());
+            if let Some(Some(after)) = rows.get(&key) {
+                return Ok(BeginWrite::Completed {
+                    after: after.clone(),
+                });
+            }
+            if rows.contains_key(&key) {
+                return Ok(BeginWrite::InProgress);
+            }
+            rows.insert(key, None);
+            Ok(BeginWrite::Reserved)
+        }
+
+        async fn finish(&self, org_id: Uuid, key: &str, after: &str) -> Result<(), String> {
+            self.writes
+                .lock()
+                .unwrap()
+                .insert((org_id, key.into()), Some(after.into()));
+            Ok(())
+        }
+
+        async fn load_write(
+            &self,
+            org_id: Uuid,
+            key: &str,
+        ) -> Result<Option<(IssueWrite, ConnectorWriteJournal)>, String> {
+            let after = self
+                .writes
+                .lock()
+                .unwrap()
+                .get(&(org_id, key.into()))
+                .cloned()
+                .flatten();
+            Ok(after.map(|after| {
+                (
+                    issue_write(key),
+                    ConnectorWriteJournal {
+                        idempotency_key: key.into(),
+                        provider: "github".into(),
+                        scope: "issues".into(),
+                        authorization_reference: "installation-1".into(),
+                        confirmed_by: "alice".into(),
+                        dry_run_reference: "dry-1".into(),
+                        before: "absent".into(),
+                        after: Some(after),
+                        compensation_reference: None,
+                        expires_at: (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
+                    },
+                )
+            }))
+        }
+
+        async fn compensated(
+            &self,
+            _org_id: Uuid,
+            _key: &str,
+            _reference: &str,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeGitHub(Mutex<Vec<String>>);
+
+    #[async_trait]
+    impl GitHubIssueClient for FakeGitHub {
+        async fn grant(
+            &self,
+            _org_id: Uuid,
+            _compte_id: Uuid,
+            _repository: &str,
+        ) -> Result<GitHubAppGrant, String> {
+            Ok(GitHubAppGrant::new(
+                "installation-1".into(),
+                Utc::now() + chrono::Duration::minutes(5),
+                "short-lived-test-token".into(),
+            ))
+        }
+
+        async fn snapshot(
+            &self,
+            _grant: &GitHubAppGrant,
+            _write: &IssueWrite,
+        ) -> Result<String, String> {
+            Ok("absent".into())
+        }
+
+        async fn apply(
+            &self,
+            _grant: &GitHubAppGrant,
+            _write: &IssueWrite,
+            key: &str,
+        ) -> Result<String, String> {
+            self.0.lock().unwrap().push(key.into());
+            Ok("https://github.test/issues/41".into())
+        }
+
+        async fn compensate(
+            &self,
+            _grant: &GitHubAppGrant,
+            _journal: &ConnectorWriteJournal,
+        ) -> Result<String, String> {
+            Ok("closed-with-comment".into())
+        }
+
+        async fn revoke(&self, _grant: GitHubAppGrant) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn issue_write(key: &str) -> IssueWrite {
+        IssueWrite {
+            idempotency_key: key.into(),
+            compte_id: Uuid::nil(),
+            repository: "owner/repo".into(),
+            change: IssueChange::Create {
+                title: "Finding title".into(),
+                body: "Finding details".into(),
+            },
+        }
+    }
+
+    fn reviewer(org_id: Uuid) -> Reviewer {
+        Reviewer {
+            org_id,
+            id: Uuid::new_v4(),
+            email: "alice@example.test".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn dry_run_is_side_effect_free_and_confirmation_is_idempotent() {
+        let journal = Arc::new(FakeJournal::default());
+        let github = Arc::new(FakeGitHub::default());
+        let service = GitHubIssueWrites::new(journal, github.clone());
+        let org_id = Uuid::new_v4();
+        let plan = service
+            .dry_run(org_id, vec![issue_write("idempotent-1")], Utc::now())
+            .await
+            .unwrap();
+        assert!(github.0.lock().unwrap().is_empty());
+
+        let actor = reviewer(org_id);
+        let first = service.confirm(&actor, plan.id, Utc::now()).await.unwrap();
+        let replay = service.confirm(&actor, plan.id, Utc::now()).await.unwrap();
+        assert_eq!(first, replay);
+        assert_eq!(*github.0.lock().unwrap(), ["idempotent-1"]);
+        assert_eq!(
+            service.compensate(&actor, "idempotent-1").await,
+            Ok("closed-with-comment".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_foreign_reviewer_cannot_confirm_another_tenants_dry_run() {
+        let journal = Arc::new(FakeJournal::default());
+        let github = Arc::new(FakeGitHub::default());
+        let service = GitHubIssueWrites::new(journal, github.clone());
+        let plan = service
+            .dry_run(
+                Uuid::new_v4(),
+                vec![issue_write("idempotent-1")],
+                Utc::now(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            service
+                .confirm(&reviewer(Uuid::new_v4()), plan.id, Utc::now())
+                .await,
+            Err(WriteError::InvalidDryRun)
+        );
+        assert!(github.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_foreign_account_cannot_be_added_to_a_dry_run() {
+        let service = GitHubIssueWrites::new(
+            Arc::new(FakeJournal::default()),
+            Arc::new(FakeGitHub::default()),
+        );
+        let mut write = issue_write("foreign-account");
+        write.compte_id = Uuid::new_v4();
+
+        assert_eq!(
+            service
+                .dry_run(Uuid::new_v4(), vec![write], Utc::now())
+                .await,
+            Err(WriteError::ForeignAccount)
+        );
+    }
+
+    #[test]
+    fn batches_reject_empty_duplicate_and_oversized_writes() {
+        assert_eq!(validate_writes(&[]), Err(WriteError::InvalidBatch));
+        assert_eq!(
+            validate_writes(&[issue_write("same"), issue_write("same")]),
+            Err(WriteError::DuplicateKey)
+        );
+        let writes = (0..=MAX_CONNECTOR_WRITE_BATCH_SIZE)
+            .map(|n| issue_write(&n.to_string()))
+            .collect::<Vec<_>>();
+        assert_eq!(validate_writes(&writes), Err(WriteError::InvalidBatch));
+        let mut invalid_repository = issue_write("repo-check");
+        invalid_repository.repository = "owner/repo/other".into();
+        assert_eq!(
+            validate_writes(&[invalid_repository]),
+            Err(WriteError::InvalidWrite)
+        );
+    }
+}

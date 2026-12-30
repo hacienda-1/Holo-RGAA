@@ -160,6 +160,7 @@ async fn a_role_without_bypassrls_only_reads_its_own_organization_through_the_ap
             Arc::new(LicenseGate::unrestricted()),
         ),
         eaa_retention_days: None,
+        connector_writes: None,
     };
     let app = build_app_with_api_keys(
         state,
