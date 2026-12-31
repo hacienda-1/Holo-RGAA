@@ -132,6 +132,10 @@ pub struct ReviewDecision {
     /// Set when the decision was carried to a later pass: the pass it was first taken on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carried_from: Option<String>,
+    /// Set when this decision contests an earlier one: the signature of the contested
+    /// decision, which stays in the journal untouched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contests: Option<String>,
     /// The decision itself; author and date are those of the original review.
     pub event: ReviewEvent,
 }
@@ -166,6 +170,7 @@ impl ReviewDecision {
             business_impact: None,
             geste: Some(geste),
             carried_from: None,
+            contests: None,
             event,
         })
     }
@@ -183,6 +188,9 @@ impl ReviewDecision {
         // Appended only when set, so that older signatures stay valid.
         if let Some(geste) = self.geste {
             payload.extend(serde_json::to_vec(&geste).expect("a unit variant is serializable"));
+        }
+        if let Some(contests) = &self.contests {
+            payload.extend(contests.as_bytes());
         }
         payload
     }
@@ -211,6 +219,29 @@ impl ReviewDecision {
                 .ct_eq(signature.as_bytes()),
         )
     }
+
+    /// Contests this decision: a new decision on the same target, evidence and version, by
+    /// the author of `event`, pointing at this one. The contested decision is not modified and
+    /// stays in the journal. `None` when this decision is unsigned (nothing to point at), or
+    /// when `event` has no author or no reason. The result is unsigned: the reviewer signs it.
+    pub fn contest(&self, event: ReviewEvent) -> Option<Self> {
+        if event.author.trim().is_empty() || event.reason.trim().is_empty() {
+            return None;
+        }
+        Some(Self {
+            target: self.target.clone(),
+            account: Some(event.author.clone()),
+            evidence_digest: self.evidence_digest.clone(),
+            control_version: self.control_version.clone(),
+            signature: None,
+            business_impact: None,
+            geste: None,
+            carried_from: None,
+            contests: Some(self.signature.clone()?),
+            event,
+        })
+    }
+
     /// Reads an existing event as a decision on an RGAA criterion, with no
     /// fingerprint and no version: it can never be carried forward.
     pub fn from_legacy(criterion_id: &str, event: ReviewEvent) -> Self {
@@ -226,6 +257,7 @@ impl ReviewDecision {
             business_impact: None,
             geste: None,
             carried_from: None,
+            contests: None,
             event,
         }
     }
@@ -255,6 +287,15 @@ impl ReviewDecision {
     }
 }
 
+/// Every decision on `target`, in journal order: a contested decision is listed before the
+/// decision that contests it, and none is dropped.
+pub fn decision_history<'a>(
+    journal: &'a [ReviewDecision],
+    target: &ReviewTarget,
+) -> Vec<&'a ReviewDecision> {
+    journal.iter().filter(|d| &d.target == target).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,6 +321,7 @@ mod tests {
             business_impact: None,
             geste: None,
             carried_from: None,
+            contests: None,
             event: event(),
         }
     }
@@ -400,6 +442,69 @@ mod tests {
         assert_eq!(stored.target, control());
         assert_eq!(stored.geste, None);
         assert!(stored.verify_signature(&ReviewSigningKey::new(b"reviewer-secret".to_vec())));
+        Ok(())
+    }
+
+    #[test]
+    fn a_contestation_keeps_both_decisions_with_author_date_and_reason() {
+        let key = ReviewSigningKey::new(b"reviewer-secret".to_vec());
+        let first = decision(control()).sign(&key);
+        let new_event = ReviewEvent {
+            status: CriterionStatus::Fail,
+            author: "second@agence.test".to_string(),
+            reviewed_at: "2026-10-08T09:00:00Z".to_string(),
+            reason: "l'alternative est absente en mobile".to_string(),
+            ..event()
+        };
+        let contesting = first.contest(new_event).expect("contested").sign(&key);
+        assert_eq!(contesting.contests, first.signature);
+        assert!(contesting.verify_signature(&key));
+        // Pointing at another decision changes the signature.
+        let mut redirected = contesting.clone();
+        redirected.contests = Some("autre".to_string());
+        assert!(!redirected.verify_signature(&key));
+
+        let journal = vec![first.clone(), contesting.clone()];
+        let history = decision_history(&journal, &control());
+        assert_eq!(history, vec![&first, &contesting]);
+        assert_eq!(history[0].event.status, CriterionStatus::Pass);
+        assert_eq!(history[0].event.author, "auditrice");
+        assert_eq!(history[1].event.author, "second@agence.test");
+        assert_eq!(history[1].event.reviewed_at, "2026-10-08T09:00:00Z");
+        assert!(decision_history(
+            &journal,
+            &ReviewTarget::Deliverable {
+                deliverable_id: "x".to_string()
+            }
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn a_contestation_needs_a_signed_decision_an_author_and_a_reason() {
+        let key = ReviewSigningKey::new(b"reviewer-secret".to_vec());
+        let signed = decision(control()).sign(&key);
+        let blank = |reason: &str, author: &str| ReviewEvent {
+            reason: reason.to_string(),
+            author: author.to_string(),
+            ..event()
+        };
+        assert!(signed.contest(blank("  ", "a@agence.test")).is_none());
+        assert!(signed.contest(blank("motif", " ")).is_none());
+        assert!(decision(control())
+            .contest(blank("motif", "a@agence.test"))
+            .is_none());
+        assert!(signed.contest(blank("motif", "a@agence.test")).is_some());
+    }
+
+    #[test]
+    fn a_decision_stored_before_contestation_still_reads_and_verifies() -> serde_json::Result<()> {
+        // Same record as `a_decision_stored_before_page_and_gesture_still_verifies`.
+        let json = r#"{"target":{"kind":"control","control_id":"ctl-1"},"account":"relectrice@agence.test","evidence_digest":"sha256:aa","control_version":"v1","signature":"05a5b6810f43e3c0cd54b5e4eb50c146a1c38a0bd7fe4a6121d8cb72d7a23ee2","event":{"status":"pass","author":"auditrice","reviewed_at":"2026-10-07T10:00:00Z","reason":"alternative présente"}}"#;
+        let stored: ReviewDecision = serde_json::from_str(json)?;
+        assert_eq!(stored.contests, None);
+        assert!(stored.verify_signature(&ReviewSigningKey::new(b"reviewer-secret".to_vec())));
+        assert!(!serde_json::to_string(&stored)?.contains("contests"));
         Ok(())
     }
 }

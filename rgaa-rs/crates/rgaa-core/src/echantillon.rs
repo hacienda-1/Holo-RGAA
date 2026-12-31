@@ -169,6 +169,7 @@ pub fn decider_echantillon(
         business_impact: None,
         geste: None,
         carried_from: None,
+        contests: None,
         event: ReviewEvent {
             status: CriterionStatus::Pass,
             author: par.to_owned(),
