@@ -44,6 +44,7 @@ export type RgaaToolName =
   | "compte.creer_compte_client"
   | "compte.get_compte_client"
   | "compte.importer_comptes_clients"
+  | "compte.importer_piece"
   | "compte.list_comptes_clients"
   | "compte.opportunites_compte_client"
   | "compte.proposer_levier"
@@ -60,6 +61,11 @@ export type RgaaToolName =
   | "compte_proposer_levier"
   | "compte_proposer_recherche"
   | "depot.source_map"
+  | "dossier.creer"
+  | "dossier.journal"
+  | "dossier.lister"
+  | "dossier.noter_arbitrage"
+  | "dossier.rattacher_audit"
   | "eaa.get_profile"
   | "eaa.get_requirement"
   | "get_audit_result"
@@ -158,7 +164,7 @@ export type CrawlConfigInput = {
   "plugins"?: Array<string>;
 };
 
-export type AuditDomain = "a11y" | "seo" | "securite" | "delivrabilite" | "obsolescence" | "traceurs" | "assistants_ia" | "performance" | "rgesn";
+export type AuditDomain = "a11y" | "seo" | "securite" | "delivrabilite" | "obsolescence" | "traceurs" | "assistants_ia" | "performance" | "rgesn" | "contenu";
 
 /**
  * Run an RGAA audit on a URL using the orchestrator pipeline. `audit_type` selects the scope: rapide (25 criteria), complementaire (50) or complet (106, the default). `timeout_ms` sets the maximum duration for crawling and auditing (positive integer; default: 600000 ms / 10 minutes; maximum: 86400000 ms / 24 hours). Only in-scope criteria are evaluated — a rapide audit makes no LLM call for the other 81. Returns a summary (audit_id, audit_type, taux_global, etat_conformite), sampled_page_urls, and `stored`: when true the full result can be read back with `get_audit_result` using `audit_id`; when false, `storage_error` says why it was not saved. A rapide audit never yields a conformity declaration. IMPORTANT: This returns a summary only — for per-criterion details with evidence, use the `analyze` tool on URLs from sampled_page_urls.
@@ -649,6 +655,18 @@ export type Compte_ImporterComptesClientsArguments = {
 };
 
 /**
+ * Importer une pièce (PDF, document bureautique, image) du répertoire d'import dans un dossier de mission : type réel vérifié, taille limitée, exécutables et macros refusés, empreinte SHA-256, doublon détecté, nouvelle version sans écraser la précédente. La pièce reste une référence non analysée tant qu'aucun contrôle n'a tourné et ne compte jamais comme vérifiée à l'import.
+ */
+export type Compte_ImporterPieceArguments = {
+  /** Identifiant du dossier de mission qui reçoit la pièce. */
+  "dossier_id": string;
+  /** Chemin du fichier, sous le répertoire d'import configuré. */
+  "chemin": string;
+  /** Description donnée par l'auditeur (facultative). */
+  "description"?: string | null;
+};
+
+/**
  * List agency accounts with bounded pagination; includes status and follow-up end date.
  */
 export type Compte_ListComptesClientsArguments = {
@@ -829,6 +847,65 @@ export type Depot_SourceMapArguments = {
   /** Root directory of the project sources. The scan never leaves it. */
   "source_root": string;
   "findings": Array<SourceMapFindingInput>;
+};
+
+/**
+ * Create a mission dossier (client, site, authorised scope) at the `cadrage` stage and return it with its `id`: the durable, resumable record that audits and human decisions are attached to. `referentiel_version` defaults to RGAA 4.1.2; `declared_actor` is free text declared by the caller, never an authenticated identity. Local storage only for now.
+ */
+export type Dossier_CreerArguments = {
+  /** Entité cliente. */
+  "client": string;
+  /** Site ou service audité. */
+  "site": string;
+  /** Périmètre que le client a autorisé. */
+  "perimetre": string;
+  /** Défaut : `RGAA 4.1.2`. */
+  "referentiel_version"?: string | null;
+  /** Version du moteur. Défaut : la version de ce serveur MCP. */
+  "moteur_version"?: string | null;
+  /** Qui crée le dossier, tel que l'appelant le déclare (texte libre, non authentifié). */
+  "declared_actor"?: string | null;
+};
+
+/**
+ * Read a dossier to resume it: the dossier (current stage, versions), its audit snapshots and its full event journal, oldest first (creation, stage changes, snapshots linked, decisions with actor, reason and evidence). Local storage only for now.
+ */
+export type Dossier_JournalArguments = {
+  "dossier_id": string;
+};
+
+/**
+ * List mission dossiers, most recently updated first (limit clamped to 1..=200), to resume one after a restart. Local storage only for now.
+ */
+export type Dossier_ListerArguments = {
+  /** Borné à 1..=200. Les dossiers modifiés le plus récemment d'abord. */
+  "limit"?: number;
+};
+
+/**
+ * Record a HUMAN decision in a dossier's append-only journal. `declared_actor`, `reason` and `evidence_ref` are all required: a model never records a decision on a person's behalf, and a decision without evidence is refused. `declared_actor` is free text declared by the caller, not an authenticated identity. A `detail` key naming a cookie or session secret is refused. Local storage only for now.
+ */
+export type Dossier_NoterArbitrageArguments = {
+  "dossier_id": string;
+  /** Qui décide, tel que l'appelant le déclare (texte libre, non authentifié). */
+  "declared_actor": string;
+  /** Justification de la décision. */
+  "reason": string;
+  /** Référence de la preuve (par exemple `audit-1#contraste`). */
+  "evidence_ref": string;
+  /** Détail structuré. Une clé qui nomme un cookie ou un secret de session est refusée. */
+  "detail"?: unknown;
+};
+
+/**
+ * Attach a stored audit (`audit_id`) to a dossier as a snapshot, so a re-audit is a second snapshot of the same dossier. The audit itself is referenced, never copied or rewritten; attaching it twice changes nothing. An unknown dossier or audit is refused. Returns the dossier's snapshots. Local storage only for now.
+ */
+export type Dossier_RattacherAuditArguments = {
+  "dossier_id": string;
+  /** Audit déjà stocké (`audit_id` renvoyé par `audit_url` avec `stored: true`). */
+  "audit_id": string;
+  /** D'où vient l'audit. Défaut : `mcp`. */
+  "source"?: string | null;
 };
 
 /**
@@ -1023,6 +1100,7 @@ export interface RgaaToolArguments {
   "compte.creer_compte_client": Compte_CreerCompteClientArguments;
   "compte.get_compte_client": Compte_GetCompteClientArguments;
   "compte.importer_comptes_clients": Compte_ImporterComptesClientsArguments;
+  "compte.importer_piece": Compte_ImporterPieceArguments;
   "compte.list_comptes_clients": Compte_ListComptesClientsArguments;
   "compte.opportunites_compte_client": Compte_OpportunitesCompteClientArguments;
   "compte.proposer_levier": Compte_ProposerLevierArguments;
@@ -1039,6 +1117,11 @@ export interface RgaaToolArguments {
   "compte_proposer_levier": CompteProposerLevierArguments;
   "compte_proposer_recherche": CompteProposerRechercheArguments;
   "depot.source_map": Depot_SourceMapArguments;
+  "dossier.creer": Dossier_CreerArguments;
+  "dossier.journal": Dossier_JournalArguments;
+  "dossier.lister": Dossier_ListerArguments;
+  "dossier.noter_arbitrage": Dossier_NoterArbitrageArguments;
+  "dossier.rattacher_audit": Dossier_RattacherAuditArguments;
   "eaa.get_profile": Eaa_GetProfileArguments;
   "eaa.get_requirement": Eaa_GetRequirementArguments;
   "get_audit_result": GetAuditResultArguments;
