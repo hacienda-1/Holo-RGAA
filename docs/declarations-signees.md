@@ -56,3 +56,12 @@ empreinte valent « non évalué ». Un audit sans observation RGESN, ou sans au
 critère évalué, est refusé (422) : pas de déclaration vide. Mêmes conditions
 d'organisation et d'actifs que RGAA ; la lecture et la révocation passent par
 les routes `/review/declarations/{id}` existantes. Validité : 3 ans.
+
+## Référentiel, version, périmètre et observations d'autres domaines
+
+Référentiel, version et périmètre sont obligatoires : sans référentiel ou sans
+périmètre, la publication est refusée (422) ; la version est attribuée par compte
+et par type. Les observations des autres domaines de l'audit (hors domaine déclaré
+et hors contrôles SEO du rapport consultant) sont rattachées à la déclaration
+(`observations` : domaine, URL, source, état, complétude, empreinte, sans détail).
+Leur URL doit être sur un actif du compte, comme les pages. Elles n'entrent dans aucun taux : le score RGAA ne change jamais à cause d'un autre domaine.

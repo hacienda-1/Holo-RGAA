@@ -57,6 +57,50 @@ fn exiger_bundle_empreinte(bundle: &AuditBundle) -> Result<(), Refus> {
     Ok(())
 }
 
+/// Referential, version and scope are mandatory: no blank referential, no empty scope.
+fn exiger_champs_obligatoires(referentiel: &str, perimetre: &Value) -> Result<(), Refus> {
+    if referentiel.trim().is_empty() {
+        return Err(refus(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "référentiel obligatoire",
+        ));
+    }
+    if perimetre.as_array().is_none_or(Vec::is_empty) {
+        return Err(refus(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "périmètre obligatoire",
+        ));
+    }
+    Ok(())
+}
+
+/// Observations of the other domains, kept beside the declaration as provenance only:
+/// no detail, no rate, and SEO control results stay in the consultant report.
+fn autres_observations(
+    bundle: &AuditBundle,
+    domaine: rgaa_core::AuditDomain,
+) -> impl Iterator<Item = &rgaa_core::DomainObservation> {
+    bundle
+        .domain_observations
+        .iter()
+        .filter(move |o| o.domain != domaine && !o.est_controle_seo())
+}
+
+fn observations_autres_domaines(bundle: &AuditBundle, domaine: rgaa_core::AuditDomain) -> Value {
+    autres_observations(bundle, domaine)
+        .map(|o| {
+            json!({
+                "domain": o.domain,
+                "subject_url": o.subject_url,
+                "source": o.source,
+                "state": o.state,
+                "complete": o.complete,
+                "evidence_sha256": o.evidence_sha256,
+            })
+        })
+        .collect()
+}
+
 fn exiger_signataire(reviewer: &Reviewer, compte_id: Uuid, action: Action) -> Result<(), Refus> {
     let accords = Accords::depuis_env(ACCORDS_CLIENTS_ENV).map_err(interne)?;
     let habilite = accords.is_some_and(|accords| {
@@ -104,6 +148,7 @@ async fn charger_audit(
     reviewer: &Reviewer,
     audit_id: &str,
     action: Action,
+    declare: rgaa_core::AuditDomain,
     urls: impl Fn(&AuditBundle) -> Vec<String>,
 ) -> Result<AuditCharge, Refus> {
     // FOR SHARE: the evidence cannot change between the gates and the insert.
@@ -160,7 +205,9 @@ async fn charger_audit(
     .fetch_all(&mut **tx)
     .await
     .map_err(interne)?;
-    for url in urls(&bundle) {
+    // Attached cross-domain observations must also sit on an asset of the account.
+    let attachees = autres_observations(&bundle, declare).map(|o| o.subject_url.clone());
+    for url in urls(&bundle).into_iter().chain(attachees) {
         let url = url.as_str();
         // A domain asset also covers its subdomains, as in the MCP asset check.
         let confirme = url::Url::parse(url).ok().is_some_and(|u| {
@@ -209,6 +256,7 @@ pub(crate) async fn signer(
         &reviewer,
         &demande.audit_id,
         Action::SignerRgaa,
+        rgaa_core::AuditDomain::A11y,
         |bundle| {
             let pages: BTreeSet<&str> = bundle.pages.iter().map(|p| p.url.as_str()).collect();
             pages
@@ -274,6 +322,7 @@ pub(crate) async fn signer(
             html,
             signee_le,
             perimetre: json!(pages),
+            observations: observations_autres_domaines(&bundle, rgaa_core::AuditDomain::A11y),
             exclusions: json!({ "derogations": demande.pack.derogations, "non_soumis": demande.pack.non_soumis }),
             hash_approuve: demande.hash_approuve.as_deref(),
         },
@@ -290,6 +339,7 @@ struct Publication<'a> {
     html: String,
     signee_le: DateTime<Utc>,
     perimetre: Value,
+    observations: Value,
     exclusions: Value,
     /// Absent: preview. Present: publish, only if it still matches.
     hash_approuve: Option<&'a str>,
@@ -300,6 +350,7 @@ async fn publier(
     reviewer: &Reviewer,
     p: Publication<'_>,
 ) -> Result<(StatusCode, Json<Value>), Refus> {
+    exiger_champs_obligatoires(p.referentiel, &p.perimetre)?;
     // The approved hash covers the evidence and the exact published document.
     let mut hasher = Sha256::new();
     hasher.update(serde_json::to_vec(p.data).map_err(interne)?);
@@ -327,8 +378,8 @@ async fn publier(
         .checked_add_months(Months::new(VALIDITE_MOIS))
         .ok_or_else(|| interne("expiry out of range"))?;
     let version: i32 = sqlx::query_scalar(
-        "INSERT INTO declarations (id, org_id, compte_id, audit_id, type, version, referentiel, perimetre, exclusions, hash, html, signataire, signee_le, expire_le) \
-         SELECT $1, $2, $3, $4, $12, COALESCE(MAX(version), 0) + 1, $13, $5, $6, $7, $8, $9, $10, $11 \
+        "INSERT INTO declarations (id, org_id, compte_id, audit_id, type, version, referentiel, perimetre, exclusions, hash, html, signataire, signee_le, expire_le, observations) \
+         SELECT $1, $2, $3, $4, $12, COALESCE(MAX(version), 0) + 1, $13, $5, $6, $7, $8, $9, $10, $11, $14 \
          FROM declarations WHERE org_id = $2 AND compte_id = $3 AND type = $12 RETURNING version",
     )
     .bind(id)
@@ -344,6 +395,7 @@ async fn publier(
     .bind(expire_le)
     .bind(p.type_)
     .bind(p.referentiel)
+    .bind(&p.observations)
     .fetch_one(&mut *tx)
     .await
     .map_err(interne)?;
@@ -386,6 +438,7 @@ pub(crate) async fn signer_rgesn(
         &reviewer,
         &demande.audit_id,
         Action::SignerRgesn,
+        rgaa_core::AuditDomain::Rgesn,
         |bundle| {
             // Every page an observation talks about, plus the audited URL.
             let mut urls: BTreeSet<String> = bundle
@@ -420,6 +473,7 @@ pub(crate) async fn signer_rgesn(
             html,
             signee_le,
             perimetre: json!(pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>()),
+            observations: observations_autres_domaines(&bundle, rgaa_core::AuditDomain::Rgesn),
             exclusions: json!({ "non_evalues": pages.iter().map(|p| (
                 p.url.as_str(),
                 p.criteres.iter().filter(|c| c.etat == EtatRgesn::NonEvalue).map(|c| c.id.as_str()).collect::<Vec<_>>(),
@@ -437,6 +491,7 @@ pub(crate) struct Declaration {
     referentiel: String,
     perimetre: Value,
     exclusions: Value,
+    observations: Value,
     hash: String,
     signataire: String,
     signee_le: DateTime<Utc>,
@@ -483,6 +538,7 @@ async fn charger(
         referentiel: row.try_get("referentiel").map_err(interne)?,
         perimetre: row.try_get("perimetre").map_err(interne)?,
         exclusions: row.try_get("exclusions").map_err(interne)?,
+        observations: row.try_get("observations").map_err(interne)?,
         hash: row.try_get("hash").map_err(interne)?,
         signataire: row.try_get("signataire").map_err(interne)?,
         signee_le: row.try_get("signee_le").map_err(interne)?,
@@ -587,6 +643,56 @@ mod tests {
         });
         bundle.actualiser_empreinte();
         bundle
+    }
+
+    #[test]
+    fn publication_refuse_referentiel_ou_perimetre_manquant() {
+        let refus = |r: &str, p: Value| exiger_champs_obligatoires(r, &p).unwrap_err().0;
+        assert_eq!(
+            refus("  ", json!(["https://a.invalid/"])),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            refus("RGAA 4.1.2", json!([])),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            refus("RGAA 4.1.2", Value::Null),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert!(exiger_champs_obligatoires("RGAA 4.1.2", &json!(["https://a.invalid/"])).is_ok());
+    }
+
+    #[test]
+    fn observations_des_autres_domaines_sans_le_domaine_declare() {
+        use rgaa_core::{AuditDomain, DomainObservation, DomainObservationState};
+        let observation = |domain, source: &str| DomainObservation {
+            domain,
+            subject_url: "https://signe.invalid/".into(),
+            source: source.into(),
+            state: DomainObservationState::Issue,
+            detail: json!({"secret": 1}),
+            observed_at: "2026-12-31T00:00:00Z".into(),
+            complete: true,
+            evidence_sha256: None,
+        };
+        let mut bundle = bundle("audit-2");
+        bundle.domain_observations = vec![
+            observation(AuditDomain::Performance, "lighthouse"),
+            observation(AuditDomain::Rgesn, "rgesn:1.1"),
+            observation(AuditDomain::Seo, "controles-seo:titre"),
+        ];
+        let autres = observations_autres_domaines(&bundle, AuditDomain::A11y);
+        let sources: Vec<_> = autres
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["source"].as_str().unwrap())
+            .collect();
+        assert_eq!(sources, ["lighthouse", "rgesn:1.1"]);
+        assert!(autres[0].get("detail").is_none());
+        let autres = observations_autres_domaines(&bundle, AuditDomain::Rgesn);
+        assert_eq!(autres.as_array().unwrap().len(), 1);
     }
 
     #[test]
