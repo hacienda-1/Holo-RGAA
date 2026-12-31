@@ -117,6 +117,29 @@ The server's own implementation is `rgaa_api::webhook`, and
 `webhook::verify` is the receiver-side function — usable directly if your
 receiver is also Rust.
 
+## Batch completion (#168)
+
+Each organization registers one webhook URL and secret (`organizations.webhook_url`
+and `webhook_secret`, set by an operator). When a batch of that organization
+settles, the server POSTs, signed as above:
+
+```json
+{"event": "batch.completed", "org_id": "…", "batch_id": "…",
+ "state": "completed", "total": 3, "completed": 2, "failed": 1,
+ "pending": 0, "excluded": 0, "error": null}
+```
+
+`state` is `completed` or `failed`; `failed` URLs inside a `completed` batch
+are counted, not hidden. `org_id` is inside the signed bytes: check it equals
+your own organization. HTTPS to a public host only, no redirects, at most
+three attempts (network error, 429 or 5xx), each signed with a fresh
+timestamp. Delivery is best effort with no persistent queue: if all three
+attempts fail the event is not resent, so confirm a missed one with
+`GET /v1/batches/{id}`.
+
+The same facts stream live from `GET /v1/batches/{id}/events` (server-sent
+events: `progress`, `url_completed`, `batch_completed`).
+
 ## Veille alerts (F-VEI-4)
 
 `rgaa_api::alertes::LivraisonAlertes::envoyer` POSTs alerts with the same

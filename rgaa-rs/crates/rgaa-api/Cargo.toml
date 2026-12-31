@@ -26,6 +26,7 @@ plugins-all = ["plugin-echo", "plugin-contrast", "plugin-colorvision", "plugin-i
 
 [dependencies]
 dotenvy = { workspace = true }
+futures = { workspace = true }
 rgaa-core = { path = "../rgaa-core" }
 rgaa-catalogue = { path = "../rgaa-catalogue" }
 rgaa-leviers = { path = "../rgaa-leviers" }

@@ -9360,6 +9360,7 @@ dependencies = [
  "chrono",
  "csv",
  "dotenvy",
+ "futures",
  "hmac 0.12.1",
  "indexmap 2.14.2",
  "lettre",

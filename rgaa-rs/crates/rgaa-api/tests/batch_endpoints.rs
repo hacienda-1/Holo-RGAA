@@ -1391,3 +1391,261 @@ async fn campaign_html_at_the_batch_limit_lists_every_audit() {
     assert!(html.contains("Campagne complète"));
     assert_eq!(html.matches("Audit terminé").count(), MAX_BATCH_URLS);
 }
+
+// --- #168: SSE stream and signed completion webhook -------------------------
+
+/// What a fake receiver saw: the signature header and the raw body bytes.
+type Deliveries = Arc<std::sync::Mutex<Vec<(Option<String>, Vec<u8>)>>>;
+
+/// Local stand-in for a tenant's webhook receiver; no real network involved.
+async fn fake_receiver(status: u16) -> (String, Deliveries) {
+    let deliveries: Deliveries = Arc::default();
+    let seen = Arc::clone(&deliveries);
+    let app = axum::Router::new().route(
+        "/hook",
+        axum::routing::post(
+            move |headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+                let seen = Arc::clone(&seen);
+                async move {
+                    let signature = headers
+                        .get(rgaa_api::webhook::SIGNATURE_HEADER)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_owned);
+                    seen.lock().unwrap().push((signature, body.to_vec()));
+                    axum::http::StatusCode::from_u16(status).unwrap()
+                }
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind receiver");
+    let addr = listener.local_addr().expect("receiver addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}/hook"), deliveries)
+}
+
+async fn wait_for_deliveries(deliveries: &Deliveries, count: usize) {
+    for _ in 0..200 {
+        if deliveries.lock().unwrap().len() >= count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!(
+        "expected {count} deliveries, saw {}",
+        deliveries.lock().unwrap().len()
+    );
+}
+
+/// Serves the batch routes with `store`, delivering webhooks to local
+/// receivers. A request carrying `x-test-org: <uuid>` is authenticated as
+/// that tenant, as the real auth layer would.
+async fn spawn_tenants(runner: ScriptedRunner, store: InMemoryBatchStore) -> SocketAddr {
+    let service = BatchService::new(
+        Arc::new(store),
+        Arc::new(runner),
+        TestClock::new().as_clock(),
+        Arc::new(LicenseGate::unrestricted()),
+    )
+    .with_webhook_transport(reqwest::Client::new(), Duration::from_millis(10));
+    let app = batch_router(service).layer(axum::middleware::from_fn(
+        |mut request: axum::extract::Request, next: axum::middleware::Next| async move {
+            let org = request
+                .headers()
+                .get("x-test-org")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<uuid::Uuid>().ok());
+            if let Some(org_id) = org {
+                request
+                    .extensions_mut()
+                    .insert(rgaa_api::routes::AuthContext {
+                        org_id,
+                        key_id: uuid::Uuid::nil(),
+                        scopes: vec!["*".to_string()],
+                    });
+            }
+            next.run(request).await
+        },
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    addr
+}
+
+async fn create_as(addr: SocketAddr, org: uuid::Uuid, urls: &[&str]) -> Value {
+    reqwest::Client::new()
+        .post(format!("http://{addr}/v1/batches"))
+        .header("x-test-org", org.to_string())
+        .json(&json!({ "urls": urls }))
+        .send()
+        .await
+        .expect("create batch")
+        .json()
+        .await
+        .expect("create json")
+}
+
+async fn events_as(addr: SocketAddr, org: uuid::Uuid, id: &str) -> reqwest::Response {
+    reqwest::Client::new()
+        .get(format!("http://{addr}/v1/batches/{id}/events"))
+        .header("x-test-org", org.to_string())
+        .send()
+        .await
+        .expect("open event stream")
+}
+
+async fn read_until(response: &mut reqwest::Response, seen: &mut String, needle: &str) {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !seen.contains(needle) {
+            let chunk = response
+                .chunk()
+                .await
+                .expect("stream chunk")
+                .expect("stream ended before the expected event");
+            seen.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {needle:?}; saw {seen}"));
+}
+
+const URL_A: &str = "http://93.184.216.34/a";
+const URL_B: &str = "http://93.184.216.34/b";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sse_follows_a_batch_then_the_signed_webhook_arrives() {
+    let org = uuid::Uuid::new_v4();
+    let secret = b"secret-du-locataire";
+    let (hook_url, deliveries) = fake_receiver(200).await;
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    let runner = ScriptedRunner {
+        outcomes: [
+            (URL_A.to_string(), Ok(audit(URL_A, 90.0))),
+            (URL_B.to_string(), Ok(audit(URL_B, 70.0))),
+        ]
+        .into_iter()
+        .collect(),
+        gate: Some(tokio::sync::Mutex::new(rx)),
+        run_error: None,
+    };
+    let store = InMemoryBatchStore::new().with_webhook(org, &hook_url, secret);
+    let addr = spawn_tenants(runner, store).await;
+
+    let created = create_as(addr, org, &[URL_A, URL_B]).await;
+    let id = created["batch_id"].as_str().expect("batch id").to_string();
+    let mut stream = events_as(addr, org, &id).await;
+    assert_eq!(stream.status(), 200);
+    assert!(stream.headers()["content-type"]
+        .to_str()
+        .unwrap()
+        .starts_with("text/event-stream"));
+
+    let mut seen = String::new();
+    read_until(&mut stream, &mut seen, "event: progress").await;
+    assert!(!seen.contains("url_completed"), "nothing finished yet");
+    // The webhook is for the end of the batch, not for its start.
+    assert!(deliveries.lock().unwrap().is_empty());
+
+    tx.send(()).await.expect("release first url");
+    read_until(&mut stream, &mut seen, "event: url_completed").await;
+    assert!(seen.contains(&format!("audit-for-{URL_A}")));
+
+    tx.send(()).await.expect("release second url");
+    read_until(&mut stream, &mut seen, "event: batch_completed").await;
+    // The stream closes by itself once the batch is settled.
+    while let Some(chunk) = tokio::time::timeout(Duration::from_secs(5), stream.chunk())
+        .await
+        .expect("stream must close after batch_completed")
+        .expect("stream chunk")
+    {
+        seen.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    assert_eq!(seen.matches("event: url_completed").count(), 2);
+    assert_eq!(seen.matches("event: batch_completed").count(), 1);
+
+    wait_for_deliveries(&deliveries, 1).await;
+    let delivered = deliveries.lock().unwrap().clone();
+    assert_eq!(delivered.len(), 1);
+    let (signature, body) = &delivered[0];
+    let now = chrono::Utc::now().timestamp().unsigned_abs();
+    rgaa_api::webhook::verify(secret, signature.as_deref(), body, now)
+        .expect("signature must verify against the raw body");
+    let body: Value = serde_json::from_slice(body).expect("webhook json");
+    assert_eq!(body["event"], "batch.completed");
+    assert_eq!(body["batch_id"], id.as_str());
+    assert_eq!(body["org_id"], org.to_string());
+    assert_eq!(body["state"], "completed");
+    assert_eq!(body["completed"], 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tenant_never_receives_or_streams_another_tenants_batch() {
+    let (org_a, org_b) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let (secret_a, secret_b) = (b"secret-a".as_slice(), b"secret-b".as_slice());
+    let (url_a, got_a) = fake_receiver(200).await;
+    let (url_b, got_b) = fake_receiver(200).await;
+    let store = InMemoryBatchStore::new()
+        .with_webhook(org_a, &url_a, secret_a)
+        .with_webhook(org_b, &url_b, secret_b);
+    let runner = scripted(vec![(URL_A, Ok(audit(URL_A, 80.0)))]);
+    let addr = spawn_tenants(runner, store).await;
+
+    let batch_a = create_as(addr, org_a, &[URL_A]).await["batch_id"]
+        .as_str()
+        .expect("batch id")
+        .to_string();
+    wait_for_deliveries(&got_a, 1).await;
+
+    // B cannot even open A's stream.
+    assert_eq!(events_as(addr, org_b, &batch_a).await.status(), 404);
+
+    let batch_b = create_as(addr, org_b, &[URL_A]).await["batch_id"]
+        .as_str()
+        .expect("batch id")
+        .to_string();
+    wait_for_deliveries(&got_b, 1).await;
+    // Let any stray extra delivery show up before counting.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let now = chrono::Utc::now().timestamp().unsigned_abs();
+    for (deliveries, own_secret, other_secret, org, batch) in [
+        (&got_a, secret_a, secret_b, org_a, &batch_a),
+        (&got_b, secret_b, secret_a, org_b, &batch_b),
+    ] {
+        let delivered = deliveries.lock().unwrap().clone();
+        assert_eq!(delivered.len(), 1, "exactly one delivery per tenant");
+        let (signature, body) = &delivered[0];
+        assert!(rgaa_api::webhook::verify(own_secret, signature.as_deref(), body, now).is_ok());
+        assert!(
+            rgaa_api::webhook::verify(other_secret, signature.as_deref(), body, now).is_err(),
+            "the other tenant's secret must not validate this delivery"
+        );
+        let body: Value = serde_json::from_slice(body).expect("webhook json");
+        assert_eq!(body["org_id"], org.to_string());
+        assert_eq!(body["batch_id"], batch.as_str());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failing_receiver_gets_three_attempts_and_the_batch_still_settles() {
+    let org = rgaa_storage::legacy_org_id();
+    let (hook_url, deliveries) = fake_receiver(500).await;
+    let store = InMemoryBatchStore::new().with_webhook(org, &hook_url, b"secret");
+    let addr = spawn_tenants(scripted(vec![(URL_A, Ok(audit(URL_A, 80.0)))]), store).await;
+
+    let created: Value = create(addr, &[URL_A]).await.json().await.expect("create");
+    let id = created["batch_id"].as_str().expect("batch id");
+    poll_until(addr, id, None, |b| b["state"] == "completed").await;
+
+    wait_for_deliveries(&deliveries, 3).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(deliveries.lock().unwrap().len(), 3, "retries are bounded");
+}
