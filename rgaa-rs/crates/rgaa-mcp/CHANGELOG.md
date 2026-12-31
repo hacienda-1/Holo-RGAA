@@ -10,6 +10,7 @@
 
 ### Added
 
+- `compte.importer_piece` imports a file from the import directory into a dossier de mission (#564): real type check, 25 MiB limit, executables and macros refused, SHA-256, duplicate detection, new version instead of overwrite. The piece stays an unanalysed reference. Developer profile only; `ToolServer::tool_names()` now returns one more name.
 - `compte.verifier_catalogue` checks an agency catalogue draft and its provenance (read-only, licence-exempt). `ToolServer::tool_names()` now returns one more name. A blank `RGAA_COMPTE_BASE_URL` or `RGAA_COMPTE_API_KEY` now counts as unset ([#1256](https://github.com/hacienda-1/Holo-RGAA/issues/1256)).
 
 - Internal unique tool registry (`registry::TOOLS`): canonical name, group, availability, licence, handler and schema are declared once and drive discovery (`tools/list`, `available_tools`, `available_tool_names`) and admission. No wire change ([#1036](https://github.com/hacienda-1/Holo-RGAA/issues/1036)).

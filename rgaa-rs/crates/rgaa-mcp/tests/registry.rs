@@ -124,6 +124,7 @@ fn capability_profiles_filter_discovery_and_dispatch() {
         "compte.connecteur_connecter",
         "compte.connecteur_importer",
         "compte.connecteur_revoquer",
+        "compte.importer_piece",
     ] {
         assert!(account.get_tool(name).is_none(), "{name} must be isolated");
     }

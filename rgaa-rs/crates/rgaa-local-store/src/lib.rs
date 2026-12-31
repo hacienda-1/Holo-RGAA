@@ -4,11 +4,13 @@
 
 mod dossier;
 mod jetons;
+mod pieces;
 pub use dossier::{
     Dossier, DossierEvent, DossierSnapshot, EtapeDossier, EvenementKind, NewDecision, NewDossier,
     DOSSIER_SCHEMA_VERSION,
 };
 pub use jetons::{ErreurJeton, JetonAcces, MagasinJetons};
+pub use pieces::{AjoutPiece, PieceStockee};
 
 use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -364,6 +366,7 @@ impl Storage {
             [],
         )?;
         crate::dossier::create_schema(&conn)?;
+        crate::pieces::create_schema(&conn)?;
         migrate(&conn)?;
         Ok(Self { conn })
     }

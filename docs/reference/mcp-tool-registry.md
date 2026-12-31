@@ -46,6 +46,7 @@
 | `compte_demander_validation` | `compte` | `account` | `exempt` | `compte_demander_validation` |
 | `compte.verifier_catalogue` | `compte` | `account` | `exempt` | `compte.verifier_catalogue` |
 | `compte.verifier_rapport` | `compte` | `account` | `exempt` | `compte.verifier_rapport` |
+| `compte.importer_piece` | `compte` | `developer` | `exempt` | `compte.importer_piece` |
 
 ## Alias de compatibilité
 

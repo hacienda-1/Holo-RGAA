@@ -86,6 +86,7 @@ pub enum EvenementKind {
     EtapeChangee,
     SnapshotLie,
     Decision,
+    PieceAjoutee,
 }
 
 impl EvenementKind {
@@ -95,6 +96,7 @@ impl EvenementKind {
             Self::EtapeChangee => "etape_changee",
             Self::SnapshotLie => "snapshot_lie",
             Self::Decision => "decision",
+            Self::PieceAjoutee => "piece_ajoutee",
         }
     }
 }
@@ -107,6 +109,7 @@ impl FromSql for EvenementKind {
             Self::EtapeChangee,
             Self::SnapshotLie,
             Self::Decision,
+            Self::PieceAjoutee,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == text)
@@ -217,11 +220,11 @@ pub(crate) fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
 }
 
-fn required(name: &str, value: &str) -> Result<(), StorageError> {
+pub(crate) fn required(name: &str, value: &str) -> Result<(), StorageError> {
     if value.trim().is_empty() {
         return Err(StorageError::InvalidDossier(format!("{name} is required")));
     }
@@ -263,7 +266,7 @@ fn reject_secrets(value: &Value) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn insert_event(
+pub(crate) fn insert_event(
     conn: &Connection,
     dossier_id: &str,
     kind: EvenementKind,
@@ -289,7 +292,7 @@ fn insert_event(
 }
 
 /// Bumps `updated_at`; the dossier not existing is the one error.
-fn touch(conn: &Connection, dossier_id: &str) -> Result<(), StorageError> {
+pub(crate) fn touch(conn: &Connection, dossier_id: &str) -> Result<(), StorageError> {
     let changed = conn.execute(
         "UPDATE dossiers SET updated_at = ?1 WHERE id = ?2",
         params![now(), dossier_id],
@@ -320,7 +323,7 @@ fn dossier_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Dossier> {
 impl Storage {
     /// Immediate, so two processes sharing the file never interleave a
     /// read-then-write.
-    fn immediate(&self) -> Result<Transaction<'_>, StorageError> {
+    pub(crate) fn immediate(&self) -> Result<Transaction<'_>, StorageError> {
         Ok(Transaction::new_unchecked(
             &self.conn,
             TransactionBehavior::Immediate,
