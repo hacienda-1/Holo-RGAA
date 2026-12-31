@@ -101,6 +101,7 @@ impl CapabilityProfile {
                             | "compte.connecteur_connecter"
                             | "compte.connecteur_importer"
                             | "compte.connecteur_revoquer"
+                            | "compte.importer_piece"
                     )
             }
             Self::Developer => true,
@@ -238,6 +239,7 @@ define_registry! {
     "compte_demander_validation" => "compte", Gated, ToolLicense::Exempt;
     "compte.verifier_catalogue" => "compte", Gated, ToolLicense::Exempt;
     "compte.verifier_rapport" => "compte", Gated, ToolLicense::Exempt;
+    "compte.importer_piece" => "compte", Gated, ToolLicense::Exempt;
 }
 
 /// Legacy un-namespaced names, each with the canonical namespaced tool that replaces it.

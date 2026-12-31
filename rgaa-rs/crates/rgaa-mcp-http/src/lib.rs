@@ -768,6 +768,7 @@ fn exige_confirmation_ecriture(tool: &str) -> bool {
             | "connecteur_connecter"
             | "connecteur_importer"
             | "connecteur_revoquer"
+            | "importer_piece"
             | "compte_create"
             | "compte_add_asset"
             | "compte_import"
@@ -1386,6 +1387,16 @@ async fn call_tool(
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(
                     format!("serialize compte.verifier_rapport response: {e}"),
+                    None,
+                )
+            })?
+        }
+        "importer_piece" | "compte.importer_piece" => {
+            let req: rgaa_mcp::ImporterPieceInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.compte_importer_piece(Parameters(req))?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(
+                    format!("serialize compte.importer_piece response: {e}"),
                     None,
                 )
             })?
@@ -2424,6 +2435,7 @@ mod identity_authorization_tests {
             "compte.connecteur_connecter",
             "compte.connecteur_importer",
             "compte.connecteur_revoquer",
+            "compte.importer_piece",
             "compte_create",
             "compte_add_asset",
             "compte_import",

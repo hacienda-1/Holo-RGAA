@@ -292,8 +292,34 @@ fn read_within(
     allowed: &[PathBuf],
     between: impl FnOnce(),
 ) -> Result<(PathBuf, String), crate::server::McpFailure> {
+    let (resolved, bytes) = read_bytes_within(path, allowed, MAX_DOCUMENT_BYTES, between)?;
+    let text = String::from_utf8(bytes).map_err(|_| {
+        crate::server::McpFailure::invalid(format!("file {path:?} is not valid UTF-8"))
+    })?;
+    Ok((resolved, text))
+}
+
+/// Reads a piece (#564) beneath the import roots, up to `max` bytes. Returns its resolved path and bytes.
+pub(crate) fn read_piece(
+    path: &str,
+    max: u64,
+) -> Result<(PathBuf, Vec<u8>), crate::server::McpFailure> {
+    read_bytes_within(
+        path,
+        &allowed_roots(super::source_map::ALLOWED_ROOTS_ENV),
+        max,
+        || {},
+    )
+}
+
+fn read_bytes_within(
+    path: &str,
+    allowed: &[PathBuf],
+    max: u64,
+    between: impl FnOnce(),
+) -> Result<(PathBuf, Vec<u8>), crate::server::McpFailure> {
     use std::io::Read;
-    let resolved = file_path_within(path, allowed)?;
+    let resolved = file_path_within_max(path, allowed, max)?;
     // Only the root that holds the file is opened: a stray entry elsewhere in the list (a file,
     // an unreadable directory) must not refuse reads under the other roots.
     let root = allowed
@@ -310,33 +336,35 @@ fn read_within(
     between();
     let refused = || {
         crate::server::McpFailure::invalid(format!(
-            "file {path:?} is not a regular file under {MAX_DOCUMENT_BYTES} bytes inside the \
+            "file {path:?} is not a regular file under {max} bytes inside the \
              import directory"
         ))
     };
     let file = dir.open(relative).map_err(|_| refused())?;
     let metadata = file.metadata().map_err(|_| refused())?;
-    if !metadata.is_file()
-        || has_multiple_links_open(&file, &metadata)
-        || metadata.len() > MAX_DOCUMENT_BYTES
-    {
+    if !metadata.is_file() || has_multiple_links_open(&file, &metadata) || metadata.len() > max {
         return Err(refused());
     }
     let mut bytes = Vec::new();
     file.into_std()
-        .take(MAX_DOCUMENT_BYTES + 1)
+        .take(max + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| crate::server::McpFailure::invalid(error.to_string()))?;
-    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+    if bytes.len() as u64 > max {
         return Err(refused());
     }
-    let text = String::from_utf8(bytes).map_err(|_| {
-        crate::server::McpFailure::invalid(format!("file {path:?} is not valid UTF-8"))
-    })?;
-    Ok((resolved, text))
+    Ok((resolved, bytes))
 }
 
 fn file_path_within(path: &str, allowed: &[PathBuf]) -> Result<PathBuf, crate::server::McpFailure> {
+    file_path_within_max(path, allowed, MAX_DOCUMENT_BYTES)
+}
+
+fn file_path_within_max(
+    path: &str,
+    allowed: &[PathBuf],
+    max: u64,
+) -> Result<PathBuf, crate::server::McpFailure> {
     if allowed.is_empty() {
         return Err(crate::server::McpFailure::invalid(
             "no import directory is allowed",
@@ -358,12 +386,9 @@ fn file_path_within(path: &str, allowed: &[PathBuf]) -> Result<PathBuf, crate::s
     }
     let metadata = std::fs::metadata(&resolved)
         .map_err(|error| crate::server::McpFailure::invalid(error.to_string()))?;
-    if !metadata.is_file()
-        || has_multiple_links(&resolved, &metadata)
-        || metadata.len() > MAX_DOCUMENT_BYTES
-    {
+    if !metadata.is_file() || has_multiple_links(&resolved, &metadata) || metadata.len() > max {
         return Err(crate::server::McpFailure::invalid(format!(
-            "file {path:?} is not a regular file under {MAX_DOCUMENT_BYTES} bytes"
+            "file {path:?} is not a regular file under {max} bytes"
         )));
     }
     Ok(resolved)
@@ -372,6 +397,18 @@ fn file_path_within(path: &str, allowed: &[PathBuf]) -> Result<PathBuf, crate::s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_binary_pieces_within_their_own_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join("a.pdf"), [0xFF_u8, 0x00, 0x80]).unwrap();
+        let allowed = vec![root];
+        let (_, bytes) = read_bytes_within("a.pdf", &allowed, 3, || {}).unwrap();
+        assert_eq!(bytes, [0xFF, 0x00, 0x80]);
+        assert!(read_bytes_within("a.pdf", &allowed, 2, || {}).is_err());
+        assert!(read_bytes_within("../a.pdf", &allowed, 3, || {}).is_err());
+    }
 
     #[test]
     fn refuses_traversal_and_oversized_documents() {
