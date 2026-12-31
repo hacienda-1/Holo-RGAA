@@ -226,6 +226,37 @@ mod tests {
     }
 
     #[test]
+    fn observation_sources_have_distinct_stable_serde_values() -> serde_json::Result<()> {
+        let sources = [
+            (ObservationSource::CollecteMcp, "collecte_mcp"),
+            (ObservationSource::ExplorationChrome, "exploration_chrome"),
+            (
+                ObservationSource::ObservationUtilisateur,
+                "observation_utilisateur",
+            ),
+        ];
+
+        for (source, expected) in sources {
+            let json = serde_json::to_string(&source)?;
+            assert_eq!(json, format!("\"{expected}\""));
+            assert_eq!(serde_json::from_str::<ObservationSource>(&json)?, source);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_old_test_outcome_without_evidence_stays_readable() -> serde_json::Result<()> {
+        let json = r#"{"test_key":"1","status":"pass","source":"manual"}"#;
+        let outcome: TestOutcome = serde_json::from_str(json)?;
+
+        assert_eq!(outcome.test_key, "1");
+        assert_eq!(outcome.status, CriterionStatus::Pass);
+        assert_eq!(outcome.source, "manual");
+        assert_eq!(outcome.evidence, None);
+        Ok(())
+    }
+
+    #[test]
     fn an_incomplete_observation_has_no_outcome() {
         let mut o = observation(Answer::Yes);
         o.author.clear();
