@@ -3540,15 +3540,16 @@ fn pages_obligatoires(base_url: &str, urls: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Page a guessed mandatory address contributes to the sample, if any: the
-/// address itself when it answers, or where it redirects. `None` when it does
-/// not answer, or leads to a page the sample already holds (a `/contact` that
-/// redirects to the home page must not count the home page twice, #244 B4).
+/// Page a guessed mandatory address resolves to, if it adds one: the address
+/// itself when it answers, or where it redirects. `None` when it does not
+/// answer, or leads to a page already in `seen` (a `/contact` that redirects to
+/// the home page must not count the home page twice, #244 B4). The sample keeps
+/// the guessed address, which `pages_obligatoires` recognises.
 fn sample_page_for(
     test_url: &str,
     status: reqwest::StatusCode,
     location: Option<&str>,
-    pages: &[String],
+    seen: &[String],
 ) -> Option<String> {
     let page = if status.is_success() {
         test_url.to_string()
@@ -3565,7 +3566,7 @@ fn sample_page_for(
         return None;
     };
     let key = |url: &str| url.trim_end_matches('/').to_owned();
-    (!pages.iter().any(|known| key(known) == key(&page))).then_some(page)
+    (!seen.iter().any(|known| key(known) == key(&page))).then_some(page)
 }
 
 /// Discover RGAA mandatory 7 sample pages.
@@ -3582,6 +3583,7 @@ async fn discover_rgaa_sample_pages(
 
     let base = base_url.trim_end_matches('/');
     let mut pages = vec![base.to_string()]; // 1. Accueil
+    let mut seen = pages.clone(); // where each sampled address leads
     let mut explorees = Vec::new();
 
     for paths in PAGES_OBLIGATOIRES {
@@ -3593,9 +3595,11 @@ async fn discover_rgaa_sample_pages(
                         .headers()
                         .get(reqwest::header::LOCATION)
                         .and_then(|value| value.to_str().ok());
-                    if let Some(page) = sample_page_for(&test_url, resp.status(), location, &pages)
+                    if let Some(resolved) =
+                        sample_page_for(&test_url, resp.status(), location, &seen)
                     {
-                        pages.push(page);
+                        seen.push(resolved);
+                        pages.push(test_url);
                         break;
                     }
                 }
@@ -4725,7 +4729,7 @@ mod routing_tests {
             ),
             None
         );
-        // Redirect to a new page: the real page is sampled, not the guess.
+        // Redirect to a new page: it resolves there (the guess stays sampled).
         assert_eq!(
             sample_page_for(
                 "https://e.test/contact",
