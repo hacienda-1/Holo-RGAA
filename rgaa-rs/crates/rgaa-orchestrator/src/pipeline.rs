@@ -3540,6 +3540,34 @@ fn pages_obligatoires(base_url: &str, urls: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Page a guessed mandatory address contributes to the sample, if any: the
+/// address itself when it answers, or where it redirects. `None` when it does
+/// not answer, or leads to a page the sample already holds (a `/contact` that
+/// redirects to the home page must not count the home page twice, #244 B4).
+fn sample_page_for(
+    test_url: &str,
+    status: reqwest::StatusCode,
+    location: Option<&str>,
+    pages: &[String],
+) -> Option<String> {
+    let page = if status.is_success() {
+        test_url.to_string()
+    } else if status.is_redirection() {
+        let guess = url::Url::parse(test_url).ok()?;
+        let mut target = guess.join(location?).ok()?;
+        // A redirect off the audited site (SSO, another host) is not a page of it.
+        if target.origin() != guess.origin() {
+            return None;
+        }
+        target.set_fragment(None);
+        target.to_string()
+    } else {
+        return None;
+    };
+    let key = |url: &str| url.trim_end_matches('/').to_owned();
+    (!pages.iter().any(|known| key(known) == key(&page))).then_some(page)
+}
+
 /// Discover RGAA mandatory 7 sample pages.
 /// Returns URLs for: Accueil, Contact, Mentions légales, Accessibilité, Aide, Plan du site, Authentification (if exists),
 /// plus the pages the fallback crawl fetched (with their HTML, for the template sample).
@@ -3561,8 +3589,13 @@ async fn discover_rgaa_sample_pages(
             let test_url = format!("{}{}", base, path);
             if client.validate_audit_probe_url(&test_url).await.is_ok() {
                 if let Ok(resp) = client.head(&test_url).send().await {
-                    if resp.status().is_success() || resp.status().is_redirection() {
-                        pages.push(test_url);
+                    let location = resp
+                        .headers()
+                        .get(reqwest::header::LOCATION)
+                        .and_then(|value| value.to_str().ok());
+                    if let Some(page) = sample_page_for(&test_url, resp.status(), location, &pages)
+                    {
+                        pages.push(page);
                         break;
                     }
                 }
@@ -4671,6 +4704,69 @@ mod routing_tests {
             assert_eq!(obs.evidence_sha256.is_some(), !corps.is_empty(), "{nom}");
             assert!(!obs.observed_at.is_empty(), "{nom}");
         }
+    }
+
+    #[test]
+    fn a_guessed_address_redirecting_to_a_known_page_is_not_sampled_twice() {
+        use reqwest::StatusCode;
+        let pages = vec!["https://e.test".to_string()];
+        let moved = StatusCode::MOVED_PERMANENTLY;
+        // Redirect to the home page, relative or absolute: already sampled.
+        assert_eq!(
+            sample_page_for("https://e.test/contact", moved, Some("/"), &pages),
+            None
+        );
+        assert_eq!(
+            sample_page_for(
+                "https://e.test/contact",
+                moved,
+                Some("https://e.test/#top"),
+                &pages
+            ),
+            None
+        );
+        // Redirect to a new page: the real page is sampled, not the guess.
+        assert_eq!(
+            sample_page_for(
+                "https://e.test/contact",
+                moved,
+                Some("/contact-us/"),
+                &pages
+            ),
+            Some("https://e.test/contact-us/".to_string())
+        );
+        // Redirect off the site, without a usable Location, or a missing page: nothing.
+        assert_eq!(
+            sample_page_for(
+                "https://e.test/contact",
+                moved,
+                Some("https://sso.test/login"),
+                &pages
+            ),
+            None
+        );
+        assert_eq!(
+            sample_page_for("https://e.test/contact", moved, None, &pages),
+            None
+        );
+        assert_eq!(
+            sample_page_for(
+                "https://e.test/contact",
+                StatusCode::NOT_FOUND,
+                None,
+                &pages
+            ),
+            None
+        );
+        // A page that answers is sampled once.
+        assert_eq!(
+            sample_page_for("https://e.test/faq", StatusCode::OK, None, &pages),
+            Some("https://e.test/faq".to_string())
+        );
+        assert_eq!(
+            sample_page_for("https://e.test/", StatusCode::OK, None, &pages),
+            None
+        );
     }
 
     #[test]
