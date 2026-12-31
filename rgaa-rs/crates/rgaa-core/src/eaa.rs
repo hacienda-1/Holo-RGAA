@@ -578,6 +578,24 @@ impl EaaProfile {
                     "technical crosswalk entry {id} has an inconsistent legal pinpoint or OJ pages"
                 )));
             }
+            let expected_legal_pages = match id.as_str() {
+                "eaa:annex-i-iii-a" => "OJ L 151, p. 102",
+                "eaa:annex-i-iii-b" => "OJ L 151, pp. 102-103",
+                "eaa:annex-i-iii-c" | "eaa:annex-i-iii-d" => "OJ L 151, p. 103",
+                "eaa:annex-i-iv-g-i" | "eaa:annex-i-iv-g-ii" | "eaa:annex-i-iv-g-iii" => {
+                    "OJ L 151, p. 104"
+                }
+                _ => {
+                    return Err(invalid(format!(
+                        "technical crosswalk entry {id} has no verified legal OJ page pinpoint"
+                    )))
+                }
+            };
+            if mapping.legal_pdf_pages != expected_legal_pages {
+                return Err(invalid(format!(
+                    "technical crosswalk entry {id} has an inconsistent legal OJ page pinpoint"
+                )));
+            }
             let page_in_table = |table: &str, page: u16| match table {
                 "ZB.4" => (267..=269).contains(&page),
                 "ZB.5" => (270..=273).contains(&page),
@@ -669,6 +687,11 @@ impl EaaProfile {
             {
                 return Err(invalid(format!(
                     "technical crosswalk entry {id} has scope rows without one matching clause row"
+                )));
+            }
+            if annex_rows.len() > 1 && clause_rows.iter().any(|row| !scoped_rows.contains(row)) {
+                return Err(invalid(format!(
+                    "technical crosswalk entry {id} is missing conditional scope for an Annex ZB row"
                 )));
             }
             let clause_is_referenced = |emphasis: &str| {
@@ -1279,6 +1302,36 @@ mod tests {
             .expect_err("all declared Annex ZB rows need clause coverage")
             .to_string()
             .contains("omits an Annex ZB row"));
+    }
+
+    #[test]
+    fn validation_rejects_unverified_legal_pages_and_missing_per_row_scope() {
+        let mut profile = EaaProfile::embedded().expect("embedded EAA profile is valid");
+        profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement[0]
+            .legal_pdf_pages = "OJ L 151, p. 999".into();
+        assert!(profile
+            .validate()
+            .expect_err("an invented OJ page must fail")
+            .to_string()
+            .contains("inconsistent legal OJ page pinpoint"));
+
+        let mut profile = EaaProfile::embedded().expect("embedded EAA profile is valid");
+        let mapping = &mut profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement[1];
+        mapping.en_clause_scope_by_row.clear();
+        mapping.en_clause_scope = Some("Global scope alone cannot replace row scopes.".into());
+        assert!(profile
+            .validate()
+            .expect_err("each multi-row clause mapping needs its own scope")
+            .to_string()
+            .contains("missing conditional scope for an Annex ZB row"));
     }
 
     #[test]
