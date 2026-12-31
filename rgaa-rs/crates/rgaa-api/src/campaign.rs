@@ -22,7 +22,11 @@ use rgaa_remediation::reaudit::normaliser_cible;
 
 /// Version du contrat de campagne (forme de [`CampaignConfig`] et de la réponse
 /// d'agrégation). À incrémenter à tout changement non rétrocompatible.
-pub const CAMPAIGN_CONTRACT_VERSION: u32 = 1;
+///
+/// - 1 : contrat initial (#1042) ; `grouped_findings` par critère + règle.
+/// - 2 : `grouped_findings` par critère + règle + sélecteur normalisé, avec le
+///   champ `selector` (#1057, décision 29). Une campagne stockée garde sa version.
+pub const CAMPAIGN_CONTRACT_VERSION: u32 = 2;
 
 /// Versioned reference weights for an executive campaign indicator.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -959,6 +963,13 @@ mod tests {
             .map(|o| o.not_applicable)
             .collect();
         assert_eq!(flags, [true, false]);
+    }
+
+    #[test]
+    fn a_stored_campaign_keeps_the_contract_version_it_was_created_with() {
+        let c: CampaignConfig = serde_json::from_str(r#"{"contract_version":1}"#).unwrap();
+        assert_eq!(c.contract_version, 1);
+        assert_eq!(CampaignConfig::default().contract_version, 2);
     }
 
     #[test]
