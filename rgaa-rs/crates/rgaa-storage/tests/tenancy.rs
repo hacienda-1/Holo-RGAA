@@ -6,7 +6,7 @@
 
 use rgaa_core::eaa_approbation::{Empreinte, EtatDossier, EvenementEaa};
 use rgaa_core::{
-    AuditBundle, AuditConfig, AuditResult, CheckpointResult, CriterionStatus, Finding,
+    AuditBundle, AuditConfig, AuditResult, AuditRun, CheckpointResult, CriterionStatus, Finding,
 };
 use rgaa_storage::{compute_bundle_hash, PostgresStorage, Repository, Storage, StorageError};
 use uuid::Uuid;
@@ -754,6 +754,17 @@ async fn batch_item_replay_keeps_one_audit_and_distinct_items_stay_independent()
         .await
         .unwrap();
     assert_eq!(stored.taux_global, 10.0);
+    let run = AuditRun::from_rgaa_result(&stored, org.id.to_string(), "account-test");
+    storage
+        .update_audit_run_for_org_and_compte(org.id, None, &stored.audit_id, &run)
+        .await
+        .unwrap();
+    let stored = storage
+        .get_audit_for_org(org.id, &stored.audit_id)
+        .await
+        .unwrap()
+        .expect("updated audit");
+    assert!(stored.audit_run.is_some());
 
     // Replay re-audits the item (different content, same key): the first
     // observation is returned and no second row appears.

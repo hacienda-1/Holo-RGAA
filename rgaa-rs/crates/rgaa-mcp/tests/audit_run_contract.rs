@@ -91,6 +91,34 @@ fn rgaa_result_is_handed_off_with_plan_findings_and_review_state() {
             "crawl_depth": 0
         }],
         "site_criteria": [],
+        "domain_observations": [{
+            "domain": "performance",
+            "subject_url": "https://example.test/",
+            "source": "rgaa-audit-performance:perf.structure",
+            "state": "needs_review",
+            "detail": {"poids_decompresse": 1024},
+            "observed_at": "2026-12-30T00:00:00Z",
+            "complete": false,
+            "evidence_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }, {
+            "domain": "performance",
+            "subject_url": "https://example.test/",
+            "source": "rgaa-audit-performance",
+            "state": "needs_review",
+            "detail": {"error": "capture unavailable"},
+            "observed_at": "2026-12-30T00:00:00Z",
+            "complete": false,
+            "evidence_sha256": null
+        }, {
+            "domain": "performance",
+            "subject_url": "https://example.test/",
+            "source": "rgaa-audit-performance",
+            "state": "observed",
+            "detail": {"poids_decompresse": 1024},
+            "observed_at": "2026-12-30T00:00:00Z",
+            "complete": true,
+            "evidence_sha256": "sha256:invalid"
+        }],
         "total_criteria": 1,
         "passed": 0,
         "failed": 0,
@@ -105,6 +133,102 @@ fn rgaa_result_is_handed_off_with_plan_findings_and_review_state() {
 
     let run = AuditRun::from_rgaa_result(&audit, "org-1", "account-1");
     assert_eq!(run.asset_id, audit.url);
+    let performance = &run.observations[1];
+    assert_eq!(performance.domain, "performance");
+    assert_eq!(performance.source, "rgaa-audit-performance:perf.structure");
+    assert_eq!(performance.completeness, "incomplete");
+    assert_eq!(performance.provenance, "https://example.test/");
+    assert_eq!(
+        performance.payload.as_ref().unwrap()["coverage"],
+        serde_json::json!({
+            "state": "needs_review",
+            "complete": false,
+            "evidence_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        })
+    );
+    let performance_provenance = &run.provenance[1];
+    assert_eq!(performance_provenance.domain, "performance");
+    assert_eq!(performance_provenance.referential, "F-AUD-8");
+    assert_eq!(performance_provenance.referential_version, "schema 1");
+    assert_eq!(performance_provenance.organization_id, "org-1");
+    assert_eq!(performance_provenance.account_id, "account-1");
+    assert_eq!(performance_provenance.asset_id, "https://example.test/");
+    assert_eq!(performance_provenance.url, "https://example.test/");
+    assert_eq!(performance_provenance.observed_at, "2026-12-30T00:00:00Z");
+    assert_eq!(
+        performance_provenance.evidence_ref.as_deref(),
+        Some(performance.canonical_hash.as_str())
+    );
+    assert_eq!(
+        performance_provenance.status,
+        rgaa_core::ObservationStatus::Incomplete
+    );
+    assert!(performance_provenance.is_consistent());
+    let performance_without_evidence = &run.provenance[2];
+    assert_eq!(
+        performance_without_evidence.status,
+        rgaa_core::ObservationStatus::NoEvidence
+    );
+    assert!(performance_without_evidence.evidence_ref.is_none());
+    assert!(performance_without_evidence.is_consistent());
+    let performance_with_invalid_evidence = &run.provenance[3];
+    assert_eq!(
+        performance_with_invalid_evidence.status,
+        rgaa_core::ObservationStatus::NoEvidence
+    );
+    assert!(performance_with_invalid_evidence.evidence_ref.is_none());
+
+    let mut performance_only_audit = audit.clone();
+    performance_only_audit.pages.clear();
+    performance_only_audit.site_criteria.clear();
+    let performance_only =
+        AuditRun::from_domain_only_result(&performance_only_audit, "org-1", "account-1");
+    assert_eq!(performance_only.observations.len(), 3);
+    assert!(performance_only
+        .observations
+        .iter()
+        .all(|observation| observation.domain == "performance"));
+    assert_eq!(performance_only.provenance.len(), 3);
+
+    let mut distinct_source_audit = performance_only_audit.clone();
+    let mut same_payload_from_another_source = distinct_source_audit.domain_observations[0].clone();
+    same_payload_from_another_source.source = "other-performance-source".into();
+    distinct_source_audit
+        .domain_observations
+        .push(same_payload_from_another_source);
+    let distinct_sources =
+        AuditRun::from_domain_only_result(&distinct_source_audit, "org-1", "account-1");
+    // CodeRabbit: a domain-only audit keeps its owner, without any RGAA record, performance or not.
+    let mut seo_only_audit = performance_only_audit.clone();
+    seo_only_audit.domain_observations.clear();
+    for domains in [
+        vec![rgaa_core::AuditDomain::Performance],
+        vec![rgaa_core::AuditDomain::Seo],
+    ] {
+        let run =
+            AuditRun::from_result_for_domains(&seo_only_audit, &domains, "org-1", "account-1");
+        assert_eq!(run.account_id, "account-1");
+        assert!(run.captures.is_empty());
+        assert!(run
+            .observations
+            .iter()
+            .all(|record| record.domain != "rgaa"));
+    }
+    let rgaa_run = AuditRun::from_result_for_domains(
+        &audit,
+        &[rgaa_core::AuditDomain::A11y],
+        "org-1",
+        "account-1",
+    );
+    assert_eq!(rgaa_run.captures[0].domain, "rgaa");
+
+    assert_eq!(distinct_sources.observations.len(), 4);
+    assert_eq!(distinct_sources.provenance.len(), 4);
+    assert_eq!(
+        distinct_sources.observations[3].source,
+        "other-performance-source"
+    );
+
     assert_eq!(
         run.observations[0].payload.as_ref().unwrap()["referential_version"],
         "RGAA 4.1.2"
