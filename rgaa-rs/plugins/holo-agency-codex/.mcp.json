@@ -3,7 +3,15 @@
     "rgaa-mcp": {
       "type": "stdio",
       "command": "rgaa-mcp",
-      "description": "Serveur MCP local Holo Agency ; installez le binaire rgaa-mcp et rendez-le disponible dans PATH."
+      "description": "Serveur MCP local Holo Agency ; installez le binaire rgaa-mcp et rendez-le disponible dans PATH.",
+      "env_vars": [
+        "RGAA_COMPTE_BASE_URL",
+        "RGAA_COMPTE_API_KEY",
+        "RGAA_COMPTE_CATALOGUE",
+        "RGAA_COMPTE_LEVIERS",
+        "RGAA_COMPTE_REGLES",
+        "RGAA_MCP_PROFILE"
+      ]
     }
   }
 }

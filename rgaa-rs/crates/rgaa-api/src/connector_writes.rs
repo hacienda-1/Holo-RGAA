@@ -5,6 +5,8 @@
 //! installation token, while tests can exercise the whole decision flow with
 //! fakes and no network access.
 
+pub mod github_app;
+
 use crate::reviewer::Reviewer;
 use crate::{routes::AuthContext, AppState};
 use async_trait::async_trait;
@@ -146,6 +148,7 @@ pub struct GitHubAppGrant {
     pub installation_reference: String,
     pub expires_at: DateTime<Utc>,
     token: String,
+    binding: Option<github_app::Installation>,
 }
 
 impl GitHubAppGrant {
@@ -154,6 +157,7 @@ impl GitHubAppGrant {
             installation_reference,
             expires_at,
             token,
+            binding: None,
         }
     }
 

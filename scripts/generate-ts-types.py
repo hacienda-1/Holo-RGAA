@@ -197,6 +197,8 @@ def main() -> int:
         print("schemas.json lists no tools; refusing to emit an empty file", file=sys.stderr)
         return 1
 
+    # Keep legacy call signatures in the existing TypeScript API.
+    tools = sorted(tools + document.get("aliases", []), key=lambda tool: tool["name"])
     chunks: list[str] = [HEADER]
     names: list[str] = []
     bodies: list[str] = []

@@ -9,6 +9,7 @@ TypeScript types for the RGAA backend:
 
 | File | Origin |
 |---|---|
+| `schemas.json` | MCP schemas for the npm package version, generated from the same release tag |
 | `src/tools.d.ts` | **Generated** from the server's own `schemars` schemas |
 | `src/protocol.d.ts` | Hand-written — the JSON-RPC envelope is defined by the transport |
 | `src/rest.d.ts` | Hand-written — the axum handlers have no schemars source |
@@ -21,6 +22,12 @@ step, and a stale *type* is worse than a stale doc because it compiles. This
 repo has already shipped that failure — plugin docs describing three tools
 for a six-tool server, three of them under names no server has ever
 registered (#161).
+
+In `schemas.json`, `tools` contains the canonical catalog before profile,
+licence and HTTP persona filtering. Use live `tools/list` for availability.
+For `protocolVersion` 2025-03-26, each entry includes `inputSchema` and only
+advertises `outputSchema` for object outputs, as on stdio and HTTP.
+`aliases` keeps legacy call signatures separate for TypeScript clients.
 
 ## Regenerating
 

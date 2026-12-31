@@ -27,7 +27,7 @@ même quand des tests du serveur figurent dans la colonne Preuve.
 | Aucun client MCP (livrable) | tout OS | client final | rapport HTML / PDF et paquet de preuves livrés par l'agence | fichier | aucune (diffusion par l'agence) | tests de `rgaa-report` (CI) | automatisé |
 
 `smoke_stdio` est `rgaa-rs/crates/rgaa-mcp/tests/smoke_stdio.rs` : le binaire
-`rgaa-mcp` réel, démarré sans licence ni secret, répond à `initialize`, liste
+`rgaa-mcp` réel, démarré sans licence ni secret avec le profil `developer`, répond à `initialize`, liste
 ses outils, exécute un audit statique (`a11y.lint_static`), rend un résultat,
 puis refuse `a11y.analyze` avec l'erreur JSON-RPC de licence `-32002`.
 `scripts/smoke-mcpb.py` rejoue le même parcours après installation de chaque
@@ -51,13 +51,17 @@ CLI, l'extension IDE et l'application desktop partagent ce fichier.
 
 ## Personas
 
+En stdio et en HTTP, le profil par défaut est `minimal`. Pour retrouver le
+catalogue précédent, définir `RGAA_MCP_PROFILE=developer` ou passer
+`--profile developer` à `rgaa mcp-server` ou `rgaa-mcp-http`.
+
 ### Agence
 
 Une agence audite les sites de ses comptes clients et leur livre rapports et
 briefs. Elle installe Holo Agency sur le poste de ses consultants (Claude
 Desktop via `.mcpb`, ou Claude Code / Codex via le plugin), avec une licence
 d'agence et sa propre clé de fournisseur LLM. Profil d'outils conseillé :
-`RGAA_MCP_PROFILE=account` pour le suivi des comptes, `developer` (défaut)
+`RGAA_MCP_PROFILE=account` pour le suivi des comptes, `RGAA_MCP_PROFILE=developer`
 pour tout le reste.
 
 ### Auditeur
@@ -99,6 +103,10 @@ ne détient pas. Claude Desktop affiche donc l'extension comme non signée.
 
 ## Procédures de validation manuelle
 
+Pour les essais d’audit statique, démarrer le serveur avec
+`RGAA_MCP_PROFILE=developer`. Avec le profil par défaut, vérifier que
+`catalog.search` est visible et que `a11y.lint_static` est absent.
+
 Chaque procédure se consigne avec la date, la version du client, l'OS, la
 version du paquet et le résultat de chaque étape.
 
@@ -107,7 +115,7 @@ version du paquet et le résultat de chaque étape.
 1. Télécharger le `.mcpb` de la cible et sa somme ; vérifier la somme et
    l'attestation (section précédente).
 2. Ouvrir Claude Desktop → Réglages → Extensions → installer le fichier
-   `.mcpb` ; renseigner les dossiers d'import et de sortie, laisser la clé
+   `.mcpb` ; choisir le profil MCP `developer`, renseigner les dossiers d'import et de sortie, laisser la clé
    du fournisseur vide (une clé en mode BYOK ouvre l'audit complet) et
    n'installer aucune licence.
 3. Dans une conversation, vérifier que les outils Holo Agency sont listés.

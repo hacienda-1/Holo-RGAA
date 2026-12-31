@@ -1,5 +1,5 @@
 use crate::{
-    secrets::{COMPTE_API_KEY_ENV, COMPTE_BASE_URL_ENV},
+    secrets::{usable_key, COMPTE_API_KEY_ENV, COMPTE_BASE_URL_ENV},
     server::McpFailure,
 };
 use base64::Engine as _;
@@ -207,6 +207,36 @@ pub struct CompteVerifierRapportInput {
 pub struct CompteVerifierRapportResponse {
     pub report_fingerprint: String,
     pub integrity_verified: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompteVerifierCatalogueInput {
+    /// Contenu de `catalogue.toml` (le texte, pas un chemin).
+    pub catalogue_toml: String,
+    /// Contenu de `catalogue.provenance.toml`.
+    pub provenance_toml: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CompteVerifierCatalogueResponse {
+    pub valide: bool,
+    pub offres: Vec<String>,
+    pub prix_absents: Vec<String>,
+    pub violations: Vec<String>,
+}
+
+pub(crate) fn compte_verifier_catalogue(
+    input: CompteVerifierCatalogueInput,
+) -> Result<CompteVerifierCatalogueResponse, McpFailure> {
+    let rapport = rgaa_catalogue::verifier_brouillon(&input.catalogue_toml, &input.provenance_toml)
+        .map_err(|error| McpFailure::invalid(error.to_string()))?;
+    Ok(CompteVerifierCatalogueResponse {
+        valide: rapport.est_valide(),
+        offres: rapport.offres,
+        prix_absents: rapport.prix_absents,
+        violations: rapport.violations,
+    })
 }
 
 pub(crate) async fn compte_verifier_rapport(
@@ -606,11 +636,7 @@ struct CataloguePaths {
 
 impl CataloguePaths {
     fn from_env() -> Result<Option<Self>, McpFailure> {
-        let path = |name| {
-            std::env::var(name)
-                .ok()
-                .filter(|value| !value.trim().is_empty())
-        };
+        let path = |name| std::env::var(name).ok().filter(|value| usable_key(value));
         let catalogue = path("RGAA_COMPTE_CATALOGUE");
         let leviers = path("RGAA_COMPTE_LEVIERS");
         let regles = path("RGAA_COMPTE_REGLES");
@@ -1108,10 +1134,15 @@ pub(crate) async fn compte_request(
     compte_request_to(&base, &key, method, path, body).await
 }
 
+/// Un réglage de plugin laissé vide arrive vide ou en `${…}` non substitué : « non renseigné ».
 fn compte_configuration() -> Result<(String, String), McpFailure> {
-    let base = std::env::var(COMPTE_BASE_URL_ENV).map_err(|_| compte_configuration_error())?;
-    let key = std::env::var(COMPTE_API_KEY_ENV).map_err(|_| compte_configuration_error())?;
-    Ok((base, key))
+    let lire = |nom| {
+        std::env::var(nom)
+            .ok()
+            .filter(|valeur| usable_key(valeur))
+            .ok_or_else(compte_configuration_error)
+    };
+    Ok((lire(COMPTE_BASE_URL_ENV)?, lire(COMPTE_API_KEY_ENV)?))
 }
 
 async fn compte_request_to(
@@ -1265,6 +1296,27 @@ pub(crate) fn validate_account_id(value: &str) -> Result<(), McpFailure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn verifier_catalogue_signale_les_violations_et_refuse_le_toml_invalide() {
+        let verifier = |catalogue: &str, provenance: &str| {
+            compte_verifier_catalogue(CompteVerifierCatalogueInput {
+                catalogue_toml: catalogue.into(),
+                provenance_toml: provenance.into(),
+            })
+        };
+        let offre =
+            "[[offres]]\nid = \"a\"\nintitule = \"A\"\ndescription = \"d\"\nunite = \"jour\"\n";
+
+        let ok = verifier(offre, "[sources]\na = \"plaquette.pdf\"\n").expect("draft");
+        assert!(ok.valide);
+        assert_eq!(ok.prix_absents, ["a"]);
+
+        let sans_source = verifier(offre, "[sources]\n").expect("draft");
+        assert!(!sans_source.valide);
+        assert_eq!(sans_source.violations, ["a: source absente"]);
+
+        assert!(verifier("[[offres", "").is_err());
+    }
 
     fn build_markdown(
         input: CompteBriefInput,

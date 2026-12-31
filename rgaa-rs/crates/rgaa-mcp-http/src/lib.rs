@@ -842,11 +842,7 @@ async fn jsonrpc(
             if let Some(Extension(persona)) = persona {
                 tools.retain(|tool| persona.allows(&tool.name));
             }
-            // The fixed 2025-03-26 HTTP version matches rmcp's legacy stdio schema filtering.
-            for tool in &mut tools {
-                tool.output_schema
-                    .take_if(|schema| schema.get("type").and_then(Value::as_str) != Some("object"));
-            }
+            rgaa_mcp::registry::filter_output_schemas_2025_03_26(&mut tools);
             rpc_ok(id, json!({"tools": tools}))
         }
         "tools/call" => {
@@ -1374,6 +1370,16 @@ async fn call_tool(
                 )
             })?
         }
+        "verifier_catalogue" | "compte.verifier_catalogue" => {
+            let req: rgaa_mcp::CompteVerifierCatalogueInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.compte_verifier_catalogue(Parameters(req)).await?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(
+                    format!("serialize compte.verifier_catalogue response: {e}"),
+                    None,
+                )
+            })?
+        }
         "verifier_rapport" | "compte.verifier_rapport" => {
             let req: rgaa_mcp::CompteVerifierRapportInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.compte_verifier_rapport(Parameters(req)).await?;
@@ -1533,8 +1539,8 @@ pub struct McpServerArgs {
     /// Capability profile whose tools `tools/list` announces and `tools/call`
     /// admits: `minimal`, `a11y`, `seo`, `account` or `developer` (#1034).
     ///
-    /// Chosen at start-up, without recompiling. Unset keeps `developer`, the
-    /// whole registry; licence and scopes still apply to every call.
+    /// Defaults to `minimal`. Select `developer` for the full registry.
+    /// Licence and scopes still apply to every call.
     #[arg(long, env = "RGAA_MCP_PROFILE")]
     pub profile: Option<rgaa_mcp::registry::CapabilityProfile>,
 }
@@ -1666,10 +1672,7 @@ async fn run_inner(args: McpServerArgs, on_ready: impl FnOnce()) -> Result<(), S
         true,
         rgaa_mcp::upgrade_url_from_env(),
     ));
-    let state = AppState::with_license(
-        default_tool_server().with_capability_profile(args.profile.unwrap_or_default()),
-        gate,
-    );
+    let state = AppState::with_license(profiled_tool_server(args.profile), gate);
     let app = match oidc {
         Some(config) => app_with_oidc(
             state.clone(),
@@ -1852,8 +1855,11 @@ mod profile_flag_tests {
         let minimal = server(Some(CapabilityProfile::Minimal));
         assert_eq!(minimal.available_tool_names().len(), 8);
         assert!(!minimal.available_tool_names().contains(&"a11y.remediate"));
-        // No profile keeps `developer`: a tool outside `minimal` stays listed.
-        assert!(server(None)
+        assert_eq!(
+            server(None).available_tool_names(),
+            minimal.available_tool_names()
+        );
+        assert!(server(Some(CapabilityProfile::Developer))
             .available_tool_names()
             .contains(&"a11y.remediate"));
     }

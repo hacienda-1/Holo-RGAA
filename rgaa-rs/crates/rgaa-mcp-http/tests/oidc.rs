@@ -286,20 +286,68 @@ async fn parcours_client_decouverte_liste_audit_resultat() {
         json!(["holo:auditeur", "holo:agence", "holo:admin"])
     );
 
-    // 3. Jeton valide : tools/list, puis un audit et son résultat.
+    // 3. Initialisation authentifiée du connecteur distant.
     let token = signer(CLE_A, "cle-a", &claims(&idp.issuer, "holo:auditeur"));
+    let init = json!({
+        "jsonrpc": "2.0", "id": 0, "method": "initialize",
+        "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                   "clientInfo": {"name": "test", "version": "1"}}
+    });
+    let (status, _, body) = rpc(addr, Some(&token), init).await;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    let result = &body["result"];
+    assert_eq!(result["protocolVersion"], "2025-03-26");
+    assert_eq!(result["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
+    assert!(result["capabilities"]["tools"].is_object());
+    let ready = json!({"jsonrpc":"2.0", "method":"notifications/initialized"});
+    let (status, _, _) = rpc(addr, Some(&token), ready).await;
+    assert_eq!(status, reqwest::StatusCode::NO_CONTENT);
+
+    // 4. Découverte, audit et résultat structuré.
     let (status, _, body) = rpc(addr, Some(&token), liste()).await;
     assert_eq!(status, reqwest::StatusCode::OK);
     assert!(noms(&body).contains(&"a11y.analyze".to_owned()));
     let (status, _, body) = rpc(
         addr,
         Some(&token),
-        appel("a11y.analyze", json!({"url": "https://example.com"})),
+        appel("a11y.analyze", json!({"url": "https://1.1.1.1"})),
     )
     .await;
     assert_eq!(status, reqwest::StatusCode::OK, "{body}");
     assert!(
         body.get("error").is_none() && body["result"].is_object(),
+        "{body}"
+    );
+    assert_eq!(body["result"]["isError"], false);
+    let audit = &body["result"]["structuredContent"];
+    assert_eq!(audit["url"], "https://1.1.1.1");
+    assert_eq!(audit["completed"], true);
+    assert_eq!(audit["errors"], json!([]));
+}
+
+#[tokio::test]
+async fn le_jeton_admin_ne_peut_pas_elargir_le_profil_minimal() {
+    let _garde = ENV.lock().await;
+    let idp = idp(vec![jwk("cle-a")]).await;
+    let server =
+        test_server().with_capability_profile(rgaa_mcp::registry::CapabilityProfile::Minimal);
+    let addr = ecouter(app_with_oidc(
+        AppState::new(server),
+        None,
+        OidcVerifier::new(config(&idp.issuer)),
+    ))
+    .await;
+    let token = signer(CLE_A, "cle-a", &claims(&idp.issuer, "holo:admin"));
+    let (_, _, body) = rpc(addr, Some(&token), liste()).await;
+    let outils = noms(&body);
+    assert!(outils.iter().any(|n| n == "a11y.analyze"));
+    assert!(!outils.iter().any(|n| n == "seo.evaluate"));
+
+    let (_, _, body) = rpc(addr, Some(&token), appel("seo.evaluate", json!({}))).await;
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("capability profile")),
         "{body}"
     );
 }
