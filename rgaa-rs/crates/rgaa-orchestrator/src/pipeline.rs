@@ -3565,7 +3565,16 @@ fn sample_page_for(
     } else {
         return None;
     };
-    let key = |url: &str| url.trim_end_matches('/').to_owned();
+    // Only the path's trailing slash is insignificant: a query value keeps its own.
+    let key = |raw: &str| match url::Url::parse(raw) {
+        Ok(url) => format!(
+            "{}{}?{}",
+            url.origin().ascii_serialization(),
+            url.path().trim_end_matches('/'),
+            url.query().unwrap_or_default()
+        ),
+        Err(_) => raw.to_owned(),
+    };
     (!seen.iter().any(|known| key(known) == key(&page))).then_some(page)
 }
 
@@ -4761,6 +4770,16 @@ mod routing_tests {
                 &pages
             ),
             None
+        );
+        // A trailing slash in a query value is significant: different pages.
+        assert_eq!(
+            sample_page_for(
+                "https://e.test/mentions-legales",
+                moved,
+                Some("/page?section=legal/"),
+                &["https://e.test/page?section=legal".to_string()]
+            ),
+            Some("https://e.test/page?section=legal/".to_string())
         );
         // A page that answers is sampled once.
         assert_eq!(
