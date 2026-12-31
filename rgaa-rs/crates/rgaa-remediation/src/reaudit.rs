@@ -321,7 +321,7 @@ fn phash_compatible(
         })
 }
 
-fn findings(bundle: &AuditBundle) -> impl Iterator<Item = &Finding> {
+pub(crate) fn findings(bundle: &AuditBundle) -> impl Iterator<Item = &Finding> {
     bundle
         .findings
         .iter()
