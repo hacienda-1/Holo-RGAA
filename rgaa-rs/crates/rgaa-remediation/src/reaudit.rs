@@ -518,9 +518,49 @@ fn normaliser_classes(compound: &str) -> String {
             debut += caractere.len_utf8();
         }
     }
+    // Les classes générées changent à chaque build : on les écarte, sauf si elles
+    // sont la seule trace du composé (un `.css-abc` nu deviendrait vide et
+    // s'apparierait à n'importe quel autre).
+    let stables: Vec<&str> = classes
+        .iter()
+        .copied()
+        .filter(|classe| !est_classe_generee(&classe[1..]))
+        .collect();
+    if !stables.is_empty() || !autre.is_empty() {
+        classes = stables;
+    }
     classes.sort_unstable();
     autre.push_str(&classes.concat());
     autre
+}
+
+/// Classes produites par un outil de build (CSS modules `Bouton_primaire__x3Yz9`,
+/// emotion `css-1a2b3c`, styled-components `sc-bdfBwQ`, JSS `jss42`). Un suffixe
+/// `__mot` tout en minuscules sans chiffre reste du BEM (`card__title`).
+/// shortcut: heuristique de nommage, à remplacer par la liste des classes
+/// réellement émises si un faux appariement est mesuré sur audits réels.
+fn est_classe_generee(nom: &str) -> bool {
+    let apres = |prefixe: &str| {
+        nom.strip_prefix(prefixe).is_some_and(|reste| {
+            reste.len() >= 5 && reste.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+    };
+    if apres("css-") || apres("sc-") || apres("emotion-") {
+        return true;
+    }
+    if nom
+        .strip_prefix("jss")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return true;
+    }
+    nom.rsplit_once("__").is_some_and(|(avant, hash)| {
+        !avant.is_empty()
+            && hash.len() >= 5
+            && hash.bytes().all(|b| b.is_ascii_alphanumeric())
+            && (hash.bytes().any(|b| b.is_ascii_digit())
+                || hash.bytes().any(|b| b.is_ascii_uppercase()))
+    })
 }
 
 fn pourcentage(partie: usize, total: usize) -> Option<f64> {
@@ -990,6 +1030,41 @@ mod tests {
             normaliser_cible("div.foo bar")
         );
         assert_ne!(normaliser_cible(".aé.b"), normaliser_cible(".a.bé"));
+    }
+
+    #[test]
+    fn les_classes_generees_ne_comptent_pas_dans_l_appariement() {
+        assert_eq!(
+            normaliser_cible("div.Carte_titre__x3Yz9.promo > img.css-1a2b3c"),
+            normaliser_cible("div.Carte_titre__q7Lm2.promo > img.css-9z8y7x")
+        );
+        // BEM : le suffixe est un mot, pas un hash.
+        assert_ne!(
+            normaliser_cible("div.card__title"),
+            normaliser_cible("div.card__image")
+        );
+        // Une classe générée seule est conservée : sinon deux cibles distinctes se confondraient.
+        assert_ne!(
+            normaliser_cible(".css-1a2b3c"),
+            normaliser_cible(".css-9z8y7x")
+        );
+        // Les classes stables restent discriminantes.
+        assert_ne!(
+            normaliser_cible("div.promo.css-1a2b3c"),
+            normaliser_cible("div.autre.css-1a2b3c")
+        );
+    }
+
+    #[test]
+    fn un_finding_dont_les_classes_generees_changent_reste_present() {
+        use CriterionStatus::Fail;
+        let initial = bundle("i", vec![finding("1.1", A, "img.Carte_logo__x3Yz9", Fail)]);
+        let courant = bundle("r", vec![finding("1.1", A, "img.Carte_logo__q7Lm2", Fail)]);
+
+        let result = reaudit(&initial, &courant);
+
+        assert_eq!((result.apparies, result.total_cles), (1, 1));
+        assert_eq!(result.elements[0].evolution, Evolution::ToujoursPresente);
     }
 
     #[test]
