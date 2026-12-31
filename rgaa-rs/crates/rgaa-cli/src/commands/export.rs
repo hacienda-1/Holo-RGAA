@@ -149,6 +149,13 @@ pub fn run_paquet(args: &PaquetArgs) -> Result<i32, CliError> {
             "non produite, motif dans index.json"
         }
     );
+    if !paquet.accessibilite_ok {
+        eprintln!(
+            "Contrôle d'accessibilité du HTML du paquet en échec : ne rien déposer \
+             (détail dans index.json, `controle_accessibilite`)"
+        );
+        return Ok(1);
+    }
     Ok(0)
 }
 
