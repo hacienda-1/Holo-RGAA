@@ -6630,6 +6630,7 @@ mod routing_tests {
                             Some(rgaa_core::ViolationTarget {
                                 page_url: None,
                                 selector: format!("img:nth-child({index})"),
+                                html: None,
                             })
                         })
                         .collect(),

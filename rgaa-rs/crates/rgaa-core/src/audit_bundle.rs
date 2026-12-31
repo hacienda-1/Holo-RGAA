@@ -636,6 +636,11 @@ fn finding_from_violation(
             finding.cibles_noeuds.push(selecteur.to_owned());
         }
     }
+    // L'extrait HTML ne désigne un nœud que si la violation n'en couvre qu'un : avec
+    // plusieurs nœuds, le finding unique ne dit pas lequel corriger (#1055).
+    if let [Some(cible)] = violation.targets.as_slice() {
+        finding.html = cible.html.clone();
+    }
     Ok(finding)
 }
 
@@ -1247,6 +1252,7 @@ mod tests {
             Some(crate::ViolationTarget {
                 page_url: None,
                 selector: s.into(),
+                html: None,
             })
         };
         result.pages[0].criteria[0].violations[0].targets =
@@ -1266,5 +1272,30 @@ mod tests {
             .unwrap()
             .get("cibles_noeuds")
             .is_none());
+    }
+
+    #[test]
+    fn le_finding_d_un_seul_noeud_garde_son_extrait_html() {
+        let cible = |html: Option<&str>| {
+            Some(crate::ViolationTarget {
+                page_url: None,
+                selector: "#a".into(),
+                html: html.map(Into::into),
+            })
+        };
+        let mut result = sample_audit_result();
+        result.pages[0].criteria[0].violations[0].targets = vec![cible(Some("<img src=a>"))];
+        let findings = AuditBundle::try_from(result.clone()).unwrap().findings;
+        assert_eq!(findings[0].html.as_deref(), Some("<img src=a>"));
+        // Plusieurs nœuds : le finding ne dit pas lequel, il ne porte aucun extrait.
+        result.pages[0].criteria[0].violations[0].targets =
+            vec![cible(Some("<img src=a>")), cible(Some("<img src=b>"))];
+        let findings = AuditBundle::try_from(result).unwrap().findings;
+        assert_eq!(findings[0].html, None);
+        // Un ancien bundle sans `html` reste lisible, et n'en écrit pas.
+        let ancien: crate::ViolationTarget =
+            serde_json::from_value(serde_json::json!({"selector": "#a"})).unwrap();
+        assert_eq!(ancien.html, None);
+        assert!(serde_json::to_value(&ancien).unwrap().get("html").is_none());
     }
 }

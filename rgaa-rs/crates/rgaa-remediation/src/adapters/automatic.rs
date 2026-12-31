@@ -1,7 +1,9 @@
 //! Local dry-run for a single, exactly located HTML correction.
 use super::*;
 use crate::{from_finding, reaudit, ApprovalKey, RemediationPolicy};
-use rgaa_core::{is_verifiable_hash, AuditBundle, CriterionStatus, Finding, FindingFingerprint};
+use rgaa_core::{
+    is_verifiable_hash, AuditBundle, CriterionStatus, EvidenceRef, Finding, FindingFingerprint,
+};
 /// A dry-run bound to a trusted audit and the exact contents of one file.
 pub struct Correction<'a> {
     initial: &'a AuditBundle,
@@ -9,8 +11,20 @@ pub struct Correction<'a> {
     proposal: PatchProposal,
 }
 
-fn evidenced(f: &Finding) -> bool {
-    !f.previously_incomplete && f.evidence.iter().any(|e| is_verifiable_hash(&e.hash))
+fn evidenced(audit: &AuditBundle, f: &Finding) -> bool {
+    let proof = |e: &EvidenceRef| is_verifiable_hash(&e.hash);
+    !f.previously_incomplete
+        && (f.evidence.iter().any(proof)
+            // A bundle built from an audit keeps the scanner's evidence on the criterion.
+            || audit
+                .pages
+                .iter()
+                .filter(|p| p.url == f.url)
+                .flat_map(|p| &p.criteria)
+                .any(|c| {
+                    f.criterion_id.as_ref().is_some_and(|id| id.id() == c.criterion_id)
+                        && c.evidence.iter().any(proof)
+                }))
 }
 
 fn language<'a>(audit: &'a AuditBundle, url: &str) -> Option<&'a str> {
@@ -57,11 +71,13 @@ impl<'a> Correction<'a> {
             .map(|&(_, end)| &html[..=end])
             .ok_or_else(review)?;
         if matches.next().is_some()
+            // Without an explicit scanner success, an empty list of findings proves nothing.
+            || initial.audit_complete != Some(true)
             || initial.audit_id.trim().is_empty()
             // 12.8 is review-capped (mechanisms.toml): a real audit never says Fail for tabindex.
             || !(finding.status == CriterionStatus::Fail
                 || (finding.rule == "tabindex" && finding.status == CriterionStatus::NeedsReview))
-            || !evidenced(finding)
+            || !evidenced(initial, finding)
             || finding.target.trim().is_empty()
             || !finding
                 .criterion_id
@@ -176,8 +192,10 @@ impl<'a> Correction<'a> {
         let mut results =
             reaudit::findings(after).filter(|f| FindingFingerprint::from_finding(f) == fingerprint);
         let result = results.next()?;
-        (results.next().is_none() && result.status == CriterionStatus::Pass && evidenced(result))
-            .then(|| reaudit::reaudit(self.initial, after))
+        (results.next().is_none()
+            && result.status == CriterionStatus::Pass
+            && evidenced(after, result))
+        .then(|| reaudit::reaudit(self.initial, after))
     }
 
     /// Restore the original contents without overwriting subsequent edits.
@@ -226,6 +244,62 @@ mod tests {
             },
             source,
         )
+    }
+
+    /// A bundle as the scanner produces it: evidence on the criterion, node HTML on the violation.
+    fn scanned(rule: &str, html: &str, nodes: usize) -> AuditBundle {
+        let target = |i: usize| serde_json::json!({"selector": format!("#n{i}"), "html": html});
+        let result: rgaa_core::AuditResult = serde_json::from_value(serde_json::json!({
+            "audit_id": "before", "url": "https://example.test", "echantillon_propose": [],
+            "pages": [{
+                "url": "https://example.test", "title": null, "compliance_rate": 0.0,
+                "crawl_depth": 0,
+                "criteria": [{
+                    "criterion_id": "12.8", "title": "Ordre", "classification": "Deterministe",
+                    "status": "fail", "justification": "axe", "source": "axe-core",
+                    "citations": [], "considered_sources": [], "tests": [],
+                    "evidence": [{"kind": "dom", "hash": "a".repeat(64), "location": null}],
+                    "violations": [{
+                        "rule_id": rule, "impact": "serious", "description": "d",
+                        "nodes_affected": nodes,
+                        "targets": (0..nodes).map(target).collect::<Vec<_>>()
+                    }]
+                }]
+            }],
+            "total_criteria": 106, "passed": 0, "failed": 1, "na": 0, "overall_compliance": 0.0,
+            "taux_global": 0.0, "coverage_percent": 0.0, "etat_conformite": "partielle",
+            "duration_ms": 1, "audit_complete": true
+        }))
+        .unwrap();
+        AuditBundle::try_from(result).unwrap()
+    }
+
+    fn preview_scanned(a: &AuditBundle, source: &str) -> Result<Correction<'_>, RemediationError> {
+        let location = SourceLocation {
+            file: "index.html".into(),
+            line: 1,
+            column: None,
+        };
+        Correction::preview(a, &a.findings[0].id, location, source)
+    }
+
+    #[test]
+    fn scanner_node_proof_turns_review_into_a_safe_proposal() {
+        let html = "<a href=\"/x\" tabindex=\"2\">Lien</a>";
+        let a = scanned("tabindex", html, 1);
+        assert_eq!(
+            preview_scanned(&a, html).unwrap().proposal().diff,
+            "<a href=\"/x\" tabindex=\"0\">Lien</a>"
+        );
+        // Several nodes under one finding: nothing says which one to patch.
+        assert!(preview_scanned(&scanned("tabindex", html, 2), html).is_err());
+        // No explicit scanner success, or no scanner evidence: human review.
+        let mut incomplete = a.clone();
+        incomplete.audit_complete = None;
+        assert!(preview_scanned(&incomplete, html).is_err());
+        let mut unproven = a;
+        unproven.pages[0].criteria[0].evidence.clear();
+        assert!(preview_scanned(&unproven, html).is_err());
     }
 
     #[test]
