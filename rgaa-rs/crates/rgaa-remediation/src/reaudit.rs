@@ -446,7 +446,7 @@ fn espaces_css(cible: &str) -> String {
 /// Les sélecteurs avec attributs ou échappements restent inchangés pour éviter de
 /// modifier leurs valeurs ou leur syntaxe; shortcut: les normaliser nécessiterait
 /// un parseur CSS.
-fn normaliser_cible(cible: &str) -> String {
+pub fn normaliser_cible(cible: &str) -> String {
     if cible.contains(['[', ']', '\'', '"', '\\']) {
         return cible.to_owned();
     }
