@@ -44,6 +44,7 @@ export type RgaaToolName =
   | "compte.creer_compte_client"
   | "compte.get_compte_client"
   | "compte.importer_comptes_clients"
+  | "compte.importer_piece"
   | "compte.list_comptes_clients"
   | "compte.opportunites_compte_client"
   | "compte.proposer_levier"
@@ -158,7 +159,7 @@ export type CrawlConfigInput = {
   "plugins"?: Array<string>;
 };
 
-export type AuditDomain = "a11y" | "seo" | "securite" | "delivrabilite" | "obsolescence" | "traceurs" | "assistants_ia" | "performance" | "rgesn";
+export type AuditDomain = "a11y" | "seo" | "securite" | "delivrabilite" | "obsolescence" | "traceurs" | "assistants_ia" | "performance" | "rgesn" | "contenu";
 
 /**
  * Run an RGAA audit on a URL using the orchestrator pipeline. `audit_type` selects the scope: rapide (25 criteria), complementaire (50) or complet (106, the default). `timeout_ms` sets the maximum duration for crawling and auditing (positive integer; default: 600000 ms / 10 minutes; maximum: 86400000 ms / 24 hours). Only in-scope criteria are evaluated — a rapide audit makes no LLM call for the other 81. Returns a summary (audit_id, audit_type, taux_global, etat_conformite), sampled_page_urls, and `stored`: when true the full result can be read back with `get_audit_result` using `audit_id`; when false, `storage_error` says why it was not saved. A rapide audit never yields a conformity declaration. IMPORTANT: This returns a summary only — for per-criterion details with evidence, use the `analyze` tool on URLs from sampled_page_urls.
@@ -649,6 +650,18 @@ export type Compte_ImporterComptesClientsArguments = {
 };
 
 /**
+ * Importer une pièce (PDF, document bureautique, image) du répertoire d'import dans un dossier de mission : type réel vérifié, taille limitée, exécutables et macros refusés, empreinte SHA-256, doublon détecté, nouvelle version sans écraser la précédente. La pièce reste une référence non analysée tant qu'aucun contrôle n'a tourné et ne compte jamais comme vérifiée à l'import.
+ */
+export type Compte_ImporterPieceArguments = {
+  /** Identifiant du dossier de mission qui reçoit la pièce. */
+  "dossier_id": string;
+  /** Chemin du fichier, sous le répertoire d'import configuré. */
+  "chemin": string;
+  /** Description donnée par l'auditeur (facultative). */
+  "description"?: string | null;
+};
+
+/**
  * List agency accounts with bounded pagination; includes status and follow-up end date.
  */
 export type Compte_ListComptesClientsArguments = {
@@ -1023,6 +1036,7 @@ export interface RgaaToolArguments {
   "compte.creer_compte_client": Compte_CreerCompteClientArguments;
   "compte.get_compte_client": Compte_GetCompteClientArguments;
   "compte.importer_comptes_clients": Compte_ImporterComptesClientsArguments;
+  "compte.importer_piece": Compte_ImporterPieceArguments;
   "compte.list_comptes_clients": Compte_ListComptesClientsArguments;
   "compte.opportunites_compte_client": Compte_OpportunitesCompteClientArguments;
   "compte.proposer_levier": Compte_ProposerLevierArguments;
