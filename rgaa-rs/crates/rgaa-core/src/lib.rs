@@ -62,6 +62,7 @@ pub use engine_plan::{EnginePlan, EnginePlanEntry, PlanEngine};
 pub use error::{Result, RgaaError};
 pub use evidence::*;
 pub use findings::*;
+pub use guided_observation::{Answer, ObservationError, ObservationSource, TestObservation};
 pub use methodologies::{
     Methodology, RgaaMethodologies, METHODOLOGIES_COMMIT, METHODOLOGIES_SHA256,
 };
@@ -86,7 +87,6 @@ pub use registry::{
     ChromeProof, Engine, GapStatus, Mechanism, MechanismKind, MechanismRegistry, ObscuraGap,
     Outcome,
 };
-pub use guided_observation::{Answer, ObservationError, ObservationSource, TestObservation};
 pub use review_decision::{BusinessImpact, Geste, ReviewDecision, ReviewSigningKey, ReviewTarget};
 pub use rgesn::RgesnCatalog;
 pub use rgesn_donnees::{
