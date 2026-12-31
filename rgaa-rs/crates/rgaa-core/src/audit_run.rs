@@ -369,10 +369,20 @@ impl AuditRun {
                 canonical_hash: crate::domain_observation_detail_sha256(&payload),
                 payload: Some(payload),
             };
+            // The version is left out of the comparison: a replay after a catalogue bump must not
+            // duplicate a measurement already attached under the version it was judged against.
+            let measured = |payload: &Option<serde_json::Value>| {
+                payload.clone().map(|mut payload| {
+                    if let Some(fields) = payload.as_object_mut() {
+                        fields.remove("referential_version");
+                    }
+                    payload
+                })
+            };
             if self.observations.iter().any(|existing| {
                 existing.domain == record.domain
                     && existing.source == record.source
-                    && existing.canonical_hash == record.canonical_hash
+                    && measured(&existing.payload) == measured(&record.payload)
             }) {
                 continue;
             }
@@ -403,6 +413,9 @@ impl AuditRun {
                         observation.state
                     ),
                 );
+            } else if observation.detail["statut"] == "not_applicable" {
+                // Not applicable is a verdict of its own, not an observed result.
+                provenance.status = crate::ObservationStatus::NotApplicable;
             }
             self.observations.push(record);
             self.provenance.push(provenance);

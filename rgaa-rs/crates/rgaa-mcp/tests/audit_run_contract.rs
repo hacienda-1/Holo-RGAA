@@ -285,3 +285,50 @@ fn rgaa_result_is_handed_off_with_plan_findings_and_review_state() {
         true
     );
 }
+
+#[test]
+fn rgesn_not_applicable_keeps_its_status_and_replay_does_not_duplicate_across_versions() {
+    let audit: rgaa_core::AuditResult = serde_json::from_value(serde_json::json!({
+        "audit_id": "run-rgesn",
+        "url": "https://example.test/",
+        "navigateur_audit": null,
+        "pages": [],
+        "site_criteria": [],
+        "domain_observations": [{
+            "domain": "rgesn",
+            "subject_url": "https://example.test/",
+            "source": "rgaa-audit-rgesn:rgesn-1",
+            "state": "observed",
+            "detail": {"id": "rgesn-1", "statut": "not_applicable"},
+            "observed_at": "2026-12-30T00:00:00Z",
+            "complete": true,
+            "evidence_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }],
+        "total_criteria": 0,
+        "passed": 0,
+        "failed": 0,
+        "na": 0,
+        "overall_compliance": 0.0,
+        "taux_global": 0.0,
+        "coverage_percent": 0.0,
+        "etat_conformite": "à vérifier",
+        "duration_ms": 1
+    }))
+    .expect("audit fixture");
+
+    let mut run = AuditRun::from_domain_only_result(&audit, "org-1", "account-1");
+    assert_eq!(run.provenance.len(), 1);
+    assert_eq!(
+        run.provenance[0].status,
+        rgaa_core::ObservationStatus::NotApplicable
+    );
+    assert!(run.provenance[0].is_consistent());
+
+    // Replay after a catalogue bump: the stored measurement keeps its version, nothing is added.
+    run.observations[0].payload.as_mut().unwrap()["referential_version"] = "2023".into();
+    run.provenance[0].referential_version = "2023".into();
+    run.attach_rgesn_observations(&audit);
+    assert_eq!(run.observations.len(), 1);
+    assert_eq!(run.provenance.len(), 1);
+    assert_eq!(run.provenance[0].referential_version, "2023");
+}
