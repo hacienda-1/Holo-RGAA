@@ -57,6 +57,10 @@ async fn union_schema_supports_every_live_api_path() {
         evidence: Vec::new(),
         summary: "manual check failed".into(),
     });
+    bundle
+        .preuves_plugins
+        .push(serde_json::json!({"valeur": 1e16}));
+    bundle.actualiser_empreinte();
     storage.put_bundle(&bundle).await.expect("put_bundle");
 
     let fetched = storage
@@ -67,6 +71,8 @@ async fn union_schema_supports_every_live_api_path() {
     assert_eq!(fetched.audit_id, audit_id);
     assert_eq!(fetched.findings.len(), 1);
     assert_eq!(fetched.checkpoints.len(), 1);
+    assert_eq!(fetched.empreinte_bundle, bundle.empreinte_bundle);
+    assert_eq!(fetched.empreinte_bundle, Some(fetched.calculer_empreinte()));
 
     // /v1/findings path: Repository::list_findings against the findings table.
     let repo = Repository::new(storage.pool());

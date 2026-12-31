@@ -43,6 +43,8 @@ pub enum RgaaError {
     MissingField(String),
     #[error("unsupported schema version: {0}")]
     UnsupportedSchemaVersion(String),
+    #[error("audit bundle fingerprint does not match its contents")]
+    InvalidBundleFingerprint,
     #[error("duplicate finding ID: {0}")]
     DuplicateFindingId(String),
     #[error("non-conformity not found: {0}")]

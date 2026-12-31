@@ -866,7 +866,18 @@ pub fn validate_bundle(bundle: &AuditBundle) -> Result<(), StatusCode> {
     {
         return Err(StatusCode::BAD_REQUEST);
     }
+    bundle
+        .validate()
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     Ok(())
+}
+
+fn preparer_bundle(mut bundle: AuditBundle) -> Result<AuditBundle, StatusCode> {
+    if bundle.empreinte_bundle.is_none() {
+        bundle.actualiser_empreinte();
+    }
+    validate_bundle(&bundle)?;
+    Ok(bundle)
 }
 
 // Bundle handlers
@@ -875,16 +886,16 @@ pub async fn create_audit_bundle(
     Extension(auth): Extension<AuthContext>,
     Json(payload): Json<CreateBundleRequest>,
 ) -> Result<Json<BundleResponse>, StatusCode> {
-    validate_bundle(&payload.bundle)?;
+    let bundle = preparer_bundle(payload.bundle)?;
     state
         .storage
-        .put_bundle_for_org_and_compte(auth.org_id, payload.compte_id, &payload.bundle)
+        .put_bundle_for_org_and_compte(auth.org_id, payload.compte_id, &bundle)
         .await
         .map_err(map_storage_error)?;
 
     Ok(Json(BundleResponse {
-        audit_id: payload.bundle.audit_id.clone(),
-        schema_version: payload.bundle.schema_version.clone(),
+        audit_id: bundle.audit_id.clone(),
+        schema_version: bundle.schema_version.clone(),
         created_at: chrono::Utc::now(),
     }))
 }
@@ -978,13 +989,16 @@ pub async fn get_audit_bundle(
     Path(id): Path<String>,
 ) -> Result<Json<AuditBundle>, StatusCode> {
     ensure_audit_read(&state, &auth, &id).await?;
-    state
+    let bundle = state
         .storage
         .get_bundle_for_org(auth.org_id, &id)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map(Json)
-        .ok_or(StatusCode::NOT_FOUND)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    bundle
+        .validate()
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    Ok(Json(bundle))
 }
 
 pub async fn list_audit_bundles(
@@ -1381,6 +1395,23 @@ mod security_tests {
     #[test]
     fn bundle_validation_accepts_a_plain_bundle() {
         assert_eq!(validate_bundle(&test_bundle()), Ok(()));
+    }
+
+    #[test]
+    fn bundle_ingestion_calculates_a_missing_fingerprint() {
+        let bundle = preparer_bundle(test_bundle()).expect("bundle préparé");
+        assert_eq!(bundle.empreinte_bundle, Some(bundle.calculer_empreinte()));
+    }
+
+    #[test]
+    fn bundle_validation_rejects_an_empreinte_that_does_not_match() {
+        let mut bundle = test_bundle();
+        bundle.empreinte_bundle = Some("sha256:incorrecte".into());
+
+        assert_eq!(
+            validate_bundle(&bundle),
+            Err(StatusCode::UNPROCESSABLE_ENTITY)
+        );
     }
 
     #[test]

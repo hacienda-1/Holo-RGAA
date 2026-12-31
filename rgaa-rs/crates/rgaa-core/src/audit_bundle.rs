@@ -99,6 +99,9 @@ pub struct AuditBundle {
     pub schema_version: String,
     pub audit_id: String,
     pub url: String,
+    /// SHA-256 de la représentation canonique du bundle, calculée à sa création.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empreinte_bundle: Option<String>,
     /// Whether automatic verdict coverage passed its completion gate.
     /// `None` means the source bundle predates this field or did not report it.
     #[serde(default)]
@@ -138,7 +141,47 @@ pub struct AuditBundle {
     pub summary: AuditSummary,
 }
 
+// JSONB développe les exposants et perd le signe de zéro. Conserver les entiers
+// exacts, y compris au-delà de la précision d'un f64.
+fn normaliser_nombres_jsonb(valeur: &mut serde_json::Value) {
+    use serde_json::{Number, Value};
+    match valeur {
+        Value::Object(objet) => objet.values_mut().for_each(normaliser_nombres_jsonb),
+        Value::Array(liste) => liste.iter_mut().for_each(normaliser_nombres_jsonb),
+        Value::Number(nombre) if nombre.is_f64() => {
+            if let Some(entier) = nombre
+                .as_f64()
+                .filter(|n| n.fract() == 0.0)
+                .and_then(|n| n.to_string().parse().ok())
+                .and_then(Number::from_i128)
+            {
+                *nombre = entier;
+            }
+        }
+        _ => {}
+    }
+}
+
 impl AuditBundle {
+    /// Calcule l'empreinte SHA-256 du contenu du bundle, sans inclure l'empreinte elle-même.
+    #[must_use]
+    pub fn calculer_empreinte(&self) -> String {
+        let mut valeur = serde_json::to_value(self).expect("AuditBundle is serializable");
+        if let Some(objet) = valeur.as_object_mut() {
+            objet.remove("empreinte_bundle");
+        }
+        normaliser_nombres_jsonb(&mut valeur);
+        format!(
+            "sha256:{}",
+            crate::domain_observation::detail_sha256(&valeur)
+        )
+    }
+
+    /// Enregistre l'empreinte du contenu courant avant sa sérialisation ou sa publication.
+    pub fn actualiser_empreinte(&mut self) {
+        self.empreinte_bundle = Some(self.calculer_empreinte());
+    }
+
     /// Returns whether this bundle contains every requested evidence hash.
     pub fn contains_evidence_hashes(&self, hashes: &[String]) -> bool {
         let known: HashSet<&str> = self
@@ -181,6 +224,7 @@ impl AuditBundle {
             schema_version: CURRENT_SCHEMA_VERSION.to_owned(),
             audit_id: audit_id.into(),
             url: url.into(),
+            empreinte_bundle: None,
             audit_complete: None,
             navigateur_audit: None,
             config,
@@ -215,6 +259,7 @@ impl AuditBundle {
             .find(|item| item.id == id)
             .ok_or_else(|| RgaaError::NonConformityNotFound(id.to_owned()))?;
         item.set_proposed_impact(impact);
+        self.actualiser_empreinte();
         Ok(())
     }
 
@@ -238,7 +283,9 @@ impl AuditBundle {
             .iter_mut()
             .find(|item| item.id == id)
             .ok_or_else(|| RgaaError::NonConformityNotFound(id.to_owned()))?;
-        item.record_review(impact, quick_win, author, reviewed_at)
+        item.record_review(impact, quick_win, author, reviewed_at)?;
+        self.actualiser_empreinte();
+        Ok(())
     }
 
     /// Records the browser that ran the audit, so the declaration can name
@@ -246,6 +293,7 @@ impl AuditBundle {
     #[must_use]
     pub fn avec_navigateur_audit(mut self, navigateur: impl Into<String>) -> Self {
         self.navigateur_audit = Some(navigateur.into());
+        self.actualiser_empreinte();
         self
     }
 
@@ -264,6 +312,13 @@ impl AuditBundle {
             return Err(RgaaError::UnsupportedSchemaVersion(
                 self.schema_version.clone(),
             ));
+        }
+        if self
+            .empreinte_bundle
+            .as_ref()
+            .is_some_and(|empreinte| empreinte != &self.calculer_empreinte())
+        {
+            return Err(RgaaError::InvalidBundleFingerprint);
         }
 
         for page in &self.pages {
@@ -462,10 +517,11 @@ impl TryFrom<AuditResult> for AuditBundle {
             .filter(|c| c.status == CriterionStatus::Error)
             .count();
 
-        Ok(Self {
+        let mut bundle = Self {
             schema_version: CURRENT_SCHEMA_VERSION.to_owned(),
             audit_id: result.audit_id,
             url: result.url,
+            empreinte_bundle: None,
             audit_complete: Some(result.audit_complete),
             navigateur_audit: result.navigateur_audit,
             config: AuditConfig {
@@ -497,7 +553,9 @@ impl TryFrom<AuditResult> for AuditBundle {
                 na,
                 errors,
             },
-        })
+        };
+        bundle.actualiser_empreinte();
+        Ok(bundle)
     }
 }
 
@@ -624,6 +682,8 @@ mod tests {
         assert_eq!(bundle.navigateur_audit, None);
 
         let bundle = bundle.avec_navigateur_audit("Obscura");
+        assert_eq!(bundle.empreinte_bundle, Some(bundle.calculer_empreinte()));
+        assert!(bundle.validate().is_ok());
         let json = serde_json::to_string(&bundle).unwrap();
         let decoded: AuditBundle = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded.navigateur_audit.as_deref(), Some("Obscura"));
@@ -891,6 +951,8 @@ mod tests {
         let bundle = AuditBundle::try_from(result).unwrap();
 
         assert_eq!(bundle.schema_version, CURRENT_SCHEMA_VERSION);
+        let empreinte = bundle.calculer_empreinte();
+        assert_eq!(bundle.empreinte_bundle.as_deref(), Some(empreinte.as_str()));
         assert_eq!(bundle.navigateur_audit.as_deref(), Some("obscura 0.2.4"));
         assert_eq!(bundle.audit_id, "audit-1");
         assert_eq!(bundle.pages.len(), 1);
@@ -909,6 +971,54 @@ mod tests {
         // Existing page-processing semantics remain independent from verdict coverage.
         assert!(bundle.pages[0].completed);
         assert_eq!(bundle.summary.completed_pages, 1);
+    }
+
+    #[test]
+    fn empreinte_stable_apres_relecture_json_et_developpement_des_exposants_jsonb() {
+        let mut bundle = AuditBundle::new("a", "https://example.test", Default::default());
+        bundle.preuves_plugins.push(serde_json::json!({
+            "ratio": 20.144005124323062_f64, "mesures": [1e16, -0.0]
+        }));
+        bundle.actualiser_empreinte();
+        let mut relu: AuditBundle =
+            serde_json::from_slice(&serde_json::to_vec(&bundle).unwrap()).unwrap();
+        relu.validate().unwrap();
+        relu.preuves_plugins[0]["mesures"] = serde_json::json!([10000000000000000_u64, 0]);
+        relu.validate().unwrap();
+        relu.preuves_plugins[0]["mesures"][0] = serde_json::json!(10000000000000001_u64);
+        assert!(matches!(
+            relu.validate(),
+            Err(RgaaError::InvalidBundleFingerprint)
+        ));
+    }
+
+    #[test]
+    fn une_modification_encapsulee_rafraichit_l_empreinte_et_une_modification_directe_est_refusee()
+    {
+        let mut result = sample_audit_result();
+        result.pages[0].criteria[0].criterion_id = "12.9".into();
+        let mut bundle = AuditBundle::try_from(result).unwrap();
+        let id = bundle.non_conformities[0].id.clone();
+        let ancienne = bundle.empreinte_bundle.clone();
+
+        bundle
+            .record_impact_review(
+                &id,
+                UserImpact::Majeur,
+                true,
+                "relectrice",
+                "2026-12-30T10:00:00Z",
+            )
+            .unwrap();
+        assert_ne!(bundle.empreinte_bundle, ancienne);
+        assert_eq!(bundle.empreinte_bundle, Some(bundle.calculer_empreinte()));
+        assert!(bundle.validate().is_ok());
+
+        bundle.url.push_str("/modifie");
+        assert!(matches!(
+            bundle.validate(),
+            Err(RgaaError::InvalidBundleFingerprint)
+        ));
     }
 
     fn reviewed(impact: Option<UserImpact>, quick_win: bool) -> crate::ReviewEvent {

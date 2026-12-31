@@ -24,8 +24,9 @@ fn evidence_from_foreign_account_is_rejected() {
     });
 
     // Serialize the bundle to simulate what would be stored
+    bundle_a.actualiser_empreinte();
     let bundle_json = serde_json::to_value(&bundle_a).unwrap();
-    let bundle_hash = rgaa_remediation::deliverable_hash(&serde_json::to_vec(&bundle_a).unwrap());
+    let bundle_hash = bundle_a.empreinte_bundle.as_deref().unwrap();
 
     // Try to verify the bundle with a different account's asset
     // This should fail because the asset doesn't match
@@ -63,8 +64,9 @@ fn evidence_from_correct_account_is_accepted() {
         summary: "Test evidence for account A".into(),
     });
 
+    bundle.actualiser_empreinte();
     let bundle_json = serde_json::to_value(&bundle).unwrap();
-    let bundle_hash = rgaa_remediation::deliverable_hash(&serde_json::to_vec(&bundle).unwrap());
+    let bundle_hash = bundle.empreinte_bundle.as_deref().unwrap();
 
     // Verify the bundle with the correct account's asset
     let result = rgaa_mcp::tools::compte::verify_report_bundle(
@@ -97,8 +99,9 @@ fn modified_evidence_is_rejected() {
         summary: "Original evidence".into(),
     });
 
+    bundle.actualiser_empreinte();
     let bundle_json = serde_json::to_value(&bundle).unwrap();
-    let bundle_hash = rgaa_remediation::deliverable_hash(&serde_json::to_vec(&bundle).unwrap());
+    let bundle_hash = bundle.empreinte_bundle.as_deref().unwrap();
 
     // Try to verify with a different evidence hash (foreign proof)
     let result = rgaa_mcp::tools::compte::verify_report_bundle(
@@ -116,10 +119,11 @@ fn modified_evidence_is_rejected() {
 #[test]
 fn missing_evidence_in_bundle_is_rejected() {
     // Create an empty bundle
-    let bundle = AuditBundle::new("audit-empty", "https://client.fr/", Default::default());
+    let mut bundle = AuditBundle::new("audit-empty", "https://client.fr/", Default::default());
 
+    bundle.actualiser_empreinte();
     let bundle_json = serde_json::to_value(&bundle).unwrap();
-    let bundle_hash = rgaa_remediation::deliverable_hash(&serde_json::to_vec(&bundle).unwrap());
+    let bundle_hash = bundle.empreinte_bundle.as_deref().unwrap();
 
     // Try to verify with evidence that doesn't exist
     let result = rgaa_mcp::tools::compte::verify_report_bundle(

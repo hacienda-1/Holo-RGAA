@@ -327,15 +327,17 @@ pub fn verify_report_bundle(
 ) -> Result<(), McpFailure> {
     let bundle: rgaa_core::AuditBundle = serde_json::from_value(value.clone())
         .map_err(|_| McpFailure::execution("Compte API returned an invalid evidence bundle"))?;
-    let bytes = serde_json::to_vec(&bundle)
-        .map_err(|_| McpFailure::execution("cannot fingerprint evidence bundle"))?;
-    let bundle_fingerprint = rgaa_remediation::deliverable_hash(&bytes);
+    let bundle_fingerprint = bundle
+        .empreinte_bundle
+        .as_deref()
+        .ok_or_else(|| McpFailure::invalid("empreinte du bundle absente"))?;
     if bundle.audit_id != audit_id
+        || bundle.validate().is_err()
         || !report.contains(&bundle.url)
         || proofs.is_empty()
         || proofs.iter().any(|proof| proof.trim().is_empty())
         || !bundle.contains_evidence_hashes(proofs)
-        || !report.contains(&bundle_fingerprint)
+        || !report.contains(bundle_fingerprint)
     {
         return Err(McpFailure::invalid(
             "rapport périmé, preuve absente ou empreinte du bundle incohérente",
@@ -752,10 +754,9 @@ async fn compte_brief_to(
             let bundle: rgaa_core::AuditBundle = serde_json::from_value(bundle).map_err(|_| {
                 McpFailure::execution("Compte API returned an invalid evidence bundle")
             })?;
-            let bundle_fingerprint = rgaa_remediation::deliverable_hash(
-                &serde_json::to_vec(&bundle)
-                    .map_err(|_| McpFailure::execution("cannot fingerprint evidence bundle"))?,
-            );
+            bundle
+                .validate()
+                .map_err(|_| McpFailure::invalid("bundle de preuves invalide"))?;
             if bundle.audit_id != reference.audit_id || reference.preuves.is_empty() {
                 return Err(McpFailure::invalid("evidence bundle audit_id must match the reference and contain at least one proof"));
             }
@@ -763,7 +764,11 @@ async fn compte_brief_to(
             {
                 return Err(McpFailure::invalid("evidence bundle or proof does not match this account asset; verify the audit_id, asset, and proof hashes"));
             }
-            bundle_fingerprints.push(bundle_fingerprint);
+            bundle_fingerprints.push(
+                bundle
+                    .empreinte_bundle
+                    .ok_or_else(|| McpFailure::invalid("empreinte du bundle absente"))?,
+            );
         }
     }
     // Un seul chargement : opportunités et forfaits lisent le même catalogue.
@@ -1587,8 +1592,7 @@ mod tests {
         assert!(verify_report_bytes(&"x".repeat(MAX_IMPORT_BYTES + 1), &fingerprint).is_err());
     }
 
-    #[test]
-    fn rapport_refuse_un_bundle_absent_modifie_ou_d_un_autre_audit() {
+    fn bundle_avec_preuve() -> rgaa_core::AuditBundle {
         let mut bundle =
             rgaa_core::AuditBundle::new("audit-1", "https://client.test/", Default::default());
         bundle.checkpoints.push(rgaa_core::CheckpointResult {
@@ -1601,11 +1605,22 @@ mod tests {
             )],
             summary: String::new(),
         });
+        bundle.actualiser_empreinte();
+        bundle
+    }
+
+    #[test]
+    fn rapport_refuse_un_bundle_absent_modifie_ou_d_un_autre_audit() {
+        let mut bundle = bundle_avec_preuve();
         let value = serde_json::to_value(&bundle).unwrap();
-        let hash = rgaa_remediation::deliverable_hash(&serde_json::to_vec(&bundle).unwrap());
+        let hash = bundle.empreinte_bundle.as_deref().unwrap();
         let report = format!("Site : https://client.test/\nBundle : {hash}");
         let proof = format!("sha256:{}", "a".repeat(64));
-        assert!(verify_report_bundle(&value, "audit-1", &[proof], &report).is_ok());
+        assert!(
+            verify_report_bundle(&value, "audit-1", std::slice::from_ref(&proof), &report).is_ok()
+        );
+        let wrong_fingerprint = report.replace(hash, "sha256:foreign");
+        assert!(verify_report_bundle(&value, "audit-1", &[proof], &wrong_fingerprint).is_err());
         assert!(
             verify_report_bundle(&value, "audit-1", &["sha256:foreign".into()], &report).is_err()
         );
@@ -2037,6 +2052,8 @@ origine = "verdict_automatique"
     async fn brief_uses_instance_account_and_handles_missing_key_and_unknown_account() {
         use std::io::{Read, Write};
 
+        let bundle = bundle_avec_preuve();
+        let body_bundle = serde_json::to_string(&bundle).unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("local listener");
         let address = listener.local_addr().expect("listener address");
         let server = std::thread::spawn(move || {
@@ -2045,6 +2062,16 @@ origine = "verdict_automatique"
                     "/v1/comptes/00000000-0000-0000-0000-000000000001",
                     "200 OK",
                     r#"{"nom":"Prospect API","statut":"prospect","mandat_present":true}"#,
+                ),
+                (
+                    "/v1/comptes/00000000-0000-0000-0000-000000000001/actifs",
+                    "200 OK",
+                    r#"[{"valeur":"https://client.test/"}]"#,
+                ),
+                (
+                    "/v1/comptes/00000000-0000-0000-0000-000000000001/audits/audit-1",
+                    "200 OK",
+                    body_bundle.as_str(),
                 ),
                 (
                     "/v1/agence/memoire",
@@ -2092,9 +2119,24 @@ origine = "verdict_automatique"
             )
             .expect("valid brief input")
         };
-        let avec_mandat = compte_brief_to(input(), &base, "secret-key")
+        let mut avec_preuve = input();
+        let preuves = vec![format!("sha256:{}", "a".repeat(64))];
+        avec_preuve.opportunites.push(BriefOpportunityReference {
+            audit_id: bundle.audit_id.clone(),
+            regle_id: "regle-fixture".into(),
+            actif: bundle.url.clone(),
+            preuves: preuves.clone(),
+        });
+        let avec_mandat = compte_brief_to(avec_preuve, &base, "secret-key")
             .await
             .expect("brief with mandate");
+        verify_report_bundle(
+            &serde_json::to_value(&bundle).unwrap(),
+            &bundle.audit_id,
+            &preuves,
+            &avec_mandat,
+        )
+        .unwrap();
         assert!(avec_mandat.contains("Prospect API"));
         assert!(!avec_mandat.contains("Prérequis avant toute action active"));
         let sans_mandat = compte_brief_to(input(), &base, "secret-key")

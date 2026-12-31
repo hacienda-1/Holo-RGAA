@@ -313,6 +313,7 @@ fn assert_cli_report_does_not_claim_conformance(audit: &AuditResult) {
     // scope, while validation requires finding IDs to be unique globally.
     // Keep the page-scoped copies that the HTML renderer uses.
     bundle.findings.clear();
+    bundle.actualiser_empreinte();
     let bundle_json = serde_json::to_vec(&bundle).expect("bundle JSON");
     let expected_audit_state = if audit.audit_complete {
         "Audit automatique complet"
