@@ -15,6 +15,7 @@ pub mod engine_plan;
 pub mod error;
 pub mod evidence;
 pub mod findings;
+pub mod guided_observation;
 pub mod methodologies;
 pub mod na_detection;
 pub mod non_conformity;
@@ -62,6 +63,7 @@ pub use engine_plan::{EnginePlan, EnginePlanEntry, PlanEngine};
 pub use error::{Result, RgaaError};
 pub use evidence::*;
 pub use findings::*;
+pub use guided_observation::{Answer, ObservationError, ObservationSource, TestObservation};
 pub use methodologies::{
     Methodology, RgaaMethodologies, METHODOLOGIES_COMMIT, METHODOLOGIES_SHA256,
 };
