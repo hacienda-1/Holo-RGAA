@@ -1,9 +1,7 @@
 //! Local dry-run for a single, exactly located HTML correction.
 use super::*;
 use crate::{from_finding, reaudit, ApprovalKey, RemediationPolicy};
-use rgaa_core::{
-    is_verifiable_hash, AuditBundle, CriterionStatus, EvidenceRef, Finding, FindingFingerprint,
-};
+use rgaa_core::{is_verifiable_hash, AuditBundle, CriterionStatus, Finding, FindingFingerprint};
 /// A dry-run bound to a trusted audit and the exact contents of one file.
 pub struct Correction<'a> {
     initial: &'a AuditBundle,
@@ -12,19 +10,16 @@ pub struct Correction<'a> {
 }
 
 fn evidenced(audit: &AuditBundle, f: &Finding) -> bool {
-    let proof = |e: &EvidenceRef| is_verifiable_hash(&e.hash);
     !f.previously_incomplete
-        && (f.evidence.iter().any(proof)
-            // A bundle built from an audit keeps the scanner's evidence on the criterion.
-            || audit
-                .pages
-                .iter()
-                .filter(|p| p.url == f.url)
-                .flat_map(|p| &p.criteria)
-                .any(|c| {
-                    f.criterion_id.as_ref().is_some_and(|id| id.id() == c.criterion_id)
-                        && c.evidence.iter().any(proof)
-                }))
+        && (f.evidence.iter().any(|e| is_verifiable_hash(&e.hash))
+            // A bundle built from an audit carries no hash per finding: its node proof is the
+            // scanner's HTML excerpt and selector (one node only), on a page that was scanned.
+            || (f.html.is_some()
+                && f.cibles_noeuds.len() == 1
+                && audit
+                    .pages
+                    .iter()
+                    .any(|p| p.url == f.url && p.completed && p.errors.is_empty())))
 }
 
 fn language<'a>(audit: &'a AuditBundle, url: &str) -> Option<&'a str> {
@@ -71,8 +66,6 @@ impl<'a> Correction<'a> {
             .map(|&(_, end)| &html[..=end])
             .ok_or_else(review)?;
         if matches.next().is_some()
-            // Without an explicit scanner success, an empty list of findings proves nothing.
-            || initial.audit_complete != Some(true)
             || initial.audit_id.trim().is_empty()
             // 12.8 is review-capped (mechanisms.toml): a real audit never says Fail for tabindex.
             || !(finding.status == CriterionStatus::Fail
@@ -246,7 +239,8 @@ mod tests {
         )
     }
 
-    /// A bundle as the scanner produces it: evidence on the criterion, node HTML on the violation.
+    /// A bundle as the scanner produces it: node HTML and selector on the violation, no evidence
+    /// hash, and a partial audit (`audit_complete` false).
     fn scanned(rule: &str, html: &str, nodes: usize) -> AuditBundle {
         let target = |i: usize| serde_json::json!({"selector": format!("#n{i}"), "html": html});
         let result: rgaa_core::AuditResult = serde_json::from_value(serde_json::json!({
@@ -258,7 +252,6 @@ mod tests {
                     "criterion_id": "12.8", "title": "Ordre", "classification": "Deterministe",
                     "status": "fail", "justification": "axe", "source": "axe-core",
                     "citations": [], "considered_sources": [], "tests": [],
-                    "evidence": [{"kind": "dom", "hash": "a".repeat(64), "location": null}],
                     "violations": [{
                         "rule_id": rule, "impact": "serious", "description": "d",
                         "nodes_affected": nodes,
@@ -268,7 +261,7 @@ mod tests {
             }],
             "total_criteria": 106, "passed": 0, "failed": 1, "na": 0, "overall_compliance": 0.0,
             "taux_global": 0.0, "coverage_percent": 0.0, "etat_conformite": "partielle",
-            "duration_ms": 1, "audit_complete": true
+            "duration_ms": 1, "audit_complete": false
         }))
         .unwrap();
         AuditBundle::try_from(result).unwrap()
@@ -293,13 +286,13 @@ mod tests {
         );
         // Several nodes under one finding: nothing says which one to patch.
         assert!(preview_scanned(&scanned("tabindex", html, 2), html).is_err());
-        // No explicit scanner success, or no scanner evidence: human review.
-        let mut incomplete = a.clone();
-        incomplete.audit_complete = None;
-        assert!(preview_scanned(&incomplete, html).is_err());
-        let mut unproven = a;
-        unproven.pages[0].criteria[0].evidence.clear();
+        // The excerpt is the proof: without it, or on a page that did not complete, review.
+        let mut unproven = a.clone();
+        unproven.findings[0].html = None;
         assert!(preview_scanned(&unproven, html).is_err());
+        let mut failed_scan = a;
+        failed_scan.pages[0].completed = false;
+        assert!(preview_scanned(&failed_scan, html).is_err());
     }
 
     #[test]
