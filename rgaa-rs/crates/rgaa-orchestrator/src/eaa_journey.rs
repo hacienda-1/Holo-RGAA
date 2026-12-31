@@ -8,8 +8,9 @@ use rgaa_core::{EaaTechnicalOutcome, QualifiedId};
 use rgaa_obscura::{
     eaa_journeys::{EaaJourneyError, EaaJourneyPlan, WrittenMandate},
     guided::TerminationReason,
-    EvidenceRef, EvidenceStore, GuidedExecutor, GuidedRunResult, ObscuraBridge,
+    EvidenceArtifact, EvidenceRef, EvidenceStore, GuidedExecutor, GuidedRunResult, ObscuraBridge,
 };
+use rgaa_report::eaa::{EaaArtifact, EaaArtifactKind, EaaArtifactStatus};
 use thiserror::Error;
 
 use crate::{
@@ -107,11 +108,15 @@ pub async fn execute_eaa_service_dossier<E: GuidedExecutor>(
 
     let mut observations: BTreeMap<QualifiedId, EaaRequirementObservation> = BTreeMap::new();
     for (plan, mandate) in journeys {
-        merge_journey_observations(
-            &mut observations,
+        let incoming =
             execute_eaa_journey_for_profile(profile, plan, *mandate, executor, evidence_store)
-                .await?,
-        )?;
+                .await?;
+        append_journey_documents(&mut context, plan, evidence_store).await?;
+        merge_journey_observations(&mut observations, incoming)?;
+    }
+    if let Some(evidence_store) = evidence_store {
+        crate::eaa_pdf::inspect_journey_documents(&mut context.artifact_inventory, evidence_store)
+            .await?;
     }
 
     Ok(assemble_eaa_dossier(
@@ -145,11 +150,14 @@ pub async fn execute_eaa_service_dossier_with_bridge(
             .run_with_bridge(bridge, *mandate, evidence_store)
             .await
             .map_err(EaaJourneyObservationError::from)?;
+        append_journey_documents(&mut context, plan, Some(evidence_store)).await?;
         merge_journey_observations(
             &mut observations,
             observations_from_run(profile, plan, &run, Some(evidence_store))?,
         )?;
     }
+    crate::eaa_pdf::inspect_journey_documents(&mut context.artifact_inventory, evidence_store)
+        .await?;
 
     Ok(assemble_eaa_dossier(
         profile,
@@ -159,18 +167,85 @@ pub async fn execute_eaa_service_dossier_with_bridge(
     )?)
 }
 
+async fn append_journey_documents(
+    context: &mut EaaDossierContext,
+    plan: &EaaJourneyPlan,
+    evidence_store: Option<&EvidenceStore>,
+) -> Result<(), EaaServiceDossierError> {
+    if plan.journey_documents().is_empty() {
+        return Ok(());
+    }
+    let evidence_store = evidence_store.ok_or(EaaServiceDossierError::EvidenceStoreRequired)?;
+    for document in plan.journey_documents() {
+        let mut evidence = Vec::with_capacity(document.evidence.len());
+        for artifact in &document.evidence {
+            evidence.push(write_journey_evidence(evidence_store, artifact.clone()).await?);
+        }
+        context.artifact_inventory.artifacts.push(EaaArtifact {
+            id: document.id.clone(),
+            kind: EaaArtifactKind::DigitalDocument,
+            status: if evidence.is_empty() {
+                EaaArtifactStatus::RequiresReview
+            } else {
+                EaaArtifactStatus::Declared
+            },
+            applicability: rgaa_core::EaaApplicabilityStatus::ToEstablish,
+            source: document.source.clone(),
+            context: document.context.clone(),
+            owner: None,
+            version: None,
+            observed_at: None,
+            requirement_ids: Vec::new(),
+            control_ids: Vec::new(),
+            evidence,
+            limitations: if document.evidence.is_empty() {
+                vec!["document evidence is missing; human review required".into()]
+            } else {
+                Vec::new()
+            },
+        });
+    }
+    Ok(())
+}
+
+async fn write_journey_evidence(
+    store: &EvidenceStore,
+    artifact: EvidenceArtifact,
+) -> Result<String, crate::eaa_pdf::EaaPdfCaptureError> {
+    let store = store.clone();
+    let reference = tokio::task::spawn_blocking(move || store.write(artifact)).await??;
+    let artifact_id = Path::new(&reference.path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("artifact");
+    Ok(format!("{}:{artifact_id}", reference.sha256))
+}
+
 async fn capture_sampled_page_documents(
     context: &mut EaaDossierContext,
     evidence_store: Option<&EvidenceStore>,
 ) -> Result<(), EaaServiceDossierError> {
-    if context.sampled_pages.is_empty() {
+    let has_journey_documents = context
+        .artifact_inventory
+        .artifacts
+        .iter()
+        .any(|artifact| artifact.kind == rgaa_report::eaa::EaaArtifactKind::DigitalDocument);
+    if context.sampled_pages.is_empty() && !has_journey_documents {
         return Ok(());
     }
     let evidence_store = evidence_store.ok_or(EaaServiceDossierError::EvidenceStoreRequired)?;
-    context.document_observations.extend(
-        crate::eaa_pdf::capture_and_probe_public_documents(&context.sampled_pages, evidence_store)
+    if !context.sampled_pages.is_empty() {
+        context.document_observations.extend(
+            crate::eaa_pdf::capture_and_probe_public_documents(
+                &context.sampled_pages,
+                &mut context.artifact_inventory,
+                evidence_store,
+            )
             .await?,
-    );
+        );
+    }
+    crate::eaa_pdf::inspect_journey_documents(&mut context.artifact_inventory, evidence_store)
+        .await?;
     context.annex_v_information.extend(
         crate::eaa_service_info::capture_service_info_candidates(
             &context.sampled_pages,

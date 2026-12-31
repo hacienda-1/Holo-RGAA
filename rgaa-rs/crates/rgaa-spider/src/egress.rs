@@ -42,6 +42,15 @@ pub async fn download_public_pdf_accounting(
     Ok((bytes, url))
 }
 
+/// Downloads bounded public bytes with the crawler's DNS-pinned egress guards.
+pub async fn download_public_bytes_accounting(
+    raw: &str,
+    max_bytes: usize,
+    downloaded_bytes: &mut usize,
+) -> Result<(Vec<u8>, String), crate::SpiderError> {
+    download_public_bytes(raw, max_bytes, downloaded_bytes).await
+}
+
 /// Reads a public source page with the crawler's redirect and DNS checks.
 pub async fn download_public_source(raw: &str) -> Result<String, crate::SpiderError> {
     let (bytes, _) = download_public_bytes(raw, 2 * 1024 * 1024, &mut 0).await?;
