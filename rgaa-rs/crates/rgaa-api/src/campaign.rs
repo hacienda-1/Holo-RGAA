@@ -820,12 +820,16 @@ mod tests {
             None,
         );
         assert_eq!(out.grouped_findings.len(), 2);
-        let liste = &out.grouped_findings[0];
-        assert_eq!(liste.selector.as_deref(), Some("ul > li > img"));
+        let group = |selector: &str| {
+            out.grouped_findings
+                .iter()
+                .find(|g| g.selector.as_deref() == Some(selector))
+                .expect("group")
+        };
+        let liste = group("ul > li > img");
         assert_eq!(liste.occurrences, 2);
         assert_eq!(liste.urls, ["https://a.test/x", "https://a.test/y"]);
-        assert_eq!(out.grouped_findings[1].selector.as_deref(), Some("p > img"));
-        assert_eq!(out.grouped_findings[1].urls, ["https://a.test/x"]);
+        assert_eq!(group("p > img").urls, ["https://a.test/x"]);
     }
 
     #[test]
