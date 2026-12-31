@@ -51,6 +51,16 @@ grep -Fq 'test(org_isolation_stale_children_hash_and_cascade)' \
   exit 1
 }
 
+grep -Fq 'bash scripts/agency/acceptance.sh agency-acceptance-record.json' \
+  "$root/.github/workflows/ci.yml" || {
+  echo "FAIL: CI does not retain the acceptance record"
+  exit 1
+}
+grep -Fq 'name: agency-acceptance-record' "$root/.github/workflows/ci.yml" || {
+  echo "FAIL: CI does not upload the acceptance record"
+  exit 1
+}
+
 # Déterminisme : deux exécutions avec le même chemin produisent les mêmes octets.
 cp "$out" "$w/first.json"
 bash "$script" "$out" >/dev/null 2>"$w/stderr"
