@@ -1426,28 +1426,41 @@ impl Orchestrator {
                             if let Some(id) = &item_audit_id {
                                 audit.audit_id = id.clone();
                             }
-                            if include_rgaa_run {
-                                if let Some((organization_id, Some(account_id))) = org_id {
-                                    let run = rgaa_core::AuditRun::from_rgaa_result(
-                                        &audit,
-                                        organization_id.to_string(),
-                                        account_id.to_string(),
-                                    );
-                                    audit.audit_run = Some(match &campaign_id {
-                                        Some(id) => run.with_campaign(id),
-                                        None => run,
-                                    });
-                                }
-                            }
                             audit
                         }),
                     };
+                    let mut audit_run_changed = false;
                     if let Ok(audit) = &mut audit_outcome {
                         attacher_observations_domaines(audit, &domains, domain_observations);
+                        if let Some((organization_id, Some(account_id))) = org_id {
+                            audit_run_changed = attacher_run_audit(
+                                audit,
+                                organization_id.to_string(),
+                                account_id.to_string(),
+                                include_rgaa_run,
+                                campaign_id.as_deref(),
+                            );
+                        }
                     }
 
                     let mut kept = None;
                     let save = match (&audit_outcome, &storage) {
+                        (Ok(audit), Some(storage)) if replayed && audit_run_changed => {
+                            let result = match (org_id, audit.audit_run.as_ref()) {
+                                (Some((org_id, compte_id)), Some(run)) => {
+                                    storage
+                                        .update_audit_run_for_org_and_compte(
+                                            org_id,
+                                            compte_id,
+                                            &audit.audit_id,
+                                            run,
+                                        )
+                                        .await
+                                }
+                                _ => Ok(()),
+                            };
+                            Some(result)
+                        }
                         _ if replayed => None,
                         (Ok(audit), Some(storage)) => Some(match (org_id, &item_audit_id) {
                             // First writer wins: a former runner that raced
@@ -3768,6 +3781,47 @@ fn est_audit_domaines_uniquement(domains: &[AuditDomain]) -> bool {
     !domains.is_empty() && !domains.contains(&AuditDomain::A11y)
 }
 
+fn attacher_run_audit(
+    audit: &mut AuditResult,
+    organization_id: String,
+    account_id: String,
+    include_rgaa_run: bool,
+    campaign_id: Option<&str>,
+) -> bool {
+    let had_run = audit.audit_run.is_some();
+    let mut run = audit.audit_run.take().unwrap_or_else(|| {
+        if include_rgaa_run {
+            rgaa_core::AuditRun::from_rgaa_result(audit, organization_id, account_id)
+        } else {
+            rgaa_core::AuditRun::from_domain_only_result(audit, organization_id, account_id)
+        }
+    });
+    let performance_count = run
+        .observations
+        .iter()
+        .filter(|observation| observation.domain == "performance")
+        .count();
+    run.attach_performance_observations(audit);
+    // A run built here is not in storage yet, whatever it holds.
+    let mut changed = !had_run
+        || run
+            .observations
+            .iter()
+            .filter(|observation| observation.domain == "performance")
+            .count()
+            > performance_count;
+    if let Some(id) = campaign_id {
+        changed |= run.provenance.iter().any(|provenance| {
+            provenance.domain == "performance" && provenance.campaign_id.as_deref() != Some(id)
+        });
+    }
+    audit.audit_run = Some(match campaign_id {
+        Some(id) => run.with_campaign(id),
+        None => run,
+    });
+    changed
+}
+
 // First six indices follow AuditPhase::index.
 const SEO_PHASE: usize = 6;
 const SETUP_PHASE: usize = 7;
@@ -5058,7 +5112,7 @@ mod routing_tests {
             None,
             None,
         );
-        let audit = audit_with(&[AuditDomain::Performance], produced);
+        let mut audit = audit_with(&[AuditDomain::Performance], produced);
         assert_eq!(audit.domain_observations.len(), 1);
         assert_eq!(
             audit.domain_observations[0].domain,
@@ -5068,7 +5122,47 @@ mod routing_tests {
             .source
             .starts_with("rgaa-audit-performance:"));
         assert!(audit.domain_observations[0].evidence_sha256.is_some());
+        assert!(attacher_run_audit(
+            &mut audit,
+            "org-1".into(),
+            "account-1".into(),
+            false,
+            None
+        ));
+        let run = audit.audit_run.as_ref().expect("performance-only run");
+        assert_eq!(run.observations.len(), 1);
+        assert_eq!(run.observations[0].domain, "performance");
+        assert_eq!(run.provenance[0].account_id, "account-1");
+        assert!(!attacher_run_audit(
+            &mut audit,
+            "org-1".into(),
+            "account-1".into(),
+            false,
+            None
+        ));
         assert_eq!(rgaa_rates(&audit), (3, 2, 66.7, 66.7));
+    }
+
+    #[test]
+    fn created_run_is_reported_changed_even_without_performance() {
+        // CodeRabbit: a replay must persist a run built here, owner included.
+        let mut audit = audit_with(&[AuditDomain::Seo], Vec::new());
+        for include_rgaa_run in [false, true] {
+            audit.audit_run = None;
+            assert!(attacher_run_audit(
+                &mut audit,
+                "org-1".into(),
+                "account-1".into(),
+                include_rgaa_run,
+                None
+            ));
+            let run = audit.audit_run.as_ref().expect("run");
+            assert_eq!(run.account_id, "account-1");
+            assert_eq!(
+                run.captures.iter().any(|capture| capture.domain == "rgaa"),
+                include_rgaa_run
+            );
+        }
     }
 
     #[test]
