@@ -19,11 +19,13 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::sync::Arc;
 
-use rgaa_analysis::{AnalysisPlugin, DomSnapshot, Indice, PageCapture, PluginOptions, Preuve};
+use rgaa_analysis::{
+    AnalysisPlugin, DomSnapshot, Indice, NoopResourceFetcher, PageCapture, PluginOptions, Preuve,
+};
 use rgaa_analysis_contrast::ContrastPlugin;
 use rgaa_analysis_images::ImagesPlugin;
 use rgaa_core::CriterionStatus;
-use rgaa_obscura::{ObscuraBridge, SameOriginResourceFetcher};
+use rgaa_obscura::ObscuraBridge;
 use rgaa_rules::{AxeMapper, GapFixRules};
 
 /// File simulée : deux contrôles, trois pages, une décision reprise.
@@ -219,7 +221,9 @@ async fn revue_page_has_no_suspect_contrast_or_image_proof() {
         serde_json::from_str(&capture.dom_snapshot.json).expect("DOM de la capture");
     dom["images"] = dom["images_for_plugins"].clone();
     let dom_images = DomSnapshot::new(dom.to_string());
-    let resources = SameOriginResourceFetcher::new(&url).expect("récupérateur de ressources");
+    // La page n'a qu'une vignette `data:` et l'URL locale est refusée par le récupérateur de même
+    // origine (la production retombe alors sur celui-ci) : rien à télécharger.
+    let resources = NoopResourceFetcher;
     let page = PageCapture {
         url: &url,
         dom_snapshot: &capture.dom_snapshot,
