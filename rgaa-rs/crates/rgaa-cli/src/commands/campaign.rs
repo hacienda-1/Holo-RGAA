@@ -53,10 +53,8 @@ fn report(args: CampaignReportArgs) -> Result<i32, CliError> {
     let coverage = value["coverage_percent"]
         .as_f64()
         .ok_or_else(|| CliError::invalid_input("campaign result is missing coverage_percent"))?;
-    let executive_score = value["score_executif"]["score"].as_f64();
-    let evaluated_weight = value["score_executif"]["evaluated_weight_percent"]
-        .as_f64()
-        .ok_or_else(|| CliError::invalid_input("campaign result is missing evaluated weight"))?;
+    let indicator = serde::Deserialize::deserialize(&value["score_executif"])
+        .map_err(|error| CliError::invalid_input(format!("invalid campaign score: {error}")))?;
     let urls = value["urls"]
         .as_array()
         .ok_or_else(|| CliError::invalid_input("campaign result is missing urls"))?;
@@ -92,8 +90,7 @@ fn report(args: CampaignReportArgs) -> Result<i32, CliError> {
         completion,
         declaration_allowed,
         coverage,
-        executive_score,
-        evaluated_weight,
+        indicator,
         pages
             .iter()
             .map(|(url, state, reason)| (url.as_str(), state.as_str(), reason.as_str())),
