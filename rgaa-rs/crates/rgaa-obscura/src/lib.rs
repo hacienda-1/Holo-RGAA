@@ -6396,7 +6396,9 @@ mod batch_regression_tests {
         let batch: serde_json::Value =
             serde_json::from_str(&batch).expect("batch findings are JSON");
         assert_eq!(direct, batch);
-        let findings = direct.as_array().expect("axe findings are an array");
+        let findings = direct["violations"]
+            .as_array()
+            .expect("axe violations are an array");
         for rule in ["image-alt", "button-name"] {
             assert!(
                 findings.iter().any(|finding| finding["id"] == rule),
