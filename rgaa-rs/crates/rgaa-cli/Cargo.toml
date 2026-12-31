@@ -6,18 +6,18 @@ version = "0.1.0"
 edition = "2021"
 
 [features]
-default = ["plugin-echo", "plugin-contrast", "plugin-colorvision", "plugin-lang", "plugin-layout"]
+default = ["plugin-echo", "plugin-contrast", "plugin-colorvision", "plugin-lang", "plugin-layout", "plugin-images", "plugin-text"]
 # Dev-only exploration hints. Not part of the audit path; never enabled by default.
 dev-explore = ["dep:rgaa-explore"]
 plugin-echo = ["rgaa-analysis/plugin-echo", "rgaa-mcp-http/plugin-echo", "rgaa-plugins/plugin-echo"]
 plugin-contrast = ["rgaa-analysis/plugin-contrast", "rgaa-mcp-http/plugin-contrast", "rgaa-plugins/plugin-contrast"]
 plugin-colorvision = ["rgaa-analysis/plugin-colorvision", "rgaa-mcp-http/plugin-colorvision", "rgaa-plugins/plugin-colorvision"]
-plugin-images = ["rgaa-analysis/plugin-images", "rgaa-mcp-http/plugin-images", "rgaa-plugins/plugin-images"]
+plugin-images = ["rgaa-analysis/plugin-images", "rgaa-mcp-http/plugin-images", "rgaa-plugins/plugin-images", "rgaa-orchestrator/plugin-images"]
 plugin-media = ["rgaa-analysis/plugin-media", "rgaa-mcp-http/plugin-media", "rgaa-plugins/plugin-media"]
 plugin-motion = ["rgaa-analysis/plugin-motion", "rgaa-mcp-http/plugin-motion", "rgaa-plugins/plugin-motion"]
 plugin-lang = ["rgaa-analysis/plugin-lang", "rgaa-mcp-http/plugin-lang", "rgaa-plugins/plugin-lang"]
 plugin-layout = ["rgaa-analysis/plugin-layout", "rgaa-mcp-http/plugin-layout", "rgaa-plugins/plugin-layout"]
-plugin-text = ["rgaa-analysis/plugin-text", "rgaa-mcp-http/plugin-text", "rgaa-plugins/plugin-text"]
+plugin-text = ["rgaa-analysis/plugin-text", "rgaa-mcp-http/plugin-text", "rgaa-plugins/plugin-text", "rgaa-orchestrator/plugin-text"]
 plugin-research = ["rgaa-analysis/plugin-research", "rgaa-mcp-http/plugin-research", "rgaa-plugins/plugin-research"]
 plugins-all = [
     "plugin-echo",
@@ -48,7 +48,7 @@ rgaa-obscura = { path = "../rgaa-obscura" }
 rgaa-config-collector = { path = "../rgaa-config-collector" }
 rgaa-audit-rgesn = { path = "../rgaa-audit-rgesn" }
 rgaa-audit-performance = { path = "../rgaa-audit-performance" }
-rgaa-orchestrator = { path = "../rgaa-orchestrator" }
+rgaa-orchestrator = { path = "../rgaa-orchestrator", default-features = false }
 rgaa-remediation = { path = "../rgaa-remediation" }
 rgaa-report = { path = "../rgaa-report" }
 rgaa-seo = { path = "../rgaa-seo" }

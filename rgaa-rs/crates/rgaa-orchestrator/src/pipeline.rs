@@ -2381,7 +2381,14 @@ trait CapteurPage {
         &self,
         url: &str,
         observation: Option<Duration>,
-    ) -> Result<rgaa_obscura::AnalysisPageCapture, String>;
+        page_evidence: bool,
+    ) -> Result<
+        (
+            rgaa_obscura::AnalysisPageCapture,
+            Option<rgaa_audit_rgesn::page::PageEvidence>,
+        ),
+        String,
+    >;
     /// One network capture, with the rendered HTML read in the same navigation.
     async fn reseau(
         &self,
@@ -2407,10 +2414,30 @@ impl CapteurPage for ObscuraBridge {
         &self,
         url: &str,
         observation: Option<Duration>,
-    ) -> Result<rgaa_obscura::AnalysisPageCapture, String> {
-        self.capture_observed_page(url, observation)
-            .await
-            .map_err(|error| error.to_string())
+        page_evidence: bool,
+    ) -> Result<
+        (
+            rgaa_obscura::AnalysisPageCapture,
+            Option<rgaa_audit_rgesn::page::PageEvidence>,
+        ),
+        String,
+    > {
+        if page_evidence {
+            let script = rgaa_audit_rgesn::page::SCRIPT_PREUVE_PAGE;
+            let (capture, evidence) = self
+                .capture_observed_page_with_evidence(url, observation, script)
+                .await
+                .map_err(|error| error.to_string())?;
+            let evidence = evidence
+                .as_ref()
+                .and_then(|value| rgaa_audit_rgesn::page::PageEvidence::depuis_json(value).ok());
+            Ok((capture, evidence))
+        } else {
+            self.capture_observed_page(url, observation)
+                .await
+                .map(|capture| (capture, None))
+                .map_err(|error| error.to_string())
+        }
     }
 
     async fn reseau(
@@ -2480,14 +2507,28 @@ async fn capturer_page(
 ) -> CapturePage {
     let mut page = CapturePage::default();
     if plugins {
-        let analyse = capteur.analyse(url, observation).await;
+        let analyse = capteur.analyse(url, observation, page_evidence).await;
         if capture_reseau {
             page.reseau = Some(match &analyse {
-                Ok(capture) => capteur.filtrer(capture.network.clone()).await,
-                Err(error) => Err(error.clone()),
+                Ok((capture, _)) => capteur.filtrer(capture.network.clone()).await,
+                Err(_) => match capteur.reseau(url, page_evidence).await {
+                    Ok((capture, _, evidence)) => {
+                        page.page_evidence = evidence;
+                        capteur.filtrer(capture).await
+                    }
+                    Err(error) => Err(error),
+                },
             });
         }
-        page.analyse = Some(analyse);
+        if page.reseau.as_ref().is_none_or(|capture| capture.is_ok())
+            && page.page_evidence.is_none()
+        {
+            page.page_evidence = analyse
+                .as_ref()
+                .ok()
+                .and_then(|(_, evidence)| evidence.clone());
+        }
+        page.analyse = Some(analyse.map(|(capture, _)| capture));
     } else if capture_reseau || html {
         page.reseau = Some(match capteur.reseau(url, page_evidence).await {
             Ok((capture, rendu, preuve_page)) => {
@@ -4404,7 +4445,7 @@ async fn audit_one(
     let page = capturer_page(
         &*bridge,
         &url,
-        !config.plugins.is_empty(),
+        !config.plugins.is_empty() || crate::analysis_plugins::plugins_requis_dans(audit_type),
         capture_reseau,
         false,
         config.domains.contains(&AuditDomain::Rgesn),
@@ -5395,6 +5436,7 @@ mod routing_tests {
     #[derive(Default)]
     struct CapteurFactice {
         navigations: std::cell::Cell<usize>,
+        analyse_ok: std::cell::Cell<bool>,
     }
 
     impl CapteurPage for CapteurFactice {
@@ -5402,9 +5444,30 @@ mod routing_tests {
             &self,
             _: &str,
             _: Option<Duration>,
-        ) -> Result<rgaa_obscura::AnalysisPageCapture, String> {
+            page_evidence: bool,
+        ) -> Result<
+            (
+                rgaa_obscura::AnalysisPageCapture,
+                Option<rgaa_audit_rgesn::page::PageEvidence>,
+            ),
+            String,
+        > {
             self.navigations.set(self.navigations.get() + 1);
-            Err("factice".into())
+            if !self.analyse_ok.get() {
+                return Err("factice".into());
+            }
+            Ok((
+                rgaa_obscura::AnalysisPageCapture {
+                    dom_snapshot: rgaa_analysis::DomSnapshot::default(),
+                    ax_tree: rgaa_analysis::AxTree::default(),
+                    screenshot: rgaa_analysis::RgbaImage::default(),
+                    dpr: 1.0,
+                    lang_declared: None,
+                    network: capture_fixture(),
+                    frames: Ok(Vec::new()),
+                },
+                page_evidence.then(rgaa_audit_rgesn::page::PageEvidence::default),
+            ))
         }
 
         async fn reseau(
@@ -5444,6 +5507,7 @@ mod routing_tests {
             (false, false, 0),
         ] {
             let capteur = CapteurFactice::default();
+            capteur.analyse_ok.set(true);
             let page = capturer_page(
                 &capteur,
                 "https://a.test/",
@@ -5460,8 +5524,18 @@ mod routing_tests {
                 "{plugins} {capture_reseau}"
             );
             assert_eq!(page.reseau.is_some(), capture_reseau);
-            assert_eq!(page.page_evidence.is_some(), !plugins && capture_reseau);
+            assert_eq!(page.page_evidence.is_some(), capture_reseau);
         }
+    }
+
+    #[tokio::test]
+    async fn network_capture_survives_plugin_analysis_failure() {
+        let capteur = CapteurFactice::default();
+        let page = capturer_page(&capteur, "https://a.test/", true, true, false, true, None).await;
+        assert!(page.analyse.is_some_and(|capture| capture.is_err()));
+        assert!(page.reseau.is_some_and(|capture| capture.is_ok()));
+        assert!(page.page_evidence.is_some());
+        assert_eq!(capteur.navigations.get(), 2);
     }
 
     #[test]

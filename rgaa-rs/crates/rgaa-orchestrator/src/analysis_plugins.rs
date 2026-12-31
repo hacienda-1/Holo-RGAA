@@ -13,6 +13,13 @@ use rgaa_core::{EnginePlan, EvidenceRef, Violation};
 
 /// Plugins run concurrently on one page (P-00 §7).
 const PLUGINS_EN_PARALLELE: usize = 2;
+const PLUGINS_RGAA_REQUIS: &[(&str, &str)] = &[("images", "1.8"), ("text", "11.12")];
+
+pub(crate) fn plugins_requis_dans(audit_type: AuditType) -> bool {
+    PLUGINS_RGAA_REQUIS
+        .iter()
+        .any(|(_, critere)| audit_type.contains(critere))
+}
 
 /// A plugin that ran without producing its proof.
 #[derive(Debug, Clone, PartialEq)]
@@ -97,7 +104,11 @@ fn plugins_a_lancer<'r>(
     audit_type: AuditType,
 ) -> Vec<&'r dyn AnalysisPlugin> {
     let mut retenus: Vec<&dyn AnalysisPlugin> = Vec::new();
-    for id in demandes {
+    let obligatoires = PLUGINS_RGAA_REQUIS
+        .iter()
+        .filter(|(_, critere)| audit_type.contains(critere))
+        .map(|(id, _)| *id);
+    for id in demandes.iter().map(String::as_str).chain(obligatoires) {
         let Some(plugin) = registry.get(id) else {
             tracing::warn!(plugin = %id, "plugin d'analyse demandé mais non compilé");
             continue;
@@ -134,7 +145,7 @@ pub fn toutes_manquantes(
     audit_type: AuditType,
     raison: &str,
 ) -> ResultatPlugins {
-    ResultatPlugins {
+    let mut resultat = ResultatPlugins {
         preuves: Vec::new(),
         manquantes: plugins_a_lancer(registry, demandes, audit_type)
             .into_iter()
@@ -144,7 +155,10 @@ pub fn toutes_manquantes(
                 raison: raison.to_owned(),
             })
             .collect(),
-    }
+    };
+    limiter_preuves_implicites(&mut resultat, demandes, audit_type);
+    marquer_plugins_requis_sans_preuve(&mut resultat, registry, audit_type);
+    resultat
 }
 
 /// Runs the requested in-scope plugins on one capture, two at a time.
@@ -191,7 +205,91 @@ where
             }
         }
     }
+    limiter_preuves_implicites(&mut resultat, demandes, audit_type);
+    marquer_plugins_requis_sans_preuve(&mut resultat, registry, audit_type);
     resultat
+}
+
+fn limiter_preuves_implicites(
+    resultat: &mut ResultatPlugins,
+    demandes: &[String],
+    audit_type: AuditType,
+) {
+    for &(id, critere) in PLUGINS_RGAA_REQUIS {
+        if demandes.iter().any(|demande| demande == id) || !audit_type.contains(critere) {
+            continue;
+        }
+        for preuve in resultat
+            .preuves
+            .iter_mut()
+            .filter(|preuve| preuve["plugin"] == id)
+        {
+            if let Some(tests) = preuve["tests"].as_array_mut() {
+                tests.retain(|test| {
+                    test.as_str()
+                        .is_some_and(|test| critere_du_test(test) == critere)
+                });
+            }
+        }
+        resultat.preuves.retain(|preuve| {
+            preuve["plugin"] != id
+                || preuve["tests"]
+                    .as_array()
+                    .is_some_and(|tests| !tests.is_empty())
+        });
+        for manquante in resultat
+            .manquantes
+            .iter_mut()
+            .filter(|manquante| manquante.plugin == id)
+        {
+            manquante
+                .tests
+                .retain(|test| critere_du_test(test) == critere);
+        }
+    }
+}
+
+fn marquer_plugins_requis_sans_preuve(
+    resultat: &mut ResultatPlugins,
+    registry: &Registry,
+    audit_type: AuditType,
+) {
+    for &(id, critere) in PLUGINS_RGAA_REQUIS {
+        if !audit_type.contains(critere)
+            || resultat
+                .manquantes
+                .iter()
+                .any(|manquante| manquante.plugin == id)
+            || resultat.preuves.iter().any(|preuve| {
+                preuve["plugin"] == id
+                    && preuve["tests"].as_array().is_some_and(|tests| {
+                        tests.iter().any(|test| {
+                            test.as_str()
+                                .is_some_and(|test| critere_du_test(test) == critere)
+                        })
+                    })
+            })
+        {
+            continue;
+        }
+        resultat.manquantes.push(PreuveManquante {
+            plugin: id.to_owned(),
+            tests: registry.get(id).map_or_else(
+                || vec![format!("{critere}.1")],
+                |plugin| {
+                    tests_rgaa(plugin)
+                        .into_iter()
+                        .filter(|test| critere_du_test(test) == critere)
+                        .collect()
+                },
+            ),
+            raison: if registry.get(id).is_some() {
+                "aucune preuve explicite produite".to_owned()
+            } else {
+                "plugin non compilé".to_owned()
+            },
+        });
+    }
 }
 
 async fn executer<'a>(
@@ -477,6 +575,71 @@ mod tests {
         assert_eq!(avec(&["motion"], AuditType::Rapide), None);
     }
 
+    #[test]
+    #[cfg(all(feature = "plugin-images", feature = "plugin-text"))]
+    fn les_plugins_des_criteres_18_et_1112_sont_lances_sans_demande_explicite() {
+        let registry = rgaa_plugins::default_registry().expect("registre");
+        let plugins = plugins_a_lancer(&registry, &[], AuditType::Complet);
+        let ids: Vec<_> = plugins.iter().map(|plugin| plugin.id()).collect();
+
+        assert!(plugins_requis_dans(AuditType::Complet));
+        assert!(ids.contains(&"images"));
+        assert!(ids.contains(&"text"));
+    }
+
+    #[tokio::test]
+    async fn une_preuve_requise_absente_met_le_critere_en_revue() {
+        let registry = Registry::builder().build().expect("registre vide");
+        let dom = DomSnapshot::default();
+        let resources = NoopResourceFetcher;
+        let resultat = lancer(&registry, &[], AuditType::Complet, |_| PageCapture {
+            url: "https://example.test/",
+            dom_snapshot: &dom,
+            ax_tree: None,
+            screenshot: None,
+            dpr: 1.0,
+            resources: &resources,
+            lang_declared: None,
+            frames: &[],
+        })
+        .await;
+        let mut criteria = vec![
+            critere("1.8", CriterionStatus::Pass),
+            critere("11.12", CriterionStatus::Pass),
+        ];
+
+        marquer_preuves_manquantes(&mut criteria, &resultat.manquantes);
+
+        assert!(criteria
+            .iter()
+            .all(|criterion| criterion.status == CriterionStatus::NeedsReview));
+        assert_eq!(resultat.manquantes.len(), 2);
+        assert!(resultat
+            .manquantes
+            .iter()
+            .all(|manquante| manquante.raison == "plugin non compilé"));
+    }
+
+    #[test]
+    fn les_plugins_automatiques_ne_modifient_que_leur_critere_requis() {
+        let mut resultat = ResultatPlugins {
+            preuves: vec![serde_json::json!({
+                "plugin": "images",
+                "tests": ["1.2.1", "1.3.1", "1.8.1"]
+            })],
+            manquantes: vec![PreuveManquante {
+                plugin: "text".into(),
+                tests: vec!["11.10.1".into(), "11.12.1".into()],
+                raison: "capture impossible".into(),
+            }],
+        };
+
+        limiter_preuves_implicites(&mut resultat, &[], AuditType::Complet);
+
+        assert_eq!(resultat.preuves[0]["tests"], serde_json::json!(["1.8.1"]));
+        assert_eq!(resultat.manquantes[0].tests, vec!["11.12.1".to_owned()]);
+    }
+
     struct SansModele;
 
     static MODELE: ModelSpec = ModelSpec {
@@ -564,8 +727,18 @@ mod tests {
             .as_str()
             .is_some_and(|h| !h.is_empty()));
         assert!(echo["artefacts"][0]["sha256"].is_string(), "{echo}");
-        assert_eq!(resultat.manquantes.len(), 1);
-        let manquante = &resultat.manquantes[0];
+        let mut plugins_manquants: Vec<_> = resultat
+            .manquantes
+            .iter()
+            .map(|manquante| manquante.plugin.as_str())
+            .collect();
+        plugins_manquants.sort_unstable();
+        assert_eq!(plugins_manquants, vec!["images", "sans-modele", "text"]);
+        let manquante = resultat
+            .manquantes
+            .iter()
+            .find(|manquante| manquante.plugin == "sans-modele")
+            .expect("le modèle du plugin de test manque");
         assert_eq!(manquante.plugin, "sans-modele");
         assert_eq!(manquante.tests, vec!["1.3.1".to_owned()]);
         assert!(
@@ -766,7 +939,12 @@ mod tests {
             vec!["nope".to_owned()]
         );
         let toutes = toutes_manquantes(&registry, &demandes, AuditType::Complet, "capture");
-        assert_eq!(toutes.manquantes.len(), 1);
-        assert_eq!(toutes.manquantes[0].plugin, "echo");
+        let mut plugins_manquants: Vec<_> = toutes
+            .manquantes
+            .iter()
+            .map(|manquante| manquante.plugin.as_str())
+            .collect();
+        plugins_manquants.sort_unstable();
+        assert_eq!(plugins_manquants, vec!["echo", "images", "text"]);
     }
 }

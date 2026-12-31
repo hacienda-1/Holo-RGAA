@@ -14,12 +14,12 @@ dev-explore = ["dep:rgaa-explore"]
 plugin-echo = ["rgaa-analysis/plugin-echo", "rgaa-plugins/plugin-echo"]
 plugin-contrast = ["rgaa-analysis/plugin-contrast", "rgaa-plugins/plugin-contrast"]
 plugin-colorvision = ["rgaa-analysis/plugin-colorvision", "rgaa-plugins/plugin-colorvision"]
-plugin-images = ["rgaa-analysis/plugin-images", "rgaa-plugins/plugin-images"]
+plugin-images = ["rgaa-analysis/plugin-images", "rgaa-plugins/plugin-images", "rgaa-orchestrator/plugin-images"]
 plugin-media = ["rgaa-analysis/plugin-media", "rgaa-plugins/plugin-media"]
 plugin-motion = ["rgaa-analysis/plugin-motion", "rgaa-plugins/plugin-motion"]
 plugin-lang = ["rgaa-analysis/plugin-lang", "rgaa-plugins/plugin-lang"]
 plugin-layout = ["rgaa-analysis/plugin-layout", "rgaa-plugins/plugin-layout"]
-plugin-text = ["rgaa-analysis/plugin-text", "rgaa-plugins/plugin-text"]
+plugin-text = ["rgaa-analysis/plugin-text", "rgaa-plugins/plugin-text", "rgaa-orchestrator/plugin-text"]
 plugin-research = ["rgaa-analysis/plugin-research", "rgaa-plugins/plugin-research"]
 plugins-all = [
     "plugin-echo",
@@ -64,7 +64,7 @@ rgaa-obscura = { path = "../rgaa-obscura" }
 rgaa-config-collector = { path = "../rgaa-config-collector" }
 rgaa-audit-rgesn = { path = "../rgaa-audit-rgesn" }
 rgaa-audit-performance = { path = "../rgaa-audit-performance" }
-rgaa-orchestrator = { path = "../rgaa-orchestrator" }
+rgaa-orchestrator = { path = "../rgaa-orchestrator", default-features = false }
 # Contrôle d'URL publique partagé avec le crawler, avant tout envoi à Google.
 rgaa-spider = { path = "../rgaa-spider" }
 rgaa-remediation = { path = "../rgaa-remediation" }
