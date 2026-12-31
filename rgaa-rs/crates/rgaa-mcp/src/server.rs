@@ -2212,9 +2212,9 @@ macro_rules! tool_router_impl {
                     compte_verifier_rapport(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.importer_piece", description = "Importer une pièce (PDF, document bureautique, image) du répertoire d'import dans un dossier de mission : type réel vérifié, taille limitée, exécutables et macros refusés, empreinte SHA-256, doublon détecté, nouvelle version sans écraser la précédente. La pièce reste une référence non analysée tant qu'aucun contrôle n'a tourné et ne compte jamais comme vérifiée à l'import.")]
-                pub fn compte_importer_piece(&self, request: rmcp::handler::server::wrapper::Parameters<ImporterPieceInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                pub async fn compte_importer_piece(&self, request: rmcp::handler::server::wrapper::Parameters<ImporterPieceInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("compte.importer_piece")?;
-                    importer_piece(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                    importer_piece(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.connecteur_connecter", description = "Demander le consentement OAuth en lecture seule d'un compte client, puis finaliser avec le state et le code de retour.")]
                 pub async fn connecteur_connecter(&self, request: rmcp::handler::server::wrapper::Parameters<ConnectorConnectInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {

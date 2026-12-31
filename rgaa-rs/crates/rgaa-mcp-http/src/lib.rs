@@ -1393,7 +1393,7 @@ async fn call_tool(
         }
         "importer_piece" | "compte.importer_piece" => {
             let req: rgaa_mcp::ImporterPieceInput = parse_args(name, arguments)?;
-            let McpJson(resp) = server.compte_importer_piece(Parameters(req))?;
+            let McpJson(resp) = server.compte_importer_piece(Parameters(req)).await?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(
                     format!("serialize compte.importer_piece response: {e}"),

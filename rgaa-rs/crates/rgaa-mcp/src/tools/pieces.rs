@@ -25,7 +25,14 @@ pub struct ImporterPieceInput {
     pub description: Option<String>,
 }
 
-pub(crate) fn importer_piece(input: ImporterPieceInput) -> Result<Value, McpFailure> {
+/// Lecture, empreinte et écriture SQLite sont bloquantes : hors des workers asynchrones.
+pub(crate) async fn importer_piece(input: ImporterPieceInput) -> Result<Value, McpFailure> {
+    tokio::task::spawn_blocking(move || importer_piece_bloquant(input))
+        .await
+        .map_err(|e| McpFailure::execution(format!("import interrompu : {e}")))?
+}
+
+fn importer_piece_bloquant(input: ImporterPieceInput) -> Result<Value, McpFailure> {
     let (resolu, octets) =
         super::path_guard::read_piece(&input.chemin, Limites::default().taille_max)?;
     let nom = resolu

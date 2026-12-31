@@ -10,7 +10,8 @@
 use crate::dossier::{insert_event, now, required, touch};
 use crate::{Storage, StorageError};
 use rgaa_core::piece::{
-    rapprocher, PieceAdmise, PieceConnue, Raison, Rapprochement, StatutTraitement, TypePiece,
+    admettre, rapprocher, Limites, PieceAdmise, PieceConnue, Raison, Rapprochement,
+    StatutTraitement, TypePiece,
 };
 use rusqlite::types::Type;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -134,9 +135,14 @@ impl Storage {
         description: Option<&str>,
     ) -> Result<AjoutPiece, StorageError> {
         required("provenance", provenance)?;
-        if admise.taille != octets.len() as u64 {
+        // L'admission est recalculée sur les octets : un `PieceAdmise` périmé ou modifié ne
+        // peut pas faire stocker une empreinte, un type ou un statut qui ne décrit pas le contenu.
+        let limites = Limites {
+            taille_max: admise.taille.max(1),
+        };
+        if admettre(&admise.nom, octets, &limites).as_ref() != Ok(admise) {
             return Err(StorageError::InvalidDossier(
-                "piece size does not match its content".into(),
+                "piece metadata does not match its content".into(),
             ));
         }
         let tx = self.immediate()?;
@@ -254,7 +260,6 @@ fn pieces_connues(conn: &Connection, dossier_id: &str) -> Result<Vec<PieceConnue
 mod tests {
     use super::*;
     use crate::{EvenementKind, NewDossier};
-    use rgaa_core::piece::{admettre, Limites};
 
     const V1: &[u8] = b"%PDF-1.7\nv1\n%%EOF\n";
     const V2: &[u8] = b"%PDF-1.7\nv2\n%%EOF\n";
@@ -362,6 +367,13 @@ mod tests {
         assert!(matches!(
             storage.ajouter_piece("inconnu", &admise, V1, "test", None),
             Err(StorageError::NotFound(_))
+        ));
+        // Des métadonnées qui ne décrivent pas les octets sont refusées.
+        let autres = b"%PDF-1.7\nv9\n%%EOF\n";
+        assert_eq!(autres.len(), V1.len());
+        assert!(matches!(
+            storage.ajouter_piece(&dossier, &admise, autres, "test", None),
+            Err(StorageError::InvalidDossier(_))
         ));
     }
 
