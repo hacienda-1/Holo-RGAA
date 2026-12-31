@@ -64,4 +64,4 @@ périmètre, la publication est refusée (422) ; la version est attribuée par c
 et par type. Les observations des autres domaines de l'audit (hors domaine déclaré
 et hors contrôles SEO du rapport consultant) sont rattachées à la déclaration
 (`observations` : domaine, URL, source, état, complétude, empreinte, sans détail).
-Elles n'entrent dans aucun taux : le score RGAA ne change jamais à cause d'un autre domaine.
+Leur URL doit être sur un actif du compte, comme les pages. Elles n'entrent dans aucun taux : le score RGAA ne change jamais à cause d'un autre domaine.

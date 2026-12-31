@@ -76,11 +76,18 @@ fn exiger_champs_obligatoires(referentiel: &str, perimetre: &Value) -> Result<()
 
 /// Observations of the other domains, kept beside the declaration as provenance only:
 /// no detail, no rate, and SEO control results stay in the consultant report.
-fn observations_autres_domaines(bundle: &AuditBundle, domaine: rgaa_core::AuditDomain) -> Value {
+fn autres_observations(
+    bundle: &AuditBundle,
+    domaine: rgaa_core::AuditDomain,
+) -> impl Iterator<Item = &rgaa_core::DomainObservation> {
     bundle
         .domain_observations
         .iter()
-        .filter(|o| o.domain != domaine && !o.est_controle_seo())
+        .filter(move |o| o.domain != domaine && !o.est_controle_seo())
+}
+
+fn observations_autres_domaines(bundle: &AuditBundle, domaine: rgaa_core::AuditDomain) -> Value {
+    autres_observations(bundle, domaine)
         .map(|o| {
             json!({
                 "domain": o.domain,
@@ -141,6 +148,7 @@ async fn charger_audit(
     reviewer: &Reviewer,
     audit_id: &str,
     action: Action,
+    declare: rgaa_core::AuditDomain,
     urls: impl Fn(&AuditBundle) -> Vec<String>,
 ) -> Result<AuditCharge, Refus> {
     // FOR SHARE: the evidence cannot change between the gates and the insert.
@@ -197,7 +205,9 @@ async fn charger_audit(
     .fetch_all(&mut **tx)
     .await
     .map_err(interne)?;
-    for url in urls(&bundle) {
+    // Attached cross-domain observations must also sit on an asset of the account.
+    let attachees = autres_observations(&bundle, declare).map(|o| o.subject_url.clone());
+    for url in urls(&bundle).into_iter().chain(attachees) {
         let url = url.as_str();
         // A domain asset also covers its subdomains, as in the MCP asset check.
         let confirme = url::Url::parse(url).ok().is_some_and(|u| {
@@ -246,6 +256,7 @@ pub(crate) async fn signer(
         &reviewer,
         &demande.audit_id,
         Action::SignerRgaa,
+        rgaa_core::AuditDomain::A11y,
         |bundle| {
             let pages: BTreeSet<&str> = bundle.pages.iter().map(|p| p.url.as_str()).collect();
             pages
@@ -427,6 +438,7 @@ pub(crate) async fn signer_rgesn(
         &reviewer,
         &demande.audit_id,
         Action::SignerRgesn,
+        rgaa_core::AuditDomain::Rgesn,
         |bundle| {
             // Every page an observation talks about, plus the audited URL.
             let mut urls: BTreeSet<String> = bundle
