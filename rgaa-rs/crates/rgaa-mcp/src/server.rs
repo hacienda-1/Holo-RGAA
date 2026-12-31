@@ -733,8 +733,8 @@ async fn dossier_op(
         .await
         .map(rmcp::handler::server::wrapper::Json)
         .map_err(|e| {
-            // The store words a refused input `invalid dossier: ...`.
-            let failure = if e.contains("invalid dossier:") {
+            // The store words a refused input `invalid dossier: ...` and an unknown id `not found: ...`.
+            let failure = if e.contains("invalid dossier:") || e.contains("not found: ") {
                 McpFailure::invalid(e)
             } else {
                 McpFailure::execution(e)

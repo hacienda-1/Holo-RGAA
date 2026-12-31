@@ -209,7 +209,11 @@ async fn unknown_dossier_or_audit_is_refused_and_other_backends_say_local_only()
         }))
         .await
         .expect_err("unknown dossier");
-    assert!(missing.message.contains("not found"), "{}", missing.message);
+    assert!(
+        missing.message.starts_with("INVALID_INPUT: ") && missing.message.contains("not found"),
+        "{}",
+        missing.message
+    );
     let id = local.dossier_creer(Parameters(creer())).await.unwrap().0["id"]
         .as_str()
         .unwrap()

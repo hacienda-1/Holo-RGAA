@@ -1602,12 +1602,14 @@ mod tests {
                 storage.get_dossier(&dossier.id).unwrap().unwrap(),
                 after_first
             );
-            storage
+            let seq = storage
                 .record_decision(
                     &dossier.id,
                     &decision(serde_json::json!({"critere": "3.2"})),
                 )
                 .expect("decision");
+            let events = storage.list_events(&dossier.id).expect("events");
+            assert_eq!(events.last().map(|event| event.seq), Some(seq));
             dossier.id
         };
 

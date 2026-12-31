@@ -117,7 +117,8 @@ pub fn rattacher_audit(input: DossierRattacherInput) -> LocalStoreOp {
 
 pub fn consigner_decision(input: DossierDecisionInput) -> LocalStoreOp {
     Box::new(move |store| {
-        store.record_decision(
+        // By `seq`, not "the last event": another caller may have appended since.
+        let seq = store.record_decision(
             &input.dossier_id,
             &NewDecision {
                 declared_actor: input.declared_actor,
@@ -126,7 +127,10 @@ pub fn consigner_decision(input: DossierDecisionInput) -> LocalStoreOp {
                 detail: input.detail.unwrap_or_else(|| json!({})),
             },
         )?;
-        let evenement = store.list_events(&input.dossier_id)?.pop();
+        let evenement = store
+            .list_events(&input.dossier_id)?
+            .into_iter()
+            .find(|event| event.seq == seq);
         Ok(json!({ "dossier_id": input.dossier_id, "evenement": evenement }))
     })
 }
