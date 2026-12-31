@@ -127,6 +127,18 @@ fn estimate_provider(
     std::sync::mpsc::Receiver<serde_json::Value>,
     std::thread::JoinHandle<()>,
 ) {
+    estimate_provider_requests(content, status, 1)
+}
+
+fn estimate_provider_requests(
+    content: &str,
+    status: u16,
+    expected_requests: usize,
+) -> (
+    AgentConfig,
+    std::sync::mpsc::Receiver<serde_json::Value>,
+    std::thread::JoinHandle<()>,
+) {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -136,34 +148,36 @@ fn estimate_provider(
     let body = envelope.to_string();
     let (sender, receiver) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        stream
-            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-            .unwrap();
-        let mut bytes = Vec::new();
-        loop {
-            let mut chunk = [0u8; 4096];
-            let count = stream.read(&mut chunk).unwrap();
-            assert!(count > 0, "request ended before its body");
-            bytes.extend_from_slice(&chunk[..count]);
-            let raw = String::from_utf8_lossy(&bytes);
-            let Some((headers, request)) = raw.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let length: usize = headers
-                .lines()
-                .find_map(|line| {
-                    let (key, value) = line.split_once(':')?;
-                    key.eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse().unwrap())
-                })
+        for _ in 0..expected_requests {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
                 .unwrap();
-            if request.len() >= length {
-                sender.send(serde_json::from_str(request).unwrap()).unwrap();
-                break;
+            let mut bytes = Vec::new();
+            loop {
+                let mut chunk = [0u8; 4096];
+                let count = stream.read(&mut chunk).unwrap();
+                assert!(count > 0, "request ended before its body");
+                bytes.extend_from_slice(&chunk[..count]);
+                let raw = String::from_utf8_lossy(&bytes);
+                let Some((headers, request)) = raw.split_once("\r\n\r\n") else {
+                    continue;
+                };
+                let length: usize = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (key, value) = line.split_once(':')?;
+                        key.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse().unwrap())
+                    })
+                    .unwrap();
+                if request.len() >= length {
+                    sender.send(serde_json::from_str(request).unwrap()).unwrap();
+                    break;
+                }
             }
+            write!(stream, "HTTP/1.1 {status} Stub\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
-        write!(stream, "HTTP/1.1 {status} Stub\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
     });
     let config = AgentConfig {
         mode: rgaa_core::LlmMode::Byok,
@@ -346,4 +360,96 @@ async fn run_ia_assiste_flags_llm_unavailable_on_provider_failure() {
     let result = &results["1.3"];
     assert!(result.review_required);
     assert_eq!(result.review_reason.as_deref(), Some("llm_unavailable"));
+}
+
+#[tokio::test]
+async fn oversized_page_context_is_capped_in_each_prompt_for_the_url() {
+    let criteria: Vec<_> = rgaa_core::RgaaCriteria::all()
+        .iter()
+        .filter(|criterion| !rgaa_agent::criteria_defs::VISUAL_CRITERIA.contains(&criterion.id))
+        .take(6)
+        .cloned()
+        .collect();
+    assert_eq!(criteria.len(), 6);
+    let context = PageContext {
+        title: Some(format!(
+            "oversized-start{}oversized-end",
+            "x".repeat(40_000)
+        )),
+        ..estimate_context()
+    };
+    let (config, requests, server) = estimate_provider_requests("[]", 200, 2);
+    let agent = std::sync::Arc::new(RgaaAgent::new(&config).await.unwrap());
+    let results = agent.run_ia_assiste(criteria, context).await;
+
+    assert_eq!(results.len(), 6);
+    let requests: Vec<_> = requests.into_iter().collect();
+    assert_eq!(requests.len(), 2);
+    let mut rendered_contexts = Vec::with_capacity(requests.len());
+    for request in requests {
+        let prompt = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|message| message["content"].as_str())
+            .find(|content| content.contains("oversized-start"))
+            .expect("request should contain the page prompt");
+        assert!(prompt.contains("[…page context truncated…]"), "{prompt}");
+        assert_eq!(prompt.matches("[…page context truncated…]").count(), 1);
+        assert_eq!(prompt.matches("oversized-start").count(), 1, "{prompt}");
+        assert!(
+            !prompt.contains("oversized-end"),
+            "oversized context tail was sent"
+        );
+        rendered_contexts.push(
+            prompt
+                .split_once("## Critères à évaluer")
+                .expect("batch prompt should contain requested criteria")
+                .0
+                .to_owned(),
+        );
+    }
+    assert_eq!(rendered_contexts[0], rendered_contexts[1]);
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn shared_circuit_breaker_stops_calls_after_threshold_across_criteria() {
+    use rgaa_core::CriterionStatus;
+
+    let criteria: Vec<_> = rgaa_core::RgaaCriteria::all()
+        .iter()
+        .filter(|criterion| !rgaa_agent::criteria_defs::VISUAL_CRITERIA.contains(&criterion.id))
+        .take(30)
+        .cloned()
+        .collect();
+    assert_eq!(criteria.len(), 30);
+    let (mut config, requests, server) = estimate_provider_requests("{}", 500, 5);
+    config.agent_concurrency = 1;
+    let agent = std::sync::Arc::new(RgaaAgent::new(&config).await.unwrap());
+    let results = agent
+        .run_ia_assiste(criteria.clone(), estimate_context())
+        .await;
+
+    assert_eq!(results.len(), 30);
+    assert_eq!(requests.into_iter().count(), 5);
+    assert!(criteria[..25].iter().all(|criterion| {
+        let result = &results[criterion.id];
+        result.status == CriterionStatus::NotTested
+            && result.source == "agent-error"
+            && result
+                .justification
+                .as_deref()
+                .is_some_and(|reason| reason.contains("Holo batch call failed"))
+    }));
+    assert!(criteria[25..].iter().all(|criterion| {
+        let result = &results[criterion.id];
+        result.status == CriterionStatus::NotTested
+            && result.source == "agent-error"
+            && result
+                .justification
+                .as_deref()
+                .is_some_and(|reason| reason.contains("circuit breaker is open"))
+    }));
+    server.join().unwrap();
 }

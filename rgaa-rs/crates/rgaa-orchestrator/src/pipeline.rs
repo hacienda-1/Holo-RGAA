@@ -84,6 +84,13 @@ fn manual_status() -> CriterionStatus {
     CriterionStatus::NeedsReview
 }
 
+fn parse_page_context(url: &str, raw_context: serde_json::Value) -> Result<PageContext, String> {
+    serde_json::from_value(raw_context).map_err(|error| {
+        tracing::warn!(url, error = %error, "malformed page context; failing audit instead of evaluating empty data");
+        format!("malformed page context for {url}: {error}")
+    })
+}
+
 fn calculate_compliance(criteria: &[CriterionResult]) -> f64 {
     rgaa_report::compliance_rate(criteria)
 }
@@ -4353,10 +4360,7 @@ async fn audit_one(
     // A malformed page context must fail the audit, not silently evaluate as
     // an empty page — an all-empty PageContext would otherwise sail through
     // every criterion and produce green-looking verdicts over no real data.
-    let page_context: PageContext = serde_json::from_value(raw_context).map_err(|e| {
-        tracing::warn!(url, error = %e, "malformed page context; failing audit instead of evaluating empty data");
-        format!("malformed page context for {url}: {e}")
-    })?;
+    let page_context = parse_page_context(&url, raw_context)?;
 
     // 4. Request estimates only for unresolved criteria owned by Holo. Other
     // engines provide their own evidence; human-owned criteria remain open.
@@ -4635,6 +4639,17 @@ fn select_holo_candidates(
 #[cfg(test)]
 mod routing_tests {
     use super::*;
+
+    #[test]
+    fn malformed_page_context_fails_before_llm_evaluation() {
+        let error = parse_page_context(
+            "https://example.test/",
+            serde_json::json!({"headings": [{"level": "invalid", "text": "Heading"}]}),
+        )
+        .expect_err("malformed context must fail the page audit");
+
+        assert!(error.contains("malformed page context for https://example.test/"));
+    }
 
     fn collecte_llms(
         etat: rgaa_collecteur_domaine::EtatLlmsTxt,
