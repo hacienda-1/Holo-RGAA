@@ -253,6 +253,7 @@ fn app() -> Router {
             Arc::new(LicenseGate::unrestricted()),
         ),
         eaa_retention_days: None,
+        connector_writes: None,
     };
     build_app_with_api_keys(
         state,

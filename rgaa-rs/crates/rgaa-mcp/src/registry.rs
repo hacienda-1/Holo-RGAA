@@ -108,6 +108,17 @@ impl CapabilityProfile {
     }
 }
 
+impl std::str::FromStr for CapabilityProfile {
+    type Err = String;
+
+    /// Lets a CLI flag or environment variable name a profile (`--profile minimal`).
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::parse(name).ok_or_else(|| {
+            format!("unknown profile {name:?}: expected minimal, a11y, seo, account or developer")
+        })
+    }
+}
+
 /// Contract of one canonical MCP tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolEntry {

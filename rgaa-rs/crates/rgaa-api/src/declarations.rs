@@ -633,6 +633,7 @@ mod tests {
                 Arc::new(rgaa_license::LicenseGate::unrestricted()),
             ),
             eaa_retention_days: None,
+            connector_writes: None,
         };
         let reviewer = Reviewer {
             org_id: org,

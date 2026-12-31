@@ -203,6 +203,7 @@ async fn des_accords_sans_identites_refusent_le_demarrage() {
         cors_origin: None,
         auth_token: Some("s3cret".to_owned()),
         stdio: false,
+        profile: None,
     })
     .await
     .unwrap_err();
