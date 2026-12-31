@@ -2409,6 +2409,15 @@ trait CapteurPage {
     ) -> Result<rgaa_obscura::NetworkCapture, String>;
 }
 
+fn page_evidence_from_json(
+    value: Option<&serde_json::Value>,
+) -> Result<Option<rgaa_audit_rgesn::page::PageEvidence>, String> {
+    value
+        .map(rgaa_audit_rgesn::page::PageEvidence::depuis_json)
+        .transpose()
+        .map_err(|error| format!("preuve de page invalide : {error}"))
+}
+
 impl CapteurPage for ObscuraBridge {
     async fn analyse(
         &self,
@@ -2428,9 +2437,7 @@ impl CapteurPage for ObscuraBridge {
                 .capture_observed_page_with_evidence(url, observation, script)
                 .await
                 .map_err(|error| error.to_string())?;
-            let evidence = evidence
-                .as_ref()
-                .and_then(|value| rgaa_audit_rgesn::page::PageEvidence::depuis_json(value).ok());
+            let evidence = page_evidence_from_json(evidence.as_ref())?;
             Ok((capture, evidence))
         } else {
             self.capture_observed_page(url, observation)
@@ -2469,10 +2476,8 @@ impl CapteurPage for ObscuraBridge {
             .and_then(serde_json::Value::as_str)
             .or_else(|| result.as_ref().and_then(serde_json::Value::as_str))
             .map(str::to_owned);
-        let page_evidence = result
-            .as_ref()
-            .and_then(|value| value.get("page"))
-            .and_then(|value| rgaa_audit_rgesn::page::PageEvidence::depuis_json(value).ok());
+        let page_evidence =
+            page_evidence_from_json(result.as_ref().and_then(|value| value.get("page")))?;
         Ok((capture, html, page_evidence))
     }
 
@@ -4467,7 +4472,7 @@ async fn audit_one(
                 &config.plugins,
                 audit_type,
             )
-            .await
+            .await?
         }
         None => crate::analysis_plugins::ResultatPlugins::default(),
     };
@@ -5431,6 +5436,18 @@ mod routing_tests {
             observation.state == rgaa_core::DomainObservationState::NeedsReview
                 && observation.detail["error"] == "capture de la page impossible : boom"
         }));
+    }
+
+    #[test]
+    fn malformed_page_evidence_is_not_discarded() {
+        let error = page_evidence_from_json(Some(&serde_json::json!({
+            "viewport_largeur": "invalide"
+        })))
+        .expect_err("malformed evidence must fail");
+        assert!(error.contains("preuve de page invalide"));
+        assert!(page_evidence_from_json(None)
+            .expect("missing optional evidence")
+            .is_none());
     }
 
     #[derive(Default)]

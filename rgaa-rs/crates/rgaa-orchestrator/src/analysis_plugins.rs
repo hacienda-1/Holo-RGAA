@@ -10,6 +10,7 @@ use rgaa_analysis::{AnalysisPlugin, PageCapture, Registry};
 use rgaa_analysis::{Portee, Preuve};
 use rgaa_core::{is_deterministic_source, AuditType, CriterionResult, CriterionStatus};
 use rgaa_core::{EnginePlan, EvidenceRef, Violation};
+use std::collections::HashMap;
 
 /// Plugins run concurrently on one page (P-00 §7).
 const PLUGINS_EN_PARALLELE: usize = 2;
@@ -309,6 +310,139 @@ async fn executer<'a>(
     (plugin, issue)
 }
 
+fn snapshot_textuel(
+    dom: &rgaa_analysis::DomSnapshot,
+    url: &str,
+) -> Option<rgaa_analysis::DomSnapshot> {
+    let mut root = serde_json::from_str::<serde_json::Value>(&dom.json).ok()?;
+    let nodes = root.get("nodes")?.as_array()?.clone();
+    let forms = root.get("forms")?.as_array()?.clone();
+    let form_nodes: Vec<&serde_json::Value> = nodes
+        .iter()
+        .filter(|node| node["tag"].as_str() == Some("form"))
+        .collect();
+    let form_ids: Vec<String> = forms
+        .iter()
+        .enumerate()
+        .map(|(index, form)| {
+            form["id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map_or_else(|| format!("form-{index}"), str::to_owned)
+        })
+        .collect();
+    let nodes_by_id: HashMap<&str, &serde_json::Value> = nodes
+        .iter()
+        .filter_map(|node| node["id"].as_str().map(|id| (id, node)))
+        .collect();
+    let form_node_ids: HashMap<&str, String> = form_nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, node)| {
+            node["id"]
+                .as_str()
+                .zip(form_ids.get(index))
+                .map(|(id, form_id)| (id, form_id.clone()))
+        })
+        .collect();
+    let form_for = |node: &serde_json::Value| {
+        let explicit = node["attrs"]["form"].as_str().filter(|id| !id.is_empty());
+        if let Some(id) = explicit {
+            if form_ids.iter().any(|form_id| form_id == id) {
+                return Some(id.to_owned());
+            }
+        }
+        let mut current = node["parent"].as_str().and_then(|id| nodes_by_id.get(id));
+        while let Some(parent) = current {
+            if parent["tag"].as_str() == Some("form") {
+                return parent["id"]
+                    .as_str()
+                    .and_then(|id| form_node_ids.get(id).cloned());
+            }
+            current = parent["parent"].as_str().and_then(|id| nodes_by_id.get(id));
+        }
+        None
+    };
+    let text_of = |node: &serde_json::Value| {
+        node["ariaLabel"]
+            .as_str()
+            .filter(|text| !text.trim().is_empty())
+            .or_else(|| node["text"].as_str().filter(|text| !text.trim().is_empty()))
+            .or_else(|| node["attrs"]["value"].as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
+
+    let page = root.get_mut("page")?.as_object_mut()?;
+    page.entry("url")
+        .or_insert_with(|| serde_json::Value::String(url.to_owned()));
+    if page
+        .get("formulaires")
+        .and_then(serde_json::Value::as_array)
+        .is_none_or(Vec::is_empty)
+    {
+        page["formulaires"] = serde_json::Value::Array(
+            forms
+                .iter()
+                .enumerate()
+                .map(|(index, _form)| {
+                    let extrait = form_nodes
+                        .get(index)
+                        .and_then(|node| node["text"].as_str())
+                        .unwrap_or_default();
+                    serde_json::json!({
+                        "id": form_ids[index],
+                        "intitule": extrait,
+                        "messages_erreur": [],
+                        "recapitulatif_detecte": null,
+                        "titre_section": "",
+                        "extrait": extrait,
+                    })
+                })
+                .collect(),
+        );
+    }
+    if page
+        .get("boutons")
+        .and_then(serde_json::Value::as_array)
+        .is_none_or(Vec::is_empty)
+    {
+        page["boutons"] = serde_json::Value::Array(
+            nodes
+                .iter()
+                .filter(|node| {
+                    let tag = node["tag"].as_str().unwrap_or_default();
+                    tag == "button"
+                        || node["role"].as_str() == Some("button")
+                        || (tag == "input"
+                            && matches!(
+                                node["attrs"]["type"].as_str(),
+                                Some("submit" | "button" | "reset" | "image")
+                            ))
+                })
+                .map(|node| {
+                    let id = node["attrs"]["id"]
+                        .as_str()
+                        .or_else(|| node["id"].as_str())
+                        .unwrap_or_default();
+                    let nom = text_of(node);
+                    serde_json::json!({
+                        "id": id,
+                        "nom": nom,
+                        "icone_seule": false,
+                        "texte_proche": node["parent_text"].as_str().unwrap_or_default(),
+                        "formulaire": form_for(node),
+                        "titre_section": "",
+                        "extrait": node["text"].as_str().unwrap_or_default(),
+                    })
+                })
+                .collect(),
+        );
+    }
+    Some(rgaa_analysis::DomSnapshot::new(root.to_string()))
+}
+
 /// Captures `url` once in the audit's browser and runs the requested plugins
 /// on it. A failed capture is a missing proof for every plugin that would run.
 pub async fn lancer_sur_la_page(
@@ -316,19 +450,16 @@ pub async fn lancer_sur_la_page(
     url: &str,
     demandes: &[String],
     audit_type: AuditType,
-) -> ResultatPlugins {
-    let registry = match rgaa_plugins::default_registry() {
-        Ok(registry) => registry,
-        Err(error) => {
-            tracing::error!(error = %error, "registre des plugins d'analyse indisponible");
-            return ResultatPlugins::default();
-        }
-    };
+) -> Result<ResultatPlugins, String> {
+    let registry = rgaa_plugins::default_registry().map_err(|error| {
+        tracing::error!(error = %error, "registre des plugins d'analyse indisponible");
+        format!("registre des plugins d'analyse indisponible : {error}")
+    })?;
     let capture = match capture {
         Ok(capture) => capture,
         Err(error) => {
             let raison = format!("capture de la page impossible : {error}");
-            return toutes_manquantes(&registry, demandes, audit_type, &raison);
+            return Ok(toutes_manquantes(&registry, demandes, audit_type, &raison));
         }
     };
     // The images plugin reads the images list the capture prepares for it (as `run_analysis_plugin` does).
@@ -339,6 +470,7 @@ pub async fn lancer_sur_la_page(
             dom["images"] = images;
             Some(rgaa_analysis::DomSnapshot::new(dom.to_string()))
         });
+    let dom_text = snapshot_textuel(&capture.dom_snapshot, url);
     let fetcher = rgaa_obscura::SameOriginResourceFetcher::new(url);
     let noop = rgaa_analysis::NoopResourceFetcher;
     let resources: &dyn rgaa_analysis::ResourceFetcher = match &fetcher {
@@ -348,8 +480,9 @@ pub async fn lancer_sur_la_page(
     let frames = capture.frames.as_deref().unwrap_or_default();
     let mut resultat = lancer(&registry, demandes, audit_type, |id| PageCapture {
         url,
-        dom_snapshot: match (&dom_images, id) {
-            (Some(dom), "images") => dom,
+        dom_snapshot: match (&dom_images, &dom_text, id) {
+            (Some(dom), _, "images") => dom,
+            (_, Some(dom), "text") => dom,
             _ => &capture.dom_snapshot,
         },
         ax_tree: Some(&capture.ax_tree),
@@ -368,7 +501,7 @@ pub async fn lancer_sur_la_page(
             raison: format!("observation de la page impossible : {raison}"),
         });
     }
-    resultat
+    Ok(resultat)
 }
 
 /// The threshold a plugin declares in `mesures.seuil` (P-00 §5): the measured
@@ -638,6 +771,30 @@ mod tests {
 
         assert_eq!(resultat.preuves[0]["tests"], serde_json::json!(["1.8.1"]));
         assert_eq!(resultat.manquantes[0].tests, vec!["11.12.1".to_owned()]);
+    }
+
+    #[test]
+    fn la_capture_navigateur_alimente_le_snapshot_textuel_des_formulaires() {
+        let dom = DomSnapshot::new(
+            serde_json::json!({
+                "forms": [{"id": "commande", "inputs": []}],
+                "nodes": [
+                    {"id": "form-node", "tag": "form", "parent": null,
+                     "text": "Payer la commande", "attrs": {"id": "commande"}},
+                    {"id": "button-node", "tag": "button", "parent": "form-node",
+                     "text": "Payer", "attrs": {"type": "submit"}}
+                ],
+                "page": {"formulaires": [], "champs": [], "boutons": []}
+            })
+            .to_string(),
+        );
+
+        let textuel = snapshot_textuel(&dom, "https://example.test/commande").expect("snapshot");
+        let textuel: serde_json::Value = serde_json::from_str(&textuel.json).expect("json");
+
+        assert_eq!(textuel["page"]["formulaires"][0]["id"], "commande");
+        assert_eq!(textuel["page"]["boutons"][0]["nom"], "Payer");
+        assert_eq!(textuel["page"]["boutons"][0]["formulaire"], "commande");
     }
 
     struct SansModele;
