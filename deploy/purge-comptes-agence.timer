@@ -1,0 +1,11 @@
+[Unit]
+Description=Timer quotidien de la purge DC-12 des comptes
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=1h
+Unit=purge-comptes-agence.service
+
+[Install]
+WantedBy=timers.target
