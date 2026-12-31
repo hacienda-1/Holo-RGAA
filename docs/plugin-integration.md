@@ -397,8 +397,12 @@ When the server has client-account agreements configured, send `compte_id`
 on creation: a batch created without one is accepted (and metered) but every
 read of it answers `404`, even to its submitter.
 
-Real-time progress (SSE) and signed webhooks are tracked in #168 and are not
-implemented; poll for now.
+Real-time progress: `GET /v1/batches/{id}/events` is a server-sent event
+stream (`progress`, `url_completed`, `batch_completed`) that closes once the
+batch settles; a new connection replays every URL already settled, so a
+reconnect loses nothing. A tenant with a registered webhook also receives a
+signed `batch.completed` POST (see [batch-webhooks.md](batch-webhooks.md)).
+Polling the status route keeps working.
 
 ---
 

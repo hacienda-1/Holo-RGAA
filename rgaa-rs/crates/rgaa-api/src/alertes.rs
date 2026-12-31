@@ -262,12 +262,17 @@ impl LivraisonAlertes {
         secret: &[u8],
         alertes: &[Alerte],
     ) -> Result<(), LivraisonError> {
-        if !url.starts_with("https://") || !rgaa_spider::public_http_url(url) {
-            return Err(LivraisonError::UrlRefusee);
-        }
-        let client = shared_client()?;
+        let client = client_pour(url)?;
         livrer(client, url, secret, alertes, Duration::from_secs(1)).await
     }
+}
+
+/// Client de production si `url` est une cible publique en HTTPS, sinon refus.
+pub(crate) fn client_pour(url: &str) -> Result<&'static reqwest_egress::Client, LivraisonError> {
+    if !url.starts_with("https://") || !rgaa_spider::public_http_url(url) {
+        return Err(LivraisonError::UrlRefusee);
+    }
+    shared_client()
 }
 
 fn client() -> reqwest_egress::ClientBuilder {
@@ -306,15 +311,30 @@ async fn livrer(
         return Ok(());
     }
     let corps = serde_json::to_vec(&serde_json::json!({ "alertes": alertes }))?;
+    livrer_corps(client, url, secret, &corps, pause).await
+}
+
+/// POST signé d'un corps déjà sérialisé (octets signés = octets envoyés), au plus
+/// `ESSAIS_MAX` essais. Partagé avec les webhooks de fin de lot.
+pub(crate) async fn livrer_corps(
+    client: &reqwest_egress::Client,
+    url: &str,
+    secret: &[u8],
+    corps: &[u8],
+    pause: Duration,
+) -> Result<(), LivraisonError> {
+    if secret.is_empty() {
+        return Err(LivraisonError::SecretVide);
+    }
     let mut essais = 1;
     loop {
         // Resigné à chaque essai : l'horodatage doit rester dans la fenêtre anti-rejeu.
-        let signature = webhook::sign(secret, Utc::now().timestamp().unsigned_abs(), &corps);
+        let signature = webhook::sign(secret, Utc::now().timestamp().unsigned_abs(), corps);
         let envoi = client
             .post(url)
             .header("content-type", "application/json")
             .header(webhook::SIGNATURE_HEADER, signature)
-            .body(corps.clone())
+            .body(corps.to_vec())
             .send()
             .await;
         let (raison, passager) = match envoi {

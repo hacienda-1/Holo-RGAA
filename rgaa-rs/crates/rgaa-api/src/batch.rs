@@ -14,7 +14,10 @@ use async_trait::async_trait;
 use axum::{
     extract::{Extension, Path, State},
     http::{HeaderName, HeaderValue, StatusCode},
-    response::{IntoResponse, Response},
+    response::{
+        sse::{Event, KeepAlive, Sse},
+        IntoResponse, Response,
+    },
     routing::{get, post},
     Json, Router,
 };
@@ -22,7 +25,8 @@ use chrono::{DateTime, Duration as ChronoDuration, NaiveDate, Utc};
 use rgaa_storage::begin_tenant;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
 
@@ -341,6 +345,14 @@ async fn update_as_runner(
     Ok(applied.load(std::sync::atomic::Ordering::Relaxed))
 }
 
+/// Where a tenant wants its batch-completion webhook, and the secret that
+/// signs it. No `Debug`: the secret must never reach a log line.
+#[derive(Clone)]
+pub struct WebhookConfig {
+    pub url: String,
+    pub secret: Vec<u8>,
+}
+
 #[derive(Debug)]
 pub struct BatchStoreError(pub String);
 
@@ -441,6 +453,13 @@ pub trait BatchStore: Send + Sync {
         let _ = month;
         Ok(Vec::new())
     }
+    /// The organization's batch-completion webhook. Keyed on the batch's own
+    /// `org_id`, never on a request value, so one tenant's URL and secret can
+    /// only ever serve that tenant's batches. Default: no webhook.
+    async fn webhook_config(&self, org_id: Uuid) -> Result<Option<WebhookConfig>, BatchStoreError> {
+        let _ = org_id;
+        Ok(None)
+    }
 }
 
 /// Process-local store. Used by tests and by any deployment run without a
@@ -452,12 +471,29 @@ pub struct InMemoryBatchStore {
     /// Same limits for every organization: tests do not model plans.
     limits: QuotaLimits,
     usage: Mutex<HashMap<(Uuid, NaiveDate), u64>>,
+    webhooks: Mutex<HashMap<Uuid, WebhookConfig>>,
 }
 
 impl InMemoryBatchStore {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Registers `org_id`'s completion webhook.
+    #[must_use]
+    pub fn with_webhook(self, org_id: Uuid, url: &str, secret: &[u8]) -> Self {
+        self.webhooks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                org_id,
+                WebhookConfig {
+                    url: url.to_owned(),
+                    secret: secret.to_vec(),
+                },
+            );
+        self
     }
 
     #[must_use]
@@ -526,6 +562,15 @@ impl BatchStore for InMemoryBatchStore {
 
     async fn quota_limits(&self, _org_id: Uuid) -> Result<QuotaLimits, BatchStoreError> {
         Ok(self.limits)
+    }
+
+    async fn webhook_config(&self, org_id: Uuid) -> Result<Option<WebhookConfig>, BatchStoreError> {
+        Ok(self
+            .webhooks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&org_id)
+            .cloned())
     }
 
     async fn consume_urls(
@@ -734,6 +779,21 @@ impl BatchStore for PostgresBatchStore {
         )
     }
 
+    async fn webhook_config(&self, org_id: Uuid) -> Result<Option<WebhookConfig>, BatchStoreError> {
+        let row: Option<(Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT webhook_url, webhook_secret FROM organizations WHERE id = $1")
+                .bind(org_id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(store_err)?;
+        Ok(row.and_then(|(url, secret)| {
+            Some(WebhookConfig {
+                url: url?,
+                secret: secret?.into_bytes(),
+            })
+        }))
+    }
+
     async fn consume_urls(
         &self,
         org_id: Uuid,
@@ -933,6 +993,17 @@ pub struct BatchService {
     /// Serializes "count the running batches, then insert the new one" for
     /// organizations with a simultaneous-batch quota; see [`Self::admit_quota`].
     admission: Arc<tokio::sync::Mutex<()>>,
+    /// Overrides how completion webhooks are sent; see
+    /// [`Self::with_webhook_transport`]. `None` in production.
+    webhook_transport: Option<WebhookTransport>,
+}
+
+/// Test seam for webhook delivery: a plain client reaches a local fake
+/// receiver, which the production guard (public HTTPS only) would refuse.
+#[derive(Clone)]
+struct WebhookTransport {
+    client: reqwest_egress::Client,
+    pause: std::time::Duration,
 }
 
 impl BatchService {
@@ -952,6 +1023,7 @@ impl BatchService {
             clock,
             license,
             admission: Arc::new(tokio::sync::Mutex::new(())),
+            webhook_transport: None,
             run_slots: Arc::new(Semaphore::new(
                 std::env::var("RGAA_BATCH_MAX_CONCURRENT_BATCHES")
                     .ok()
@@ -976,6 +1048,20 @@ impl BatchService {
     #[must_use]
     pub fn with_concurrent_batches(mut self, slots: usize) -> Self {
         self.run_slots = Arc::new(Semaphore::new(slots.clamp(1, Semaphore::MAX_PERMITS)));
+        self
+    }
+
+    /// Tests only: sends completion webhooks with `client` to whatever URL the
+    /// tenant registered (a local fake receiver), waiting `pause` between
+    /// attempts. Production never calls this, so its webhooks stay limited to
+    /// public HTTPS targets.
+    #[must_use]
+    pub fn with_webhook_transport(
+        mut self,
+        client: reqwest_egress::Client,
+        pause: std::time::Duration,
+    ) -> Self {
+        self.webhook_transport = Some(WebhookTransport { client, pause });
         self
     }
 
@@ -1705,7 +1791,7 @@ fn spawn_batch(service: BatchService, record: BatchRecord, generation: u64) {
         // Keep the number of active batches bounded. A queued batch stays
         // Pending and readable until a slot frees.
         let mut gauge = METRICS.batch_queued();
-        let _slot = run_slots
+        let slot = run_slots
             .acquire()
             .await
             .expect("batch run slots are never closed");
@@ -1837,6 +1923,7 @@ fn spawn_batch(service: BatchService, record: BatchRecord, generation: u64) {
         };
         heartbeat.abort();
         gauge.finished(state == BatchState::Failed, started.elapsed());
+        let mut settled = false;
         for attempt in 0..3 {
             if attempt > 0 {
                 METRICS.persistence_retry();
@@ -1852,7 +1939,10 @@ fn spawn_batch(service: BatchService, record: BatchRecord, generation: u64) {
             })
             .await
             {
-                Ok(true) => break,
+                Ok(true) => {
+                    settled = true;
+                    break;
+                }
                 Ok(false) => {
                     tracing::warn!(
                         batch_id,
@@ -1870,7 +1960,225 @@ fn spawn_batch(service: BatchService, record: BatchRecord, generation: u64) {
                 }
             }
         }
+        // A fenced runner or an unsettled record is not "the batch finished":
+        // announcing it would tell a third party something the store denies.
+        // The slot is released first: delivery retries must not hold up the
+        // next batch.
+        drop(slot);
+        if settled {
+            notify_batch_completed(&service, org_id, &batch_id).await;
+        }
     });
+}
+
+/// Counts of a batch, shared by the SSE events and the webhook body.
+#[derive(Serialize)]
+struct BatchSummary {
+    batch_id: String,
+    state: BatchState,
+    total: usize,
+    completed: usize,
+    failed: usize,
+    pending: usize,
+    excluded: usize,
+    error: Option<String>,
+}
+
+impl BatchRecord {
+    fn summary(&self) -> BatchSummary {
+        BatchSummary {
+            batch_id: self.batch_id.clone(),
+            state: self.state,
+            total: self.urls.len(),
+            completed: count_state(self, UrlState::Completed),
+            failed: count_state(self, UrlState::Failed),
+            pending: count_state(self, UrlState::Pending),
+            excluded: count_state(self, UrlState::Excluded),
+            error: self.error.clone(),
+        }
+    }
+}
+
+/// Body of the end-of-batch webhook. `org_id` is inside the signed bytes so a
+/// delivery meant for one tenant cannot be replayed to another's receiver.
+#[derive(Serialize)]
+struct BatchWebhookBody<'a> {
+    event: &'static str,
+    org_id: Uuid,
+    #[serde(flatten)]
+    batch: &'a BatchSummary,
+}
+
+/// Posts the signed "batch finished" webhook to the batch owner's registered
+/// URL, if any. Best effort: at most three attempts (see
+/// `alertes::livrer_corps`), no persistent queue, and a failure is logged
+/// without the URL, which often carries a token.
+async fn notify_batch_completed(service: &BatchService, org_id: Uuid, batch_id: &str) {
+    let config = match service.store.webhook_config(org_id).await {
+        Ok(Some(config)) => config,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!(batch_id, %error, "batch webhook config unreadable");
+            return;
+        }
+    };
+    let record = match service.store.load(org_id, batch_id).await {
+        Ok(Some(record)) if record.org_id == org_id => record,
+        _ => {
+            tracing::warn!(batch_id, "settled batch unreadable; webhook not sent");
+            return;
+        }
+    };
+    let summary = record.summary();
+    let body = match serde_json::to_vec(&BatchWebhookBody {
+        event: "batch.completed",
+        org_id,
+        batch: &summary,
+    }) {
+        Ok(body) => body,
+        Err(error) => {
+            tracing::error!(batch_id, %error, "batch webhook body not serializable");
+            return;
+        }
+    };
+    let sent = match &service.webhook_transport {
+        Some(transport) => {
+            crate::alertes::livrer_corps(
+                &transport.client,
+                &config.url,
+                &config.secret,
+                &body,
+                transport.pause,
+            )
+            .await
+        }
+        None => match crate::alertes::client_pour(&config.url) {
+            Ok(client) => {
+                crate::alertes::livrer_corps(
+                    client,
+                    &config.url,
+                    &config.secret,
+                    &body,
+                    std::time::Duration::from_secs(1),
+                )
+                .await
+            }
+            Err(error) => Err(error),
+        },
+    };
+    if let Err(error) = sent {
+        tracing::warn!(batch_id, %error, "batch completion webhook not delivered");
+    }
+}
+
+/// How often the SSE stream re-reads the batch. The store is the source of
+/// truth (no in-process event bus), so the stream works across API replicas
+/// and after a restart; a second of latency is invisible on audits that take
+/// minutes.
+const EVENTS_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Events a snapshot adds over what the connection already sent. Pure so the
+/// diff is testable without a clock or a socket. A new connection starts from
+/// nothing sent, so it first replays every settled URL: reconnecting never
+/// loses an event, and `Last-Event-ID` is not needed.
+fn new_events(
+    record: &BatchRecord,
+    sent: &mut HashSet<usize>,
+    last_progress: &mut Option<(usize, usize, usize)>,
+) -> Vec<(&'static str, serde_json::Value)> {
+    let mut events = Vec::new();
+    for url in record
+        .urls
+        .iter()
+        .filter(|u| matches!(u.state, UrlState::Completed | UrlState::Failed))
+    {
+        if sent.insert(url.item_id) {
+            events.push(("url_completed", json_of(url)));
+        }
+    }
+    let summary = record.summary();
+    let progress = (summary.completed, summary.failed, summary.pending);
+    if record.state == BatchState::Running {
+        if *last_progress != Some(progress) {
+            *last_progress = Some(progress);
+            events.push(("progress", json_of(&summary)));
+        }
+    } else {
+        events.push(("batch_completed", json_of(&summary)));
+    }
+    events
+}
+
+fn json_of(value: &impl Serialize) -> serde_json::Value {
+    serde_json::to_value(value).unwrap_or(serde_json::Value::Null)
+}
+
+/// `GET /v1/batches/:id/events`: `progress`, `url_completed` and
+/// `batch_completed` server-sent events, then the stream closes. Access is
+/// checked on every read, so an expired batch or a revoked account ends it.
+pub async fn get_batch_events(
+    State(service): State<BatchService>,
+    auth: Option<Extension<crate::routes::AuthContext>>,
+    axum::extract::Query(scope): axum::extract::Query<BatchReadScope>,
+    Path(batch_id): Path<String>,
+) -> Result<Sse<impl futures::Stream<Item = Result<Event, Infallible>>>, StatusCode> {
+    let org_id = batch_org(&auth);
+    let auth = auth.map(|Extension(auth)| auth);
+    // Refused (404/410) before any byte is streamed.
+    let first = service
+        .load_live(&batch_id, org_id, scope.compte_id, auth.as_ref())
+        .await?;
+    struct Cursor {
+        service: BatchService,
+        batch_id: String,
+        org_id: Uuid,
+        compte_id: Option<Uuid>,
+        auth: Option<crate::routes::AuthContext>,
+        first: Option<BatchRecord>,
+        queue: VecDeque<(&'static str, serde_json::Value)>,
+        sent: HashSet<usize>,
+        last_progress: Option<(usize, usize, usize)>,
+        done: bool,
+    }
+    let cursor = Cursor {
+        service,
+        batch_id,
+        org_id,
+        compte_id: scope.compte_id,
+        auth,
+        first: Some(first),
+        queue: VecDeque::new(),
+        sent: HashSet::new(),
+        last_progress: None,
+        done: false,
+    };
+    let stream = futures::stream::unfold(cursor, |mut c| async move {
+        loop {
+            if let Some((name, data)) = c.queue.pop_front() {
+                let event = Event::default().event(name).data(data.to_string());
+                return Some((Ok(event), c));
+            }
+            if c.done {
+                return None;
+            }
+            let record = match c.first.take() {
+                Some(record) => record,
+                None => {
+                    tokio::time::sleep(EVENTS_POLL).await;
+                    // A read failure ends the stream; the client reconnects
+                    // and replays from the stored state.
+                    c.service
+                        .load_live(&c.batch_id, c.org_id, c.compte_id, c.auth.as_ref())
+                        .await
+                        .ok()?
+                }
+            };
+            c.done = record.state != BatchState::Running;
+            c.queue
+                .extend(new_events(&record, &mut c.sent, &mut c.last_progress));
+        }
+    });
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
 pub async fn get_batch_status(
@@ -2079,6 +2387,7 @@ pub fn batch_router(service: BatchService) -> Router {
     Router::new()
         .route("/v1/batches", post(create_batch))
         .route("/v1/batches/:id", get(get_batch_status))
+        .route("/v1/batches/:id/events", get(get_batch_events))
         .route("/v1/batches/:id/results", get(get_batch_results))
         .route("/v1/batches/:id/report", get(get_batch_report))
         .with_state(service)
@@ -2247,6 +2556,33 @@ mod tests {
             CrawlConfig::default(),
             now,
         )
+    }
+
+    #[test]
+    fn sse_events_send_each_settled_url_once_and_close_with_batch_completed() {
+        let names = |events: Vec<(&'static str, serde_json::Value)>| {
+            events.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+        };
+        let mut record = record_at(Utc::now());
+        let (mut sent, mut last) = (HashSet::new(), None);
+        assert_eq!(
+            names(new_events(&record, &mut sent, &mut last)),
+            ["progress"]
+        );
+        // Nothing changed: a poll must not repeat itself.
+        assert!(new_events(&record, &mut sent, &mut last).is_empty());
+
+        record.record_outcome(0, Err("boom"));
+        assert_eq!(
+            names(new_events(&record, &mut sent, &mut last)),
+            ["url_completed", "progress"]
+        );
+        record.record_outcome(1, Err("boom"));
+        record.state = BatchState::Completed;
+        assert_eq!(
+            names(new_events(&record, &mut sent, &mut last)),
+            ["url_completed", "batch_completed"]
+        );
     }
 
     #[test]
