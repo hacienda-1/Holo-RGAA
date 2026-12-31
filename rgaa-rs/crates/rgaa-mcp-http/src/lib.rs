@@ -897,7 +897,7 @@ async fn jsonrpc(
                     | "creer"
                     | "lister"
                     | "rattacher_audit"
-                    | "consigner_decision"
+                    | "noter_decision"
                     | "journal"
             ) && authenticated.is_none()
             {
@@ -1223,10 +1223,10 @@ async fn call_tool(
             let McpJson(resp) = server.dossier_rattacher_audit(Parameters(req)).await?;
             resp
         }
-        "consigner_decision" => {
+        "noter_decision" => {
             refuser_dossier_sous_controle_de_compte(contexte)?;
             let req: rgaa_mcp::DossierDecisionInput = parse_args(name, arguments)?;
-            let McpJson(resp) = server.dossier_consigner_decision(Parameters(req)).await?;
+            let McpJson(resp) = server.dossier_noter_decision(Parameters(req)).await?;
             resp
         }
         "journal" => {

@@ -215,7 +215,7 @@ define_registry! {
     "dossier.creer" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "dossier.lister" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "dossier.rattacher_audit" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
-    "dossier.consigner_decision" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
+    "dossier.noter_decision" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "dossier.journal" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "a11y.reaudit" => "a11y", Gated, ToolLicense::Metered(Feature::FullAudit, 1);
     "catalog.search" => "a11y", Gated, ToolLicense::Exempt;

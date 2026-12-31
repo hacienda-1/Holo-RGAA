@@ -123,7 +123,7 @@ async fn a_dossier_is_resumed_after_a_restart_with_its_audit_and_decision() {
     assert_eq!(linked["snapshots"][0]["source"], "mcp");
 
     let recorded = first
-        .dossier_consigner_decision(Parameters(decision("Contraste sous 4,5:1", None)(&id)))
+        .dossier_noter_decision(Parameters(decision("Contraste sous 4,5:1", None)(&id)))
         .await
         .expect("decision")
         .0;
@@ -169,7 +169,7 @@ async fn a_decision_without_reason_or_with_a_secret_is_refused_and_leaves_no_eve
         .to_owned();
 
     let no_reason = server
-        .dossier_consigner_decision(Parameters(decision("  ", None)(&id)))
+        .dossier_noter_decision(Parameters(decision("  ", None)(&id)))
         .await
         .err()
         .expect("a decision needs a justification");
@@ -179,7 +179,7 @@ async fn a_decision_without_reason_or_with_a_secret_is_refused_and_leaves_no_eve
         no_reason.message
     );
     let secret = server
-        .dossier_consigner_decision(Parameters(decision(
+        .dossier_noter_decision(Parameters(decision(
             "motif",
             Some(json!({"session_cookie": "abc"})),
         )(&id)))
@@ -298,7 +298,7 @@ fn the_dossier_tool_schemas_are_pinned() {
         )
     );
     assert_eq!(
-        shape("dossier.consigner_decision"),
+        shape("dossier.noter_decision"),
         (
             set(&[
                 "dossier_id",
@@ -376,7 +376,7 @@ fn the_dossier_tools_are_in_the_a11y_profile_and_not_in_minimal() {
         "dossier.creer",
         "dossier.lister",
         "dossier.rattacher_audit",
-        "dossier.consigner_decision",
+        "dossier.noter_decision",
         "dossier.journal",
     ] {
         let entry = registry::entry(name).expect("registered");

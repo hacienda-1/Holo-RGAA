@@ -72,7 +72,7 @@ fn exposes_every_registered_agent_tool() {
         "dossier.creer",
         "dossier.lister",
         "dossier.rattacher_audit",
-        "dossier.consigner_decision",
+        "dossier.noter_decision",
         "dossier.journal",
         "a11y.reaudit",
         "catalog.search",
