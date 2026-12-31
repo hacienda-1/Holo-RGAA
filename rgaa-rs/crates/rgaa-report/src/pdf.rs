@@ -182,12 +182,25 @@ mod tests {
         std::fs::write(
             &fake,
             format!(
-                "#!/bin/sh\nfor a; do case \"$a\" in *.html) echo \"$a\" > '{}';; esac; done\nexec sleep 30\n",
+                "#!/bin/sh\n[ \"$1\" = --sonde ] && exit 0\nfor a; do case \"$a\" in *.html) echo \"$a\" > '{}';; esac; done\nexec sleep 30\n",
                 trace.display()
             ),
         )
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Un fork concurrent d'un autre test peut encore tenir le fichier ouvert en écriture :
+        // l'exec échoue alors en ETXTBSY (« Text file busy »). On attend qu'il soit exécutable.
+        for essai in 0..100 {
+            match std::process::Command::new(&fake).arg("--sonde").status() {
+                Err(e) if e.raw_os_error() == Some(26) && essai < 99 => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                resultat => {
+                    resultat.unwrap();
+                    break;
+                }
+            }
+        }
         let start = Instant::now();
         let error = html_to_tagged_pdf_within(
             fake.to_str().unwrap(),
