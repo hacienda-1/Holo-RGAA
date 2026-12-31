@@ -155,7 +155,7 @@ fn load_mcp_environment() -> Result<()> {
     Ok(())
 }
 
-fn usable_key(value: &str) -> bool {
+pub(crate) fn usable_key(value: &str) -> bool {
     let value = value.trim();
     !value.is_empty() && !(value.starts_with("${") && value.ends_with('}'))
 }

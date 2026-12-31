@@ -10,6 +10,8 @@
 
 ### Added
 
+- `compte.verifier_catalogue` checks an agency catalogue draft and its provenance (read-only, licence-exempt). `ToolServer::tool_names()` now returns one more name. A blank `RGAA_COMPTE_BASE_URL` or `RGAA_COMPTE_API_KEY` now counts as unset ([#1256](https://github.com/hacienda-1/Holo-RGAA/issues/1256)).
+
 - Internal unique tool registry (`registry::TOOLS`): canonical name, group, availability, licence, handler and schema are declared once and drive discovery (`tools/list`, `available_tools`, `available_tool_names`) and admission. No wire change ([#1036](https://github.com/hacienda-1/Holo-RGAA/issues/1036)).
 - `compte_proposer_levier` deposits a pending regulatory lever proposal for human review (PRD F-VEI-5, [#693](https://github.com/jamon8888/Holo-RGAA/issues/693)). It never writes the published registry. `ToolServer::tool_names()` now returns one more name.
 

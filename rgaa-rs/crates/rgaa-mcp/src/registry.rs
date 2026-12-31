@@ -236,6 +236,7 @@ define_registry! {
     "compte.connecteur_revoquer" => "compte", Gated, ToolLicense::Exempt;
     "compte_proposer_recherche" => "research", Gated, ToolLicense::Metered(Feature::Research, 1);
     "compte_demander_validation" => "compte", Gated, ToolLicense::Exempt;
+    "compte.verifier_catalogue" => "compte", Gated, ToolLicense::Exempt;
     "compte.verifier_rapport" => "compte", Gated, ToolLicense::Exempt;
 }
 
