@@ -213,6 +213,7 @@ fn repeated_header_finding_is_moved_once_and_pages_become_review_references() {
         page.criteria[0].violations[0].targets = vec![Some(ViolationTarget {
             page_url: None,
             selector: format!("header img.{page_suffix}"),
+            html: None,
         })];
         observed
             .target_landmarks
@@ -267,6 +268,7 @@ fn same_rule_in_page_content_stays_local_while_header_findings_move() {
         page.criteria[0].violations[0].targets = vec![Some(ViolationTarget {
             page_url: None,
             selector: format!("header img.{page_suffix}"),
+            html: None,
         })];
         if page.url.ends_with("/a") {
             page.criteria[0].violations[0].nodes_affected = 2;
@@ -275,6 +277,7 @@ fn same_rule_in_page_content_stays_local_while_header_findings_move() {
                 .push(Some(ViolationTarget {
                     page_url: None,
                     selector: "main img".into(),
+                    html: None,
                 }));
         }
         observed
@@ -330,6 +333,7 @@ fn target_in_two_repeated_landmarks_is_ambiguous_and_stays_local() {
         page.criteria[0].violations[0].targets = vec![Some(ViolationTarget {
             page_url: None,
             selector: "header nav img".into(),
+            html: None,
         })];
         observed
             .target_landmarks
@@ -356,6 +360,7 @@ fn missing_page_contexts_count_toward_the_transverse_threshold() {
         page.criteria[0].violations[0].targets = vec![Some(ViolationTarget {
             page_url: None,
             selector: "header img".into(),
+            html: None,
         })];
         observed
             .target_landmarks
@@ -392,6 +397,7 @@ fn incomplete_target_provenance_keeps_the_entire_finding_local() {
         violation.targets = vec![Some(ViolationTarget {
             page_url: None,
             selector: "header img".into(),
+            html: None,
         })];
         observed
             .target_landmarks
@@ -423,6 +429,7 @@ fn unresolved_node_target_stays_local_when_sibling_moves() {
             Some(ViolationTarget {
                 page_url: None,
                 selector: "header img".into(),
+                html: None,
             }),
             None,
         ];

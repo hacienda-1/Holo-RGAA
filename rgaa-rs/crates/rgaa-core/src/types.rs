@@ -426,6 +426,10 @@ pub struct ViolationTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_url: Option<String>,
     pub selector: String,
+    /// axe's HTML excerpt of this node (opening tag first, at most ~300 characters);
+    /// absent on older bundles and when the scanner gave none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
 }
 
 /// Criteria whose statement is about an "ensemble de pages" (RGAA 12.1-12.5): they

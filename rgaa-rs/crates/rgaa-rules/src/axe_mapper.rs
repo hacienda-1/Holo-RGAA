@@ -165,6 +165,11 @@ impl AxeMapper {
                                 // page_url is set when this target is routed transversely.
                                 page_url: None,
                                 selector: selector.to_owned(),
+                                html: node
+                                    .get("html")
+                                    .and_then(|html| html.as_str())
+                                    .filter(|html| !html.trim().is_empty())
+                                    .map(str::to_owned),
                             })
                         })
                         .collect(),
@@ -469,6 +474,12 @@ mod tests {
             Some("header img:nth-child(1)")
         );
         assert!(targets[1].is_none());
+        assert_eq!(
+            targets[0]
+                .as_ref()
+                .and_then(|target| target.html.as_deref()),
+            Some("<img>")
+        );
     }
 
     #[test]

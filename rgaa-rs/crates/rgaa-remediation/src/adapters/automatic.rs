@@ -9,8 +9,17 @@ pub struct Correction<'a> {
     proposal: PatchProposal,
 }
 
-fn evidenced(f: &Finding) -> bool {
-    !f.previously_incomplete && f.evidence.iter().any(|e| is_verifiable_hash(&e.hash))
+fn evidenced(audit: &AuditBundle, f: &Finding) -> bool {
+    !f.previously_incomplete
+        && (f.evidence.iter().any(|e| is_verifiable_hash(&e.hash))
+            // A bundle built from an audit carries no hash per finding: its node proof is the
+            // scanner's HTML excerpt and selector (one node only), on a page that was scanned.
+            || (f.html.is_some()
+                && f.cibles_noeuds.len() == 1
+                && audit
+                    .pages
+                    .iter()
+                    .any(|p| p.url == f.url && p.completed && p.errors.is_empty())))
 }
 
 fn language<'a>(audit: &'a AuditBundle, url: &str) -> Option<&'a str> {
@@ -61,7 +70,7 @@ impl<'a> Correction<'a> {
             // 12.8 is review-capped (mechanisms.toml): a real audit never says Fail for tabindex.
             || !(finding.status == CriterionStatus::Fail
                 || (finding.rule == "tabindex" && finding.status == CriterionStatus::NeedsReview))
-            || !evidenced(finding)
+            || !evidenced(initial, finding)
             || finding.target.trim().is_empty()
             || !finding
                 .criterion_id
@@ -176,8 +185,10 @@ impl<'a> Correction<'a> {
         let mut results =
             reaudit::findings(after).filter(|f| FindingFingerprint::from_finding(f) == fingerprint);
         let result = results.next()?;
-        (results.next().is_none() && result.status == CriterionStatus::Pass && evidenced(result))
-            .then(|| reaudit::reaudit(self.initial, after))
+        (results.next().is_none()
+            && result.status == CriterionStatus::Pass
+            && evidenced(after, result))
+        .then(|| reaudit::reaudit(self.initial, after))
     }
 
     /// Restore the original contents without overwriting subsequent edits.
@@ -226,6 +237,65 @@ mod tests {
             },
             source,
         )
+    }
+
+    /// A bundle as the scanner produces it: node HTML and selector on the violation, no evidence
+    /// hash, and a partial audit (`audit_complete` false).
+    fn scanned(rule: &str, html: &str, nodes: usize) -> AuditBundle {
+        let target = |i: usize| serde_json::json!({"selector": format!("#n{i}"), "html": html});
+        let result: rgaa_core::AuditResult = serde_json::from_value(serde_json::json!({
+            "audit_id": "before", "url": "https://example.test", "echantillon_propose": [],
+            "pages": [{
+                "url": "https://example.test", "title": null, "compliance_rate": 0.0,
+                "crawl_depth": 0,
+                "criteria": [{
+                    "criterion_id": "12.8", "title": "Ordre", "classification": "Deterministe",
+                    "status": "fail", "justification": "axe", "source": "axe-core",
+                    "citations": [], "considered_sources": [], "tests": [],
+                    "violations": [{
+                        "rule_id": rule, "impact": "serious", "description": "d",
+                        "nodes_affected": nodes,
+                        "targets": (0..nodes).map(target).collect::<Vec<_>>()
+                    }]
+                }]
+            }],
+            "total_criteria": 106, "passed": 0, "failed": 1, "na": 0, "overall_compliance": 0.0,
+            "taux_global": 0.0, "coverage_percent": 0.0, "etat_conformite": "partielle",
+            "duration_ms": 1, "audit_complete": false
+        }))
+        .unwrap();
+        AuditBundle::try_from(result).unwrap()
+    }
+
+    fn preview_scanned<'a>(
+        a: &'a AuditBundle,
+        source: &str,
+    ) -> Result<Correction<'a>, RemediationError> {
+        let location = SourceLocation {
+            file: "index.html".into(),
+            line: 1,
+            column: None,
+        };
+        Correction::preview(a, &a.findings[0].id, location, source)
+    }
+
+    #[test]
+    fn scanner_node_proof_turns_review_into_a_safe_proposal() {
+        let html = "<a href=\"/x\" tabindex=\"2\">Lien</a>";
+        let a = scanned("tabindex", html, 1);
+        assert_eq!(
+            preview_scanned(&a, html).unwrap().proposal().diff,
+            "<a href=\"/x\" tabindex=\"0\">Lien</a>"
+        );
+        // Several nodes under one finding: nothing says which one to patch.
+        assert!(preview_scanned(&scanned("tabindex", html, 2), html).is_err());
+        // The excerpt is the proof: without it, or on a page that did not complete, review.
+        let mut unproven = a.clone();
+        unproven.findings[0].html = None;
+        assert!(preview_scanned(&unproven, html).is_err());
+        let mut failed_scan = a;
+        failed_scan.pages[0].completed = false;
+        assert!(preview_scanned(&failed_scan, html).is_err());
     }
 
     #[test]
