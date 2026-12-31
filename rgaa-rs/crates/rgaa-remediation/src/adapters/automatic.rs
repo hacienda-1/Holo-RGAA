@@ -267,7 +267,10 @@ mod tests {
         AuditBundle::try_from(result).unwrap()
     }
 
-    fn preview_scanned(a: &AuditBundle, source: &str) -> Result<Correction<'_>, RemediationError> {
+    fn preview_scanned<'a>(
+        a: &'a AuditBundle,
+        source: &str,
+    ) -> Result<Correction<'a>, RemediationError> {
         let location = SourceLocation {
             file: "index.html".into(),
             line: 1,
