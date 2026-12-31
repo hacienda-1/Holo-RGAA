@@ -9,6 +9,7 @@
 //! [`validate_export`] refusent : le motif est écrit dans l'index et dans la checklist,
 //! et un statut non vérifié n'est jamais présenté comme conforme.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use rgaa_core::{sha256_hex, AuditBundle, CriterionResult};
@@ -70,6 +71,7 @@ impl Paquet {
 /// ils ne sont ni conformes ni non conformes.
 fn non_verifies(bundle: &AuditBundle) -> Vec<Value> {
     let ligne = |page: Option<&str>, critere: &CriterionResult| json!({ "page": page, "critere": critere.criterion_id, "statut": critere.status });
+    let attendus = bundle.config.audit_type.criterion_ids();
     let mut lignes = Vec::new();
     for page in &bundle.pages {
         if !page.completed || !page.errors.is_empty() {
@@ -80,6 +82,19 @@ fn non_verifies(bundle: &AuditBundle) -> Vec<Value> {
                 .iter()
                 .filter(|c| verified_status_for(c).is_none())
                 .map(|c| ligne(Some(&page.url), c)),
+        );
+        // Un critère attendu et absent n'a pas été évalué : même règle que la garde de la déclaration.
+        lignes.extend(
+            attendus
+                .iter()
+                .filter(|id| {
+                    !page
+                        .criteria
+                        .iter()
+                        .chain(&bundle.site_criteria)
+                        .any(|c| &c.criterion_id == *id)
+                })
+                .map(|id| json!({ "page": page.url, "critere": id, "statut": "non_evalue" })),
         );
     }
     lignes.extend(
@@ -95,6 +110,14 @@ fn non_verifies(bundle: &AuditBundle) -> Vec<Value> {
 /// Déclaration du paquet : mêmes gardes et même rendu que la déclaration signée.
 fn declaration(entree: &EntreePaquet) -> Result<String, ReportError> {
     let (metrics, non_conformites) = gates_declaration_rgaa(entree.bundle)?;
+    // L'échantillon déclaré est celui des pages auditées, sans doublon (même règle que la signature).
+    let auditees: BTreeSet<&str> = entree.bundle.pages.iter().map(|p| p.url.as_str()).collect();
+    let declarees: BTreeSet<&str> = entree.pack.pages.iter().map(|p| p.url.as_str()).collect();
+    if auditees != declarees || declarees.len() != entree.pack.pages.len() {
+        return Err(ReportError::invalid_input(
+            "l'échantillon déclaré doit être celui des pages auditées, sans doublon".to_string(),
+        ));
+    }
     validate_export(entree.bundle, entree.pack)?;
     let contact = entree.pack.contact.as_ref().ok_or_else(|| {
         ReportError::invalid_input("contact de retour d'information manquant".to_string())
@@ -259,7 +282,12 @@ fn checklist(
              chaque page (mention « Accessibilité : … » en pied de page).\n",
         );
     }
-    out.push_str("- [ ] Rapport détaillé accessible depuis la déclaration.\n");
+    out.push_str(if refus_declaration.is_none() {
+        "- [ ] Rapport détaillé accessible depuis la déclaration.\n"
+    } else {
+        "- [ ] Rapport seul : le présenter comme audit partiel ou incomplet, qui ne vaut pas \
+         déclaration de conformité.\n"
+    });
     match entree.schema_pluriannuel_url {
         Some(url) => {
             let _ = writeln!(out, "- [ ] Schéma pluriannuel en ligne : {}", echappe(url));
@@ -331,16 +359,20 @@ mod tests {
             .collect();
         let mut bundle = AuditBundle::new("dossier-1", "https://example.test/", Default::default());
         bundle.audit_complete = Some(true);
-        bundle.pages.push(rgaa_core::PageAudit {
-            page_id: "P01".into(),
-            url: "https://example.test/".into(),
-            title: None,
-            criteria: serde_json::from_value(Value::Array(criteres)).expect("critères"),
-            findings: Vec::new(),
-            errors: Vec::new(),
-            completed: true,
-            duration_ms: 1,
-        });
+        let criteres: Vec<rgaa_core::CriterionResult> =
+            serde_json::from_value(Value::Array(criteres)).expect("critères");
+        bundle.pages = (1..=5)
+            .map(|i| rgaa_core::PageAudit {
+                page_id: format!("P{i:02}"),
+                url: format!("https://example.test/{i}"),
+                title: None,
+                criteria: criteres.clone(),
+                findings: Vec::new(),
+                errors: Vec::new(),
+                completed: true,
+                duration_ms: 1,
+            })
+            .collect();
         bundle
     }
 
@@ -404,6 +436,31 @@ mod tests {
             let contenu = paquet.fichier(nom).expect("fichier du paquet");
             assert_eq!(livrable["sha256"], sha256_hex(contenu.as_bytes()), "{nom}");
         }
+    }
+
+    #[test]
+    fn un_echantillon_different_des_pages_auditees_refuse_la_declaration() {
+        let bundle = bundle_complet();
+        let mut pack = pack();
+        pack.pages[0].url = "https://example.test/autre".into();
+        let index = index(&assembler_de(&bundle, &pack));
+        assert_eq!(index["declaration"]["produite"], false);
+        assert!(index["declaration"]["motif"]
+            .as_str()
+            .is_some_and(|motif| motif.contains("pages auditées")));
+    }
+
+    #[test]
+    fn un_critere_attendu_et_absent_est_non_evalue() {
+        let mut bundle = bundle_complet();
+        let retire = bundle.pages[0]
+            .criteria
+            .pop()
+            .expect("critère")
+            .criterion_id;
+        let index = index(&assembler_de(&bundle, &pack()));
+        assert_eq!(index["non_verifies"][0]["critere"], retire.as_str());
+        assert_eq!(index["non_verifies"][0]["statut"], "non_evalue");
     }
 
     #[test]

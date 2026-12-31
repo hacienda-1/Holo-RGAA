@@ -67,7 +67,7 @@ pub struct PaquetArgs {
     /// Export pack JSON (sample pages, feedback contact, derogations).
     #[clap(long, value_name = "PACK")]
     pub pack: PathBuf,
-    /// Directory the package is written to (must not already hold a package).
+    /// Directory the package is written to (empty or absent).
     #[clap(long, value_name = "DIR")]
     pub dossier: PathBuf,
     /// Name of the audited service, as shown in the declaration.
@@ -114,9 +114,10 @@ pub fn run_paquet(args: &PaquetArgs) -> Result<i32, CliError> {
         .map(|path| rgaa_report::CabinetBrand::charger(&path))
         .transpose()
         .map_err(|error| CliError::invalid_input(error.to_string()))?;
-    if args.dossier.join("index.json").exists() {
+    // Un dossier non vide pourrait mêler les fichiers de deux paquets (déclaration périmée).
+    if std::fs::read_dir(&args.dossier).is_ok_and(|mut entrees| entrees.next().is_some()) {
         return Err(CliError::invalid_input(format!(
-            "{} contient déjà un paquet : choisir un autre dossier",
+            "{} n'est pas vide : choisir un dossier vide ou absent",
             args.dossier.display()
         )));
     }
