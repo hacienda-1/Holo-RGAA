@@ -1739,6 +1739,7 @@ async fn audit_discovered_urls(
             || config.domains.contains(&AuditDomain::Performance)
             || config.domains.contains(&AuditDomain::Rgesn);
         let veut_html = veut_html(&config.domains);
+        let contenu = config.domains.contains(&AuditDomain::Contenu);
         let mut pages_contenu = Vec::new();
         if capture_reseau || veut_html {
             let bridge = async {
@@ -1779,15 +1780,17 @@ async fn audit_discovered_urls(
                     spider_html.or(page.html.as_deref()),
                     page.page_evidence.as_ref(),
                 ));
-                pages_contenu.push((
-                    page_url.clone(),
-                    spider_html
-                        .or(page.html.as_deref())
-                        .map(crate::seo_content::texte_visible),
-                ));
+                if contenu {
+                    pages_contenu.push((
+                        page_url.clone(),
+                        spider_html
+                            .or(page.html.as_deref())
+                            .map(crate::seo_content::texte_visible),
+                    ));
+                }
             }
         }
-        if config.domains.contains(&AuditDomain::Contenu) {
+        if contenu {
             observations.extend(observations_contenu(
                 pages_contenu,
                 chrono::Datelike::year(&chrono::Utc::now()),

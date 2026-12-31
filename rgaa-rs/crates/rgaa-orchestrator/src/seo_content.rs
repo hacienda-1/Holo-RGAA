@@ -141,9 +141,40 @@ fn descendant_text(element: &scraper::ElementRef<'_>) -> String {
         .join(" ")
 }
 
-/// Texte visible d'une page HTML (sans script, style ni gabarit), espaces normalisés.
+/// Texte du contenu d'une page HTML pour l'auditeur de contenu : le `main` ou le premier
+/// `article`, sinon le document sans `header`, `nav`, `footer` ni `aside` (le pied de page
+/// « © année courante » masquerait sinon une date périmée, et le gabarit commun fausserait les
+/// doublons). Sans script, style ni gabarit, espaces normalisés.
+// shortcut: pas de lecture des rôles ARIA (`contentinfo`), à ajouter si des gabarits sans balise
+// sémantique faussent les constats.
 pub(crate) fn texte_visible(html: &str) -> String {
-    normalize_text(&descendant_text(&Html::parse_document(html).root_element()))
+    let document = Html::parse_document(html);
+    let principal = ["main", "article"].iter().find_map(|selecteur| {
+        let selecteur = Selector::parse(selecteur).expect("static content selector is valid");
+        document.select(&selecteur).next()
+    });
+    let gabarit = if principal.is_some() {
+        &["script", "style", "noscript", "template"][..]
+    } else {
+        &[
+            "script", "style", "noscript", "template", "header", "nav", "footer", "aside",
+        ][..]
+    };
+    let racine = principal.unwrap_or_else(|| document.root_element());
+    let morceaux: Vec<&str> = racine
+        .descendants()
+        .filter_map(|node| match node.value() {
+            Node::Text(text)
+                if !node.ancestors().any(|ancetre| {
+                    matches!(ancetre.value(), Node::Element(element) if gabarit.contains(&element.name()))
+                }) =>
+            {
+                Some(text.text.as_ref())
+            }
+            _ => None,
+        })
+        .collect();
+    normalize_text(&morceaux.join(" "))
 }
 
 fn normalize_text(value: &str) -> String {
@@ -348,6 +379,14 @@ fn collect_types(value: &Value, output: &mut Vec<String>, seen: &mut HashSet<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texte_visible_ecarte_le_gabarit_commun() {
+        let avec_main = "<header>Menu 2026</header><main><p>Salon 2019</p><script>2030</script></main><footer>© 2026</footer>";
+        assert_eq!(texte_visible(avec_main), "Salon 2019");
+        let sans_main = "<nav>Accueil</nav><p>Tarifs 2019</p><footer>© 2026</footer>";
+        assert_eq!(texte_visible(sans_main), "Tarifs 2019");
+    }
 
     #[test]
     fn extrait_et_normalise_le_html_brut() {
