@@ -2,7 +2,12 @@
 //! `~/.rgaa/audits.db`, read and written by the TUI, `rgaa history` and the
 //! MCP servers alike.
 
+mod dossier;
 mod jetons;
+pub use dossier::{
+    Dossier, DossierEvent, DossierSnapshot, EtapeDossier, EvenementKind, NewDecision, NewDossier,
+    DOSSIER_SCHEMA_VERSION,
+};
 pub use jetons::{ErreurJeton, JetonAcces, MagasinJetons};
 
 use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
@@ -102,6 +107,10 @@ pub enum StorageError {
     ResearchPlanNotFound(String),
     #[error("audit cannot be mapped to a bundle: {0}")]
     InvalidBundle(String),
+    #[error("invalid dossier: {0}")]
+    InvalidDossier(String),
+    #[error("audit {0} is a snapshot of a dossier and cannot be deleted")]
+    LinkedToDossier(String),
 }
 
 /// Version of the local schema, kept in `PRAGMA user_version` (NF-U2, #1142).
@@ -354,6 +363,7 @@ impl Storage {
             )",
             [],
         )?;
+        crate::dossier::create_schema(&conn)?;
         migrate(&conn)?;
         Ok(Self { conn })
     }
@@ -612,6 +622,14 @@ impl Storage {
 
     pub fn delete_audit(&self, id: &str) -> Result<(), StorageError> {
         let tx = self.conn.unchecked_transaction()?;
+        let linked: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM dossier_snapshots WHERE audit_id = ?1)",
+            params![id],
+            |row| row.get(0),
+        )?;
+        if linked {
+            return Err(StorageError::LinkedToDossier(id.to_string()));
+        }
         let n = tx.execute("DELETE FROM audits WHERE id = ?1", params![id])?;
         if n == 0 {
             return Err(StorageError::NotFound(id.to_string()));
@@ -1529,6 +1547,159 @@ mod tests {
         assert!(matches!(
             storage.save_audit(&anonymous),
             Err(StorageError::InvalidAuditId)
+        ));
+    }
+
+    fn new_dossier() -> NewDossier {
+        NewDossier {
+            client: "Mairie de Test".into(),
+            site: "https://e.test/".into(),
+            perimetre: "Pages publiques du site".into(),
+            referentiel_version: "RGAA 4.1.2".into(),
+            moteur_version: "0.1.0".into(),
+            declared_actor: Some("auditrice".into()),
+        }
+    }
+
+    fn decision(detail: serde_json::Value) -> NewDecision {
+        NewDecision {
+            declared_actor: "auditrice".into(),
+            reason: "Contraste mesuré sous 4,5:1".into(),
+            evidence_ref: "audit-1#contraste".into(),
+            detail,
+        }
+    }
+
+    #[test]
+    fn a_dossier_is_resumed_after_reopening_with_its_snapshots_and_events() {
+        let (_directory, path) = temp_db();
+        let stored = audit_with_finding("https://e.test/");
+        let bundle = rgaa_core::AuditBundle::try_from(stored.clone()).expect("bundle");
+        let id = {
+            let storage = Storage::new(&path).expect("open");
+            storage.save_audit(&stored).expect("save audit");
+            let dossier = storage.create_dossier(&new_dossier()).expect("create");
+            assert_eq!(dossier.etape, EtapeDossier::Cadrage);
+            assert_eq!(dossier.schema_version, DOSSIER_SCHEMA_VERSION);
+            storage
+                .set_etape(&dossier.id, EtapeDossier::CollecteAutomatique, None, None)
+                .expect("stage");
+            // Same stage again, and the same audit twice: nothing more recorded.
+            storage
+                .set_etape(&dossier.id, EtapeDossier::CollecteAutomatique, None, None)
+                .expect("same stage");
+            for _ in 0..2 {
+                storage
+                    .link_snapshot(&dossier.id, &stored.audit_id, "audit_url")
+                    .expect("link");
+            }
+            storage
+                .record_decision(
+                    &dossier.id,
+                    &decision(serde_json::json!({"critere": "3.2"})),
+                )
+                .expect("decision");
+            dossier.id
+        };
+
+        let storage = Storage::new(&path).expect("reopen");
+        let dossier = storage.get_dossier(&id).expect("get").expect("dossier");
+        assert_eq!(dossier.etape, EtapeDossier::CollecteAutomatique);
+        assert_eq!(dossier.client, "Mairie de Test");
+        assert_eq!(storage.list_dossiers(10).expect("list")[0].id, id);
+        assert_eq!(
+            storage.list_snapshots(&id).expect("snapshots"),
+            vec![DossierSnapshot {
+                audit_id: stored.audit_id.clone(),
+                source: "audit_url".into(),
+                bundle_schema_version: bundle.schema_version,
+                linked_at: storage.list_snapshots(&id).expect("again")[0]
+                    .linked_at
+                    .clone(),
+            }]
+        );
+        let events = storage.list_events(&id).expect("events");
+        assert_eq!(
+            events.iter().map(|event| event.kind).collect::<Vec<_>>(),
+            [
+                EvenementKind::Creation,
+                EvenementKind::EtapeChangee,
+                EvenementKind::SnapshotLie,
+                EvenementKind::Decision
+            ]
+        );
+        assert_eq!(
+            events[1].detail,
+            serde_json::json!({"avant": "cadrage", "apres": "collecte_automatique"})
+        );
+        assert_eq!(events[3].evidence_ref.as_deref(), Some("audit-1#contraste"));
+    }
+
+    #[test]
+    fn a_decision_needs_author_reason_and_evidence_and_never_a_secret() {
+        let (_directory, path) = temp_db();
+        let storage = Storage::new(&path).expect("open");
+        let id = storage.create_dossier(&new_dossier()).expect("create").id;
+
+        let mut no_author = decision(serde_json::json!({}));
+        no_author.declared_actor = " ".into();
+        let mut no_evidence = decision(serde_json::json!({}));
+        no_evidence.evidence_ref = String::new();
+        let mut no_reason = decision(serde_json::json!({}));
+        no_reason.reason = String::new();
+        let cookie = decision(serde_json::json!({"session": {"Set-Cookie": "sid=1"}}));
+        for refused in [no_author, no_evidence, no_reason, cookie] {
+            assert!(matches!(
+                storage.record_decision(&id, &refused),
+                Err(StorageError::InvalidDossier(_))
+            ));
+        }
+        assert!(matches!(
+            storage.record_decision("absent", &decision(serde_json::json!({}))),
+            Err(StorageError::NotFound(_))
+        ));
+        assert_eq!(storage.list_events(&id).expect("events").len(), 1);
+    }
+
+    #[test]
+    fn dossier_events_and_snapshots_cannot_be_rewritten_and_a_snapshot_audit_stays() {
+        let (_directory, path) = temp_db();
+        let storage = Storage::new(&path).expect("open");
+        let stored = audit_with_finding("https://e.test/");
+        let dossier = storage.create_dossier(&new_dossier()).expect("create");
+
+        assert!(matches!(
+            storage.link_snapshot(&dossier.id, &stored.audit_id, "audit_url"),
+            Err(StorageError::NotFound(_))
+        ));
+        storage.save_audit(&stored).expect("save audit");
+        storage
+            .link_snapshot(&dossier.id, &stored.audit_id, "audit_url")
+            .expect("link");
+
+        for statement in [
+            "UPDATE dossier_events SET reason = 'x'",
+            "DELETE FROM dossier_events",
+            "UPDATE dossier_snapshots SET source = 'x'",
+            "DELETE FROM dossier_snapshots",
+        ] {
+            assert!(storage.conn.execute(statement, []).is_err(), "{statement}");
+        }
+        assert!(matches!(
+            storage.delete_audit(&stored.audit_id),
+            Err(StorageError::LinkedToDossier(_))
+        ));
+        assert!(storage.get_audit(&stored.audit_id).expect("get").is_some());
+        assert!(matches!(
+            storage.set_etape("absent", EtapeDossier::Export, None, None),
+            Err(StorageError::NotFound(_))
+        ));
+        assert!(matches!(
+            storage.create_dossier(&NewDossier {
+                client: " ".into(),
+                ..new_dossier()
+            }),
+            Err(StorageError::InvalidDossier(_))
         ));
     }
 }
