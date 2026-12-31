@@ -1916,8 +1916,12 @@ async fn get_batch_report(
             completion,
             results.declaration_allowed,
             results.coverage_percent,
-            results.score_executif.score,
-            results.score_executif.evaluated_weight_percent,
+            rgaa_report::report::html::CampaignScore {
+                score: results.score_executif.score,
+                evaluated_weight_percent: results.score_executif.evaluated_weight_percent,
+                domain_scores: results.score_executif.domain_scores,
+                effective_weights_percent: results.score_executif.effective_weights_percent,
+            },
             pages,
         ),
     ))
