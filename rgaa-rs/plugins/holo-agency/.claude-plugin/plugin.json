@@ -6,5 +6,45 @@
   "license": "MIT",
   "keywords": ["agence", "comptes", "audit", "preuves"],
   "commands": "./commands/",
-  "skills": "./skills/"
+  "skills": "./skills/",
+  "userConfig": {
+    "profile": {
+      "type": "string",
+      "title": "Profil MCP",
+      "description": "Choisir minimal, a11y, seo, account ou developer. L'onboarding et le suivi des comptes demandent developer.",
+      "default": "minimal",
+      "required": false
+    },
+    "compte_base_url": {
+      "type": "string",
+      "title": "URL de l'instance Compte de l'agence",
+      "description": "URL HTTPS de l'API de l'agence. Ce réglage, même vide, remplace la variable RGAA_COMPTE_BASE_URL du shell.",
+      "required": false
+    },
+    "compte_api_key": {
+      "type": "string",
+      "title": "Clé API Compte de l'agence",
+      "description": "Clé de l'instance de l'agence avec portée compte:write.",
+      "sensitive": true,
+      "required": false
+    },
+    "catalogue": {
+      "type": "file",
+      "title": "Catalogue des offres",
+      "description": "Fichier TOML validé par un relecteur. Catalogue, leviers et règles se renseignent ensemble, ou pas du tout.",
+      "required": false
+    },
+    "leviers": {
+      "type": "file",
+      "title": "Registre des leviers",
+      "description": "Fichier TOML des leviers. Catalogue, leviers et règles se renseignent ensemble, ou pas du tout.",
+      "required": false
+    },
+    "regles": {
+      "type": "file",
+      "title": "Règles d'opportunités",
+      "description": "Fichier TOML reliant constats et offres. Catalogue, leviers et règles se renseignent ensemble, ou pas du tout.",
+      "required": false
+    }
+  }
 }

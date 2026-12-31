@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 use crate::CabinetBrand;
@@ -123,18 +123,39 @@ fn write_document_start(html: &mut String, title: &str, brand: Option<&CabinetBr
     );
 }
 
+/// Executive indicator shared by the API and imported campaign reports.
+#[derive(Default, serde::Deserialize)]
+pub struct CampaignScore {
+    /// Published value, absent for a partial score.
+    pub score: Option<f64>,
+    /// Share of the configured weight covered by evaluated domains.
+    pub evaluated_weight_percent: f64,
+    /// Domain scores, absent in legacy exports.
+    #[serde(default)]
+    pub domain_scores: BTreeMap<String, Option<f64>>,
+    /// Normalized weights, absent in legacy exports.
+    #[serde(default)]
+    pub effective_weights_percent: BTreeMap<String, f64>,
+}
+
 /// Render campaign coverage and page outcomes without inferring compliance from completion.
 pub fn generate_campaign_html<'a>(
     id: &str,
     completion: &str,
     declaration_allowed: bool,
     coverage: f64,
-    executive_score: Option<f64>,
-    evaluated_weight_percent: f64,
+    indicator: CampaignScore,
     pages: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
 ) -> String {
     let mut html = String::new();
     write_document_start(&mut html, &format!("Rapport de campagne — {id}"), None);
+    let evaluated_weight_percent = indicator.evaluated_weight_percent;
+    // Imported reports can carry a stale score after evidence was removed.
+    let published = indicator.score.filter(|score| {
+        (60.0..=100.0).contains(&evaluated_weight_percent)
+            && (0.0..=100.0).contains(score)
+            && matches!(indicator.domain_scores.get("rgaa"), Some(Some(value)) if (0.0..=100.0).contains(value))
+    });
     let gate = if declaration_allowed {
         "Campagne complète — rapport prêt à l'analyse"
     } else {
@@ -145,15 +166,31 @@ pub fn generate_campaign_html<'a>(
         "<header><h1>Campagne {}</h1><p>Identifiant de campagne — {}</p></header>
 <main><p>Couverture du périmètre audité — {coverage:.2} %</p><p>{gate}</p>
 <p>Score exécutif : {}</p><p>Poids évalué — {evaluated_weight_percent:.0} %</p>
-<p>indicateur interne, pas une déclaration de conformité</p><p>Ce rapport de campagne ne vaut pas déclaration de conformité.</p>
-<h2>Pages de la campagne</h2><ul style='overflow-wrap:anywhere'>",
+<p>indicateur interne, pas une déclaration de conformité</p><p>Ce rapport de campagne ne vaut pas déclaration de conformité.</p>",
         escape_html(completion),
         escape_html(id),
-        executive_score.map_or_else(
+        published.map_or_else(
             || "score partiel".to_owned(),
             |score| format!("{score:.1} / 100")
         ),
     );
+    if !indicator.domain_scores.is_empty() {
+        html.push_str("<h2>Scores par domaine</h2><ul>");
+        for (domain, score) in indicator.domain_scores {
+            let _ = write!(html, "<li>{} — ", escape_html(&domain));
+            if let Some(score) = score {
+                let _ = write!(html, "{score:.1} / 100");
+                if let Some(weight) = indicator.effective_weights_percent.get(&domain) {
+                    let _ = write!(html, ", poids effectif {weight:.2} %");
+                }
+            } else {
+                html.push_str("non évalué");
+            }
+            html.push_str("</li>");
+        }
+        html.push_str("</ul>");
+    }
+    html.push_str("<h2>Pages de la campagne</h2><ul style='overflow-wrap:anywhere'>");
     for (url, state, reason) in pages {
         let _ = write!(html, "<li>{} — {}", escape_html(url), escape_html(state));
         if !reason.is_empty() {
@@ -168,7 +205,37 @@ pub fn generate_campaign_html<'a>(
 
 #[cfg(test)]
 mod campaign_tests {
-    use super::generate_campaign_html;
+    use super::{generate_campaign_html, CampaignScore};
+
+    #[test]
+    fn campaign_report_explains_effective_weights_and_escapes_domain_names() {
+        let score = serde_json::from_value(serde_json::json!({
+            "score": 70.0, "evaluated_weight_percent": 60.0,
+            "domain_scores": {"rgaa": 90.0, "<test>": 30.0, "performance": null},
+            "effective_weights_percent": {"rgaa": 66.66667, "<test>": 33.33333}
+        }))
+        .expect("campaign score");
+        let html = generate_campaign_html("id", "complète", true, 100.0, score, std::iter::empty());
+        assert!(html.contains("Score exécutif : 70.0 / 100"));
+        assert!(html.contains("rgaa — 90.0 / 100, poids effectif 66.67 %"));
+        assert!(html.contains("&lt;test&gt; — 30.0 / 100, poids effectif 33.33 %"));
+        assert!(html.contains("performance — non évalué"));
+    }
+
+    #[test]
+    fn imported_score_requires_rgaa_and_sufficient_coverage() {
+        for (coverage, rgaa) in [(60.0, None), (59.0, Some(80.0))] {
+            let score = CampaignScore {
+                score: Some(90.0),
+                evaluated_weight_percent: coverage,
+                domain_scores: [("rgaa".into(), rgaa)].into(),
+                ..Default::default()
+            };
+            let html =
+                generate_campaign_html("id", "complète", true, 100.0, score, std::iter::empty());
+            assert!(html.contains("Score exécutif : score partiel"));
+        }
+    }
 
     #[test]
     fn campaign_report_never_claims_to_be_a_conformity_declaration() {
@@ -181,8 +248,10 @@ mod campaign_tests {
                 "complète",
                 complete,
                 100.0,
-                None,
-                100.0,
+                CampaignScore {
+                    evaluated_weight_percent: 100.0,
+                    ..Default::default()
+                },
                 [].into_iter(),
             );
             assert!(html.contains(status));
@@ -950,8 +1019,10 @@ mod tests {
             "incomplète",
             false,
             80.0,
-            None,
-            40.0,
+            CampaignScore {
+                evaluated_weight_percent: 40.0,
+                ..Default::default()
+            },
             std::iter::empty(),
         );
         assert!(html.contains("Score exécutif : score partiel"));

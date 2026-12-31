@@ -4,6 +4,8 @@ Ce plugin apporte à Codex les parcours d’audit RGAA déjà disponibles dans l
 plugin Claude Code. Il réutilise `rgaa-mcp` et le moteur Rust du dépôt : il ne
 duplique pas les règles d’audit.
 
+Pour utiliser les parcours complets, dont l’audit statique et la remédiation, définir `RGAA_MCP_PROFILE=developer` dans l’environnement du serveur `rgaa-mcp` puis redémarrer le client. Le profil par défaut `minimal` expose huit outils avant filtrage par licence.
+
 ## Contenu
 
 - Skills : audit, triage, remédiation, vérification, rapport, test guidé et

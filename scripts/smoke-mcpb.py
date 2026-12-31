@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as directory:
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     config = manifest["server"]["mcp_config"]
     config.update(config["platform_overrides"].get(sys.platform, {}))
-    values = {"import_dir": "sources", "output_dir": "output", "model": "smoke"}
+    values = {"import_dir": "sources", "output_dir": "output", "model": "smoke", "profile": "developer"}
     for key in ("import_dir", "output_dir"):
         folder = root / values[key]
         folder.mkdir()
@@ -40,6 +40,7 @@ with tempfile.TemporaryDirectory() as directory:
     command = Path(config["command"].replace("${__dirname}", directory))
     assert command == root / manifest["server"]["entry_point"] == root / f"bin/rgaa-mcp{suffix}"
     assert Path(env["RGAA_OBSCURA_BIN"]) == root / f"bin/obscura{suffix}"
+    assert env["RGAA_MCP_PROFILE"] == values["profile"]
     assert env["RGAA_SOURCE_MAP_ROOTS"] == values["import_dir"]
     assert env["RGAA_OUTPUT_DIR"] == values["output_dir"]
     with subprocess.Popen([command], cwd=root, env=env, stdin=subprocess.PIPE,
