@@ -18,10 +18,15 @@ use rgaa_core::{
     AuditDomain, AuditResult, CriterionStatus, DomainObservationState, TRANSVERSE_PAGE_URL,
     TRANSVERSE_REFERENCE_SOURCE,
 };
+use rgaa_remediation::reaudit::normaliser_cible;
 
 /// Version du contrat de campagne (forme de [`CampaignConfig`] et de la réponse
 /// d'agrégation). À incrémenter à tout changement non rétrocompatible.
-pub const CAMPAIGN_CONTRACT_VERSION: u32 = 1;
+///
+/// - 1 : contrat initial (#1042) ; `grouped_findings` par critère + règle.
+/// - 2 : `grouped_findings` par critère + règle + sélecteur normalisé, avec le
+///   champ `selector` (#1057, décision 29). Une campagne stockée garde sa version.
+pub const CAMPAIGN_CONTRACT_VERSION: u32 = 2;
 
 /// Versioned reference weights for an executive campaign indicator.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -468,6 +473,11 @@ pub struct FindingDigest {
     pub impact: String,
     pub description: String,
     pub nodes_affected: usize,
+    /// Sélecteur normalisé de chaque nœud qui en expose un (décision 29, #1057) :
+    /// il distingue deux occurrences d'une même règle sur une URL. Vide pour un
+    /// audit sans cibles DOM ou un digest antérieur.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selectors: Vec<String>,
     /// Vrai si le finding vient de la page virtuelle des blocs transverses (#429).
     #[serde(default)]
     pub transverse: bool,
@@ -530,6 +540,12 @@ impl UrlDigest {
                             impact: v.impact.clone(),
                             description: v.description.clone(),
                             nodes_affected: v.nodes_affected,
+                            selectors: v
+                                .targets
+                                .iter()
+                                .flatten()
+                                .map(|t| normaliser_cible(&t.selector))
+                                .collect(),
                             transverse,
                         })
                     })
@@ -573,6 +589,10 @@ pub struct FindingGroup {
     pub description: String,
     /// Site (hôte) d'un finding transverse ; `None` pour un finding de page.
     pub site: Option<String>,
+    /// Sélecteur normalisé de l'occurrence (contrat v2) ; absent du JSON quand
+    /// aucun nœud n'expose de cible, donc toujours absent en contrat v1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selector: Option<String>,
     /// Nœuds affectés : somme sur les URLs pour un finding de page ; pour un
     /// finding transverse, le maximum, car le même bloc vu depuis plusieurs URLs
     /// du site n'est qu'un seul défaut.
@@ -631,16 +651,39 @@ fn severity(status: &CriterionStatus) -> u8 {
     }
 }
 
-/// Agrège les digests des URLs réussies. `audited` donne `(item_id, url)` dans
-/// l'ordre de soumission ; la sortie suit cet ordre, donc elle est déterministe.
+type FindingKey = (String, String, Option<String>, Option<String>);
+
+/// Occurrences d'un finding : un lot par sélecteur normalisé, plus un lot sans
+/// sélecteur pour les nœuds dont la cible est inconnue.
+fn occurrences_by_selector(f: &FindingDigest) -> Vec<(Option<String>, usize)> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for s in &f.selectors {
+        *counts.entry(s.as_str()).or_default() += 1;
+    }
+    let rest = f.nodes_affected.saturating_sub(f.selectors.len());
+    let mut out: Vec<_> = counts
+        .into_iter()
+        .map(|(s, n)| (Some(s.to_owned()), n))
+        .collect();
+    if out.is_empty() || rest > 0 {
+        out.push((None, rest));
+    }
+    out
+}
+
+/// Agrège les digests des URLs réussies. `contract_version` est celui de la
+/// campagne stockée : v1 regroupe par règle, v2 par sélecteur. `audited` donne
+/// `(item_id, url)` dans l'ordre de soumission ; la sortie suit cet ordre, donc
+/// elle est déterministe.
 #[must_use]
 pub fn aggregate(
     audited: &[(usize, &str)],
     digests: &[UrlDigest],
     compte_id: Option<Uuid>,
+    contract_version: u32,
 ) -> CampaignAggregate {
     let mut out = CampaignAggregate::default();
-    let mut finding_index: HashMap<(String, String, Option<String>), usize> = HashMap::new();
+    let mut finding_index: HashMap<FindingKey, usize> = HashMap::new();
     let mut transverse_index: HashMap<(String, String), usize> = HashMap::new();
 
     for &(item_id, url) in audited {
@@ -651,27 +694,41 @@ pub fn aggregate(
 
         for f in &digest.findings {
             let site_key = f.transverse.then(|| site.clone());
-            let key = (f.criterion_id.clone(), f.rule_id.clone(), site_key.clone());
-            let idx = *finding_index.entry(key).or_insert_with(|| {
-                out.grouped_findings.push(FindingGroup {
-                    criterion_id: f.criterion_id.clone(),
-                    rule_id: f.rule_id.clone(),
-                    impact: f.impact.clone(),
-                    description: f.description.clone(),
-                    site: site_key,
-                    occurrences: 0,
-                    urls: Vec::new(),
-                });
-                out.grouped_findings.len() - 1
-            });
-            let group = &mut out.grouped_findings[idx];
-            group.occurrences = if f.transverse {
-                group.occurrences.max(f.nodes_affected)
+            // Contrat v1 (campagne reprise après déploiement) : un groupe par règle.
+            let occurrences = if contract_version >= 2 {
+                occurrences_by_selector(f)
             } else {
-                group.occurrences + f.nodes_affected
+                vec![(None, f.nodes_affected)]
             };
-            if !group.urls.iter().any(|u| u == url) {
-                group.urls.push(url.to_owned());
+            for (selector, nodes) in occurrences {
+                let key = (
+                    f.criterion_id.clone(),
+                    f.rule_id.clone(),
+                    site_key.clone(),
+                    selector.clone(),
+                );
+                let idx = *finding_index.entry(key).or_insert_with(|| {
+                    out.grouped_findings.push(FindingGroup {
+                        criterion_id: f.criterion_id.clone(),
+                        rule_id: f.rule_id.clone(),
+                        impact: f.impact.clone(),
+                        description: f.description.clone(),
+                        site: site_key.clone(),
+                        selector,
+                        occurrences: 0,
+                        urls: Vec::new(),
+                    });
+                    out.grouped_findings.len() - 1
+                });
+                let group = &mut out.grouped_findings[idx];
+                group.occurrences = if f.transverse {
+                    group.occurrences.max(nodes)
+                } else {
+                    group.occurrences + nodes
+                };
+                if !group.urls.iter().any(|u| u == url) {
+                    group.urls.push(url.to_owned());
+                }
             }
         }
 
@@ -720,6 +777,7 @@ mod tests {
             impact: "serious".into(),
             description: "image sans alternative".into(),
             nodes_affected: nodes,
+            selectors: Vec::new(),
             transverse,
         }
     }
@@ -745,6 +803,7 @@ mod tests {
             &[(0, "https://a.test/x"), (1, "https://a.test/y")],
             &digests,
             None,
+            CAMPAIGN_CONTRACT_VERSION,
         );
         assert_eq!(out.grouped_findings.len(), 2);
         let alt = &out.grouped_findings[0];
@@ -752,6 +811,73 @@ mod tests {
         assert_eq!(alt.occurrences, 5);
         assert_eq!(alt.urls, ["https://a.test/x", "https://a.test/y"]);
         assert_eq!(out.grouped_findings[1].urls, ["https://a.test/y"]);
+    }
+
+    fn finding_on(selectors: &[&str], nodes: usize) -> FindingDigest {
+        FindingDigest {
+            selectors: selectors.iter().map(|s| normaliser_cible(s)).collect(),
+            ..finding("image-alt", nodes, false)
+        }
+    }
+
+    #[test]
+    fn two_occurrences_of_one_rule_on_a_url_stay_distinct_and_merge_across_urls() {
+        let digests = [
+            digest(
+                0,
+                vec![finding_on(&["ul > li:nth-child(1) > img", "p  >  img"], 2)],
+            ),
+            // Même occurrence vue d'une autre URL, index `:nth-child` différent.
+            digest(1, vec![finding_on(&["ul > li:nth-child(4) > img"], 1)]),
+        ];
+        let out = aggregate(
+            &[(0, "https://a.test/x"), (1, "https://a.test/y")],
+            &digests,
+            None,
+            CAMPAIGN_CONTRACT_VERSION,
+        );
+        assert_eq!(out.grouped_findings.len(), 2);
+        let group = |selector: &str| {
+            out.grouped_findings
+                .iter()
+                .find(|g| g.selector.as_deref() == Some(selector))
+                .expect("group")
+        };
+        let liste = group("ul > li > img");
+        assert_eq!(liste.occurrences, 2);
+        assert_eq!(liste.urls, ["https://a.test/x", "https://a.test/y"]);
+        assert_eq!(group("p > img").urls, ["https://a.test/x"]);
+    }
+
+    #[test]
+    fn a_resumed_version_1_campaign_keeps_one_group_per_rule() {
+        let digests = [digest(0, vec![finding_on(&["img.a", "img.b"], 2)])];
+        let audited = [(0, "https://a.test/x")];
+        let v1 = aggregate(&audited, &digests, None, 1);
+        assert_eq!(v1.grouped_findings.len(), 1);
+        assert_eq!(v1.grouped_findings[0].selector, None);
+        assert_eq!(v1.grouped_findings[0].occurrences, 2);
+        let json = serde_json::to_value(&v1.grouped_findings[0]).unwrap();
+        assert!(json.get("selector").is_none(), "{json}");
+        let v2 = aggregate(&audited, &digests, None, 2);
+        assert_eq!(v2.grouped_findings.len(), 2);
+    }
+
+    #[test]
+    fn nodes_without_a_selector_form_their_own_group() {
+        let digests = [digest(0, vec![finding_on(&["img.a"], 3)])];
+        let out = aggregate(
+            &[(0, "https://a.test/x")],
+            &digests,
+            None,
+            CAMPAIGN_CONTRACT_VERSION,
+        );
+        let selectors: Vec<_> = out
+            .grouped_findings
+            .iter()
+            .map(|g| (g.selector.as_deref(), g.occurrences))
+            .collect();
+        assert_eq!(selectors, [(Some("img.a"), 1), (None, 2)]);
     }
 
     #[test]
@@ -769,6 +895,7 @@ mod tests {
             ],
             &digests,
             None,
+            CAMPAIGN_CONTRACT_VERSION,
         );
         // Un groupe par site : le même bloc sur a.test n'est pas compté deux fois.
         assert_eq!(out.grouped_findings.len(), 2);
@@ -809,6 +936,7 @@ mod tests {
             ],
             &digests,
             None,
+            CAMPAIGN_CONTRACT_VERSION,
         );
         assert_eq!(out.transverse_criteria.len(), 2);
         assert_eq!(out.transverse_criteria[0].site, "a.test");
@@ -832,7 +960,12 @@ mod tests {
             }],
             ..UrlDigest::default()
         }];
-        let out = aggregate(&[(0, "https://a.test/")], &digests, Some(compte));
+        let out = aggregate(
+            &[(0, "https://a.test/")],
+            &digests,
+            Some(compte),
+            CAMPAIGN_CONTRACT_VERSION,
+        );
         let o = &out.domain_observations[0];
         assert_eq!(o.compte_id, Some(compte));
         assert_eq!(o.asset, "https://a.test/");
@@ -869,6 +1002,13 @@ mod tests {
             .map(|o| o.not_applicable)
             .collect();
         assert_eq!(flags, [true, false]);
+    }
+
+    #[test]
+    fn a_stored_campaign_keeps_the_contract_version_it_was_created_with() {
+        let c: CampaignConfig = serde_json::from_str(r#"{"contract_version":1}"#).unwrap();
+        assert_eq!(c.contract_version, 1);
+        assert_eq!(CampaignConfig::default().contract_version, 2);
     }
 
     #[test]

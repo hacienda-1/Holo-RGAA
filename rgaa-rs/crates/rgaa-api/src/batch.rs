@@ -2014,7 +2014,12 @@ impl BatchRecord {
             .filter(|u| u.state == UrlState::Completed)
             .map(|u| (u.item_id, u.url.as_str()))
             .collect();
-        let campaign = aggregate(&audited_urls, &self.digests, self.compte_id);
+        let campaign = aggregate(
+            &audited_urls,
+            &self.digests,
+            self.compte_id,
+            self.campaign.contract_version,
+        );
         let complete = failed == 0 && pending == 0 && in_scope > 0 && audited == in_scope;
         BatchResultsResponse {
             execution_mode: "fan_out",

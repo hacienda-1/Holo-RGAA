@@ -213,6 +213,7 @@ export interface BatchResultsResponse {
   excluded_pages: BatchExcludedPage[];
   /** Same as `batch_id`. */
   campaign_id: string;
+  /** 2: `grouped_findings` split per normalized `selector` (1: per rule only). */
   contract_version: number;
   sampling: BatchSamplingDeclaration | null;
   grouped_findings: unknown[]; // campaign::FindingGroup

@@ -645,7 +645,7 @@ async fn campaign_results_group_findings_once_per_site_and_keep_seo_out_of_the_s
         "indicateur interne, pas une déclaration de conformité ; score domaine = 100 × observed / (observed + issue), needs_review, unknown et non applicable exclus"
     );
     assert_eq!(r["campaign_id"], id);
-    assert_eq!(r["contract_version"], 1);
+    assert_eq!(r["contract_version"], 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
