@@ -3796,23 +3796,21 @@ fn attacher_run_audit(
             rgaa_core::AuditRun::from_domain_only_result(audit, organization_id, account_id)
         }
     });
-    let performance_count = run
-        .observations
-        .iter()
-        .filter(|observation| observation.domain == "performance")
-        .count();
-    run.attach_performance_observations(audit);
-    // A run built here is not in storage yet, whatever it holds.
-    let mut changed = !had_run
-        || run
-            .observations
+    let attached_count = |run: &rgaa_core::AuditRun| {
+        run.observations
             .iter()
-            .filter(|observation| observation.domain == "performance")
+            .filter(|observation| matches!(observation.domain.as_str(), "performance" | "rgesn"))
             .count()
-            > performance_count;
+    };
+    let before = attached_count(&run);
+    run.attach_performance_observations(audit);
+    run.attach_rgesn_observations(audit);
+    // A run built here is not in storage yet, whatever it holds.
+    let mut changed = !had_run || attached_count(&run) > before;
     if let Some(id) = campaign_id {
         changed |= run.provenance.iter().any(|provenance| {
-            provenance.domain == "performance" && provenance.campaign_id.as_deref() != Some(id)
+            matches!(provenance.domain.as_str(), "performance" | "rgesn")
+                && provenance.campaign_id.as_deref() != Some(id)
         });
     }
     audit.audit_run = Some(match campaign_id {
@@ -5175,7 +5173,7 @@ mod routing_tests {
             None,
             None,
         );
-        let audit = audit_with(&[AuditDomain::Rgesn], produced);
+        let mut audit = audit_with(&[AuditDomain::Rgesn], produced);
         assert!(!audit.domain_observations.is_empty());
         assert!(audit.domain_observations.iter().all(|observation| {
             observation.domain == AuditDomain::Rgesn
@@ -5185,6 +5183,36 @@ mod routing_tests {
                     .as_ref()
                     .is_some_and(|hash| hash.len() == 64 && !hash.starts_with("sha256:"))
         }));
+        // #1043: each observation is bound to the run with the declared RGESN version.
+        assert!(attacher_run_audit(
+            &mut audit,
+            "org-1".into(),
+            "account-1".into(),
+            false,
+            None
+        ));
+        let run = audit.audit_run.as_ref().expect("rgesn-only run");
+        assert_eq!(run.observations.len(), audit.domain_observations.len());
+        assert_eq!(run.provenance.len(), run.observations.len());
+        assert!(run.captures.is_empty());
+        for (record, provenance) in run.observations.iter().zip(&run.provenance) {
+            assert_eq!(record.domain, "rgesn");
+            assert_eq!(provenance.domain, "rgesn");
+            assert_eq!(provenance.referential, "RGESN");
+            assert_eq!(
+                provenance.referential_version,
+                rgaa_core::rgesn::RgesnCatalog::version()
+            );
+            assert_eq!(provenance.account_id, "account-1");
+            assert!(provenance.is_consistent());
+        }
+        assert!(!attacher_run_audit(
+            &mut audit,
+            "org-1".into(),
+            "account-1".into(),
+            false,
+            None
+        ));
         assert_eq!(rgaa_rates(&audit), (3, 2, 66.7, 66.7));
     }
 
