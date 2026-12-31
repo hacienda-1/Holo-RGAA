@@ -223,9 +223,14 @@ impl ReviewDecision {
     /// Contests this decision: a new decision on the same target, evidence and version, by
     /// the author of `event`, pointing at this one. The contested decision is not modified and
     /// stays in the journal. `None` when this decision is unsigned (nothing to point at), or
-    /// when `event` has no author or no reason. The result is unsigned: the reviewer signs it.
-    pub fn contest(&self, event: ReviewEvent) -> Option<Self> {
-        if event.author.trim().is_empty() || event.reason.trim().is_empty() {
+    /// when `event` has no author or no reason. A page decision (one with a `geste`) is only
+    /// contested with a replacement `geste`, else the contestation would have no effect; any
+    /// other decision takes none. The result is unsigned: the reviewer signs it.
+    pub fn contest(&self, event: ReviewEvent, geste: Option<Geste>) -> Option<Self> {
+        if event.author.trim().is_empty()
+            || event.reason.trim().is_empty()
+            || self.geste.is_some() != geste.is_some()
+        {
             return None;
         }
         Some(Self {
@@ -235,7 +240,7 @@ impl ReviewDecision {
             control_version: self.control_version.clone(),
             signature: None,
             business_impact: None,
-            geste: None,
+            geste,
             carried_from: None,
             contests: Some(self.signature.clone()?),
             event,
@@ -456,7 +461,10 @@ mod tests {
             reason: "l'alternative est absente en mobile".to_string(),
             ..event()
         };
-        let contesting = first.contest(new_event).expect("contested").sign(&key);
+        let contesting = first
+            .contest(new_event, None)
+            .expect("contested")
+            .sign(&key);
         assert_eq!(contesting.contests, first.signature);
         assert!(contesting.verify_signature(&key));
         // Pointing at another decision changes the signature.
@@ -489,12 +497,14 @@ mod tests {
             author: author.to_string(),
             ..event()
         };
-        assert!(signed.contest(blank("  ", "a@agence.test")).is_none());
-        assert!(signed.contest(blank("motif", " ")).is_none());
+        assert!(signed.contest(blank("  ", "a@agence.test"), None).is_none());
+        assert!(signed.contest(blank("motif", " "), None).is_none());
         assert!(decision(control())
             .contest(blank("motif", "a@agence.test"))
             .is_none());
-        assert!(signed.contest(blank("motif", "a@agence.test")).is_some());
+        assert!(signed
+            .contest(blank("motif", "a@agence.test"), None)
+            .is_some());
     }
 
     #[test]
@@ -506,5 +516,29 @@ mod tests {
         assert!(stored.verify_signature(&ReviewSigningKey::new(b"reviewer-secret".to_vec())));
         assert!(!serde_json::to_string(&stored)?.contains("contests"));
         Ok(())
+    }
+
+    #[test]
+    fn contesting_a_page_decision_replaces_its_gesture() {
+        let key = ReviewSigningKey::new(b"reviewer-secret".to_vec());
+        let page = sur_page("/a", Geste::Retenir, CriterionStatus::Fail)
+            .expect("decision")
+            .sign(&key);
+        let event = ReviewEvent {
+            reason: "faux positif".to_string(),
+            ..event()
+        };
+        assert!(page.contest(event.clone(), None).is_none());
+        let contesting = page
+            .contest(event.clone(), Some(Geste::Ecarter))
+            .expect("contested")
+            .sign(&key);
+        assert_eq!(contesting.geste, Some(Geste::Ecarter));
+        assert!(contesting.verify_signature(&key));
+        // A decision with no gesture takes none.
+        assert!(decision(control())
+            .sign(&key)
+            .contest(event, Some(Geste::Ecarter))
+            .is_none());
     }
 }
