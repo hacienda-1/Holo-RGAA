@@ -9,8 +9,8 @@ TypeScript types for the RGAA backend:
 
 | File | Origin |
 |---|---|
-| `schemas.json` | MCP schemas for the npm package version, generated from the same release tag |
-| `src/tools.d.ts` | **Generated** from the server's own `schemars` schemas |
+| `schemas.json` | **Committed.** MCP catalogue dumped by `dump-tool-schemas`; republished under the release tag |
+| `src/tools.d.ts` | **Generated and committed** from `schemas.json` |
 | `src/protocol.d.ts` | Hand-written — the JSON-RPC envelope is defined by the transport |
 | `src/rest.d.ts` | Hand-written — the axum handlers have no schemars source |
 | `analysis-schemas.json` | *Planned* — to be generated from `rgaa-analysis` (P-00 §5); that crate does not exist yet |
@@ -36,22 +36,16 @@ advertises `outputSchema` for object outputs, as on stdio and HTTP.
 python3 scripts/generate-ts-types.py
 ```
 
-`src/tools.d.ts` and `schemas.json` are **not
-committed** — they are gitignored and produced on demand.
+`schemas.json` and `src/tools.d.ts` are **committed**. The generator reads
+only `schemas.json`, so `python3 scripts/generate-ts-types.py` reproduces
+`tools.d.ts` offline, without building the server.
 
-That is a deliberate trade. Committing them made the package only as correct
-as the last person to remember to regenerate, and it serialised development:
-every PR adding a tool invalidated every other open PR's copy of an artifact
-neither had touched.
-
-The guarantee now lives where it has teeth:
-
-- **`release.yml`** regenerates from the binary it is publishing, so the
-  published package matches the released server by construction.
-- **`ci.yml`** regenerates on every PR and fails if the generated **tool
-  names** disagree with the server's `#[tool(name = ...)]` registrations.
-  That is the drift that lies to a consumer; the argument-type detail is a
-  mechanical consequence of Rust structs that are themselves reviewed.
+The `ts-types` job in `ci.yml` regenerates both files from the server on every
+PR that touches `rgaa-mcp`, `rgaa-analysis`, `types/` or the generator, and
+fails on any difference (also on master). When it fails it uploads the
+regenerated files as the `ts-types-generated` artifact: commit them, no local
+build needed. `release.yml` regenerates from the binary it publishes, so the
+published package matches the released server.
 
 ## Versioning
 
