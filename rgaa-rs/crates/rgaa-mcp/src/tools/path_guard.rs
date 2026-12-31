@@ -356,6 +356,7 @@ fn read_bytes_within(
     Ok((resolved, bytes))
 }
 
+#[cfg(test)]
 fn file_path_within(path: &str, allowed: &[PathBuf]) -> Result<PathBuf, crate::server::McpFailure> {
     file_path_within_max(path, allowed, MAX_DOCUMENT_BYTES)
 }
