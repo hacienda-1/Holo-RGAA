@@ -324,32 +324,50 @@ async fn both_paths_send_the_mistral_large_4_parameters_without_thinking_keys() 
 }
 
 #[tokio::test]
-async fn only_the_transport_path_constrains_the_response_format() {
-    // Deliberate asymmetry, documented in `RgaaAgent::new`: the agent serves
-    // a batch prompt (an array of verdicts) and a single-criterion prompt
-    // from the same fixed body, so a single-verdict schema would make the
-    // batch prompt unanswerable.
+async fn the_response_format_constrains_single_criterion_calls_on_both_paths() {
     let extra = [("RGAA_LLM_RESPONSE_FORMAT", "json_schema")];
 
+    // Single-criterion prompt: one verdict object, so the schema fits.
     let agent_stub = spawn_stub();
     let agent = agent_body(&agent_stub, &extra).await;
+    assert_eq!(agent["response_format"]["type"], "json_schema", "{agent}");
     let config = AgentConfig::from_llm_settings(settings(&agent_stub.base_url, &extra));
     let agent_client = RgaaAgent::new(&config).await.expect("agent builds");
     assert_eq!(
         agent_client.provenance(ModelTier::Tactical).response_format,
-        "none"
+        "json_schema"
     );
-    assert!(agent.get("response_format").is_none(), "{agent}");
 
     let transport_stub = spawn_stub();
     let transport = transport_body(&transport_stub, &extra).await;
-    assert_eq!(transport["response_format"]["type"], "json_schema");
+    assert_eq!(transport["response_format"], agent["response_format"]);
     assert_eq!(
         ChatBackend::new(&settings(&transport_stub.base_url, &extra))
             .expect("backend builds")
             .provenance()
             .response_format,
         "json_schema"
+    );
+}
+
+#[tokio::test]
+async fn the_batch_prompt_never_gets_a_single_verdict_schema() {
+    // The batch prompt answers with an array of verdicts: a single-verdict
+    // schema would make it unanswerable, so its agent carries none.
+    let stub = spawn_stub();
+    let config = AgentConfig::from_llm_settings(settings(
+        &stub.base_url,
+        &[("RGAA_LLM_RESPONSE_FORMAT", "json_schema")],
+    ));
+    let agent = Arc::new(RgaaAgent::new(&config).await.expect("agent builds"));
+    let _ = agent
+        .run_ia_assiste(vec![criterion()], page_context())
+        .await;
+    let bodies = stub.bodies();
+    assert!(!bodies.is_empty(), "stub received no request");
+    assert!(
+        bodies.iter().all(|b| b.get("response_format").is_none()),
+        "{bodies:?}"
     );
 }
 

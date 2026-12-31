@@ -287,6 +287,12 @@ pub struct RgaaAgent {
     /// Agent for [`ModelTier::Reasoning`]; the same model as `tactical`
     /// unless the operator set a reasoning-specific one.
     reasoning: Agent,
+    /// As `tactical` / `reasoning`, but carrying the configured
+    /// `response_format` — for the single-criterion prompt, whose reply is one
+    /// verdict object. The batch prompt answers with an array, which these
+    /// agents' schema would forbid, so it stays on `tactical` / `reasoning`.
+    single_tactical: Agent,
+    single_reasoning: Agent,
     /// One-shot agents for automatic estimates. The page context is already
     /// supplied in the prompt, so these agents must not start a second crawl.
     automatic_tactical: Agent,
@@ -438,17 +444,17 @@ impl RgaaAgent {
         //    model this builds the same agent twice, which is cheap — no
         //    request is issued until `prompt`.
         //
-        //    `response_format` is deliberately left out of the extra body
-        //    here while `rgaa-holo`'s transport sends it: a rig agent carries
-        //    one fixed body for every prompt it serves, and this one serves
-        //    both `evaluate_batch` (an *array* of verdicts) and
-        //    `evaluate_criterion` (a single verdict object). Constraining it
-        //    to either schema makes the other prompt unanswerable. The
-        //    thinking switches and the sampling parameters have no such
-        //    conflict and are sent on both paths, identically.
+        //    A rig agent carries one fixed body for every prompt it serves,
+        //    and `evaluate_batch` answers with an *array* of verdicts while
+        //    `evaluate_criterion` answers with one verdict object. So
+        //    `response_format` goes only on the separate `single_*` agents
+        //    below; the batch agents get the body without it. The thinking
+        //    switches and the sampling parameters have no such conflict and
+        //    are sent identically by every agent.
         let params = config.params;
         let extra_body = params.extra_body_without_response_format();
-        let build_agent = |model: &str| {
+        let single_extra_body = params.extra_body();
+        let build_agent = |model: &str, extra_body: &serde_json::Map<String, serde_json::Value>| {
             let mut builder = AgentBuilder::new(client.completion(model));
             // Temperature and top_p are alternative sampling controls.
             if params.top_p.is_none() {
@@ -491,15 +497,10 @@ impl RgaaAgent {
                 .build()
         };
 
-        let agent_provenance = |model| {
-            let mut provenance = config.provenance(model);
-            // This agent serves both array and object prompts, so no fixed
-            // response schema is sent on this path.
-            provenance.response_format = ResponseFormat::None.as_str().to_string();
-            provenance
-        };
-        let provenance_tactical = agent_provenance(config.model_tactical());
-        let provenance_reasoning = agent_provenance(config.model_reasoning());
+        // `response_format` is the configured value: it constrains the
+        // single-criterion calls; batch calls send none (see above).
+        let provenance_tactical = config.provenance(config.model_tactical());
+        let provenance_reasoning = config.provenance(config.model_reasoning());
 
         tracing::info!(
             provider = %config.provider,
@@ -517,15 +518,17 @@ impl RgaaAgent {
         if params.response_format != ResponseFormat::None {
             tracing::info!(
                 response_format = params.response_format.as_str(),
-                "response_format applies to the rgaa-holo transport only; \
-                 the agent path sends none (its batch prompt answers with an array)"
+                "response_format applies to single-criterion calls; \
+                 batch prompts answer with an array and send none"
             );
         }
 
         Ok(Self {
             mode: config.mode,
-            tactical: build_agent(config.model_tactical()),
-            reasoning: build_agent(config.model_reasoning()),
+            tactical: build_agent(config.model_tactical(), &extra_body),
+            reasoning: build_agent(config.model_reasoning(), &extra_body),
+            single_tactical: build_agent(config.model_tactical(), &single_extra_body),
+            single_reasoning: build_agent(config.model_reasoning(), &single_extra_body),
             automatic_tactical: build_automatic_agent(config.model_tactical()),
             automatic_reasoning: build_automatic_agent(config.model_reasoning()),
             provenance_tactical,
@@ -575,6 +578,21 @@ impl RgaaAgent {
             ModelTier::Reasoning => "reasoning",
         };
         crate::metrics::measured_prompt(self.agent_for(tier), tier_name, prompt, criteria).await
+    }
+
+    /// As [`Self::prompt_measured`], for a prompt answered by one verdict
+    /// object — on the agent that carries the configured `response_format`.
+    async fn prompt_single_measured(
+        &self,
+        tier: ModelTier,
+        prompt: &str,
+        criterion: &str,
+    ) -> Result<String, Box<rig_agent::completion::PromptError>> {
+        let (agent, tier_name) = match tier {
+            ModelTier::Tactical => (&self.single_tactical, "tactical"),
+            ModelTier::Reasoning => (&self.single_reasoning, "reasoning"),
+        };
+        crate::metrics::measured_prompt(agent, tier_name, prompt, criterion).await
     }
 
     /// Runs an automatic estimate on the one-shot agent that cannot launch a
@@ -720,7 +738,7 @@ impl RgaaAgent {
         self.rate_limiter.acquire(tier).await;
 
         match self
-            .prompt_measured(tier, prompt.as_str(), criterion.id)
+            .prompt_single_measured(tier, prompt.as_str(), criterion.id)
             .await
         {
             Ok(response) => {
@@ -996,7 +1014,7 @@ impl RgaaAgent {
         self.rate_limiter.acquire(tier).await;
 
         match self
-            .prompt_measured(tier, prompt.as_str(), criterion.id)
+            .prompt_single_measured(tier, prompt.as_str(), criterion.id)
             .await
         {
             Ok(response) => {
