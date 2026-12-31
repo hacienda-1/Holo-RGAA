@@ -7,6 +7,7 @@
 //! | data                                    | kept                                              |
 //! |-----------------------------------------|---------------------------------------------------|
 //! | audits and their evidence (preuves)     | 5 years, or `organizations.retention_audit_years` |
+//! | imported AEO snapshots                  | same as audits                                    |
 //! | EAA technical dossiers (`eaa_dossiers`) | same rule: the glossary requires 5 years          |
 //! | batches                                 | 12 months                                         |
 //! | logs (`audit_logs`)                     | 12 months                                         |
@@ -108,6 +109,8 @@ pub struct PurgeReport {
     pub batches: u64,
     /// EAA technical dossiers, purged with the audits (5 years by default).
     pub dossiers_eaa: u64,
+    /// Imported AEO snapshots, kept for the organization's audit duration.
+    pub snapshots_aeo: u64,
     /// Expired audits, logs and dossiers kept because of a valid declaration.
     pub proteges: u64,
 }
@@ -251,6 +254,14 @@ impl PostgresStorage {
                 .await?
                 .rows_affected();
 
+        let snapshots_aeo =
+            sqlx::query("DELETE FROM aeo_import_snapshots WHERE org_id = $1 AND created_at < $2")
+                .bind(org_id)
+                .bind(seuils.audits)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+
         let report = PurgeReport {
             org_id,
             audits,
@@ -258,10 +269,11 @@ impl PostgresStorage {
             journaux,
             batches,
             dossiers_eaa,
+            snapshots_aeo,
             proteges: proteges as u64,
         };
         sqlx::query(
-            "INSERT INTO retention_purges (id, org_id, purged_at, audits, preuves, journaux, batches, dossiers_eaa, proteges) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            "INSERT INTO retention_purges (id, org_id, purged_at, audits, preuves, journaux, batches, dossiers_eaa, snapshots_aeo, proteges) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(Uuid::new_v4())
         .bind(org_id)
@@ -271,6 +283,7 @@ impl PostgresStorage {
         .bind(report.journaux as i64)
         .bind(report.batches as i64)
         .bind(report.dossiers_eaa as i64)
+        .bind(report.snapshots_aeo as i64)
         .bind(report.proteges as i64)
         .execute(&mut *tx)
         .await?;
@@ -282,6 +295,7 @@ impl PostgresStorage {
             journaux = report.journaux,
             batches = report.batches,
             dossiers_eaa = report.dossiers_eaa,
+            snapshots_aeo = report.snapshots_aeo,
             proteges = report.proteges,
             "retention purge"
         );

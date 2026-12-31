@@ -58,7 +58,7 @@ async fn a_query_without_org_filter_only_sees_its_own_organization() {
     // Superusers and BYPASSRLS roles skip RLS: assert as a plain role.
     for statement in [
         "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rgaa_rls_app') THEN CREATE ROLE rgaa_rls_app NOLOGIN NOBYPASSRLS; END IF; END $$",
-        "GRANT SELECT, INSERT, UPDATE, DELETE ON audits, findings, checkpoints, audit_bundle_versions, audit_batches, comptes_clients, actifs TO rgaa_rls_app",
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON audits, findings, checkpoints, audit_bundle_versions, audit_batches, comptes_clients, actifs, aeo_import_snapshots TO rgaa_rls_app",
     ] {
         sqlx::query(statement).execute(pool).await.expect("app role");
     }
@@ -71,11 +71,20 @@ async fn a_query_without_org_filter_only_sees_its_own_organization() {
         for i in 0..n {
             audit(pool, org, &format!("rls-{org}-{i}"), now).await;
         }
-        sqlx::query("INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'compte')")
+        let compte_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'compte') RETURNING id",
+        )
+        .bind(org)
+        .fetch_one(pool)
+        .await
+        .expect("compte");
+        sqlx::query("INSERT INTO aeo_import_snapshots (org_id, compte_id, version_schema, site, empreinte_sha256, snapshot) VALUES ($1, $2, 1, 'https://example.test', $3, '{\"observations\":[]}'::jsonb)")
             .bind(org)
+            .bind(compte_id)
+            .bind("a".repeat(64))
             .execute(pool)
             .await
-            .expect("compte");
+            .expect("snapshot AEO");
         sqlx::query("INSERT INTO audit_batches (batch_id, record, created_at, expires_at, org_id) VALUES ($1, '{}', $2, $2, $3)")
             .bind(Uuid::new_v4().to_string()).bind(now).bind(org).execute(pool).await.expect("batch");
     }
@@ -91,6 +100,7 @@ async fn a_query_without_org_filter_only_sees_its_own_organization() {
             ("audits", expected_audits),
             ("audit_bundle_versions", expected_audits),
             ("comptes_clients", 1),
+            ("aeo_import_snapshots", 1),
             ("audit_batches", 1),
         ] {
             let orgs: Vec<Uuid> =
@@ -146,6 +156,23 @@ async fn purge_applies_each_duration_spares_declared_audits_and_journals_the_run
         format!("old-{default_org}"),
         format!("declared-{default_org}"),
     );
+    let compte_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'snapshot retention') RETURNING id",
+    )
+    .bind(default_org)
+    .fetch_one(pool)
+    .await
+    .expect("snapshot account");
+    for created_at in [old, recent] {
+        sqlx::query("INSERT INTO aeo_import_snapshots (org_id, compte_id, version_schema, site, empreinte_sha256, snapshot, created_at) VALUES ($1, $2, 1, 'https://example.test', $3, '{}', $4)")
+            .bind(default_org)
+            .bind(compte_id)
+            .bind("b".repeat(64))
+            .bind(created_at)
+            .execute(pool)
+            .await
+            .expect("snapshot retention");
+    }
     audit(pool, default_org, &gone, old).await;
     audit(pool, default_org, &kept, old).await;
     audit(pool, default_org, &format!("young-{default_org}"), recent).await;
@@ -193,6 +220,7 @@ async fn purge_applies_each_duration_spares_declared_audits_and_journals_the_run
         .expect("cautious purge");
     assert_eq!(count(pool, "audits", default_org).await, before);
     assert_eq!(count(pool, "eaa_dossiers", default_org).await, 2);
+    assert_eq!(count(pool, "aeo_import_snapshots", default_org).await, 1);
     assert_eq!(count(pool, "audit_batches", default_org).await, 0);
 
     let kept_id = kept.clone();
@@ -204,6 +232,7 @@ async fn purge_applies_each_duration_spares_declared_audits_and_journals_the_run
         .find(|r| r.org_id == default_org)
         .expect("report");
     assert_eq!((report.audits, report.preuves), (1, 1));
+    assert_eq!(report.snapshots_aeo, 0);
     assert!(
         report.proteges >= 1,
         "the declared audit is reported as kept"
