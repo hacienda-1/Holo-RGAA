@@ -253,6 +253,7 @@ impl AuditRun {
         }
         run.provenance.push(provenance);
         run.attach_performance_observations(audit);
+        run.attach_rgesn_observations(audit);
         run
     }
 
@@ -272,7 +273,7 @@ impl AuditRun {
     }
 
     /// Builds a run for a domain-only audit: no RGAA record, the owning account is kept
-    /// (`compte_de_l_audit` reads it) and Performance observations, if any, are attached.
+    /// (`compte_de_l_audit` reads it) and Performance and RGESN observations, if any, are attached.
     #[must_use]
     pub fn from_domain_only_result(
         audit: &crate::AuditResult,
@@ -299,22 +300,49 @@ impl AuditRun {
             report_fingerprint: None,
         };
         run.attach_performance_observations(audit);
+        run.attach_rgesn_observations(audit);
         run
     }
 
     /// Adds missing Performance observations to an existing run, including replays.
     pub fn attach_performance_observations(&mut self, audit: &crate::AuditResult) {
+        self.attach_domain_observations(
+            audit,
+            crate::AuditDomain::Performance,
+            ("performance", "de performance"),
+            ("F-AUD-8", "schema 1"),
+        );
+    }
+
+    /// Adds missing RGESN observations to an existing run, declaring the catalogue version
+    /// (the latest published RGESN embedded in `rgaa-core`) in each provenance.
+    pub fn attach_rgesn_observations(&mut self, audit: &crate::AuditResult) {
+        self.attach_domain_observations(
+            audit,
+            crate::AuditDomain::Rgesn,
+            ("rgesn", "RGESN"),
+            ("RGESN", crate::rgesn::RgesnCatalog::version()),
+        );
+    }
+
+    fn attach_domain_observations(
+        &mut self,
+        audit: &crate::AuditResult,
+        domain: crate::AuditDomain,
+        (record_domain, subject): (&str, &str),
+        (referential, version): (&str, &str),
+    ) {
         for observation in audit
             .domain_observations
             .iter()
-            .filter(|observation| observation.domain == crate::AuditDomain::Performance)
+            .filter(|observation| observation.domain == domain)
         {
             let has_verifiable_evidence = observation
                 .evidence_sha256
                 .as_deref()
                 .is_some_and(crate::is_verifiable_hash);
             let payload = serde_json::json!({
-                "referential_version": "schema 1",
+                "referential_version": version,
                 "coverage": {
                     "state": observation.state,
                     "complete": observation.complete,
@@ -325,7 +353,7 @@ impl AuditRun {
                 "detail": observation.detail,
             });
             let record = AuditRunRecord {
-                domain: "performance".into(),
+                domain: record_domain.into(),
                 source: observation.source.clone(),
                 completeness: if observation.complete
                     && observation.state != crate::DomainObservationState::NeedsReview
@@ -341,25 +369,35 @@ impl AuditRun {
                 canonical_hash: crate::domain_observation_detail_sha256(&payload),
                 payload: Some(payload),
             };
+            // The version is left out of the comparison: a replay after a catalogue bump must not
+            // duplicate a measurement already attached under the version it was judged against.
+            let measured = |payload: &Option<serde_json::Value>| {
+                payload.clone().map(|mut payload| {
+                    if let Some(fields) = payload.as_object_mut() {
+                        fields.remove("referential_version");
+                    }
+                    payload
+                })
+            };
             if self.observations.iter().any(|existing| {
                 existing.domain == record.domain
                     && existing.source == record.source
-                    && existing.canonical_hash == record.canonical_hash
+                    && measured(&existing.payload) == measured(&record.payload)
             }) {
                 continue;
             }
             let mut provenance = crate::ObservationProvenance::for_record(
                 self,
                 &record,
-                "F-AUD-8",
-                "schema 1",
+                referential,
+                version,
                 &observation.subject_url,
             );
             provenance.observed_at.clone_from(&observation.observed_at);
             if !has_verifiable_evidence {
                 provenance = provenance.with_gap(
                     crate::ObservationStatus::NoEvidence,
-                    "aucune preuve de performance vérifiable collectée",
+                    format!("aucune preuve {subject} vérifiable collectée"),
                 );
             } else if !observation.complete
                 || matches!(
@@ -371,10 +409,13 @@ impl AuditRun {
                 provenance = provenance.with_gap(
                     crate::ObservationStatus::Incomplete,
                     format!(
-                        "observation de performance à revoir (état : {})",
+                        "observation {subject} à revoir (état : {})",
                         observation.state
                     ),
                 );
+            } else if observation.detail["statut"] == "not_applicable" {
+                // Not applicable is a verdict of its own, not an observed result.
+                provenance.status = crate::ObservationStatus::NotApplicable;
             }
             self.observations.push(record);
             self.provenance.push(provenance);
