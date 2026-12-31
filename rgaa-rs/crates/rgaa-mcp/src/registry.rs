@@ -306,6 +306,15 @@ pub fn markdown_reference() -> String {
     output
 }
 
+/// Match rmcp's stdio output schema filtering for MCP 2025-03-26.
+pub fn filter_output_schemas_2025_03_26(tools: &mut [rmcp::model::Tool]) {
+    for tool in tools {
+        tool.output_schema.take_if(|schema| {
+            schema.get("type").and_then(serde_json::Value::as_str) != Some("object")
+        });
+    }
+}
+
 /// The canonical tool name when `name` is a legacy alias.
 pub fn canonical_for_alias(name: &str) -> Option<&'static str> {
     ALIASES
