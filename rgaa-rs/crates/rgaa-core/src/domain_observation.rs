@@ -13,6 +13,12 @@ pub fn detail_sha256(detail: &Value) -> String {
     )
 }
 
+/// SHA-256 of raw bytes, as lowercase hex (what `sha256sum` prints).
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 pub(crate) fn canonical_value(value: Value) -> Value {
     match value {
         Value::Object(object) => {

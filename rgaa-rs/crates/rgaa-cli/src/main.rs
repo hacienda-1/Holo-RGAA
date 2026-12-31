@@ -425,6 +425,36 @@ mod tests {
     }
 
     #[test]
+    fn export_paquet_needs_bundle_pack_and_target_directory() {
+        let cli = Cli::try_parse_from([
+            "rgaa",
+            "export",
+            "paquet",
+            "--input",
+            "b.json",
+            "--pack",
+            "p.json",
+            "--dossier",
+            "out",
+            "--service",
+            "S",
+            "--organisme",
+            "O",
+        ])
+        .expect("rgaa export paquet must parse");
+        match cli.command {
+            TopCommand::Export(args) => match args.command {
+                rgaa_cli::commands::ExportCommand::Paquet(args) => {
+                    assert_eq!(args.dossier, PathBuf::from("out"));
+                }
+                other => panic!("expected export paquet, got {other:?}"),
+            },
+            other => panic!("expected export paquet, got {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["rgaa", "export", "paquet", "--input", "b.json"]).is_err());
+    }
+
+    #[test]
     fn export_ara_needs_an_instance_and_auditor_details() {
         let cli = Cli::try_parse_from([
             "rgaa",

@@ -21,6 +21,8 @@ pub enum ExportCommand {
     Grille(GrilleArgs),
     /// Push the human review decisions to a self-hosted Ara instance.
     Ara(AraArgs),
+    /// Assemble the downloadable delivery package and its manual publication checklist.
+    Paquet(PaquetArgs),
 }
 
 impl ExportCommand {
@@ -29,6 +31,7 @@ impl ExportCommand {
         match self {
             Self::Grille(args) => &args.common,
             Self::Ara(args) => &args.common,
+            Self::Paquet(args) => &args.common,
         }
     }
 }
@@ -48,7 +51,105 @@ pub async fn dispatch(command: ExportCommand) -> Result<i32, CliError> {
     match command {
         ExportCommand::Grille(args) => run(args),
         ExportCommand::Ara(args) => run_ara(args).await,
+        ExportCommand::Paquet(args) => run_paquet(&args),
     }
+}
+
+/// Arguments for `rgaa export paquet` (#565): nothing is published, the package is only written.
+#[derive(Debug, clap::Args)]
+pub struct PaquetArgs {
+    /// Shared CLI options.
+    #[clap(flatten)]
+    pub common: CommonArgs,
+    /// Audit bundle JSON.
+    #[clap(long, value_name = "BUNDLE")]
+    pub input: PathBuf,
+    /// Export pack JSON (sample pages, feedback contact, derogations).
+    #[clap(long, value_name = "PACK")]
+    pub pack: PathBuf,
+    /// Directory the package is written to (empty or absent).
+    #[clap(long, value_name = "DIR")]
+    pub dossier: PathBuf,
+    /// Name of the audited service, as shown in the declaration.
+    #[clap(long)]
+    pub service: String,
+    /// Organisation making the declaration.
+    #[clap(long)]
+    pub organisme: String,
+    /// Technology used by the service (repeatable).
+    #[clap(long = "technologie")]
+    pub technologies: Vec<String>,
+    /// Public URL of the multi-year accessibility scheme.
+    #[clap(long)]
+    pub schema_pluriannuel_url: Option<String>,
+    /// Public URL of the annual action plan.
+    #[clap(long)]
+    pub plan_action_url: Option<String>,
+    /// Agency identity applied to the HTML files (default: `RGAA_COMPTE_MARQUE`).
+    #[clap(long, value_name = "MARQUE_TOML")]
+    pub marque: Option<PathBuf>,
+}
+
+/// Writes the package: reports, method, declaration when the guards allow it,
+/// `checklist-publication.md` and `index.json`. State stays « à publier ».
+///
+/// # Errors
+///
+/// [`CliError::InvalidInput`] for an unreadable bundle, pack or brand, or a
+/// directory already holding a package; [`CliError::Execution`] when a file cannot be written.
+pub fn run_paquet(args: &PaquetArgs) -> Result<i32, CliError> {
+    let bundle = crate::commands::report::load_bundle_from_path(&args.input)?;
+    let raw = std::fs::read_to_string(&args.pack)
+        .map_err(|error| CliError::invalid_input(format!("pack illisible : {error}")))?;
+    let pack: rgaa_report::ExportPack = serde_json::from_str(&raw)
+        .map_err(|error| CliError::invalid_input(format!("pack invalide : {error}")))?;
+    let brand = args
+        .marque
+        .clone()
+        .or_else(|| {
+            std::env::var_os("RGAA_COMPTE_MARQUE")
+                .filter(|path| !path.is_empty())
+                .map(Into::into)
+        })
+        .map(|path| rgaa_report::CabinetBrand::charger(&path))
+        .transpose()
+        .map_err(|error| CliError::invalid_input(error.to_string()))?;
+    // Un dossier non vide pourrait mêler les fichiers de deux paquets (déclaration périmée).
+    if std::fs::read_dir(&args.dossier).is_ok_and(|mut entrees| entrees.next().is_some()) {
+        return Err(CliError::invalid_input(format!(
+            "{} n'est pas vide : choisir un dossier vide ou absent",
+            args.dossier.display()
+        )));
+    }
+    let genere_le = chrono::Utc::now().to_rfc3339();
+    let paquet = rgaa_report::assembler_paquet(&rgaa_report::EntreePaquet {
+        bundle: &bundle,
+        pack: &pack,
+        service: &args.service,
+        organisme: &args.organisme,
+        technologies: &args.technologies,
+        schema_pluriannuel_url: args.schema_pluriannuel_url.as_deref(),
+        plan_action_url: args.plan_action_url.as_deref(),
+        brand: brand.as_ref(),
+        genere_le: &genere_le,
+    })
+    .map_err(|error| CliError::execution(error.to_string()))?;
+    let ecrire =
+        |error: std::io::Error| CliError::execution(format!("écriture du paquet : {error}"));
+    std::fs::create_dir_all(&args.dossier).map_err(ecrire)?;
+    for fichier in &paquet.fichiers {
+        std::fs::write(args.dossier.join(&fichier.nom), &fichier.contenu).map_err(ecrire)?;
+    }
+    println!(
+        "Paquet écrit dans {} (état : à publier ; déclaration : {})",
+        args.dossier.display(),
+        if paquet.fichier("declaration.html").is_some() {
+            "produite"
+        } else {
+            "non produite, motif dans index.json"
+        }
+    );
+    Ok(0)
 }
 
 /// Loads a saved audit and writes its grid as Ara-format CSV.

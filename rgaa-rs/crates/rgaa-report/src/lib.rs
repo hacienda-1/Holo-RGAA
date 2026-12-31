@@ -26,6 +26,7 @@ pub mod guard;
 pub mod methode;
 pub mod non_conformity;
 pub mod packs;
+pub mod paquet;
 pub mod pdf;
 #[cfg(feature = "pdf-native")]
 pub mod pdf_native;
@@ -66,6 +67,7 @@ pub use guard::{
 };
 pub use methode::lignes_methode;
 pub use packs::{mention_fr, pack, PackPays, Pays};
+pub use paquet::{assembler as assembler_paquet, EntreePaquet, Paquet};
 pub use report::{render, render_with_brand};
 pub use sources::{format_citation, sourced_criteria, sources_line};
 pub use ue::{render_declaration_ue, DeclarationUeInput};
