@@ -26,6 +26,7 @@
         "RGAA_LLM_BASE_URL": "${user_config.base_url}",
         "RGAA_COMPTE_BASE_URL": "${user_config.compte_base_url}",
         "RGAA_COMPTE_API_KEY": "${user_config.compte_api_key}",
+        "RGAA_MCP_PROFILE": "${user_config.profile}",
         "RGAA_COMPTE_CATALOGUE": "${user_config.catalogue}",
         "RGAA_COMPTE_LEVIERS": "${user_config.leviers}",
         "RGAA_COMPTE_REGLES": "${user_config.regles}"
@@ -43,6 +44,7 @@
             "RGAA_LLM_BASE_URL": "${user_config.base_url}",
             "RGAA_COMPTE_BASE_URL": "${user_config.compte_base_url}",
             "RGAA_COMPTE_API_KEY": "${user_config.compte_api_key}",
+            "RGAA_MCP_PROFILE": "${user_config.profile}",
             "RGAA_COMPTE_CATALOGUE": "${user_config.catalogue}",
             "RGAA_COMPTE_LEVIERS": "${user_config.leviers}",
             "RGAA_COMPTE_REGLES": "${user_config.regles}"
@@ -102,6 +104,13 @@
       "description": "Clé de l'instance de l'agence avec portée compte:write.",
       "sensitive": true,
       "required": false
+    },
+    "profile": {
+      "type": "string",
+      "title": "Profil MCP",
+      "description": "Choisir minimal, a11y, seo, account ou developer. Utiliser developer pour retrouver le catalogue complet.",
+      "default": "minimal",
+      "required": true
     },
     "catalogue": {
       "type": "file",

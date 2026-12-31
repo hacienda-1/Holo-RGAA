@@ -7,6 +7,7 @@ description: Set up an agency in Holo Agency — check configuration, create the
 
 ## Avant le catalogue : configuration et premier compte
 
+0. Cette mise en route demande le profil MCP `developer` (le défaut `minimal` n'expose pas les outils `compte.*`) : si un outil est refusé pour cause de profil, demande à l'administrateur de choisir `developer` dans la configuration du plugin ou via `RGAA_MCP_PROFILE`, puis de relancer le client.
 1. Appelle `compte.list_comptes_clients`. Si l'instance n'est pas configurée, arrête-toi et demande à l'administrateur de renseigner l'URL et la clé de l'API Compte dans la configuration du plugin (Claude Code, Claude Desktop) ou les variables `RGAA_COMPTE_BASE_URL` et `RGAA_COMPTE_API_KEY` (Codex), puis de relancer le client. Ne demande jamais la clé dans la conversation.
 2. S'il n'existe aucun compte, demande le nom du premier et crée-le avec `compte.creer_compte_client` (statut prospect), puis rattache son actif avec `compte.ajouter_actif`. La conversion en client et le mandat restent des actions humaines.
 

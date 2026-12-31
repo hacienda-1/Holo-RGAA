@@ -9,7 +9,8 @@
         "RGAA_COMPTE_API_KEY",
         "RGAA_COMPTE_CATALOGUE",
         "RGAA_COMPTE_LEVIERS",
-        "RGAA_COMPTE_REGLES"
+        "RGAA_COMPTE_REGLES",
+        "RGAA_MCP_PROFILE"
       ]
     }
   }

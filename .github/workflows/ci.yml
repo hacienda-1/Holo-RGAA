@@ -192,6 +192,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+      - name: Verify the published MCP schemas
+        working-directory: types
+        run: |
+          npm pack --dry-run --json | node -e '
+            const assert = require("node:assert/strict");
+            const [pkg] = JSON.parse(require("node:fs").readFileSync(0));
+            assert(pkg.files.some(file => file.path === "schemas.json"));
+            const {protocolVersion, tools, aliases} = require("./schemas.json");
+            assert.equal(protocolVersion, "2025-03-26");
+            assert(tools.length > 0);
+            assert(tools.some(tool => tool.outputSchema));
+            for (const tool of tools) {
+              assert(tool.inputSchema);
+              assert(!aliases.some(alias => alias.name === tool.name));
+              if ("outputSchema" in tool) assert.equal(tool.outputSchema.type, "object");
+            }
+          '
       - name: Type-check the published declarations
         working-directory: types
         run: npx --yes -p typescript@5.6 tsc --noEmit --strict src/index.d.ts

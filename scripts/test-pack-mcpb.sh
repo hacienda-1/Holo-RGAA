@@ -20,9 +20,13 @@ import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 assert m["manifest_version"] == "0.1"
 assert m["server"]["type"] == "binary"
-assert set(m["user_config"]) == {"import_dir", "output_dir", "provider", "api_key", "model", "base_url", "compte_base_url", "compte_api_key", "catalogue", "leviers", "regles"}
+assert set(m["user_config"]) == {"profile", "import_dir", "output_dir", "provider", "api_key", "model", "base_url", "compte_base_url", "compte_api_key", "catalogue", "leviers", "regles"}
 assert m["user_config"]["api_key"]["sensitive"] is True
 assert m["user_config"]["compte_api_key"]["sensitive"] is True
+assert m["user_config"]["profile"]["default"] == "minimal"
+config = m["server"]["mcp_config"]
+for launch in (config, config["platform_overrides"]["win32"]):
+    assert launch["env"]["RGAA_MCP_PROFILE"] == "${user_config.profile}"
 assert m["user_config"]["provider"]["default"] == "ollama"
 assert "RGAA_LLM_MODEL" in m["server"]["mcp_config"]["env"]
 assert "RGAA_LLM_BASE_URL" in m["server"]["mcp_config"]["env"]

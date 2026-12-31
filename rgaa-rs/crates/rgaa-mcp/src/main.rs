@@ -10,6 +10,7 @@ fn main() -> anyhow::Result<()> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("rgaa-mcp: RGAA MCP server over stdio");
         println!("Usage: rgaa-mcp [--help] [--version]");
+        println!("RGAA_MCP_PROFILE: minimal (default), a11y, seo, account, developer");
         return Ok(());
     }
     if args.iter().any(|a| a == "--version" || a == "-V") {

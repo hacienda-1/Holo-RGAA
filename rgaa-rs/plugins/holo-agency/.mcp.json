@@ -9,7 +9,8 @@
         "RGAA_COMPTE_API_KEY": "${user_config.compte_api_key}",
         "RGAA_COMPTE_CATALOGUE": "${user_config.catalogue}",
         "RGAA_COMPTE_LEVIERS": "${user_config.leviers}",
-        "RGAA_COMPTE_REGLES": "${user_config.regles}"
+        "RGAA_COMPTE_REGLES": "${user_config.regles}",
+        "RGAA_MCP_PROFILE": "${user_config.profile}"
       }
     }
   }

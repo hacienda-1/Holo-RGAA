@@ -31,6 +31,7 @@ pub enum Availability {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CapabilityProfile {
     /// Core audit and catalogue tools.
+    #[default]
     Minimal,
     /// Accessibility and EAA tools.
     A11y,
@@ -39,7 +40,6 @@ pub enum CapabilityProfile {
     /// Account and connector tools.
     Account,
     /// Every registered tool, including `explore` when compiled in.
-    #[default]
     Developer,
 }
 
@@ -305,6 +305,15 @@ pub fn markdown_reference() -> String {
         let _ = writeln!(output, "| `{alias}` | `{canonical}` |");
     }
     output
+}
+
+/// Match rmcp's stdio output schema filtering for MCP 2025-03-26.
+pub fn filter_output_schemas_2025_03_26(tools: &mut [rmcp::model::Tool]) {
+    for tool in tools {
+        tool.output_schema.take_if(|schema| {
+            schema.get("type").and_then(serde_json::Value::as_str) != Some("object")
+        });
+    }
 }
 
 /// The canonical tool name when `name` is a legacy alias.

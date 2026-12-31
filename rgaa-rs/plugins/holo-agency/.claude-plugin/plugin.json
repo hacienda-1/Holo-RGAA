@@ -8,6 +8,13 @@
   "commands": "./commands/",
   "skills": "./skills/",
   "userConfig": {
+    "profile": {
+      "type": "string",
+      "title": "Profil MCP",
+      "description": "Choisir minimal, a11y, seo, account ou developer. L'onboarding et le suivi des comptes demandent developer.",
+      "default": "minimal",
+      "required": false
+    },
     "compte_base_url": {
       "type": "string",
       "title": "URL de l'instance Compte de l'agence",

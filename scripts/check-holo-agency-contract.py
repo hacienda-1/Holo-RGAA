@@ -52,9 +52,10 @@ def main():
     env = [f"RGAA_COMPTE_{name}" for name in ("BASE_URL", "API_KEY", "CATALOGUE", "LEVIERS", "REGLES")]
     settings = ["compte_base_url", "compte_api_key", "catalogue", "leviers", "regles"]
     agency_env = read(AGENCY / ".mcp.json")["mcpServers"]["rgaa-mcp"]["env"]
-    assert agency_env == {e: "${user_config.%s}" % s for e, s in zip(env, settings)}
+    assert agency_env == {e: "${user_config.%s}" % s for e, s in zip(env + ["RGAA_MCP_PROFILE"], settings + ["profile"])}
+    assert manifest["userConfig"]["profile"]["default"] == "minimal"
     assert set(settings) <= manifest["userConfig"].keys() and manifest["userConfig"]["compte_api_key"]["sensitive"]
-    assert read(CODEX / ".mcp.json")["mcpServers"]["rgaa-mcp"]["env_vars"] == env
+    assert read(CODEX / ".mcp.json")["mcpServers"]["rgaa-mcp"]["env_vars"] == env + ["RGAA_MCP_PROFILE"]
     desktop = read(ROOT / "manifest.json")
     assert set(settings) <= desktop["user_config"].keys()
     assert set(env) <= desktop["server"]["mcp_config"]["env"].keys()
