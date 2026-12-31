@@ -15,7 +15,7 @@ pub use retention::{
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rgaa_core::eaa_approbation::EvenementEaa;
-use rgaa_core::{AuditBundle, AuditResult, ReviewDecision};
+use rgaa_core::{AuditBundle, AuditResult, AuditRun, ReviewDecision};
 use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -130,6 +130,8 @@ pub enum StorageError {
     UnsupportedReviewDecisions,
     #[error("EAA dossier storage is not supported by this backend")]
     UnsupportedEaaDossiers,
+    #[error("audit run updates are not supported by this backend")]
+    UnsupportedAuditRunUpdate,
 }
 
 #[derive(Debug, Clone)]
@@ -258,6 +260,16 @@ pub trait Storage: Send + Sync {
                 .ok_or(StorageError::NotFound(id)),
             Err(e) => Err(e),
         }
+    }
+    /// Updates only the provenance run of an audit already owned by this org/account.
+    async fn update_audit_run_for_org_and_compte(
+        &self,
+        _org_id: Uuid,
+        _compte_id: Option<Uuid>,
+        _audit_id: &str,
+        _audit_run: &AuditRun,
+    ) -> Result<(), StorageError> {
+        Err(StorageError::UnsupportedAuditRunUpdate)
     }
     /// Gets an audit only when it belongs to `org_id`.
     ///

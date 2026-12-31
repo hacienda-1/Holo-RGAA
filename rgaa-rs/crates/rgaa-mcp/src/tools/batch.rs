@@ -179,8 +179,9 @@ async fn run(
                         Ok(mut result) => {
                             // #1160: the campaign's account owns each of its stored audits.
                             if let Some(compte_id) = record.compte_id {
-                                result.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(
+                                result.audit_run = Some(rgaa_core::AuditRun::from_result_for_domains(
                                     &result,
+                                    &record.config.domains,
                                     crate::server::ORGANISATION_MONO_AGENCE,
                                     compte_id.to_string(),
                                 ).with_campaign(&record.batch_id));

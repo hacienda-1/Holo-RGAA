@@ -2358,8 +2358,9 @@ macro_rules! tool_router_impl {
                         .map_err(|e| McpFailure::execution(e).into_error_data())?;
                     // #1167: the account the HTTP boundary authorized owns the stored audit.
                     if let Some(compte_id) = compte_id {
-                        result.audit_run = Some(rgaa_core::AuditRun::from_rgaa_result(
+                        result.audit_run = Some(rgaa_core::AuditRun::from_result_for_domains(
                             &result,
+                            &config.domains,
                             ORGANISATION_MONO_AGENCE,
                             compte_id,
                         ));
