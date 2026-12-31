@@ -17,7 +17,7 @@ use thiserror::Error;
 /// Limite par défaut d'une pièce, en octets.
 pub const TAILLE_MAX_DEFAUT: u64 = 25 * 1024 * 1024;
 
-/// Fenêtre de recherche de `%PDF-` en tête et de `%%EOF` en queue.
+/// Fenêtre de recherche de `%%EOF` en queue d'un PDF.
 const FENETRE_PDF: usize = 1024;
 
 /// Extensions exécutables ou à macros : jamais stockées comme pièces.
@@ -128,11 +128,17 @@ fn type_attendu(extension: &str) -> Option<TypePiece> {
     }
 }
 
+fn contient(octets: &[u8], motif: &[u8]) -> bool {
+    octets.windows(motif.len()).any(|w| w == motif)
+}
+
 fn type_detecte(octets: &[u8]) -> Option<TypePiece> {
-    let tete = &octets[..octets.len().min(FENETRE_PDF)];
-    if tete.windows(5).any(|w| w == b"%PDF-") {
+    if octets.starts_with(b"%PDF-") {
         Some(TypePiece::Pdf)
-    } else if octets.starts_with(b"PK\x03\x04") {
+    } else if octets.starts_with(b"PK\x03\x04")
+        // Les noms d'entrées zip sont en clair : un zip sans structure Office n'est pas une pièce Office.
+        && (contient(octets, b"[Content_Types].xml") || contient(octets, b"mimetype"))
+    {
         Some(TypePiece::Office)
     } else if octets.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some(TypePiece::Png)
@@ -165,7 +171,9 @@ pub fn admettre(nom: &str, octets: &[u8], limites: &Limites) -> Result<PieceAdmi
         .unwrap_or(nom)
         .to_owned();
     let declaree = extension(&nom);
+    let detecte = type_detecte(octets);
     if est_executable(octets)
+        || (detecte == Some(TypePiece::Office) && contient(octets, b"vbaProject.bin"))
         || declaree
             .as_deref()
             .is_some_and(|e| EXTENSIONS_REFUSEES.contains(&e))
@@ -173,7 +181,6 @@ pub fn admettre(nom: &str, octets: &[u8], limites: &Limites) -> Result<PieceAdmi
         return Err(Refus::ExecutableOuMacro);
     }
 
-    let detecte = type_detecte(octets);
     let (type_piece, statut, raison) = match detecte {
         None if declaree.as_deref().and_then(type_attendu).is_some() => (
             TypePiece::Inconnu,
@@ -326,9 +333,27 @@ mod tests {
 
     #[test]
     fn office_reconnu_va_en_revue_manuelle() {
-        let p = admettre_defaut("plan.docx", b"PK\x03\x04reste").unwrap();
+        let p = admettre_defaut("plan.docx", b"PK\x03\x04[Content_Types].xml").unwrap();
         assert_eq!(p.type_piece, TypePiece::Office);
         assert_eq!(p.raison, Some(Raison::RevueManuelle));
+    }
+
+    #[test]
+    fn zip_sans_structure_office_et_pdf_a_marqueurs_seuls_restent_non_analyses() {
+        let zip = admettre_defaut("plan.docx", b"PK\x03\x04n'importe quoi").unwrap();
+        assert_eq!(zip.raison, Some(Raison::SignatureAbsente));
+        let faux = admettre_defaut("a.pdf", b"x %PDF-1.7 x %%EOF").unwrap();
+        assert_eq!(faux.statut, StatutTraitement::ReferenceNonAnalysee);
+        assert_eq!(faux.raison, Some(Raison::SignatureAbsente));
+    }
+
+    #[test]
+    fn macro_ooxml_renommee_est_refusee() {
+        let octets = b"PK\x03\x04[Content_Types].xml word/vbaProject.bin";
+        assert_eq!(
+            admettre_defaut("innocent.docx", octets),
+            Err(Refus::ExecutableOuMacro)
+        );
     }
 
     #[test]
