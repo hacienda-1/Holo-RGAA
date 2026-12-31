@@ -3789,48 +3789,37 @@ fn attacher_run_audit(
     campaign_id: Option<&str>,
 ) -> bool {
     let had_run = audit.audit_run.is_some();
-    let run = audit.audit_run.take().or_else(|| {
+    let mut run = audit.audit_run.take().unwrap_or_else(|| {
         if include_rgaa_run {
-            Some(rgaa_core::AuditRun::from_rgaa_result(
-                audit,
-                organization_id,
-                account_id,
-            ))
+            rgaa_core::AuditRun::from_rgaa_result(audit, organization_id, account_id)
         } else {
-            rgaa_core::AuditRun::from_performance_result(audit, organization_id, account_id)
+            rgaa_core::AuditRun::from_domain_only_result(audit, organization_id, account_id)
         }
     });
-    if let Some(mut run) = run {
-        let performance_count = run
+    let performance_count = run
+        .observations
+        .iter()
+        .filter(|observation| observation.domain == "performance")
+        .count();
+    run.attach_performance_observations(audit);
+    // A run built here is not in storage yet, whatever it holds.
+    let mut changed = !had_run
+        || run
             .observations
             .iter()
             .filter(|observation| observation.domain == "performance")
-            .count();
-        run.attach_performance_observations(audit);
-        let mut changed = if had_run {
-            run.observations
-                .iter()
-                .filter(|observation| observation.domain == "performance")
-                .count()
-                > performance_count
-        } else {
-            run.observations
-                .iter()
-                .any(|observation| observation.domain == "performance")
-        };
-        if let Some(id) = campaign_id {
-            changed |= run.provenance.iter().any(|provenance| {
-                provenance.domain == "performance" && provenance.campaign_id.as_deref() != Some(id)
-            });
-        }
-        audit.audit_run = Some(match campaign_id {
-            Some(id) => run.with_campaign(id),
-            None => run,
+            .count()
+            > performance_count;
+    if let Some(id) = campaign_id {
+        changed |= run.provenance.iter().any(|provenance| {
+            provenance.domain == "performance" && provenance.campaign_id.as_deref() != Some(id)
         });
-        changed
-    } else {
-        false
     }
+    audit.audit_run = Some(match campaign_id {
+        Some(id) => run.with_campaign(id),
+        None => run,
+    });
+    changed
 }
 
 // First six indices follow AuditPhase::index.
@@ -5152,6 +5141,28 @@ mod routing_tests {
             None
         ));
         assert_eq!(rgaa_rates(&audit), (3, 2, 66.7, 66.7));
+    }
+
+    #[test]
+    fn created_run_is_reported_changed_even_without_performance() {
+        // CodeRabbit: a replay must persist a run built here, owner included.
+        let mut audit = audit_with(&[AuditDomain::Seo], Vec::new());
+        for include_rgaa_run in [false, true] {
+            audit.audit_run = None;
+            assert!(attacher_run_audit(
+                &mut audit,
+                "org-1".into(),
+                "account-1".into(),
+                include_rgaa_run,
+                None
+            ));
+            let run = audit.audit_run.as_ref().expect("run");
+            assert_eq!(run.account_id, "account-1");
+            assert_eq!(
+                run.captures.iter().any(|capture| capture.domain == "rgaa"),
+                include_rgaa_run
+            );
+        }
     }
 
     #[test]

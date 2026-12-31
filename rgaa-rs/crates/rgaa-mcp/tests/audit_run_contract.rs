@@ -182,8 +182,7 @@ fn rgaa_result_is_handed_off_with_plan_findings_and_review_state() {
     performance_only_audit.pages.clear();
     performance_only_audit.site_criteria.clear();
     let performance_only =
-        AuditRun::from_performance_result(&performance_only_audit, "org-1", "account-1")
-            .expect("performance-only audit has a run");
+        AuditRun::from_domain_only_result(&performance_only_audit, "org-1", "account-1");
     assert_eq!(performance_only.observations.len(), 3);
     assert!(performance_only
         .observations
@@ -198,8 +197,31 @@ fn rgaa_result_is_handed_off_with_plan_findings_and_review_state() {
         .domain_observations
         .push(same_payload_from_another_source);
     let distinct_sources =
-        AuditRun::from_performance_result(&distinct_source_audit, "org-1", "account-1")
-            .expect("performance-only audit has a run");
+        AuditRun::from_domain_only_result(&distinct_source_audit, "org-1", "account-1");
+    // CodeRabbit: a domain-only audit keeps its owner, without any RGAA record, performance or not.
+    let mut seo_only_audit = performance_only_audit.clone();
+    seo_only_audit.domain_observations.clear();
+    for domains in [
+        vec![rgaa_core::AuditDomain::Performance],
+        vec![rgaa_core::AuditDomain::Seo],
+    ] {
+        let run =
+            AuditRun::from_result_for_domains(&seo_only_audit, &domains, "org-1", "account-1");
+        assert_eq!(run.account_id, "account-1");
+        assert!(run.captures.is_empty());
+        assert!(run
+            .observations
+            .iter()
+            .all(|record| record.domain != "rgaa"));
+    }
+    let rgaa_run = AuditRun::from_result_for_domains(
+        &audit,
+        &[rgaa_core::AuditDomain::A11y],
+        "org-1",
+        "account-1",
+    );
+    assert_eq!(rgaa_run.captures[0].domain, "rgaa");
+
     assert_eq!(distinct_sources.observations.len(), 4);
     assert_eq!(distinct_sources.provenance.len(), 4);
     assert_eq!(

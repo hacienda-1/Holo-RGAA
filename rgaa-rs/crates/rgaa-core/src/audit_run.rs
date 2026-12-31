@@ -256,20 +256,29 @@ impl AuditRun {
         run
     }
 
-    /// Builds a run containing only the Performance observations of a domain-only audit.
+    /// RGAA run when the audit evaluates A11y (or no domain is named), owner-only run otherwise.
     #[must_use]
-    pub fn from_performance_result(
+    pub fn from_result_for_domains(
+        audit: &crate::AuditResult,
+        domains: &[crate::AuditDomain],
+        organization_id: impl Into<String>,
+        account_id: impl Into<String>,
+    ) -> Self {
+        if !domains.is_empty() && !domains.contains(&crate::AuditDomain::A11y) {
+            Self::from_domain_only_result(audit, organization_id, account_id)
+        } else {
+            Self::from_rgaa_result(audit, organization_id, account_id)
+        }
+    }
+
+    /// Builds a run for a domain-only audit: no RGAA record, the owning account is kept
+    /// (`compte_de_l_audit` reads it) and Performance observations, if any, are attached.
+    #[must_use]
+    pub fn from_domain_only_result(
         audit: &crate::AuditResult,
         organization_id: impl Into<String>,
         account_id: impl Into<String>,
-    ) -> Option<Self> {
-        if !audit
-            .domain_observations
-            .iter()
-            .any(|observation| observation.domain == crate::AuditDomain::Performance)
-        {
-            return None;
-        }
+    ) -> Self {
         let now = chrono::Utc::now().to_rfc3339();
         let mut run = Self {
             schema_version: AUDIT_RUN_SCHEMA_VERSION,
@@ -290,7 +299,7 @@ impl AuditRun {
             report_fingerprint: None,
         };
         run.attach_performance_observations(audit);
-        Some(run)
+        run
     }
 
     /// Adds missing Performance observations to an existing run, including replays.
