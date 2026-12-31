@@ -9,8 +9,8 @@ pub use dossier::{
     Dossier, DossierEvent, DossierSnapshot, EtapeDossier, EvenementKind, NewDecision, NewDossier,
     DOSSIER_SCHEMA_VERSION,
 };
-pub use pieces::{AjoutPiece, PieceStockee};
 pub use jetons::{ErreurJeton, JetonAcces, MagasinJetons};
+pub use pieces::{AjoutPiece, PieceStockee};
 
 use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
 use serde::{Deserialize, Serialize};
