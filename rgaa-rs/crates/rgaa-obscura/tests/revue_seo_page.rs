@@ -19,13 +19,11 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::sync::Arc;
 
-use rgaa_analysis::{
-    AnalysisPlugin, Indice, NoopResourceFetcher, PageCapture, PluginOptions, Preuve,
-};
+use rgaa_analysis::{AnalysisPlugin, DomSnapshot, Indice, PageCapture, PluginOptions, Preuve};
 use rgaa_analysis_contrast::ContrastPlugin;
 use rgaa_analysis_images::ImagesPlugin;
 use rgaa_core::CriterionStatus;
-use rgaa_obscura::ObscuraBridge;
+use rgaa_obscura::{ObscuraBridge, SameOriginResourceFetcher};
 use rgaa_rules::{AxeMapper, GapFixRules};
 
 /// File simulée : deux contrôles, trois pages, une décision reprise.
@@ -216,7 +214,12 @@ async fn revue_page_has_no_suspect_contrast_or_image_proof() {
         .capture_analysis_page(&url)
         .await
         .expect("capture de la page de revue");
-    let resources = NoopResourceFetcher;
+    // Comme `run_analysis_plugin` : le plugin images lit la liste d'images que la capture lui prépare.
+    let mut dom: serde_json::Value =
+        serde_json::from_str(&capture.dom_snapshot.json).expect("DOM de la capture");
+    dom["images"] = dom["images_for_plugins"].clone();
+    let dom_images = DomSnapshot::new(dom.to_string());
+    let resources = SameOriginResourceFetcher::new(&url).expect("récupérateur de ressources");
     let page = PageCapture {
         url: &url,
         dom_snapshot: &capture.dom_snapshot,
@@ -227,13 +230,17 @@ async fn revue_page_has_no_suspect_contrast_or_image_proof() {
         lang_declared: capture.lang_declared.as_deref(),
         frames: &[],
     };
+    let page_images = PageCapture {
+        dom_snapshot: &dom_images,
+        ..page
+    };
     let options = PluginOptions::default();
     let contraste = ContrastPlugin
         .analyze(&page, &options)
         .await
         .expect("plugin contrast sur la page de revue");
     let images = ImagesPlugin::new()
-        .analyze(&page, &options)
+        .analyze(&page_images, &options)
         .await
         .expect("plugin images sur la page de revue");
 
