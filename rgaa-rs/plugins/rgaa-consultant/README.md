@@ -2,6 +2,8 @@
 
 An AI-powered accessibility auditing plugin for Claude Cowork and Claude Code. Run full RGAA 4.1.2 compliance audits, triage findings, generate remediation proposals with source-level fixes, verify corrections, and produce defensible compliance reports.
 
+For the full workflows, including static lint and remediation, set `RGAA_MCP_PROFILE=developer` in the `rgaa-mcp` server environment and restart the client. The default `minimal` profile exposes eight tools before licence filtering.
+
 ## Who This Is For
 
 - **Accessibility consultants** performing RGAA audits for clients

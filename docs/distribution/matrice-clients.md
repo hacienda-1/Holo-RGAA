@@ -113,7 +113,7 @@ version du paquet et le résultat de chaque étape.
 1. Télécharger le `.mcpb` de la cible et sa somme ; vérifier la somme et
    l'attestation (section précédente).
 2. Ouvrir Claude Desktop → Réglages → Extensions → installer le fichier
-   `.mcpb` ; renseigner les dossiers d'import et de sortie, laisser la clé
+   `.mcpb` ; choisir le profil MCP `developer`, renseigner les dossiers d'import et de sortie, laisser la clé
    du fournisseur vide (une clé en mode BYOK ouvre l'audit complet) et
    n'installer aucune licence.
 3. Dans une conversation, vérifier que les outils Holo Agency sont listés.
