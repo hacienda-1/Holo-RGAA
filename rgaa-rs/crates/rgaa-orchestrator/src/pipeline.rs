@@ -3540,6 +3540,44 @@ fn pages_obligatoires(base_url: &str, urls: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Page a guessed mandatory address resolves to, if it adds one: the address
+/// itself when it answers, or where it redirects. `None` when it does not
+/// answer, or leads to a page already in `seen` (a `/contact` that redirects to
+/// the home page must not count the home page twice, #244 B4). The sample keeps
+/// the guessed address, which `pages_obligatoires` recognises.
+fn sample_page_for(
+    test_url: &str,
+    status: reqwest::StatusCode,
+    location: Option<&str>,
+    seen: &[String],
+) -> Option<String> {
+    let page = if status.is_success() {
+        test_url.to_string()
+    } else if status.is_redirection() {
+        let guess = url::Url::parse(test_url).ok()?;
+        let mut target = guess.join(location?).ok()?;
+        // A redirect off the audited site (SSO, another host) is not a page of it.
+        if target.origin() != guess.origin() {
+            return None;
+        }
+        target.set_fragment(None);
+        target.to_string()
+    } else {
+        return None;
+    };
+    // Only the path's trailing slash is insignificant: a query value keeps its own.
+    let key = |raw: &str| match url::Url::parse(raw) {
+        Ok(url) => format!(
+            "{}{}?{}",
+            url.origin().ascii_serialization(),
+            url.path().trim_end_matches('/'),
+            url.query().unwrap_or_default()
+        ),
+        Err(_) => raw.to_owned(),
+    };
+    (!seen.iter().any(|known| key(known) == key(&page))).then_some(page)
+}
+
 /// Discover RGAA mandatory 7 sample pages.
 /// Returns URLs for: Accueil, Contact, Mentions légales, Accessibilité, Aide, Plan du site, Authentification (if exists),
 /// plus the pages the fallback crawl fetched (with their HTML, for the template sample).
@@ -3554,6 +3592,7 @@ async fn discover_rgaa_sample_pages(
 
     let base = base_url.trim_end_matches('/');
     let mut pages = vec![base.to_string()]; // 1. Accueil
+    let mut seen = pages.clone(); // where each sampled address leads
     let mut explorees = Vec::new();
 
     for paths in PAGES_OBLIGATOIRES {
@@ -3561,7 +3600,14 @@ async fn discover_rgaa_sample_pages(
             let test_url = format!("{}{}", base, path);
             if client.validate_audit_probe_url(&test_url).await.is_ok() {
                 if let Ok(resp) = client.head(&test_url).send().await {
-                    if resp.status().is_success() || resp.status().is_redirection() {
+                    let location = resp
+                        .headers()
+                        .get(reqwest::header::LOCATION)
+                        .and_then(|value| value.to_str().ok());
+                    if let Some(resolved) =
+                        sample_page_for(&test_url, resp.status(), location, &seen)
+                    {
+                        seen.push(resolved);
                         pages.push(test_url);
                         break;
                     }
@@ -4669,6 +4715,79 @@ mod routing_tests {
             assert_eq!(obs.evidence_sha256.is_some(), !corps.is_empty(), "{nom}");
             assert!(!obs.observed_at.is_empty(), "{nom}");
         }
+    }
+
+    #[test]
+    fn a_guessed_address_redirecting_to_a_known_page_is_not_sampled_twice() {
+        use reqwest::StatusCode;
+        let pages = vec!["https://e.test".to_string()];
+        let moved = StatusCode::MOVED_PERMANENTLY;
+        // Redirect to the home page, relative or absolute: already sampled.
+        assert_eq!(
+            sample_page_for("https://e.test/contact", moved, Some("/"), &pages),
+            None
+        );
+        assert_eq!(
+            sample_page_for(
+                "https://e.test/contact",
+                moved,
+                Some("https://e.test/#top"),
+                &pages
+            ),
+            None
+        );
+        // Redirect to a new page: it resolves there (the guess stays sampled).
+        assert_eq!(
+            sample_page_for(
+                "https://e.test/contact",
+                moved,
+                Some("/contact-us/"),
+                &pages
+            ),
+            Some("https://e.test/contact-us/".to_string())
+        );
+        // Redirect off the site, without a usable Location, or a missing page: nothing.
+        assert_eq!(
+            sample_page_for(
+                "https://e.test/contact",
+                moved,
+                Some("https://sso.test/login"),
+                &pages
+            ),
+            None
+        );
+        assert_eq!(
+            sample_page_for("https://e.test/contact", moved, None, &pages),
+            None
+        );
+        assert_eq!(
+            sample_page_for(
+                "https://e.test/contact",
+                StatusCode::NOT_FOUND,
+                None,
+                &pages
+            ),
+            None
+        );
+        // A trailing slash in a query value is significant: different pages.
+        assert_eq!(
+            sample_page_for(
+                "https://e.test/mentions-legales",
+                moved,
+                Some("/page?section=legal/"),
+                &["https://e.test/page?section=legal".to_string()]
+            ),
+            Some("https://e.test/page?section=legal/".to_string())
+        );
+        // A page that answers is sampled once.
+        assert_eq!(
+            sample_page_for("https://e.test/faq", StatusCode::OK, None, &pages),
+            Some("https://e.test/faq".to_string())
+        );
+        assert_eq!(
+            sample_page_for("https://e.test/", StatusCode::OK, None, &pages),
+            None
+        );
     }
 
     #[test]
