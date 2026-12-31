@@ -384,6 +384,13 @@ jobs:
           "PROTOC=$pwd\protoc\bin\protoc.exe" >> $env:GITHUB_ENV
           & "$pwd\protoc\bin\protoc.exe" --version
         shell: pwsh
+      - name: Rerun the V8 build script if the cache omitted its native archive
+        shell: pwsh
+        run: |
+          # Same guard as the Linux jobs: rust-cache drops gn_out/, so cargo never re-downloads the V8 archive.
+          if (-not (Test-Path target/debug/gn_out/obj/rusty_v8.lib) -or (Get-Item target/debug/gn_out/obj/rusty_v8.lib).Length -eq 0) {
+            cargo clean -p v8
+          }
       - name: Run approval-key ACL tests (fail when the filter matches none)
         shell: pwsh
         run: |
