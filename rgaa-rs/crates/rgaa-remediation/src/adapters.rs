@@ -1,3 +1,4 @@
+pub mod automatic;
 use crate::{
     source_hash, PatchProposal, RemediationError, RemediationIssue, SourceAnchor, SourceLocation,
 };
@@ -189,6 +190,15 @@ fn propose_for(
         });
     };
 
+    anchored_proposal(framework, issue, source, diff)
+}
+
+fn anchored_proposal(
+    framework: Framework,
+    issue: &RemediationIssue,
+    source: &str,
+    diff: String,
+) -> Result<PatchProposal, RemediationError> {
     if diff == source || diff.trim().is_empty() {
         return Err(RemediationError::NeedsReview {
             issue_id: issue.id.clone(),
