@@ -113,6 +113,14 @@ fn checked_repository<'a>(
     Ok(&target.repository)
 }
 
+/// Tolérance d'horloge locale sur la borne haute : GitHub émet des jetons d'une heure,
+/// une horloge en retard de quelques secondes ne doit pas les faire rejeter.
+const CLOCK_SKEW: chrono::Duration = chrono::Duration::seconds(60);
+
+fn valid_expiry(expires: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    expires > now && expires <= now + chrono::Duration::hours(1) + CLOCK_SKEW
+}
+
 fn issue(value: &Value, expected: Option<u64>) -> Result<u64, String> {
     value["number"]
         .as_u64()
@@ -175,7 +183,7 @@ impl<T: Transport, F: Fn() -> Result<String, String> + Send + Sync> GitHubIssueC
             || repos.as_array().map(Vec::len) != Some(1)
             || repos[0]["id"] != target.repository_id
             || repos[0]["full_name"] != repository
-            || !expires.is_some_and(|t| t > now && t <= now + chrono::Duration::hours(1))
+            || !expires.is_some_and(|t| valid_expiry(t, now))
         {
             let _ = self
                 .http
@@ -228,6 +236,8 @@ impl<T: Transport, F: Fn() -> Result<String, String> + Send + Sync> GitHubIssueC
                 title,
                 body,
             } => {
+                // Un numéro de pull request doit être refusé avant l'écriture, pas sur sa réponse.
+                self.snapshot(grant, write).await?;
                 let mut payload = json!({});
                 if let Some(title) = title {
                     payload["title"] = json!(title);
@@ -407,6 +417,7 @@ mod tests {
             body: None,
         };
         assert!(app.snapshot(&grant, &write).await.is_err());
+        assert!(app.apply(&grant, &write, "key").await.is_err());
         write.change = IssueChange::Update {
             issue_number: 7,
             title: Some("Titre".into()),
@@ -445,10 +456,26 @@ mod tests {
                 json!({"title":"Titre","body":"Texte"})
             )
         );
-        assert_eq!(calls[4].2, json!({"title":"Titre"}));
-        assert_eq!(calls[6].2, json!({"state":"closed"}));
-        assert_eq!(calls[7].0, Method::POST);
-        assert_eq!(calls[8].0, Method::DELETE);
-        assert_eq!(calls.len(), 9);
+        assert!(!calls
+            .iter()
+            .any(|c| c.0 == Method::PATCH && c.1.ends_with("/issues/8")));
+        assert_eq!(calls[6].2, json!({"title":"Titre"}));
+        assert_eq!(calls[8].2, json!({"state":"closed"}));
+        assert_eq!(calls[9].0, Method::POST);
+        assert_eq!(calls[10].0, Method::DELETE);
+        assert_eq!(calls.len(), 11);
+    }
+
+    #[test]
+    fn expiry_tolerates_bounded_clock_skew_only() {
+        let now = Utc::now();
+        let hour = chrono::Duration::hours(1);
+        let secs = chrono::Duration::seconds;
+        assert!(valid_expiry(now + hour, now));
+        assert!(valid_expiry(now + hour + secs(2), now));
+        assert!(valid_expiry(now + hour + CLOCK_SKEW, now));
+        assert!(!valid_expiry(now + hour + CLOCK_SKEW + secs(1), now));
+        assert!(!valid_expiry(now, now));
+        assert!(!valid_expiry(now - secs(1), now));
     }
 }
