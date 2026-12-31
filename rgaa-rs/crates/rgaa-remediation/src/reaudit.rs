@@ -116,8 +116,9 @@ pub struct Reaudit {
 #[must_use]
 pub fn reaudit(initial: &AuditBundle, courant: &AuditBundle) -> Reaudit {
     let mut courant = courant.clone();
-    let mut renommes = apparier_par_selecteur(initial, &mut courant);
-    renommes.extend(apparier_par_phash(initial, &mut courant));
+    // L'image d'abord (la plus proche l'emporte), le sélecteur ensuite sur le reste.
+    let mut renommes = apparier_par_phash(initial, &mut courant);
+    renommes.extend(apparier_par_selecteur(initial, &mut courant));
     let courant = &courant;
     let diff = compare(initial, courant);
     let ouverte = |f: &Finding| f.status != CriterionStatus::Pass;
@@ -202,7 +203,7 @@ fn phash_par_cible(bundle: &AuditBundle) -> HashMap<(String, String), u64> {
         .filter_map(|preuve| {
             let page = preuve["page_url"].as_str()?;
             let mesures = &preuve["mesures"];
-            let cible = normaliser_cible(mesures["selecteur"].as_str()?);
+            let cible = espaces_css(mesures["selecteur"].as_str()?);
             let hash = u64::from_str_radix(mesures["p_hash"].as_str()?, 16).ok()?;
             Some(((page.to_owned(), cible), hash))
         })
@@ -224,7 +225,7 @@ fn empreintes(bundle: &AuditBundle) -> HashSet<String> {
 /// unique dans la page, on relie aussi les deux. Les autres cibles axe (classes,
 /// `:nth-child`) ne se relient que si elles sont identiques au sélecteur du plugin.
 fn phash_de(hashes: &HashMap<(String, String), u64>, url: &str, cible: &str) -> Option<u64> {
-    let cible = normaliser_cible(cible);
+    let cible = espaces_css(cible);
     if let Some(hash) = hashes.get(&(url.to_owned(), cible.clone())) {
         return Some(*hash);
     }
@@ -265,6 +266,7 @@ fn apparier_par_selecteur(
             continue;
         }
         let selecteur = normaliser_cible(&finding.target);
+        let empreinte = FindingFingerprint::from_finding(finding);
         for (j, precedent) in orphelins.iter().enumerate() {
             if precedent.rule == finding.rule
                 && precedent.criterion_id == finding.criterion_id
@@ -273,19 +275,22 @@ fn apparier_par_selecteur(
                 && normaliser_cible(&precedent.target) == selecteur
                 && phash_compatible(&hash_initial, &hash_courant, precedent, finding)
             {
-                paires.push((i, j));
+                let initiale = FindingFingerprint::from_finding(precedent);
+                paires.push((empreinte.clone(), initiale, i, j));
             }
         }
     }
     paires.sort();
+    // Une identité initiale ne sert qu'une fois : deux frères courants alignés sur
+    // la même cible fusionneraient en une seule clé.
     let (mut pris_courants, mut pris_initiaux) = (HashSet::new(), HashSet::new());
     let mut choisies = HashMap::new();
-    for (i, j) in paires {
-        if pris_courants.contains(&i) || pris_initiaux.contains(&j) {
+    for (_, initiale, i, j) in paires {
+        if pris_courants.contains(&i) || pris_initiaux.contains(&initiale) {
             continue;
         }
         pris_courants.insert(i);
-        pris_initiaux.insert(j);
+        pris_initiaux.insert(initiale);
         choisies.insert(i, j);
     }
     let mut renommes = HashMap::new();
@@ -421,6 +426,22 @@ fn cle_reeaudit(finding: &Finding) -> String {
     FindingFingerprint::from_finding(finding)
 }
 
+/// Les seuls blancs CSS : U+00A0 peut faire partie d'un identifiant.
+const BLANCS_CSS: [char; 5] = [' ', '\t', '\n', '\x0c', '\r'];
+
+/// Clé d'identité des preuves pHash : espaces seulement, les frères `:nth-child`
+/// gardent chacun leur empreinte.
+fn espaces_css(cible: &str) -> String {
+    if cible.contains(['[', ']', '\'', '"', '\\']) {
+        return cible.to_owned();
+    }
+    cible
+        .split(BLANCS_CSS)
+        .filter(|morceau| !morceau.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Normalise les espaces, l'ordre des classes et les index numériques `:nth-child`.
 /// Les sélecteurs avec attributs ou échappements restent inchangés pour éviter de
 /// modifier leurs valeurs ou leur syntaxe; shortcut: les normaliser nécessiterait
@@ -430,15 +451,19 @@ fn normaliser_cible(cible: &str) -> String {
         return cible.to_owned();
     }
     let mut cible = cible.to_owned();
-    while let Some(start) = cible.find(":nth-child(") {
+    let mut depuis = 0;
+    while let Some(trouve) = cible[depuis..].find(":nth-child(") {
+        let start = depuis + trouve;
         let Some(end) = cible[start..].find(')').map(|end| start + end) else {
             break;
         };
         let index = &cible[start + ":nth-child(".len()..end];
         if !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()) {
             cible.replace_range(start..=end, "");
+            depuis = start;
         } else {
-            break;
+            // `:nth-child(odd)` reste tel quel ; la suite est examinée.
+            depuis = end + 1;
         }
     }
     let mut espacee = String::with_capacity(cible.len());
@@ -455,7 +480,8 @@ fn normaliser_cible(cible: &str) -> String {
         }
     }
     espacee
-        .split_whitespace()
+        .split(BLANCS_CSS)
+        .filter(|morceau| !morceau.is_empty())
         .map(normaliser_classes)
         .collect::<Vec<_>>()
         .join(" ")
@@ -463,7 +489,8 @@ fn normaliser_cible(cible: &str) -> String {
 
 // L'ordre des classes dans un sélecteur CSS ne change pas l'élément ciblé.
 fn normaliser_classes(compound: &str) -> String {
-    if compound.contains(['(', ')']) {
+    // Un identifiant non ASCII serait coupé par le balayage octet par octet.
+    if compound.contains(['(', ')']) || !compound.is_ascii() {
         return compound.to_owned();
     }
     let mut autre = String::with_capacity(compound.len());
@@ -872,6 +899,97 @@ mod tests {
         let sorts: Vec<_> = r.elements.iter().map(|e| e.evolution).collect();
         assert!(sorts.contains(&Evolution::Corrigee) && sorts.contains(&Evolution::Nouvelle));
         assert_eq!((r.apparies, r.total_cles), (0, 2));
+    }
+
+    #[test]
+    fn l_image_la_plus_proche_l_emporte_quel_que_soit_l_ordre() {
+        use CriterionStatus::Fail;
+        let initial = || {
+            avec_images(
+                bundle("i", vec![finding("1.1", A, "img.a.b:nth-child(1)", Fail)]),
+                &[("img.a.b:nth-child(1)", 0)],
+            )
+        };
+        let proche = "img.b.a:nth-child(2)";
+        let identique = "img.a.b:nth-child(3)";
+        for ordre in [[proche, identique], [identique, proche]] {
+            let courant = avec_images(
+                bundle(
+                    "r",
+                    ordre.iter().map(|c| finding("1.1", A, c, Fail)).collect(),
+                ),
+                &[(proche, 0b11_1111), (identique, 0)],
+            );
+
+            let r = reaudit(&initial(), &courant);
+
+            let sort_de = |cible: &str| {
+                r.elements
+                    .iter()
+                    .find(|e| e.cible == cible)
+                    .unwrap()
+                    .evolution
+            };
+            assert_eq!(sort_de(identique), Evolution::ToujoursPresente);
+            assert_eq!(sort_de(proche), Evolution::Nouvelle);
+        }
+    }
+
+    #[test]
+    fn deux_freres_alignes_sur_une_meme_identite_initiale_restent_distincts() {
+        use CriterionStatus::Fail;
+        let mut doublon = finding("1.1", A, "img.a.b", Fail);
+        doublon.id = "autre".into();
+        let initial = bundle("i", vec![finding("1.1", A, "img.a.b", Fail), doublon]);
+        let courant = bundle(
+            "r",
+            vec![
+                finding("1.1", A, "img.b.a:nth-child(2)", Fail),
+                finding("1.1", A, "img.a.b:nth-child(3)", Fail),
+            ],
+        );
+
+        let r = reaudit(&initial, &courant);
+
+        for cible in ["img.a.b:nth-child(3)", "img.b.a:nth-child(2)"] {
+            assert!(r.elements.iter().any(|e| e.cible == cible), "{cible}");
+        }
+        // Une seule identité initiale : un seul frère l'occupe, l'autre reste distinct.
+        assert_eq!((r.apparies, r.total_cles), (1, 2));
+    }
+
+    #[test]
+    fn les_images_freres_gardent_chacune_leur_phash() {
+        use CriterionStatus::Fail;
+        let initial = avec_images(
+            bundle("i", vec![finding("1.1", A, "img:nth-child(1)", Fail)]),
+            &[("img:nth-child(1)", 0), ("img:nth-child(2)", 0b111_1111)],
+        );
+        let courant = avec_images(
+            bundle("r", vec![finding("1.1", A, "img:nth-child(3)", Fail)]),
+            &[("img:nth-child(3)", 0b111_1111)],
+        );
+
+        let r = reaudit(&initial, &courant);
+
+        assert_eq!((r.apparies, r.total_cles), (0, 2));
+    }
+
+    #[test]
+    fn normalisation_des_selecteurs_cas_limites() {
+        assert_eq!(
+            normaliser_cible("li:nth-child(odd) > img:nth-child(2)"),
+            normaliser_cible("li:nth-child(odd) > img:nth-child(3)")
+        );
+        assert_eq!(
+            normaliser_cible("li:nth-child(odd) > img"),
+            "li:nth-child(odd) > img"
+        );
+        assert_ne!(
+            normaliser_cible("div.foo\u{a0}bar"),
+            normaliser_cible("div.foo bar")
+        );
+        assert_ne!(normaliser_cible(".aé.b"), normaliser_cible(".a.bé"));
     }
 
     #[test]
