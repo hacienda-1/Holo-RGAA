@@ -36,8 +36,9 @@ if command -v jq >/dev/null 2>&1; then
   jq -e '.mcpServers."rgaa-mcp".type == "stdio" and .mcpServers."rgaa-mcp".command == "rgaa-mcp"' \
     "$PLUGIN_ROOT/.mcp.json" >/dev/null 2>&1 || fail "missing local rgaa-mcp server configuration"
   jq empty "$REPO_ROOT/.agents/plugins/marketplace.json" >/dev/null 2>&1 || fail "invalid repo plugin marketplace JSON"
-  jq -e '.plugins[] | select(.name == "rgaa-accessibility-codex" and .source.path == "./rgaa-rs/plugins/rgaa-codex")' \
-    "$REPO_ROOT/.agents/plugins/marketplace.json" >/dev/null 2>&1 || fail "Codex plugin missing from repo marketplace"
+  # Décision du 19/12 (#996) : plugin hérité, hors catalogue d'installation Codex.
+  jq -e '.plugins | any(.source.path == "./rgaa-rs/plugins/rgaa-codex") | not' \
+    "$REPO_ROOT/.agents/plugins/marketplace.json" >/dev/null 2>&1 || fail "legacy Codex plugin must not be in repo marketplace"
 
   # `explore` is a dev-only tool (feature `dev-explore`, off by default), not
   # part of the published plugin surface.

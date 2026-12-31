@@ -41,6 +41,10 @@ For a client that spawns the server as a child process, configure one server:
 }
 ```
 
+> Since #996 only `holo-agency` (plus the legacy `holo-prospection`) is listed in the
+> install catalogues; the plugins below keep their sources but are no longer
+> installable from the `holo-rgaa` marketplace.
+
 In the Holo Claude Code marketplace, `rgaa-consultant` (plugin id
 `rgaa-accessibility`) is the only plugin that declares this server.
 `rgaa-compte` and `acces-accessibility` depend on it and do not declare their

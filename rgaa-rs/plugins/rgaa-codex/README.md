@@ -1,5 +1,7 @@
 # Plugin RGAA pour Codex
 
+> **Plugin hérité, retiré du catalogue d'installation (#996).** Holo Agency (`holo-agency`) est la seule cible de plugin active et déclare `rgaa-mcp` directement. Ces sources sont conservées pour référence ; les commandes d'installation ci-dessous ne résolvent plus ce plugin depuis le marketplace `holo-rgaa`.
+
 Ce plugin apporte à Codex les parcours d’audit RGAA déjà disponibles dans le
 plugin Claude Code. Il réutilise `rgaa-mcp` et le moteur Rust du dépôt : il ne
 duplique pas les règles d’audit.

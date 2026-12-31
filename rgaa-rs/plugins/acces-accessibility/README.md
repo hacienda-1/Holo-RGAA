@@ -1,5 +1,7 @@
 # Acces Accessibility
 
+> **Plugin hérité, retiré du catalogue d'installation (#996).** Holo Agency (`holo-agency`) est la seule cible de plugin active et déclare `rgaa-mcp` directement. Ces sources sont conservées pour référence ; les commandes d'installation ci-dessous ne résolvent plus ce plugin depuis le marketplace `holo-rgaa`.
+
 RGAA tooling discipline for coding agents. This plugin drives the `rgaa-mcp`
 server through a remediation loop and teaches the field mappings that silently
 return wrong answers when got wrong.

@@ -157,15 +157,9 @@ if ! jq -e '.mcpServers["rgaa-mcp"].command == "rgaa-mcp"' "$PLUGIN_ROOT/.mcp.js
   echo "❌ MCP ENGINE: '$engine_plugin' must declare the rgaa-mcp server"
   FAILURES=$((FAILURES + 1))
 fi
+# Ces plugins ne sont plus au catalogue (#996) : leurs sources restent, on les lit par chemin.
 for dependent_id in rgaa-compte acces-accessibility; do
-  source=$(jq -r --arg name "$dependent_id" \
-    '.plugins[] | select(.name == $name) | .source // empty' "$MARKETPLACE")
-  if [[ -z $source ]]; then
-    echo "❌ MCP ENGINE: marketplace plugin '$dependent_id' was not found"
-    FAILURES=$((FAILURES + 1))
-    continue
-  fi
-  dependent_root="$REPO_ROOT/${source#./}"
+  dependent_root="$REPO_ROOT/rgaa-rs/plugins/$dependent_id"
   dependent_manifest="$dependent_root/.claude-plugin/plugin.json"
   dependent_name=$(jq -r '.name' "$dependent_manifest")
   if jq -e '.mcpServers["rgaa-mcp"] != null' "$dependent_root/.mcp.json" >/dev/null 2>&1; then
@@ -383,28 +377,16 @@ else
   echo "⚠️  SKIP CLAUDE VALIDATE: the claude CLI is not on PATH"
 fi
 
-# The marketplace entry and the plugin manifest must agree on name and version,
-# or `claude plugin install` resolves a plugin whose manifest says something
-# else — and `claude plugin tag` refuses to cut a release at all.
+# Décision du 19/12 (#996) : ce plugin n'est plus un objet d'installation. Ses
+# sources restent pour référence, mais aucun catalogue ne doit le proposer.
 MARKETPLACE="$REPO_ROOT/.claude-plugin/marketplace.json"
 if [[ -f $MARKETPLACE ]] && command -v jq >/dev/null 2>&1; then
-  plugin_name=$(jq -r '.name' "$PLUGIN_ROOT/.claude-plugin/plugin.json")
-  plugin_version=$(jq -r '.version' "$PLUGIN_ROOT/.claude-plugin/plugin.json")
-  entry=$(jq -r --arg src "./${PLUGIN_ROOT#"$REPO_ROOT"/}" \
-    '.plugins[] | select(.source == $src)' "$MARKETPLACE")
-  if [[ -z $entry ]]; then
-    echo "❌ MARKETPLACE: no entry in marketplace.json points at this plugin"
+  if jq -e --arg src "./${PLUGIN_ROOT#"$REPO_ROOT"/}" '.plugins[] | select(.source == $src)' \
+      "$MARKETPLACE" >/dev/null; then
+    echo "❌ MARKETPLACE: ce plugin hérité ne doit plus figurer dans marketplace.json"
     FAILURES=$((FAILURES + 1))
   else
-    for field in name version; do
-      declare -n want="plugin_$field"
-      got=$(jq -r ".$field // empty" <<< "$entry")
-      if [[ $got != "$want" ]]; then
-        echo "❌ MARKETPLACE: entry $field is '$got' but plugin.json says '$want'"
-        FAILURES=$((FAILURES + 1))
-      fi
-    done
-    [[ $FAILURES -eq 0 ]] && echo "✅ MARKETPLACE: entry agrees with plugin.json ($plugin_name $plugin_version)"
+    echo "✅ MARKETPLACE: plugin hérité absent du catalogue d'installation"
   fi
 else
   echo "⚠️  SKIP MARKETPLACE CHECK: marketplace.json or jq missing"

@@ -47,8 +47,8 @@ name=$(jq -r '.name // empty' "$MANIFEST" 2>/dev/null)
 
 echo "— MCP server"
 MKT="$REPO_ROOT/.claude-plugin/marketplace.json"
-engine_source=$(jq -r '.plugins[] | select(.name == "rgaa-accessibility") | .source // empty' "$MKT")
-engine_root="$REPO_ROOT/${engine_source#./}"
+# Le moteur n'est plus au catalogue (#996) : on lit ses sources par chemin.
+engine_root="$REPO_ROOT/rgaa-rs/plugins/rgaa-consultant"
 engine_name=$(jq -r '.name // empty' "$engine_root/.claude-plugin/plugin.json" 2>/dev/null)
 if [[ -e "$PLUGIN_ROOT/.mcp.json" ]]; then
   fail "must not declare a second rgaa-mcp server in .mcp.json"
@@ -98,26 +98,13 @@ for dir in "${skill_dirs[@]}"; do
 done
 
 echo "— marketplace"
+# Décision du 19/12 (#996) : plugin hérité, sources conservées, hors catalogue d'installation.
 if [[ -f "$MKT" ]]; then
-  src=$(jq -r --arg n "$PLUGIN_NAME" '.plugins[] | select(.name==$n) | .source // empty' "$MKT" 2>/dev/null)
-  if [[ -z "$src" ]]; then
-    fail "marketplace.json has no entry for $PLUGIN_NAME"
+  if jq -e --arg n "$PLUGIN_NAME" '.plugins[] | select(.name==$n)' "$MKT" >/dev/null 2>&1; then
+    fail "marketplace.json ne doit plus proposer $PLUGIN_NAME"
   else
-    ok "marketplace entry present (source: $src)"
-    [[ -d "$REPO_ROOT/${src#./}" ]] && ok "marketplace source path resolves" \
-      || fail "marketplace source path does not exist: $src"
-    # Existence is not enough: an entry pointing at a *different* plugin
-    # directory would still resolve, and users installing this entry would get
-    # the wrong plugin under this name.
-    EXPECTED_SRC="./rgaa-rs/plugins/${PLUGIN_NAME}"
-    [[ "$src" == "$EXPECTED_SRC" ]] \
-      && ok "marketplace source points at this plugin" \
-      || fail "marketplace source is $src, expected $EXPECTED_SRC"
+    ok "plugin hérité absent du catalogue d'installation"
   fi
-  mkt_ver=$(jq -r --arg n "$PLUGIN_NAME" '.plugins[] | select(.name==$n) | .version // empty' "$MKT" 2>/dev/null)
-  man_ver=$(jq -r '.version // empty' "$MANIFEST" 2>/dev/null)
-  [[ "$mkt_ver" == "$man_ver" ]] && ok "marketplace version matches the manifest ($man_ver)" \
-    || fail "version drift: marketplace $mkt_ver vs manifest $man_ver"
 else
   fail "no marketplace.json at the repository root"
 fi
