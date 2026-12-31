@@ -108,7 +108,15 @@ pub struct SetAeoEnabled {
 #[serde(deny_unknown_fields)]
 pub struct ImportAeoSnapshot {
     pub compte_id: Uuid,
-    pub snapshot: rgaa_seo::aeo_geo::Snapshot,
+    pub site: String,
+    pub version_schema: u32,
+    pub observations: Vec<serde_json::Value>,
+}
+
+#[derive(Serialize)]
+struct AeoImportPayload {
+    version_schema: u32,
+    observations: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -133,19 +141,23 @@ pub async fn import_aeo_snapshot(
         rgaa_core::autorisation::Action::Collecter,
     )
     .map_err(|status| (status, "accès au compte refusé".into()))?;
-    if input.snapshot.version_schema != rgaa_seo::aeo_geo::VERSION_SCHEMA_IMPORT {
-        return Err((
+    let payload = serde_json::to_vec(&AeoImportPayload {
+        version_schema: input.version_schema,
+        observations: input.observations,
+    })
+    .map_err(|_| {
+        (
             StatusCode::UNPROCESSABLE_ENTITY,
-            "version du snapshot AEO inconnue".into(),
-        ));
-    }
-    if !input.snapshot.intact() {
-        return Err((
+            "import AEO invalide".into(),
+        )
+    })?;
+    let snapshot = rgaa_seo::aeo_geo::importer_json(&input.site, &payload).map_err(|_| {
+        (
             StatusCode::UNPROCESSABLE_ENTITY,
-            "empreinte du snapshot AEO invalide".into(),
-        ));
-    }
-    let version_schema = i32::try_from(input.snapshot.version_schema).map_err(|_| {
+            "import AEO invalide".into(),
+        )
+    })?;
+    let version_schema = i32::try_from(snapshot.version_schema).map_err(|_| {
         (
             StatusCode::UNPROCESSABLE_ENTITY,
             "version du snapshot AEO invalide".into(),
@@ -173,7 +185,7 @@ pub async fn import_aeo_snapshot(
     if !compte_exists {
         return Err((StatusCode::NOT_FOUND, "compte introuvable".into()));
     }
-    let snapshot = serde_json::to_value(&input.snapshot).map_err(|_| {
+    let snapshot_json = serde_json::to_value(&snapshot).map_err(|_| {
         (
             StatusCode::UNPROCESSABLE_ENTITY,
             "snapshot AEO invalide".into(),
@@ -181,7 +193,7 @@ pub async fn import_aeo_snapshot(
     })?;
     let contenu_sha256 = format!(
         "{:x}",
-        Sha256::digest(serde_json::to_vec(&input.snapshot).map_err(|_| {
+        Sha256::digest(serde_json::to_vec(&snapshot).map_err(|_| {
             (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "snapshot AEO invalide".into(),
@@ -194,10 +206,10 @@ pub async fn import_aeo_snapshot(
     .bind(auth.org_id)
     .bind(input.compte_id)
     .bind(version_schema)
-    .bind(&input.snapshot.site)
-    .bind(&input.snapshot.empreinte)
+    .bind(&snapshot.site)
+    .bind(&snapshot.empreinte)
     .bind(&contenu_sha256)
-    .bind(snapshot)
+    .bind(snapshot_json)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "snapshot AEO non enregistré".into()))?;
@@ -1675,15 +1687,14 @@ pub fn aeo_config_router() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn snapshot_aeo_importe_est_verrouille_par_son_empreinte() {
-        let mut snapshot = rgaa_seo::aeo_geo::importer_json(
+    fn import_aeo_conserve_les_lignes_refusees_sans_les_evaluer() {
+        let snapshot = rgaa_seo::aeo_geo::importer_json(
             "https://example.test",
-            br#"{"version_schema":1,"observations":[{"assistant":"assistant","date":"2026-12-31","prompt":"p","reponse":"r"}]}"#,
+            br#"{"version_schema":1,"observations":[{"assistant":"","date":"2026-12-31","prompt":"p","reponse":"r"}]}"#,
         )
         .expect("snapshot valide");
-        assert!(snapshot.intact());
-        snapshot.observations[0].reponse.push('!');
-        assert!(!snapshot.intact());
+        assert!(snapshot.observations.is_empty());
+        assert_eq!(snapshot.rejets.len(), 1);
     }
 
     #[test]
