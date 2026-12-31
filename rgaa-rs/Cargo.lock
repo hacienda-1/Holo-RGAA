@@ -10117,6 +10117,7 @@ dependencies = [
  "krilla",
  "rgaa-analysis",
  "rgaa-core",
+ "rgaa-linter",
  "rustybuzz",
  "schemars 1.2.3",
  "serde",
