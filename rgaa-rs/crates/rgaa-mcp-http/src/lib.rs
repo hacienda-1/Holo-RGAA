@@ -894,6 +894,11 @@ async fn jsonrpc(
                     | "reaudit"
                     | "batch_status"
                     | "batch_result"
+                    | "creer"
+                    | "lister"
+                    | "rattacher_audit"
+                    | "consigner_decision"
+                    | "journal"
             ) && authenticated.is_none()
             {
                 return (
@@ -1075,6 +1080,20 @@ fn parse_args<T: serde::de::DeserializeOwned>(_name: &str, args: Value) -> Resul
     rmcp::handler::server::tool::parse_json_object(arguments)
 }
 
+/// A dossier belongs to no client account yet, so with per-account control an
+/// identity could read or write another account's dossier: refused until it does.
+fn refuser_dossier_sous_controle_de_compte(
+    contexte: Option<&ContexteAutorisation>,
+) -> Result<(), ErrorData> {
+    if contexte.is_some() {
+        return Err(rgaa_mcp::McpFailure::policy(
+            "dossier tools are unavailable under per-account access control: a dossier is not bound to a client account yet",
+        )
+        .into_error_data());
+    }
+    Ok(())
+}
+
 async fn call_tool(
     server: &ToolServer,
     name: &str,
@@ -1184,6 +1203,37 @@ async fn call_tool(
                     None,
                 )
             })?
+        }
+        // Dossier tools (#562): `dispatch_name` strips the `dossier.` prefix.
+        "creer" => {
+            refuser_dossier_sous_controle_de_compte(contexte)?;
+            let req: rgaa_mcp::DossierCreerInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.dossier_creer(Parameters(req)).await?;
+            resp
+        }
+        "lister" => {
+            refuser_dossier_sous_controle_de_compte(contexte)?;
+            let req: rgaa_mcp::DossierListerInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.dossier_lister(Parameters(req)).await?;
+            resp
+        }
+        "rattacher_audit" => {
+            refuser_dossier_sous_controle_de_compte(contexte)?;
+            let req: rgaa_mcp::DossierRattacherInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.dossier_rattacher_audit(Parameters(req)).await?;
+            resp
+        }
+        "consigner_decision" => {
+            refuser_dossier_sous_controle_de_compte(contexte)?;
+            let req: rgaa_mcp::DossierDecisionInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.dossier_consigner_decision(Parameters(req)).await?;
+            resp
+        }
+        "journal" => {
+            refuser_dossier_sous_controle_de_compte(contexte)?;
+            let req: rgaa_mcp::DossierRefInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.dossier_journal(Parameters(req)).await?;
+            resp
         }
         "reaudit" => {
             let req: rgaa_mcp::ReauditInput = parse_args(name, arguments)?;
@@ -2518,6 +2568,18 @@ mod identity_authorization_tests {
         let mut value = serde_json::json!([{"id": "compte-a"}]);
         filtrer_liste_comptes(&mut value, &contexte);
         assert_eq!(value, serde_json::json!([]));
+    }
+
+    #[test]
+    fn dossier_tools_are_refused_under_per_account_control_only() {
+        assert!(refuser_dossier_sous_controle_de_compte(None).is_ok());
+        let contexte = contexte(vec![accord("alice", "compte-a", Role::Revue)], "alice");
+        let refus = refuser_dossier_sous_controle_de_compte(Some(&contexte)).unwrap_err();
+        assert!(
+            refus.message.starts_with("POLICY_DENIED: "),
+            "{}",
+            refus.message
+        );
     }
 
     #[test]

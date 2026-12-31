@@ -2,6 +2,7 @@ pub mod analyze;
 pub mod batch;
 pub mod compte;
 pub mod connector_context;
+pub mod dossier;
 pub mod eaa;
 #[cfg(feature = "dev-explore")]
 pub mod explore;
@@ -20,6 +21,10 @@ pub use analyze::*;
 pub use batch::{BatchRefInput, BatchRunInput};
 pub use compte::*;
 pub use connector_context::*;
+pub use dossier::{
+    DossierCreerInput, DossierDecisionInput, DossierListerInput, DossierRattacherInput,
+    DossierRefInput,
+};
 pub use eaa::*;
 #[cfg(feature = "dev-explore")]
 pub use explore::*;
