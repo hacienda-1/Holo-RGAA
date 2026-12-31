@@ -143,8 +143,8 @@ mod tests {
         let ids: Vec<&str> = registry.iter().map(|plugin| plugin.id()).collect();
         assert!(ids.contains(&"media"), "{ids:?}");
         let media = registry.get("media").expect("media plugin");
-        assert!(media.tests().contains(&"4.2"));
-        assert!(media.tests().contains(&"4.10"));
+        assert!(media.tests().iter().any(|test| test.id() == "4.2"));
+        assert!(media.tests().iter().any(|test| test.id() == "4.10"));
         let names: Vec<&str> = media.models().iter().map(|model| model.nom).collect();
         assert_eq!(names, vec!["silero_vad.onnx", "ggml-small.bin"]);
         assert!(media.models().iter().all(|model| model.licence == "MIT"));
