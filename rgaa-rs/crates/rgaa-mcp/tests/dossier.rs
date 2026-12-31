@@ -171,7 +171,8 @@ async fn a_decision_without_reason_or_with_a_secret_is_refused_and_leaves_no_eve
     let no_reason = server
         .dossier_consigner_decision(Parameters(decision("  ", None)(&id)))
         .await
-        .expect_err("a decision needs a justification");
+        .err()
+        .expect("a decision needs a justification");
     assert!(
         no_reason.message.starts_with("INVALID_INPUT: "),
         "{}",
@@ -183,7 +184,8 @@ async fn a_decision_without_reason_or_with_a_secret_is_refused_and_leaves_no_eve
             Some(json!({"session_cookie": "abc"})),
         )(&id)))
         .await
-        .expect_err("a secret never reaches the journal");
+        .err()
+        .expect("a secret never reaches the journal");
     assert!(
         secret.message.starts_with("INVALID_INPUT: "),
         "{}",
@@ -208,7 +210,8 @@ async fn unknown_dossier_or_audit_is_refused_and_other_backends_say_local_only()
             dossier_id: "absent".into(),
         }))
         .await
-        .expect_err("unknown dossier");
+        .err()
+        .expect("unknown dossier");
     assert!(
         missing.message.starts_with("INVALID_INPUT: ") && missing.message.contains("not found"),
         "{}",
@@ -225,7 +228,8 @@ async fn unknown_dossier_or_audit_is_refused_and_other_backends_say_local_only()
             source: None,
         }))
         .await
-        .expect_err("unknown audit");
+        .err()
+        .expect("unknown audit");
     assert!(
         unknown_audit.message.contains("not found"),
         "{}",
@@ -236,7 +240,8 @@ async fn unknown_dossier_or_audit_is_refused_and_other_backends_say_local_only()
     let refused = without
         .dossier_creer(Parameters(creer()))
         .await
-        .expect_err("no dossier outside the Local store");
+        .err()
+        .expect("no dossier outside the Local store");
     assert!(
         refused.message.contains("stockage Local"),
         "{}",
