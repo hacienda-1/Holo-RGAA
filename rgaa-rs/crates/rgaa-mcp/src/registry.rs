@@ -31,6 +31,7 @@ pub enum Availability {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CapabilityProfile {
     /// Core audit and catalogue tools.
+    #[default]
     Minimal,
     /// Accessibility and EAA tools.
     A11y,
@@ -39,7 +40,6 @@ pub enum CapabilityProfile {
     /// Account and connector tools.
     Account,
     /// Every registered tool, including `explore` when compiled in.
-    #[default]
     Developer,
 }
 

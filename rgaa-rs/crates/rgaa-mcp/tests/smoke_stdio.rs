@@ -11,11 +11,21 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 #[test]
+fn stdio_defaults_to_minimal() {
+    smoke(None);
+}
+
+#[test]
 fn stdio_install_list_audit_result_then_auth_error() {
+    smoke(Some("developer"));
+}
+
+fn smoke(profile: Option<&str>) {
     let home = tempfile::tempdir().expect("tempdir");
     let mut child = Command::new(env!("CARGO_BIN_EXE_rgaa-mcp"))
         // Environnement vide : ni clé de licence, ni clé LLM, ni configuration de l'hôte.
         .env_clear()
+        .envs(profile.map(|name| ("RGAA_MCP_PROFILE", name)))
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path())
@@ -75,6 +85,22 @@ fn stdio_install_list_audit_result_then_auth_error() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
+    if profile.is_none() {
+        assert!(names.contains(&"catalog.search"), "{names:?}");
+        assert!(!names.contains(&"a11y.lint_static"), "{names:?}");
+        let refused = call(
+            &mut stdin,
+            3,
+            "tools/call",
+            json!({"name": "a11y.lint_static", "arguments": {
+                "sources": [{"path": "index.html", "content": "<img>"}]}}),
+        );
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+        drop(stdin);
+        let _ = child.kill();
+        let _ = child.wait();
+        return;
+    }
     for expected in ["a11y.lint_static", "a11y.analyze"] {
         assert!(names.contains(&expected), "{expected} absent de {names:?}");
     }

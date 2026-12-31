@@ -24,7 +24,7 @@ ci-dessous, à exécuter par un humain sur un vrai client graphique),
 | Aucun client MCP (livrable) | tout OS | client final | rapport HTML / PDF et paquet de preuves livrés par l'agence | fichier | aucune (diffusion par l'agence) | tests de `rgaa-report` (CI) | automatisé |
 
 `smoke_stdio` est `rgaa-rs/crates/rgaa-mcp/tests/smoke_stdio.rs` : le binaire
-`rgaa-mcp` réel, démarré sans licence ni secret, répond à `initialize`, liste
+`rgaa-mcp` réel, démarré sans licence ni secret avec le profil `developer`, répond à `initialize`, liste
 ses outils, exécute un audit statique (`a11y.lint_static`), rend un résultat,
 puis refuse `a11y.analyze` avec l'erreur JSON-RPC de licence `-32002`.
 `scripts/smoke-mcpb.py` rejoue le même parcours après installation de chaque
@@ -48,13 +48,17 @@ CLI, l'extension IDE et l'application desktop partagent ce fichier.
 
 ## Personas
 
+En stdio et en HTTP, le profil par défaut est `minimal`. Pour retrouver le
+catalogue précédent, définir `RGAA_MCP_PROFILE=developer` ou passer
+`--profile developer` à `rgaa mcp-server` ou `rgaa-mcp-http`.
+
 ### Agence
 
 Une agence audite les sites de ses comptes clients et leur livre rapports et
 briefs. Elle installe Holo Agency sur le poste de ses consultants (Claude
 Desktop via `.mcpb`, ou Claude Code / Codex via le plugin), avec une licence
 d'agence et sa propre clé de fournisseur LLM. Profil d'outils conseillé :
-`RGAA_MCP_PROFILE=account` pour le suivi des comptes, `developer` (défaut)
+`RGAA_MCP_PROFILE=account` pour le suivi des comptes, `RGAA_MCP_PROFILE=developer`
 pour tout le reste.
 
 ### Auditeur
@@ -96,6 +100,10 @@ signature de code) n'est pas posée : elle demande un certificat que le projet
 ne détient pas. Claude Desktop affiche donc l'extension comme non signée.
 
 ## Procédures de validation manuelle
+
+Pour les essais d’audit statique, démarrer le serveur avec
+`RGAA_MCP_PROFILE=developer`. Avec le profil par défaut, vérifier que
+`catalog.search` est visible et que `a11y.lint_static` est absent.
 
 Chaque procédure se consigne avec la date, la version du client, l'OS, la
 version du paquet et le résultat de chaque étape.

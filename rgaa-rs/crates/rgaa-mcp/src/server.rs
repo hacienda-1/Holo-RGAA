@@ -1824,7 +1824,8 @@ impl ToolServer {
             // with a metering gate through `with_license`.
             license: Arc::clone(&license),
             group_gate: Arc::new(LicenseGroups::new(Arc::clone(&license))),
-            capability_profile: crate::registry::CapabilityProfile::default(),
+            // Embedded callers keep the full registry. Production entry points select a profile.
+            capability_profile: crate::registry::CapabilityProfile::Developer,
             seo_import_provider: Arc::new(crate::tools::seo::NoSeoImports),
         }
     }

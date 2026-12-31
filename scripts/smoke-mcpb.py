@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory() as directory:
     env = os.environ.copy()
     # Sans licence ni configuration de l'hôte : le refus de licence doit arriver.
     env.pop("RGAA_LICENSE_KEY", None)
+    env["RGAA_MCP_PROFILE"] = "developer"  # lint_static est hors du profil minimal.
     env.update(HOME=directory, XDG_CONFIG_HOME=directory, APPDATA=directory)
     for key, value in config["env"].items():
         for name, field in manifest["user_config"].items():

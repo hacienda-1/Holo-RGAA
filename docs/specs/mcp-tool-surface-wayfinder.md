@@ -68,7 +68,9 @@ Les profils spécialisés ajoutent uniquement leurs outils métier. La cible est
 
 ## Profils implémentés (MCP-03)
 
-`ToolServer::with_capability_profile` sélectionne `minimal`, `a11y`, `seo`, `account` ou `developer`; le binaire stdio `rgaa-mcp` lit `RGAA_MCP_PROFILE` ; `rgaa mcp-server` et `rgaa-mcp-http` (HTTP ou `--stdio`) acceptent aussi `--profile` (défaut `developer`, valeur inconnue refusée au démarrage). Le défaut préserve les intégrations existantes; les serveurs de production peuvent choisir explicitement leur profil. Chaque filtre s'applique à la découverte et au dispatch MCP, y compris HTTP, avant le contrôle de groupe/licence. `minimal` expose cinq outils d'audit et de lecture RGAA, plus les trois outils `audit.batch_run`, `audit.batch_status` et `audit.batch_result` (MCP-04, #1038), soit huit outils, la cible. `a11y.get_test_methodology` est un outil de référence : il reste disponible dans les profils `a11y` et `developer`, pas dans `minimal`. `catalog.search` (MCP-05) pourra rejoindre ce profil dans son ticket.
+En production, stdio et HTTP utilisent `minimal` par défaut (#1034). Pour retrouver le catalogue précédent, définir `RGAA_MCP_PROFILE=developer`. Les commandes `rgaa mcp-server` et `rgaa-mcp-http` (HTTP ou `--stdio`) acceptent aussi `--profile developer`. Une valeur inconnue empêche le démarrage. Les constructeurs Rust de `ToolServer` conservent le catalogue complet pour les intégrations embarquées.
+
+Les profils `minimal`, `a11y`, `seo`, `account` et `developer` filtrent la découverte et les appels avant le contrôle de groupe et de licence. Les huit outils de `minimal` gardent leurs noms publics : `a11y.analyze`, `a11y.audit_url`, `a11y.get_audit_result`, `a11y.list_audits`, `catalog.search`, `audit.batch_run`, `audit.batch_status` et `audit.batch_result`.
 
 ## Hors périmètre
 
