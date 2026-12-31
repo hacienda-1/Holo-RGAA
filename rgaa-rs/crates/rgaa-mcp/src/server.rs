@@ -1,3 +1,4 @@
+use crate::tool_packs::{ToolPack, resolve as resolve_tool_packs};
 use crate::tools::*;
 use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
 use schemars::JsonSchema;
@@ -1660,6 +1661,8 @@ pub struct ToolServer {
     group_gate: Arc<dyn GroupGate>,
     capability_profile: crate::registry::CapabilityProfile,
     seo_import_provider: Arc<dyn crate::tools::seo::SeoImportProvider>,
+    /// Enabled tool packs (from RGAA_TOOL_PACKS). Empty = all packs.
+    tool_packs: Vec<ToolPack>,
 }
 
 impl ToolServer {
@@ -1809,6 +1812,9 @@ impl ToolServer {
             false,
             crate::license::upgrade_url_from_env(),
         ));
+        // Resolve tool packs from RGAA_TOOL_PACKS env var.
+        let tool_packs = resolve_tool_packs(std::env::var(crate::TOOL_PACKS_ENV).ok().as_deref())
+            .unwrap_or_else(|_| ToolPack::ALL.to_vec());
         Self {
             analyze_service: analyze,
             remediation_service: remediation,
@@ -1828,7 +1834,14 @@ impl ToolServer {
             // Embedded callers keep the full registry. Production entry points select a profile.
             capability_profile: crate::registry::CapabilityProfile::Developer,
             seo_import_provider: Arc::new(crate::tools::seo::NoSeoImports),
+            tool_packs,
         }
+    }
+
+    /// Override the enabled tool packs (normally resolved from RGAA_TOOL_PACKS at startup).
+    pub fn with_tool_packs(mut self, packs: Vec<ToolPack>) -> Self {
+        self.tool_packs = packs;
+        self
     }
 
     /// Replaces the licence gate every tool call is checked against.
@@ -1862,6 +1875,54 @@ impl ToolServer {
             self.capability_profile == crate::registry::CapabilityProfile::Developer,
             |entry| self.capability_profile.includes(entry),
         )
+    }
+
+    /// Returns the tool pack for a canonical tool name, if any.
+    /// Tools not in any pack (e.g., exempt tools) return None.
+    fn tool_pack(&self, name: &str) -> Option<ToolPack> {
+        let canonical = crate::registry::canonical_for_alias(name).unwrap_or(name);
+        let entry = crate::registry::entry(canonical)?;
+        match entry.group {
+            "a11y" => {
+                // Core a11y tools are in Core pack; rest in A11y pack
+                if matches!(
+                    entry.name,
+                    "a11y.analyze"
+                        | "a11y.audit_url"
+                        | "audit.batch_run"
+                        | "audit.batch_status"
+                        | "audit.batch_result"
+                        | "a11y.get_audit_result"
+                        | "a11y.list_audits"
+                ) {
+                    Some(ToolPack::Core)
+                } else {
+                    Some(ToolPack::A11y)
+                }
+            }
+            "seo" => Some(ToolPack::Seo),
+            "eaa" => Some(ToolPack::Eaa),
+            "compte" | "research" => {
+                if matches!(entry.name, "compte_proposer_recherche" | "compte_demander_validation") {
+                    Some(ToolPack::Research)
+                } else {
+                    Some(ToolPack::Account)
+                }
+            }
+            "depot" => Some(ToolPack::A11y), // depot tools are part of a11y surface
+            _ => None,
+        }
+    }
+
+    /// Whether the tool is included in the enabled tool packs.
+    /// If no packs are configured (empty), all packs are enabled.
+    fn tool_in_enabled_pack(&self, name: &str) -> bool {
+        if self.tool_packs.is_empty() {
+            return true; // No packs configured = all enabled
+        }
+        self.tool_pack(name)
+            .map(|pack| self.tool_packs.contains(&pack))
+            .unwrap_or(true) // Tools without a pack (exempt) are always allowed
     }
 
     /// The refusal both transports return for a tool outside this server's profile (#1049).
@@ -1950,13 +2011,14 @@ impl ToolServer {
     }
 
     /// The canonical MCP tools (with their registered schemas), minus those whose
-    /// group is not enabled. Legacy aliases are excluded by construction (#1035).
+    /// group is not enabled, whose pack is not enabled, or which are legacy aliases.
     pub fn available_tools(&self) -> Vec<rmcp::model::Tool> {
         let router = Self::tool_router();
         crate::registry::TOOLS
             .iter()
             .filter(|entry| self.capability_profile.includes(entry))
             .filter(|entry| entry.is_available(self.group_gate.as_ref()))
+            .filter(|entry| self.tool_in_enabled_pack(entry.name))
             .filter_map(|entry| entry.route_in(&router))
             .collect()
     }
@@ -3040,6 +3102,13 @@ impl ServerHandler for ToolServer {
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
         self.profile_refusal(request.name.as_ref())?;
+        // Also check tool pack enablement.
+        if !self.tool_in_enabled_pack(request.name.as_ref()) {
+            return Err(ErrorData::invalid_params(
+                format!("tool is not available in the configured tool packs: {}", request.name),
+                None,
+            ));
+        }
         let router = Self::tool_router();
         // Same wording as the HTTP dispatch's fallback arm (rmcp says "tool not found").
         if !router.has_route(request.name.as_ref()) {
@@ -3070,6 +3139,9 @@ impl ServerHandler for ToolServer {
 
     fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
         if !self.allows_tool(name) {
+            return None;
+        }
+        if !self.tool_in_enabled_pack(name) {
             return None;
         }
         match gating_group(name) {

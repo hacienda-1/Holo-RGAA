@@ -11,6 +11,7 @@ pub mod capture;
 /// CIEDE2000, alpha composition).
 pub mod color;
 pub mod error;
+pub mod holdout;
 pub mod models;
 pub mod plugin;
 pub mod registry;
@@ -29,6 +30,10 @@ pub use plugin::{echo_plugin, EchoPlugin};
 pub use plugin::{AnalysisPlugin, ECHO_TEST, ECHO_VERSION};
 pub use registry::{Registry, RegistryBuilder};
 pub use rgaa_core::QualifiedId;
+pub use holdout::{
+    Baseline, HoldoutConfig, HoldoutReport, LabeledPageResult, Mae, ProbeValidation, validate_all_probes,
+    validate_probe,
+};
 pub use types::{
     Artefact, Indice, ModelInfo, ModelSpec, PluginInfo, PluginKind, PluginOptions, Portee, Preuve,
     Rect, Subject,

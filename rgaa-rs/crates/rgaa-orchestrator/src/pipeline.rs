@@ -254,6 +254,7 @@ pub fn assemble_page_audit(
     na_map: &HashMap<&'static str, bool>,
     duration_ms: u64,
     audit_type: AuditType,
+    config: &CrawlConfig,
 ) -> AuditResult {
     assemble_page_audit_with_missing_proofs(
         url,
@@ -263,6 +264,7 @@ pub fn assemble_page_audit(
         duration_ms,
         audit_type,
         &crate::analysis_plugins::ResultatPlugins::default(),
+        config,
     )
 }
 
@@ -278,6 +280,7 @@ pub fn assemble_page_audit_with_missing_proofs(
     duration_ms: u64,
     audit_type: AuditType,
     plugins: &crate::analysis_plugins::ResultatPlugins,
+    config: &CrawlConfig,
 ) -> AuditResult {
     // Only the criteria in the requested scope are audited. An out-of-scope
     // candidate is evidence produced for a criterion nobody asked about; it
@@ -553,7 +556,7 @@ pub fn assemble_page_audit_with_missing_proofs(
         crawl_depth: 0,
     };
 
-    assemble_site_audit(url, vec![page], duration_ms, audit_type)
+    assemble_site_audit(url, vec![page], duration_ms, audit_type, config)
 }
 
 /// Aggregate assembled page results into the persisted site audit shape.
@@ -566,6 +569,7 @@ pub fn assemble_site_audit(
     all_pages: Vec<PageResult>,
     duration_ms: u64,
     audit_type: AuditType,
+    config: &CrawlConfig,
 ) -> AuditResult {
     // The scope is enforced at the aggregation boundary too: a caller that
     // hands us an unfiltered page must not be able to inflate the rate with
@@ -626,6 +630,9 @@ pub fn assemble_site_audit(
         "Audit finished"
     );
 
+    // Load enrichment context from config.context_path if provided.
+    let context = config.context_path.as_deref().map(rgaa_core::load);
+
     AuditResult {
         echantillon_propose: Vec::new(),
         cost: None,
@@ -651,6 +658,7 @@ pub fn assemble_site_audit(
         audit_type,
         domain_observations: Vec::new(),
         preuves_plugins: Vec::new(),
+        context,
     }
 }
 
@@ -2039,6 +2047,7 @@ async fn audit_discovered_urls(
         all_pages,
         start.elapsed().as_millis() as u64,
         audit_type,
+        config,
     );
     audit.navigateur_audit = navigateur_audit;
     audit.preuves_plugins = preuves_plugins;
@@ -2118,6 +2127,7 @@ fn seo_only_audit(
         audit_type,
         domain_observations,
         preuves_plugins: Vec::new(),
+        context: None,
     }
 }
 
@@ -4459,6 +4469,7 @@ async fn audit_one(
         start.elapsed().as_millis() as u64,
         audit_type,
         &plugins,
+        &config,
     );
     result.audit_id = audit_id;
     result.preuves_plugins = plugins.preuves;
@@ -5670,6 +5681,7 @@ mod routing_tests {
             &HashMap::new(),
             0,
             AuditType::Complet,
+            &CrawlConfig::default(),
         );
         let manquante = crate::analysis_plugins::PreuveManquante {
             plugin: "images".into(),
@@ -5687,6 +5699,7 @@ mod routing_tests {
                 preuves: Vec::new(),
                 manquantes: vec![manquante],
             },
+            &CrawlConfig::default(),
         );
 
         let statut = |audit: &AuditResult| {
@@ -5730,6 +5743,7 @@ mod routing_tests {
             &HashMap::new(),
             0,
             AuditType::Complet,
+            &CrawlConfig::default(),
         );
 
         for row in &audit.pages[0].criteria {
@@ -5875,6 +5889,7 @@ mod routing_tests {
                     &HashMap::new(),
                     0,
                     AuditType::Complet,
+                    &CrawlConfig::default(),
                 );
                 let ids: Vec<&str> = audit.pages[0]
                     .criteria
@@ -5920,6 +5935,7 @@ mod routing_tests {
             &HashMap::new(),
             0,
             AuditType::Complet,
+            &CrawlConfig::default(),
         );
         let mut checked = 0;
         for result in &audit.pages[0].criteria {
@@ -5955,6 +5971,7 @@ mod routing_tests {
             &HashMap::new(),
             0,
             AuditType::Complet,
+            &CrawlConfig::default(),
         );
         let mut checked = 0;
         for result in &audit.pages[0].criteria {
@@ -5997,6 +6014,7 @@ mod routing_tests {
             &HashMap::new(),
             0,
             rgaa_core::AuditType::Rapide,
+            &CrawlConfig::default(),
         );
 
         assert_eq!(audit.audit_type, rgaa_core::AuditType::Rapide);
@@ -6028,6 +6046,7 @@ mod routing_tests {
             &HashMap::new(),
             0,
             rgaa_core::AuditType::Complet,
+            &CrawlConfig::default(),
         );
         let rows = audit.pages[0].criteria.iter().chain(&audit.site_criteria);
         let mut checked = 0;
@@ -6077,6 +6096,7 @@ mod routing_tests {
                 &HashMap::new(),
                 0,
                 scope,
+                &CrawlConfig::default(),
             );
             assert_eq!(audit.total_criteria, expected);
             // Site-level criteria are lifted out of the page into `site_criteria`.

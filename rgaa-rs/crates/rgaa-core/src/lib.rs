@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod checkpoints;
 pub mod citations;
 pub mod completion;
+pub mod context_seam;
 pub mod criteria;
 pub mod domain_observation;
 pub mod eaa;
@@ -48,6 +49,10 @@ pub use citations::Citation;
 pub use completion::{
     CompletionParams, LlmProvenance, ReasoningEffort, ResponseFormat, DEFAULT_MAX_TOKENS,
     DEFAULT_TEMPERATURE,
+};
+pub use context_seam::{
+    Context, ContextStatus, CompetitorScore, PlatformQuirk, BrowserVersion,
+    RGAA_CONTEXT_SCHEMA, MAX_RIVAL_SCORES, load,
 };
 pub use criteria::{Criterion, RgaaCriteria};
 pub use domain_observation::detail_sha256 as domain_observation_detail_sha256;

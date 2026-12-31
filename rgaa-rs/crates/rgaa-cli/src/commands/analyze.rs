@@ -51,6 +51,11 @@ pub struct AnalyzeArgs {
         help = "Analysis plugins to run on every page, e.g. contrast,images (see `rgaa plugins list`); their proofs go into the audit, never a verdict"
     )]
     pub plugins: Vec<String>,
+    #[clap(
+        long = "context-path",
+        help = "Path to RGAA context file (rgaa.context/v1) written by an external MCP server; competitor scores, platform quirks, browser versions are attached to the audit result"
+    )]
+    pub context_path: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -115,6 +120,7 @@ pub async fn run(args: AnalyzeArgs) -> Result<i32, CliError> {
         &config,
         args.audit_type.into(),
         args.domains.into_iter().map(Into::into).collect(),
+        args.context_path,
     )?;
     rgaa_orchestrator::analysis_plugins::verifier_demandes(&args.plugins)
         .map_err(CliError::invalid_input)?;
@@ -400,12 +406,16 @@ pub(crate) fn crawl_config(
     _config: &Config,
     audit_type: AuditType,
     domains: Vec<AuditDomain>,
+    context_path: Option<std::path::PathBuf>,
 ) -> Result<CrawlConfig, CliError> {
     let mut crawl_config = CrawlConfig {
         audit_type,
         domains,
         ..CrawlConfig::default()
     };
+    if let Some(path) = context_path {
+        crawl_config.context_path = Some(path.to_string_lossy().to_string());
+    }
     if let Some(max_pages) = std::env::var("RGAA_MAX_PAGES")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
@@ -458,7 +468,7 @@ mod tests {
             (AuditTypeArg::Complementaire, AuditType::Complementaire),
             (AuditTypeArg::Complet, AuditType::Complet),
         ] {
-            let crawl = crawl_config(&config, arg.into(), vec![AuditDomain::A11y]).unwrap();
+            let crawl = crawl_config(&config, arg.into(), vec![AuditDomain::A11y], None).unwrap();
             assert_eq!(crawl.audit_type, expected);
         }
     }

@@ -9756,6 +9756,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-convergence"
+version = "0.1.0"
+dependencies = [
+ "rgaa-core",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "rgaa-core"
 version = "0.1.0"
 dependencies = [
@@ -10322,6 +10332,15 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "winapi",
+]
+
+[[package]]
+name = "rgaa-uncertainty"
+version = "0.1.0"
+dependencies = [
+ "rgaa-core",
+ "schemars 1.2.3",
+ "serde",
 ]
 
 [[package]]

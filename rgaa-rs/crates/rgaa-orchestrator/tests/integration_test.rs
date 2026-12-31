@@ -1,6 +1,6 @@
 use rgaa_core::{
-    AuditResult, AuditType, Classification, CriterionResult, CriterionStatus, PageResult,
-    ReviewEvent, RgaaCriteria,
+    AuditResult, AuditType, Classification, CriterionResult, CriterionStatus, CrawlConfig,
+    PageResult, ReviewEvent, RgaaCriteria,
 };
 
 fn mock_criterion_result(criterion_id: &str, status: CriterionStatus) -> CriterionResult {
@@ -176,6 +176,7 @@ fn build_audit_result(criteria: Vec<CriterionResult>) -> AuditResult {
         audit_type: rgaa_core::AuditType::Complet,
         domain_observations: Vec::new(),
         preuves_plugins: Vec::new(),
+        context: None,
     }
 }
 
@@ -788,6 +789,7 @@ mod integration_test {
                 vec![page("https://example.com/a"), page("https://example.com/b")],
                 0,
                 AuditType::Complet,
+                &CrawlConfig::default(),
             );
             assert!(audit
                 .pages

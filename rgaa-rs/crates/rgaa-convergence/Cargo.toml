@@ -1,0 +1,14 @@
+[package]
+name = "rgaa-convergence"
+description = "LLM convergence gate for IA_ASSISTE verdicts (adapted from Analyza F5)"
+license = "MIT"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rgaa-core = { path = "../rgaa-core" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full"] }

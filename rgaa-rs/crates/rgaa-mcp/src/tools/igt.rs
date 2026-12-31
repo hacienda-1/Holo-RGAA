@@ -126,6 +126,9 @@ pub struct AuditResultDto {
     /// Page sample proposed by the pipeline; decide it with `a11y.valider_echantillon`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub echantillon_propose: Vec<rgaa_core::PageProposee>,
+    /// Enrichment context loaded from CrawlConfig::context_path (if provided).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<rgaa_core::ContextStatus>,
 }
 
 impl From<AuditResult> for AuditResultDto {
@@ -142,6 +145,7 @@ impl From<AuditResult> for AuditResultDto {
             duration_ms: result.duration_ms,
             domain_observations: result.domain_observations,
             echantillon_propose: result.echantillon_propose,
+            context: result.context,
         }
     }
 }

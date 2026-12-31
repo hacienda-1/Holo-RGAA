@@ -5,7 +5,7 @@
 //! The status expectations come from Ara's documented rule ("NC if NC on one
 //! page, C if C or NA everywhere with at least one C"), not from the code.
 
-use rgaa_core::{AuditType, CriterionStatus};
+use rgaa_core::{AuditType, CriterionStatus, CrawlConfig};
 use rgaa_core::{Classification, CriterionResult, PageResult, Violation, ViolationTarget};
 use rgaa_orchestrator::assemble_site_audit;
 use rgaa_orchestrator::transverse::{
@@ -599,7 +599,13 @@ fn the_transverse_page_is_a_regular_page_in_the_audit_result() {
         page_with_fail("a", "image-alt"),
         page_with_fail("b", "image-alt"),
     ];
-    let audit = assemble_site_audit("https://example.test".into(), pages, 0, AuditType::Complet);
+    let audit = assemble_site_audit(
+        "https://example.test".into(),
+        pages,
+        0,
+        AuditType::Complet,
+        &CrawlConfig::default(),
+    );
     assert_eq!(
         audit.pages.len(),
         2,

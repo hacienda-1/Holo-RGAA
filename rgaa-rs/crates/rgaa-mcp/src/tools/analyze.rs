@@ -42,6 +42,11 @@ pub struct CrawlConfigInput {
     /// their proofs are stored with the audit and never set a status.
     #[serde(default)]
     pub plugins: Vec<String>,
+    /// Optional path to an RGAA context file (`rgaa.context/v1`) written by an
+    /// external MCP server. When provided, the context is loaded and attached
+    /// to the audit result as `AuditResult::context`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_path: Option<String>,
 }
 
 impl Default for CrawlConfigInput {
@@ -54,6 +59,7 @@ impl Default for CrawlConfigInput {
             audit_type: AuditType::Complet,
             domains: default_domains(),
             plugins: Vec::new(),
+            context_path: None,
         }
     }
 }
@@ -68,6 +74,7 @@ impl From<CrawlConfigInput> for CrawlConfig {
             audit_type: input.audit_type,
             domains: input.domains,
             plugins: input.plugins,
+            context_path: input.context_path,
         }
     }
 }
@@ -184,6 +191,9 @@ pub struct AuditUrlResult {
     pub stored: bool,
     /// Why the result was not saved; `null` when `stored` is `true`.
     pub storage_error: Option<String>,
+    /// Enrichment context loaded from CrawlConfig::context_path (if provided).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<rgaa_core::ContextStatus>,
 }
 
 impl From<rgaa_core::AuditResult> for AuditUrlResult {
@@ -199,6 +209,7 @@ impl From<rgaa_core::AuditResult> for AuditUrlResult {
             sampled_page_urls,
             stored: false,
             storage_error: None,
+            context: result.context,
         }
     }
 }

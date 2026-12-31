@@ -38,7 +38,7 @@ plugins-all = [
 async-trait = "0.1"
 indexmap = { workspace = true }
 palette = "0.7.7"
-rgaa-core = { path = "../rgaa-core" }
+rgaa-core = { path = "../rgaa-core", features = ["schemars"] }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

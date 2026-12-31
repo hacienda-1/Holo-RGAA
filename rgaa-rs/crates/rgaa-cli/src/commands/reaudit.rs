@@ -42,6 +42,7 @@ pub async fn run(args: ReauditArgs) -> Result<i32, CliError> {
         &config,
         initial.config.audit_type,
         vec![rgaa_core::AuditDomain::A11y],
+        None,
     )?;
     crawl_config.max_pages = crawl_config.max_pages.max(pages.len());
     let result = Orchestrator::new()

@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/rgaa-core",
+    "crates/rgaa-uncertainty",
     "crates/rgaa-audit-delivrabilite",
     "crates/rgaa-analysis",
     "crates/rgaa-sidecar-screenreader",
@@ -61,6 +62,7 @@ members = [
     "crates/rgaa-seo",
     "crates/rgaa-robots",
     "crates/rgaa-config-collector",
+    "crates/rgaa-convergence",
 ]
 
 [workspace.package]

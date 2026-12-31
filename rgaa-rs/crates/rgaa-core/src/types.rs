@@ -544,6 +544,11 @@ pub struct AuditResult {
     /// separate, append-only review decision: see [`crate::echantillon_retenu`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub echantillon_propose: Vec<crate::PageProposee>,
+    /// Enrichment context loaded from `CrawlConfig::context_path` (if provided).
+    /// Contains competitor scores, platform quirks, browser versions, and caveats.
+    /// Absent when no context path was provided or loading was rejected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<crate::ContextStatus>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
@@ -639,6 +644,11 @@ pub struct CrawlConfig {
     /// P-00 analysis plugins to run on every page; empty keeps the audit unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plugins: Vec<String>,
+    /// Optional path to an RGAA context file (`rgaa.context/v1`) written by an
+    /// external MCP server. When provided, the context is loaded and attached
+    /// to the audit result as `AuditResult::context`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_path: Option<String>,
 }
 
 fn default_audit_domains() -> Vec<AuditDomain> {
@@ -655,6 +665,7 @@ impl Default for CrawlConfig {
             audit_type: AuditType::Complet,
             domains: default_audit_domains(),
             plugins: Vec::new(),
+            context_path: None,
         }
     }
 }
