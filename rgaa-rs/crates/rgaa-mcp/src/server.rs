@@ -2559,15 +2559,15 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
-                    name = "dossier.noter_decision",
+                    name = "dossier.noter_arbitrage",
                     description = "Record a HUMAN decision in a dossier's append-only journal. `declared_actor`, `reason` and `evidence_ref` are all required: a model never records a decision on a person's behalf, and a decision without evidence is refused. `declared_actor` is free text declared by the caller, not an authenticated identity. A `detail` key naming a cookie or session secret is refused. Local storage only for now."
                 )]
-                pub async fn dossier_noter_decision(
+                pub async fn dossier_noter_arbitrage(
                     &self,
                     request: rmcp::handler::server::wrapper::Parameters<DossierDecisionInput>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
-                    self.admit("dossier.noter_decision")?;
-                    dossier_op(self.storage_service.as_ref(), crate::tools::dossier::noter_decision(request.0)).await
+                    self.admit("dossier.noter_arbitrage")?;
+                    dossier_op(self.storage_service.as_ref(), crate::tools::dossier::noter_arbitrage(request.0)).await
                 }
 
                 #[tool(

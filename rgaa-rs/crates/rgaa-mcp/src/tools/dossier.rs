@@ -57,7 +57,7 @@ pub struct DossierRattacherInput {
     pub source: Option<String>,
 }
 
-/// Entrée de `dossier.noter_decision` : les quatre premiers champs sont
+/// Entrée de `dossier.noter_arbitrage` : les quatre premiers champs sont
 /// obligatoires, un modèle n'enregistre jamais une décision à la place d'une personne.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct DossierDecisionInput {
@@ -115,7 +115,7 @@ pub fn rattacher_audit(input: DossierRattacherInput) -> LocalStoreOp {
     })
 }
 
-pub fn noter_decision(input: DossierDecisionInput) -> LocalStoreOp {
+pub fn noter_arbitrage(input: DossierDecisionInput) -> LocalStoreOp {
     Box::new(move |store| {
         // By `seq`, not "the last event": another caller may have appended since.
         let seq = store.record_decision(

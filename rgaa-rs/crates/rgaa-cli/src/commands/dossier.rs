@@ -127,7 +127,7 @@ pub fn executer(store: &Storage, command: DossierCommand) -> Result<Value, CliEr
                 .map(|raw| serde_json::from_str(&raw))
                 .transpose()
                 .map_err(|error| CliError::invalid_input(format!("--detail invalide : {error}")))?;
-            dossier::noter_decision(dossier::DossierDecisionInput {
+            dossier::noter_arbitrage(dossier::DossierDecisionInput {
                 dossier_id,
                 declared_actor,
                 reason,
