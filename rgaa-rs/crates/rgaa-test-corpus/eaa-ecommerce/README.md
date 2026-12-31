@@ -16,6 +16,9 @@ remain blocked for the draft profile. It does not measure profile recall.
 The manifest references every profile requirement at least once. Inventory and
 seller-information samples are explicitly marked for human review; they are
 not automated findings or conformity evidence.
+`product-inventory.json` uses the dossier's versioned artifact schema and links
+the declared synthetic storefront to the relevant profile requirement while
+leaving applicability to be established through human review.
 
 The observations describe deliberately seeded defects and evidence inventory
 states. They do not represent a real operator, product, transaction, or legal

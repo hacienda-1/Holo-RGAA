@@ -10,8 +10,8 @@ use rgaa_core::{EaaProfile, QualifiedId};
 use rgaa_obscura::{EvidenceStore, ObscuraError};
 use rgaa_report::eaa::{
     conclusion_du_dossier, render_eaa_dossier_html, AnnexVInformation, EaaApplicabilityDecision,
-    EaaDocumentObservation, EaaDossier, EaaMeasurement, EaaPublicInformation, EaaReadinessGate,
-    EaaRequirementRecord, EaaRetentionPolicy,
+    EaaArtifactInventory, EaaDocumentObservation, EaaDossier, EaaMeasurement, EaaPublicInformation,
+    EaaReadinessGate, EaaRequirementRecord, EaaRetentionPolicy,
 };
 use rgaa_spider::PageSummary;
 use thiserror::Error;
@@ -37,6 +37,7 @@ pub struct EaaDossierContext {
     pub annex_v_information: Vec<AnnexVInformation>,
     pub public_information: Vec<EaaPublicInformation>,
     pub document_observations: Vec<EaaDocumentObservation>,
+    pub artifact_inventory: EaaArtifactInventory,
     pub sampled_pages: Vec<PageSummary>,
     pub retention_policies: Vec<EaaRetentionPolicy>,
 }
@@ -173,6 +174,9 @@ fn dossier_evidence(dossier: &EaaDossier) -> Vec<&str> {
             out.extend(exception.evidence.iter().map(String::as_str));
         }
     }
+    for artifact in &dossier.artifact_inventory.artifacts {
+        out.extend(artifact.evidence.iter().map(String::as_str));
+    }
     out
 }
 
@@ -263,6 +267,7 @@ where
         annex_v_information: context.annex_v_information,
         public_information: context.public_information,
         document_observations: context.document_observations,
+        artifact_inventory: context.artifact_inventory,
         retention_policies: context.retention_policies,
     };
 
@@ -321,6 +326,7 @@ mod tests {
             annex_v_information: vec![],
             public_information: vec![],
             document_observations: vec![],
+            artifact_inventory: EaaArtifactInventory::default(),
             sampled_pages: vec![],
             retention_policies: vec![],
         }
@@ -395,6 +401,7 @@ mod tests {
                 },
             ],
             document_observations: vec![],
+            artifact_inventory: EaaArtifactInventory::default(),
             retention_policies: [
                 (
                     EaaRetentionCategory::PublicServiceInformation,
@@ -490,10 +497,30 @@ mod tests {
         let page = format!("sha256:{}:page.bin", "a".repeat(64));
         let probe = format!("sha256:{}:probe.bin", "b".repeat(64));
         dossier.annex_v_information[0].source = format!("source-url; page={page}; probe={probe}");
+        let artifact_evidence = format!("sha256:{}:artifact.bin", "c".repeat(64));
+        dossier
+            .artifact_inventory
+            .artifacts
+            .push(rgaa_report::EaaArtifact {
+                id: "artifact-1".into(),
+                kind: rgaa_report::EaaArtifactKind::Software,
+                status: rgaa_report::EaaArtifactStatus::Observed,
+                applicability: rgaa_core::EaaApplicabilityStatus::ToEstablish,
+                source: "operator-inventory".into(),
+                context: "checkout".into(),
+                owner: None,
+                version: None,
+                observed_at: None,
+                requirement_ids: vec![],
+                control_ids: vec![],
+                evidence: vec![artifact_evidence.clone()],
+                limitations: vec![],
+            });
 
         let references: Vec<_> = dossier_evidence(&dossier).into_iter().collect();
         assert!(references.contains(&page.as_str()));
         assert!(references.contains(&probe.as_str()));
+        assert!(references.contains(&artifact_evidence.as_str()));
     }
 
     #[test]

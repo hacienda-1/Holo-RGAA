@@ -1,7 +1,7 @@
 use rgaa_core::{EaaApplicabilityStatus, EaaProfile, EaaTechnicalOutcome};
 use rgaa_report::eaa::{
-    hashed_evidence_reference, AnnexVInformation, EaaApplicabilityDecision, EaaDossier,
-    EaaMeasurement, EaaPublicInformation, EaaPublicInformationFormat, EaaReadinessGate,
+    hashed_evidence_reference, AnnexVInformation, EaaApplicabilityDecision, EaaArtifactInventory,
+    EaaDossier, EaaMeasurement, EaaPublicInformation, EaaPublicInformationFormat, EaaReadinessGate,
     EaaRequirementRecord, EaaRetentionCategory, EaaRetentionPolicy, EaaRetentionRule,
 };
 use serde_json::Value;
@@ -10,6 +10,13 @@ const OBSERVATIONS: &str =
     include_str!("../../rgaa-test-corpus/eaa-ecommerce/observations-v1.json");
 
 fn dossier_from_corpus(profile: &EaaProfile, corpus: &Value) -> EaaDossier {
+    let artifact_inventory: EaaArtifactInventory = serde_json::from_str(include_str!(
+        "../../rgaa-test-corpus/eaa-ecommerce/product-inventory.json"
+    ))
+    .expect("typed product inventory corpus fixture");
+    artifact_inventory
+        .validate(profile)
+        .expect("product inventory links to the EAA profile");
     let observations = corpus["observations"]
         .as_array()
         .expect("fixture observations");
@@ -158,6 +165,7 @@ fn dossier_from_corpus(profile: &EaaProfile, corpus: &Value) -> EaaDossier {
             },
         ],
         document_observations: vec![],
+        artifact_inventory,
         retention_policies: vec![
             EaaRetentionPolicy {
                 category: EaaRetentionCategory::PublicServiceInformation,

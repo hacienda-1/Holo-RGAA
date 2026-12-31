@@ -52,9 +52,11 @@ pub use depot::url_canonique;
 pub use eaa::render_eaa_dossier_pdf;
 pub use eaa::{
     hashed_evidence_reference, render_eaa_dossier_html, AnnexVInformation,
-    EaaApplicabilityDecision, EaaDocumentObservation, EaaDossier, EaaException, EaaMeasurement,
-    EaaPublicInformation, EaaPublicInformationFormat, EaaReadinessGate, EaaReadinessIssue,
-    EaaRequirementRecord, EaaRetentionCategory, EaaRetentionPolicy, EaaRetentionRule,
+    EaaApplicabilityDecision, EaaArtifact, EaaArtifactInventory, EaaArtifactInventoryError,
+    EaaArtifactKind, EaaArtifactStatus, EaaDocumentObservation, EaaDossier, EaaException,
+    EaaMeasurement, EaaPublicInformation, EaaPublicInformationFormat, EaaReadinessGate,
+    EaaReadinessIssue, EaaRequirementRecord, EaaRetentionCategory, EaaRetentionPolicy,
+    EaaRetentionRule,
 };
 pub use environnements::environnements_du_bundle;
 pub use format::ReportFormat;

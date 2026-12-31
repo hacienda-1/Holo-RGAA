@@ -455,6 +455,7 @@ mod tests {
         },
         EvidenceArtifact, GuidedAction, GuidedObservation, ObscuraError,
     };
+    use rgaa_report::eaa::EaaArtifactInventory;
 
     struct MockExecutor {
         calls: usize,
@@ -534,6 +535,7 @@ mod tests {
             annex_v_information: vec![],
             public_information: vec![],
             document_observations: vec![],
+            artifact_inventory: EaaArtifactInventory::default(),
             sampled_pages: vec![],
             retention_policies: vec![],
         }
