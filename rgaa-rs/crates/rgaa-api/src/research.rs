@@ -127,6 +127,12 @@ pub async fn import_aeo_snapshot(
     Extension(auth): Extension<AuthContext>,
     Json(input): Json<ImportAeoSnapshot>,
 ) -> Result<(StatusCode, Json<AeoSnapshotRecord>), (StatusCode, String)> {
+    crate::autorisation::ensure_compte_autorise(
+        &auth,
+        input.compte_id,
+        rgaa_core::autorisation::Action::Collecter,
+    )
+    .map_err(|status| (status, "accès au compte refusé".into()))?;
     if input.snapshot.version_schema != rgaa_seo::aeo_geo::VERSION_SCHEMA_IMPORT {
         return Err((
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -173,14 +179,24 @@ pub async fn import_aeo_snapshot(
             "snapshot AEO invalide".into(),
         )
     })?;
+    let contenu_sha256 = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&input.snapshot).map_err(|_| {
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "snapshot AEO invalide".into(),
+            )
+        })?)
+    );
     let created = sqlx::query_as::<_, AeoSnapshotRecord>(
-        "INSERT INTO aeo_import_snapshots (org_id, compte_id, version_schema, site, empreinte_sha256, snapshot) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (org_id, compte_id, empreinte_sha256) DO NOTHING RETURNING id, compte_id, version_schema, site, empreinte_sha256, snapshot, created_at",
+        "INSERT INTO aeo_import_snapshots (org_id, compte_id, version_schema, site, empreinte_sha256, contenu_sha256, snapshot) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (org_id, compte_id, contenu_sha256) DO NOTHING RETURNING id, compte_id, version_schema, site, empreinte_sha256, snapshot, created_at",
     )
     .bind(auth.org_id)
     .bind(input.compte_id)
     .bind(version_schema)
     .bind(&input.snapshot.site)
     .bind(&input.snapshot.empreinte)
+    .bind(&contenu_sha256)
     .bind(snapshot)
     .fetch_optional(&mut *tx)
     .await
@@ -189,11 +205,11 @@ pub async fn import_aeo_snapshot(
         Some(record) => (record, StatusCode::CREATED),
         None => {
             let record = sqlx::query_as::<_, AeoSnapshotRecord>(
-                "SELECT id, compte_id, version_schema, site, empreinte_sha256, snapshot, created_at FROM aeo_import_snapshots WHERE org_id = $1 AND compte_id = $2 AND empreinte_sha256 = $3",
+                "SELECT id, compte_id, version_schema, site, empreinte_sha256, snapshot, created_at FROM aeo_import_snapshots WHERE org_id = $1 AND compte_id = $2 AND contenu_sha256 = $3",
             )
             .bind(auth.org_id)
             .bind(input.compte_id)
-            .bind(&input.snapshot.empreinte)
+            .bind(&contenu_sha256)
             .fetch_one(&mut *tx)
             .await
             .map_err(|_| {
@@ -234,6 +250,12 @@ pub async fn get_aeo_snapshot(
     .await
     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "snapshot AEO indisponible".into()))?
     .ok_or((StatusCode::NOT_FOUND, "snapshot AEO introuvable".into()))?;
+    crate::autorisation::ensure_compte_autorise(
+        &auth,
+        record.compte_id,
+        rgaa_core::autorisation::Action::Lire,
+    )
+    .map_err(|status| (status, "accès au compte refusé".into()))?;
     tx.commit().await.map_err(|_| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,

@@ -78,17 +78,19 @@ async fn a_query_without_org_filter_only_sees_its_own_organization() {
         .fetch_one(pool)
         .await
         .expect("compte");
-        sqlx::query("INSERT INTO aeo_import_snapshots (org_id, compte_id, version_schema, site, empreinte_sha256, snapshot) VALUES ($1, $2, 1, 'https://example.test', $3, '{\"observations\":[]}'::jsonb)")
+        sqlx::query("INSERT INTO aeo_import_snapshots (org_id, compte_id, version_schema, site, empreinte_sha256, contenu_sha256, snapshot) VALUES ($1, $2, 1, 'https://example.test', $3, $4, '{\"observations\":[]}'::jsonb)")
             .bind(org)
             .bind(compte_id)
             .bind("a".repeat(64))
+            .bind("c".repeat(64))
             .execute(pool)
             .await
             .expect("snapshot AEO");
-        sqlx::query("INSERT INTO aeo_import_snapshots (org_id, compte_id, version_schema, site, empreinte_sha256, snapshot) VALUES ($1, $2, 1, 'https://example.test', $3, '{\"observations\":[]}'::jsonb) ON CONFLICT (org_id, compte_id, empreinte_sha256) DO NOTHING")
+        sqlx::query("INSERT INTO aeo_import_snapshots (org_id, compte_id, version_schema, site, empreinte_sha256, contenu_sha256, snapshot) VALUES ($1, $2, 1, 'https://example.test', $3, $4, '{\"observations\":[]}'::jsonb) ON CONFLICT (org_id, compte_id, contenu_sha256) DO NOTHING")
             .bind(org)
             .bind(compte_id)
             .bind("a".repeat(64))
+            .bind("c".repeat(64))
             .execute(pool)
             .await
             .expect("idempotent snapshot");
@@ -174,10 +176,11 @@ async fn purge_applies_each_duration_spares_declared_audits_and_journals_the_run
     .await
     .expect("snapshot account");
     for created_at in [old, recent] {
-        sqlx::query("INSERT INTO aeo_import_snapshots (org_id, compte_id, version_schema, site, empreinte_sha256, snapshot, created_at) VALUES ($1, $2, 1, 'https://example.test', $3, '{}', $4)")
+        sqlx::query("INSERT INTO aeo_import_snapshots (org_id, compte_id, version_schema, site, empreinte_sha256, contenu_sha256, snapshot, created_at) VALUES ($1, $2, 1, 'https://example.test', $3, $4, '{}', $5)")
             .bind(default_org)
             .bind(compte_id)
             .bind("b".repeat(64))
+            .bind(if created_at == old { "d".repeat(64) } else { "e".repeat(64) })
             .bind(created_at)
             .execute(pool)
             .await

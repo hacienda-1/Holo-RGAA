@@ -5,10 +5,11 @@ CREATE TABLE aeo_import_snapshots (
     version_schema INTEGER NOT NULL CHECK (version_schema > 0),
     site TEXT NOT NULL,
     empreinte_sha256 TEXT NOT NULL CHECK (empreinte_sha256 ~ '^[0-9a-f]{64}$'),
+    contenu_sha256 TEXT NOT NULL CHECK (contenu_sha256 ~ '^[0-9a-f]{64}$'),
     snapshot JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     FOREIGN KEY (org_id, compte_id) REFERENCES comptes_clients(org_id, id) ON DELETE CASCADE,
-    UNIQUE (org_id, compte_id, empreinte_sha256)
+    UNIQUE (org_id, compte_id, contenu_sha256)
 );
 
 CREATE INDEX aeo_import_snapshots_org_compte_created
