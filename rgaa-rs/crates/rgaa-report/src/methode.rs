@@ -255,7 +255,11 @@ pub fn lignes_methode(bundle: &AuditBundle) -> Vec<String> {
     lignes.push(format!("Limites : {}.", limites.join(" ; ")));
     lignes.push(format!(
         "Empreinte du bundle : {}.",
-        bundle.empreinte_bundle.as_deref().unwrap_or(NON_RENSEIGNE)
+        match bundle.empreinte_bundle.as_deref() {
+            None => NON_RENSEIGNE,
+            Some(hash) if hash == bundle.calculer_empreinte() => hash,
+            Some(_) => "invalide",
+        }
     ));
     lignes
 }
@@ -383,11 +387,14 @@ mod tests {
     #[test]
     fn l_empreinte_affichee_est_celle_du_bundle() {
         let mut b = bundle(vec![critere("axe-core", CriterionStatus::Pass)]);
-        b.empreinte_bundle = Some(format!("sha256:{}", "ab".repeat(32)));
+        b.actualiser_empreinte();
         assert!(rendu(&b).contains(&format!(
             "Empreinte du bundle : {}.",
             b.empreinte_bundle.as_deref().expect("empreinte")
         )));
+        b.url.push_str("/modifie");
+        assert!(rendu(&b).contains("Empreinte du bundle : invalide."));
+        assert!(!rendu(&b).contains(b.empreinte_bundle.as_deref().unwrap()));
     }
 
     #[test]

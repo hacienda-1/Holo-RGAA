@@ -141,6 +141,27 @@ pub struct AuditBundle {
     pub summary: AuditSummary,
 }
 
+// JSONB développe les exposants et perd le signe de zéro. Conserver les entiers
+// exacts, y compris au-delà de la précision d'un f64.
+fn normaliser_nombres_jsonb(valeur: &mut serde_json::Value) {
+    use serde_json::{Number, Value};
+    match valeur {
+        Value::Object(objet) => objet.values_mut().for_each(normaliser_nombres_jsonb),
+        Value::Array(liste) => liste.iter_mut().for_each(normaliser_nombres_jsonb),
+        Value::Number(nombre) if nombre.is_f64() => {
+            if let Some(entier) = nombre
+                .as_f64()
+                .filter(|n| n.fract() == 0.0)
+                .and_then(|n| n.to_string().parse().ok())
+                .and_then(Number::from_i128)
+            {
+                *nombre = entier;
+            }
+        }
+        _ => {}
+    }
+}
+
 impl AuditBundle {
     /// Calcule l'empreinte SHA-256 du contenu du bundle, sans inclure l'empreinte elle-même.
     #[must_use]
@@ -149,6 +170,7 @@ impl AuditBundle {
         if let Some(objet) = valeur.as_object_mut() {
             objet.remove("empreinte_bundle");
         }
+        normaliser_nombres_jsonb(&mut valeur);
         format!(
             "sha256:{}",
             crate::domain_observation::detail_sha256(&valeur)
@@ -949,6 +971,25 @@ mod tests {
         // Existing page-processing semantics remain independent from verdict coverage.
         assert!(bundle.pages[0].completed);
         assert_eq!(bundle.summary.completed_pages, 1);
+    }
+
+    #[test]
+    fn empreinte_stable_apres_relecture_json_et_developpement_des_exposants_jsonb() {
+        let mut bundle = AuditBundle::new("a", "https://example.test", Default::default());
+        bundle.preuves_plugins.push(serde_json::json!({
+            "ratio": 20.144005124323062_f64, "mesures": [1e16, -0.0]
+        }));
+        bundle.actualiser_empreinte();
+        let mut relu: AuditBundle =
+            serde_json::from_slice(&serde_json::to_vec(&bundle).unwrap()).unwrap();
+        relu.validate().unwrap();
+        relu.preuves_plugins[0]["mesures"] = serde_json::json!([10000000000000000_u64, 0]);
+        relu.validate().unwrap();
+        relu.preuves_plugins[0]["mesures"][0] = serde_json::json!(10000000000000001_u64);
+        assert!(matches!(
+            relu.validate(),
+            Err(RgaaError::InvalidBundleFingerprint)
+        ));
     }
 
     #[test]
