@@ -3,6 +3,8 @@
 # déterminisme, comptes synthétiques isolés, et vérification réellement exécutée
 # des contrats de distribution (fail-closed).
 set -euo pipefail
+# Keep this harness's Python assertions enabled in optimized environments.
+unset PYTHONOPTIMIZE
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
