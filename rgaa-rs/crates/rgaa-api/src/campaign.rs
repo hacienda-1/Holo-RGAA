@@ -669,13 +669,16 @@ fn occurrences_by_selector(f: &FindingDigest) -> Vec<(Option<String>, usize)> {
     out
 }
 
-/// Agrège les digests des URLs réussies. `audited` donne `(item_id, url)` dans
-/// l'ordre de soumission ; la sortie suit cet ordre, donc elle est déterministe.
+/// Agrège les digests des URLs réussies. `contract_version` est celui de la
+/// campagne stockée : v1 regroupe par règle, v2 par sélecteur. `audited` donne
+/// `(item_id, url)` dans l'ordre de soumission ; la sortie suit cet ordre, donc
+/// elle est déterministe.
 #[must_use]
 pub fn aggregate(
     audited: &[(usize, &str)],
     digests: &[UrlDigest],
     compte_id: Option<Uuid>,
+    contract_version: u32,
 ) -> CampaignAggregate {
     let mut out = CampaignAggregate::default();
     let mut finding_index: HashMap<FindingKey, usize> = HashMap::new();
@@ -689,7 +692,13 @@ pub fn aggregate(
 
         for f in &digest.findings {
             let site_key = f.transverse.then(|| site.clone());
-            for (selector, nodes) in occurrences_by_selector(f) {
+            // Contrat v1 (campagne reprise après déploiement) : un groupe par règle.
+            let occurrences = if contract_version >= 2 {
+                occurrences_by_selector(f)
+            } else {
+                vec![(None, f.nodes_affected)]
+            };
+            for (selector, nodes) in occurrences {
                 let key = (
                     f.criterion_id.clone(),
                     f.rule_id.clone(),
@@ -792,6 +801,7 @@ mod tests {
             &[(0, "https://a.test/x"), (1, "https://a.test/y")],
             &digests,
             None,
+            CAMPAIGN_CONTRACT_VERSION,
         );
         assert_eq!(out.grouped_findings.len(), 2);
         let alt = &out.grouped_findings[0];
@@ -822,6 +832,7 @@ mod tests {
             &[(0, "https://a.test/x"), (1, "https://a.test/y")],
             &digests,
             None,
+            CAMPAIGN_CONTRACT_VERSION,
         );
         assert_eq!(out.grouped_findings.len(), 2);
         let group = |selector: &str| {
@@ -837,9 +848,26 @@ mod tests {
     }
 
     #[test]
+    fn a_resumed_version_1_campaign_keeps_one_group_per_rule() {
+        let digests = [digest(0, vec![finding_on(&["img.a", "img.b"], 2)])];
+        let audited = [(0, "https://a.test/x")];
+        let v1 = aggregate(&audited, &digests, None, 1);
+        assert_eq!(v1.grouped_findings.len(), 1);
+        assert_eq!(v1.grouped_findings[0].selector, None);
+        assert_eq!(v1.grouped_findings[0].occurrences, 2);
+        let v2 = aggregate(&audited, &digests, None, 2);
+        assert_eq!(v2.grouped_findings.len(), 2);
+    }
+
+    #[test]
     fn nodes_without_a_selector_form_their_own_group() {
         let digests = [digest(0, vec![finding_on(&["img.a"], 3)])];
-        let out = aggregate(&[(0, "https://a.test/x")], &digests, None);
+        let out = aggregate(
+            &[(0, "https://a.test/x")],
+            &digests,
+            None,
+            CAMPAIGN_CONTRACT_VERSION,
+        );
         let selectors: Vec<_> = out
             .grouped_findings
             .iter()
@@ -863,6 +891,7 @@ mod tests {
             ],
             &digests,
             None,
+            CAMPAIGN_CONTRACT_VERSION,
         );
         // Un groupe par site : le même bloc sur a.test n'est pas compté deux fois.
         assert_eq!(out.grouped_findings.len(), 2);
@@ -903,6 +932,7 @@ mod tests {
             ],
             &digests,
             None,
+            CAMPAIGN_CONTRACT_VERSION,
         );
         assert_eq!(out.transverse_criteria.len(), 2);
         assert_eq!(out.transverse_criteria[0].site, "a.test");
@@ -926,7 +956,12 @@ mod tests {
             }],
             ..UrlDigest::default()
         }];
-        let out = aggregate(&[(0, "https://a.test/")], &digests, Some(compte));
+        let out = aggregate(
+            &[(0, "https://a.test/")],
+            &digests,
+            Some(compte),
+            CAMPAIGN_CONTRACT_VERSION,
+        );
         let o = &out.domain_observations[0];
         assert_eq!(o.compte_id, Some(compte));
         assert_eq!(o.asset, "https://a.test/");
