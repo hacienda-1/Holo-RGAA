@@ -32,6 +32,7 @@ pub fn client(
     jwt: impl Fn() -> Result<String, String> + Send + Sync,
 ) -> Result<impl GitHubIssueClient, reqwest_egress::Error> {
     let http = reqwest_egress::Client::builder()
+        .no_proxy()
         .user_agent("Holo-RGAA")
         .redirect(reqwest_egress::redirect::Policy::none())
         .retry(reqwest_egress::retry::never())
@@ -164,7 +165,14 @@ impl<T: Transport, F: Fn() -> Result<String, String> + Send + Sync> GitHubIssueC
             .and_then(|s| s.parse::<DateTime<Utc>>().ok());
         let now = Utc::now();
         let repos = &response["repositories"];
-        if repos.as_array().map(Vec::len) != Some(1)
+        let permissions = &response["permissions"];
+        if permissions["issues"] != "write"
+            || !permissions.as_object().is_some_and(|scopes| {
+                scopes
+                    .iter()
+                    .all(|(key, value)| key == "issues" || (key == "metadata" && value == "read"))
+            })
+            || repos.as_array().map(Vec::len) != Some(1)
             || repos[0]["id"] != target.repository_id
             || repos[0]["full_name"] != repository
             || !expires.is_some_and(|t| t > now && t <= now + chrono::Duration::hours(1))
@@ -329,7 +337,7 @@ mod tests {
                 assert_eq!(bearer, "a.b.c");
                 return Ok(
                     json!({"token":"installation", "expires_at":Utc::now()+chrono::Duration::minutes(59),
-                    "repositories":[{"id":42,"full_name":"owner/repo"}]}),
+                    "permissions":{"issues":"write","metadata":"read"}, "repositories":[{"id":42,"full_name":"owner/repo"}]}),
                 );
             }
             assert_eq!(bearer, "installation");
@@ -350,7 +358,7 @@ mod tests {
         let org = Uuid::new_v4();
         let account = Uuid::new_v4();
         let repo = "owner/repo";
-        let app = App {
+        let mut app = App {
             bindings: vec![Installation {
                 org_id: org,
                 compte_id: account,
@@ -369,6 +377,15 @@ mod tests {
             assert!(app.grant(tenant, client, name).await.is_err());
         }
         assert!(app.http.0.lock().unwrap().is_empty());
+        app.bindings[0].repository_id = 43;
+        assert!(app.grant(org, account, repo).await.is_err());
+        {
+            let mut calls = app.http.0.lock().unwrap();
+            assert_eq!(calls[1].1, "/installation/token");
+            assert_eq!(calls[1].0, Method::DELETE);
+            calls.clear();
+        }
+        app.bindings[0].repository_id = 42;
         let mut grant = app.grant(org, account, repo).await.unwrap();
         let mut write = IssueWrite {
             idempotency_key: "key".into(),
