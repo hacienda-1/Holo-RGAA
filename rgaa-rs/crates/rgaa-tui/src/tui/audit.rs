@@ -338,6 +338,7 @@ fn audit_domain_title(domain: rgaa_core::AuditDomain) -> &'static str {
         rgaa_core::AuditDomain::AssistantsIa => "Assistants IA",
         rgaa_core::AuditDomain::Performance => "Performance",
         rgaa_core::AuditDomain::Rgesn => "RGESN",
+        rgaa_core::AuditDomain::Contenu => "Contenu",
     }
 }
 
@@ -355,6 +356,7 @@ fn domain_count_lines(observations: &[rgaa_core::DomainObservation]) -> Vec<Stri
         D::AssistantsIa,
         D::Performance,
         D::Rgesn,
+        D::Contenu,
     ] {
         let count = |state| {
             observations

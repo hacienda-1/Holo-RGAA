@@ -42,7 +42,7 @@ pub struct AnalyzeArgs {
         long,
         value_delimiter = ',',
         default_value = "a11y",
-        help = "Domains to evaluate: a11y,seo,securite,delivrabilite,obsolescence,traceurs,assistants_ia,performance,rgesn. These network domains capture once per page, reusing a plugins capture when available"
+        help = "Domains to evaluate: a11y,seo,securite,delivrabilite,obsolescence,traceurs,assistants_ia,performance,rgesn,contenu. These network domains capture once per page, reusing a plugins capture when available"
     )]
     pub domains: Vec<AuditDomainArg>,
     #[clap(
@@ -65,6 +65,7 @@ pub enum AuditDomainArg {
     AssistantsIa,
     Performance,
     Rgesn,
+    Contenu,
 }
 
 impl From<AuditDomainArg> for AuditDomain {
@@ -79,6 +80,7 @@ impl From<AuditDomainArg> for AuditDomain {
             AuditDomainArg::AssistantsIa => Self::AssistantsIa,
             AuditDomainArg::Performance => Self::Performance,
             AuditDomainArg::Rgesn => Self::Rgesn,
+            AuditDomainArg::Contenu => Self::Contenu,
         }
     }
 }
@@ -301,6 +303,7 @@ fn render_table(result: &rgaa_core::AuditResult) -> String {
             AuditDomain::AssistantsIa,
             AuditDomain::Performance,
             AuditDomain::Rgesn,
+            AuditDomain::Contenu,
         ] {
             let group: Vec<_> = result
                 .domain_observations
@@ -320,6 +323,7 @@ fn render_table(result: &rgaa_core::AuditResult) -> String {
                 AuditDomain::AssistantsIa => "Assistants IA",
                 AuditDomain::Performance => "Performance",
                 AuditDomain::Rgesn => "RGESN",
+                AuditDomain::Contenu => "Contenu",
             };
             let count = |state| group.iter().filter(|o| o.state == state).count();
             let _ = writeln!(
