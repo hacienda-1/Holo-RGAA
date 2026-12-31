@@ -42,7 +42,7 @@ pub struct PieceStockee {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AjoutPiece {
-    Ajoutee(PieceStockee),
+    Ajoutee(Box<PieceStockee>),
     /// Même empreinte qu'une pièce du dossier : rien n'a été enregistré.
     Doublon {
         id: String,
@@ -216,7 +216,7 @@ impl Storage {
             }),
         )?;
         tx.commit()?;
-        Ok(AjoutPiece::Ajoutee(piece))
+        Ok(AjoutPiece::Ajoutee(Box::new(piece)))
     }
 
     /// Les pièces du dossier, dans l'ordre d'ajout (toutes les versions). Sans les octets.
@@ -296,7 +296,7 @@ mod tests {
 
     fn ajoutee(resultat: AjoutPiece) -> PieceStockee {
         match resultat {
-            AjoutPiece::Ajoutee(piece) => piece,
+            AjoutPiece::Ajoutee(piece) => *piece,
             AjoutPiece::Doublon { id } => panic!("doublon inattendu de {id}"),
         }
     }
