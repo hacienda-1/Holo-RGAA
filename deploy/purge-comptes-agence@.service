@@ -1,0 +1,14 @@
+[Unit]
+Description=Purge DC-12 des comptes de l'instance %i (essai à blanc)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/holo/instances/%i.env
+# Essai à blanc : ajouter --apply par un drop-in seulement après validation du juriste (hc-10).
+ExecStart=/usr/local/libexec/holo/purge-comptes-agence.sh
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
