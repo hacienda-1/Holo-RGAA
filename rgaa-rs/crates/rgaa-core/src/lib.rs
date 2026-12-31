@@ -15,6 +15,7 @@ pub mod engine_plan;
 pub mod error;
 pub mod evidence;
 pub mod findings;
+pub mod guided_observation;
 pub mod methodologies;
 pub mod na_detection;
 pub mod non_conformity;
@@ -85,6 +86,7 @@ pub use registry::{
     ChromeProof, Engine, GapStatus, Mechanism, MechanismKind, MechanismRegistry, ObscuraGap,
     Outcome,
 };
+pub use guided_observation::{Answer, ObservationError, ObservationSource, TestObservation};
 pub use review_decision::{BusinessImpact, Geste, ReviewDecision, ReviewSigningKey, ReviewTarget};
 pub use rgesn::RgesnCatalog;
 pub use rgesn_donnees::{
