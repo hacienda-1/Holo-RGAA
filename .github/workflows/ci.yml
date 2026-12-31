@@ -333,7 +333,7 @@ jobs:
               print("catalogue=" + str(windows or bool(crates & {"rgaa-mcp", "rgaa-catalogue"})).lower(), file=out)
               print("approval=" + str(windows or "rgaa-cli" in crates).lower(), file=out)
               print("intel_macos=" + str(windows or "rgaa-agent" in crates).lower(), file=out)
-          tools = windows or not pr or bool(crates & {"rgaa-mcp", "rgaa-analysis"}) or any(
+          tools = windows or not pr or bool(crates & {"rgaa-mcp", "rgaa-analysis", "rgaa-remediation"}) or any(
               path.startswith(("types/", "examples/codex-client/")) or path == "scripts/generate-ts-types.py"
               for path in paths)
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
