@@ -232,13 +232,14 @@ fn required(name: &str, value: &str) -> Result<(), StorageError> {
 /// secret. shortcut: key names only, values are not inspected; widen the list
 /// when a new kind of detail is added.
 fn reject_secrets(value: &Value) -> Result<(), StorageError> {
-    const SECRET_KEYS: [&str; 6] = [
+    const SECRET_KEYS: [&str; 7] = [
         "cookie",
         "authorization",
         "token",
         "password",
         "secret",
         "apikey",
+        "session",
     ];
     match value {
         Value::Object(map) => {
@@ -446,7 +447,14 @@ impl Storage {
     ) -> Result<(), StorageError> {
         required("source", source)?;
         let tx = self.immediate()?;
-        touch(&tx, dossier_id)?;
+        let known: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM dossiers WHERE id = ?1)",
+            params![dossier_id],
+            |row| row.get(0),
+        )?;
+        if !known {
+            return Err(StorageError::NotFound(dossier_id.to_string()));
+        }
         let bundle = self
             .get_bundle(audit_id)?
             .ok_or_else(|| StorageError::NotFound(audit_id.to_string()))?;
@@ -455,6 +463,7 @@ impl Storage {
             params![dossier_id, audit_id, source, bundle.schema_version, now()],
         )?;
         if inserted == 1 {
+            touch(&tx, dossier_id)?;
             insert_event(
                 &tx,
                 dossier_id,

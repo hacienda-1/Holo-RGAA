@@ -1588,11 +1588,17 @@ mod tests {
             storage
                 .set_etape(&dossier.id, EtapeDossier::CollecteAutomatique, None, None)
                 .expect("same stage");
-            for _ in 0..2 {
-                storage
-                    .link_snapshot(&dossier.id, &stored.audit_id, "audit_url")
-                    .expect("link");
-            }
+            storage
+                .link_snapshot(&dossier.id, &stored.audit_id, "audit_url")
+                .expect("link");
+            let after_first = storage.get_dossier(&dossier.id).unwrap().unwrap();
+            storage
+                .link_snapshot(&dossier.id, &stored.audit_id, "audit_url")
+                .expect("link again");
+            assert_eq!(
+                storage.get_dossier(&dossier.id).unwrap().unwrap(),
+                after_first
+            );
             storage
                 .record_decision(
                     &dossier.id,
@@ -1647,8 +1653,9 @@ mod tests {
         no_evidence.evidence_ref = String::new();
         let mut no_reason = decision(serde_json::json!({}));
         no_reason.reason = String::new();
-        let cookie = decision(serde_json::json!({"session": {"Set-Cookie": "sid=1"}}));
-        for refused in [no_author, no_evidence, no_reason, cookie] {
+        let cookie = decision(serde_json::json!({"headers": {"Set-Cookie": "sid=1"}}));
+        let session = decision(serde_json::json!({"sessionId": "abc"}));
+        for refused in [no_author, no_evidence, no_reason, cookie, session] {
             assert!(matches!(
                 storage.record_decision(&id, &refused),
                 Err(StorageError::InvalidDossier(_))
