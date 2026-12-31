@@ -49,6 +49,7 @@ pub use completion::{
 };
 pub use criteria::{Criterion, RgaaCriteria};
 pub use domain_observation::detail_sha256 as domain_observation_detail_sha256;
+pub use domain_observation::sha256_hex;
 pub use eaa::{
     EaaApplicabilityStatus, EaaCoverageStatus, EaaProfile, EaaRequirement,
     EaaRequirementClassification, EaaSource, EaaTechnicalOutcome,
