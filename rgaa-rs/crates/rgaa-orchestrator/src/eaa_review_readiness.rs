@@ -263,6 +263,46 @@ mod tests {
         profile
     }
 
+    fn complete_profile() -> EaaProfile {
+        let mut profile = profile_with_complete_requirement_mappings();
+        for id in ["synthetic-vii-reference", "synthetic-technical-reference"] {
+            let mut source = profile.sources[0].clone();
+            source.id = id.into();
+            profile.sources.push(source);
+        }
+        profile.profile.dossier_output_allowed = true;
+        profile
+            .profile
+            .conditional_mechanism
+            .technical_mapping_status = "complete".into();
+        profile
+            .profile
+            .conditional_mechanism
+            .technical_mapping_references = vec!["synthetic-vii-reference".into()];
+        for requirement in &mut profile.requirement {
+            requirement.technical_mapping_references = vec!["synthetic-technical-reference".into()];
+            if requirement.id.to_string() == "eaa:annex-i-iii-a" {
+                requirement.classification = EaaRequirementClassification::OutOfEngine;
+            }
+        }
+        let crosswalk = profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("profile has crosswalk");
+        crosswalk.crosswalk.status = "complete".into();
+        for mapping in &mut crosswalk.requirement {
+            mapping.mapping_status = "complete".into();
+            if mapping.id.to_string() == "eaa:annex-i-iii-a" {
+                mapping.rgaa_mapping_status = "not_applicable".into();
+                mapping.rgaa_links.clear();
+            } else {
+                mapping.rgaa_mapping_status = "proven".into();
+                mapping.rgaa_links = vec!["synthetic-rgaa-link".into()];
+            }
+        }
+        profile
+    }
+
     fn profile_with_one_complete_crosswalk_row() -> EaaProfile {
         let mut profile = profile();
         let id = profile.requirement[0].id.clone();
@@ -597,13 +637,27 @@ mod tests {
 
     #[test]
     fn service_applicability_to_establish_blocks_overall_readiness() {
-        let profile = profile();
+        let profile = complete_profile();
+        assert!(profile.validate().is_ok());
+        let observations = profile
+            .requirement
+            .iter()
+            .map(|requirement| (requirement.id.clone(), ready_observation()))
+            .collect::<Vec<_>>();
+        let applicable = aggregate_eaa_review_readiness(
+            &profile,
+            Some(ready_service_review()),
+            observations.clone(),
+        )
+        .unwrap();
+        assert!(applicable.ready_for_human_review);
+
         let result = aggregate_eaa_review_readiness(
             &profile,
             Some(ready_applicability_review(
                 EaaApplicabilityStatus::ToEstablish,
             )),
-            [(profile.requirement[0].id.clone(), ready_observation())],
+            observations,
         )
         .unwrap();
         // is_complete() returns true for ToEstablish (pending decision can be recorded),

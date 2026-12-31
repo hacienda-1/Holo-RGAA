@@ -459,6 +459,7 @@ fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
                         .iter()
                         .flat_map(|exception| exception.evidence.iter()),
                 )
+                .chain(record.outside_engine_evidence.iter())
                 .map(String::as_str)
         }))
 }
@@ -473,9 +474,10 @@ fn map_storage_error(error: StorageError) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::{
-        validate_archive, validate_archive_entry_count_from_eocd, MAX_EAA_DOSSIER_ARCHIVE_ENTRIES,
-        ZIP_EOCD_FIXED_BYTES,
+        dossier_evidence, validate_archive, validate_archive_entry_count_from_eocd,
+        MAX_EAA_DOSSIER_ARCHIVE_ENTRIES, ZIP_EOCD_FIXED_BYTES,
     };
+    use rgaa_report::eaa::{conclusion_du_dossier, EaaDossier, EaaRequirementRecord};
     use std::io::{Cursor, Write};
     use zip::{write::SimpleFileOptions, ZipWriter};
 
@@ -486,6 +488,40 @@ mod tests {
             .expect("start archive entry");
         writer.write_all(bytes).expect("write archive entry");
         writer.finish().expect("finish archive").into_inner()
+    }
+
+    #[test]
+    fn dossier_evidence_includes_outside_engine_inventory() {
+        let profile = rgaa_core::EaaProfile::embedded().expect("embedded profile");
+        let reference = format!("sha256:{}:inventory.bin", "a".repeat(64));
+        let requirements = vec![EaaRequirementRecord {
+            requirement_id: "eaa:out-of-engine".into(),
+            mapping_status: "incomplete".into(),
+            mapping_references: Vec::new(),
+            applicability: None,
+            outside_engine_evidence: vec![reference.clone()],
+            measurement: None,
+            exception: None,
+        }];
+        let dossier = EaaDossier {
+            service_id: "fixture".into(),
+            profile_id: profile.profile.id.to_string(),
+            profile_version: profile.profile.version.clone(),
+            reference_version: "fixture".into(),
+            lever_reference: "fixture".into(),
+            lever_version: "fixture".into(),
+            lever_reviewed_at: "2026-12-10".into(),
+            assessed_at: "2026-12-10T00:00:00Z".into(),
+            limitations: Vec::new(),
+            applicability_review: None,
+            requirements: requirements.clone(),
+            annex_v_information: Vec::new(),
+            public_information: Vec::new(),
+            document_observations: Vec::new(),
+            retention_policies: Vec::new(),
+            conclusion: conclusion_du_dossier(&profile, "2026-12-10T00:00:00Z", &requirements),
+        };
+        assert!(dossier_evidence(&dossier).any(|evidence| evidence == reference));
     }
 
     fn archive_with_entry_count(count: usize) -> Vec<u8> {

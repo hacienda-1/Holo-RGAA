@@ -172,6 +172,7 @@ fn dossier_evidence(dossier: &EaaDossier) -> Vec<&str> {
         if let Some(ref exception) = record.exception {
             out.extend(exception.evidence.iter().map(String::as_str));
         }
+        out.extend(record.outside_engine_evidence.iter().map(String::as_str));
     }
     out
 }
@@ -497,11 +498,16 @@ mod tests {
         let mut dossier = archive_test_dossier(&profile, "review:evidence", "public:evidence");
         let page = format!("sha256:{}:page.bin", "a".repeat(64));
         let probe = format!("sha256:{}:probe.bin", "b".repeat(64));
+        let inventory = format!("sha256:{}:inventory.bin", "c".repeat(64));
         dossier.annex_v_information[0].source = format!("source-url; page={page}; probe={probe}");
+        dossier.requirements[0]
+            .outside_engine_evidence
+            .push(inventory.clone());
 
         let references: Vec<_> = dossier_evidence(&dossier).into_iter().collect();
         assert!(references.contains(&page.as_str()));
         assert!(references.contains(&probe.as_str()));
+        assert!(references.contains(&inventory.as_str()));
     }
 
     #[test]
