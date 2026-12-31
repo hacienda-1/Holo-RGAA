@@ -85,6 +85,13 @@ async fn a_query_without_org_filter_only_sees_its_own_organization() {
             .execute(pool)
             .await
             .expect("snapshot AEO");
+        sqlx::query("INSERT INTO aeo_import_snapshots (org_id, compte_id, version_schema, site, empreinte_sha256, snapshot) VALUES ($1, $2, 1, 'https://example.test', $3, '{\"observations\":[]}'::jsonb) ON CONFLICT (org_id, compte_id, empreinte_sha256) DO NOTHING")
+            .bind(org)
+            .bind(compte_id)
+            .bind("a".repeat(64))
+            .execute(pool)
+            .await
+            .expect("idempotent snapshot");
         sqlx::query("INSERT INTO audit_batches (batch_id, record, created_at, expires_at, org_id) VALUES ($1, '{}', $2, $2, $3)")
             .bind(Uuid::new_v4().to_string()).bind(now).bind(org).execute(pool).await.expect("batch");
     }
@@ -116,6 +123,9 @@ async fn a_query_without_org_filter_only_sees_its_own_organization() {
                 orgs.len() >= expected as usize,
                 "{table} hid the organization's own rows"
             );
+            if table == "aeo_import_snapshots" {
+                assert_eq!(orgs.len(), expected as usize, "retry duplicated a snapshot");
+            }
         }
         let foreign = if org == org_a { org_b } else { org_a };
         let write = sqlx::query("INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'intrus')")

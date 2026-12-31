@@ -7,7 +7,8 @@ CREATE TABLE aeo_import_snapshots (
     empreinte_sha256 TEXT NOT NULL CHECK (empreinte_sha256 ~ '^[0-9a-f]{64}$'),
     snapshot JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    FOREIGN KEY (org_id, compte_id) REFERENCES comptes_clients(org_id, id) ON DELETE CASCADE
+    FOREIGN KEY (org_id, compte_id) REFERENCES comptes_clients(org_id, id) ON DELETE CASCADE,
+    UNIQUE (org_id, compte_id, empreinte_sha256)
 );
 
 CREATE INDEX aeo_import_snapshots_org_compte_created

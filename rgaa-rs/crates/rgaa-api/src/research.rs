@@ -173,8 +173,8 @@ pub async fn import_aeo_snapshot(
             "snapshot AEO invalide".into(),
         )
     })?;
-    let record = sqlx::query_as::<_, AeoSnapshotRecord>(
-        "INSERT INTO aeo_import_snapshots (org_id, compte_id, version_schema, site, empreinte_sha256, snapshot) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, compte_id, version_schema, site, empreinte_sha256, snapshot, created_at",
+    let created = sqlx::query_as::<_, AeoSnapshotRecord>(
+        "INSERT INTO aeo_import_snapshots (org_id, compte_id, version_schema, site, empreinte_sha256, snapshot) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (org_id, compte_id, empreinte_sha256) DO NOTHING RETURNING id, compte_id, version_schema, site, empreinte_sha256, snapshot, created_at",
     )
     .bind(auth.org_id)
     .bind(input.compte_id)
@@ -182,16 +182,65 @@ pub async fn import_aeo_snapshot(
     .bind(&input.snapshot.site)
     .bind(&input.snapshot.empreinte)
     .bind(snapshot)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "snapshot AEO non enregistré".into()))?;
+    let (record, status) = match created {
+        Some(record) => (record, StatusCode::CREATED),
+        None => {
+            let record = sqlx::query_as::<_, AeoSnapshotRecord>(
+                "SELECT id, compte_id, version_schema, site, empreinte_sha256, snapshot, created_at FROM aeo_import_snapshots WHERE org_id = $1 AND compte_id = $2 AND empreinte_sha256 = $3",
+            )
+            .bind(auth.org_id)
+            .bind(input.compte_id)
+            .bind(&input.snapshot.empreinte)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "snapshot AEO non enregistré".into(),
+                )
+            })?;
+            (record, StatusCode::OK)
+        }
+    };
     tx.commit().await.map_err(|_| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             "snapshot AEO non enregistré".into(),
         )
     })?;
-    Ok((StatusCode::CREATED, Json(record)))
+    Ok((status, Json(record)))
+}
+
+pub async fn get_aeo_snapshot(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<AeoSnapshotRecord>, (StatusCode, String)> {
+    let mut tx = state.storage.tenant_tx(auth.org_id).await.map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "snapshot AEO indisponible".into(),
+        )
+    })?;
+    let record = sqlx::query_as::<_, AeoSnapshotRecord>(
+        "SELECT id, compte_id, version_schema, site, empreinte_sha256, snapshot, created_at FROM aeo_import_snapshots WHERE org_id = $1 AND id = $2",
+    )
+    .bind(auth.org_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "snapshot AEO indisponible".into()))?
+    .ok_or((StatusCode::NOT_FOUND, "snapshot AEO introuvable".into()))?;
+    tx.commit().await.map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "snapshot AEO indisponible".into(),
+        )
+    })?;
+    Ok(Json(record))
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -1440,6 +1489,7 @@ pub fn research_router() -> Router<AppState> {
             "/v1/research/aeo/snapshots",
             post(import_aeo_snapshot).layer(DefaultBodyLimit::max(MAX_GSC_IMPORT_BYTES)),
         )
+        .route("/v1/research/aeo/snapshots/:id", get(get_aeo_snapshot))
         .route("/v1/research/plans", post(create_plan).get(list_plans))
         .route("/v1/research/plans/import", post(import_plan))
         .route("/v1/research/plans/:id", get(get_plan))
