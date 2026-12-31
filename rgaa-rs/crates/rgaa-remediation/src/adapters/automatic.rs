@@ -52,7 +52,9 @@ impl<'a> Correction<'a> {
         let tag = finding.html.as_deref().ok_or_else(review)?;
         if matches.next().is_some()
             || initial.audit_id.trim().is_empty()
-            || finding.status != CriterionStatus::Fail
+            // 12.8 is review-capped (mechanisms.toml): a real audit never says Fail for tabindex.
+            || !(finding.status == CriterionStatus::Fail
+                || (finding.rule == "tabindex" && finding.status == CriterionStatus::NeedsReview))
             || !evidenced(finding)
             || finding.target.trim().is_empty()
             || !finding
@@ -255,6 +257,20 @@ mod tests {
                 .diff,
             "<meta name=viewport content=''>"
         );
+    }
+
+    #[test]
+    fn review_capped_tabindex_is_accepted_but_not_other_rules() {
+        let tag = "<a tabindex=2>";
+        let mut a = audit("tabindex", tag);
+        a.findings[0].status = CriterionStatus::NeedsReview;
+        assert_eq!(plan(&a, tag).unwrap().proposal().diff, "<a tabindex=0>");
+        let mut b = audit(
+            "meta-viewport",
+            "<meta name=viewport content='maximum-scale=1'>",
+        );
+        b.findings[0].status = CriterionStatus::NeedsReview;
+        assert!(plan(&b, "<meta name=viewport content='maximum-scale=1'>").is_err());
     }
 
     #[test]
