@@ -500,7 +500,7 @@ mod tests {
         assert!(signed.contest(blank("  ", "a@agence.test"), None).is_none());
         assert!(signed.contest(blank("motif", " "), None).is_none());
         assert!(decision(control())
-            .contest(blank("motif", "a@agence.test"))
+            .contest(blank("motif", "a@agence.test"), None)
             .is_none());
         assert!(signed
             .contest(blank("motif", "a@agence.test"), None)
