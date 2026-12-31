@@ -45,7 +45,19 @@ def main():
     commands = {path.name for path in (AGENCY / "commands").glob("*.md")}
     assert {"onboarding.md", "audit.md", "brief.md"} <= commands
     skills = {path.parent.name for path in (AGENCY / "skills").glob("*/SKILL.md")}
-    assert {"agency"} <= skills
+    assert {"agency", "onboarding"} <= skills
+    onboarding = (AGENCY / "skills/onboarding/SKILL.md").read_text(encoding="utf-8")
+    assert "compte.verifier_catalogue" in onboarding
+    assert (CODEX / "skills/onboarding/SKILL.md").read_text(encoding="utf-8") == onboarding
+    env = [f"RGAA_COMPTE_{name}" for name in ("BASE_URL", "API_KEY", "CATALOGUE", "LEVIERS", "REGLES")]
+    settings = ["compte_base_url", "compte_api_key", "catalogue", "leviers", "regles"]
+    agency_env = read(AGENCY / ".mcp.json")["mcpServers"]["rgaa-mcp"]["env"]
+    assert agency_env == {e: "${user_config.%s}" % s for e, s in zip(env, settings)}
+    assert set(settings) <= manifest["userConfig"].keys() and manifest["userConfig"]["compte_api_key"]["sensitive"]
+    assert read(CODEX / ".mcp.json")["mcpServers"]["rgaa-mcp"]["env_vars"] == env
+    desktop = read(ROOT / "manifest.json")
+    assert set(settings) <= desktop["user_config"].keys()
+    assert set(env) <= desktop["server"]["mcp_config"]["env"].keys()
 
     codex_catalog = read(ROOT / ".agents/plugins/marketplace.json")
     codex_plugins = {plugin["name"]: plugin for plugin in codex_catalog["plugins"]}

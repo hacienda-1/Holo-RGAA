@@ -1374,6 +1374,16 @@ async fn call_tool(
                 )
             })?
         }
+        "verifier_catalogue" | "compte.verifier_catalogue" => {
+            let req: rgaa_mcp::CompteVerifierCatalogueInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.compte_verifier_catalogue(Parameters(req)).await?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(
+                    format!("serialize compte.verifier_catalogue response: {e}"),
+                    None,
+                )
+            })?
+        }
         "verifier_rapport" | "compte.verifier_rapport" => {
             let req: rgaa_mcp::CompteVerifierRapportInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.compte_verifier_rapport(Parameters(req)).await?;

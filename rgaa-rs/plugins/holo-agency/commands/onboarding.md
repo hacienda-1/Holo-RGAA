@@ -1,8 +1,8 @@
 ---
-description: Préparer le contexte d'un compte et de ses actifs pour une mission agence
+description: Mettre en route une agence, de la configuration au catalogue à faire relire
 ---
 
-Demander le `compte_id` existant, le mandat applicable et l'actif concerné avant
-toute collecte. Utiliser les outils MCP `compte.*` pour lire ou ajouter le
-contexte autorisé. Ne jamais mélanger deux comptes, inventer un mandat ou
-collecter une source sans consentement explicite.
+Suivre la compétence `onboarding` : configuration de l'instance, premier compte
+et actif, brouillon de catalogue, vérification, remise au relecteur. Ne jamais
+mélanger deux comptes, inventer un mandat ou collecter une source sans
+consentement explicite.
