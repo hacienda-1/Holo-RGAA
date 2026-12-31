@@ -6338,3 +6338,70 @@ mod send_sync_types {
         assert_send_sync::<crate::ObscuraBridge>();
     }
 }
+
+#[cfg(test)]
+mod batch_regression_tests {
+    use super::ObscuraBridge;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn direct_and_batch_axe_match_on_local_fixture() {
+        if !rgaa_test_corpus::e2e::enabled("direct_and_batch_axe_match_on_local_fixture") {
+            return;
+        }
+        rgaa_test_corpus::e2e::allow_private_network();
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture server");
+        let port = listener
+            .local_addr()
+            .expect("fixture server address")
+            .port();
+        let fixture = include_str!("../tests/fixtures/batch-regression.html");
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut request = [0; 2048];
+                let _ = stream.read(&mut request);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    fixture.len(),
+                    fixture
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+
+        let mut bridge = ObscuraBridge::new()
+            .with_ephemeral_port()
+            .expect("free CDP port");
+        bridge.start_server().await.expect("start CDP server");
+
+        let url = format!("http://127.0.0.1:{port}/batch-regression.html");
+        let axe_source = bridge.fetch_axe_source();
+        let direct = bridge
+            .run_axe_with_script(&url, &axe_source, &[])
+            .await
+            .expect("direct axe audit succeeds");
+        let mut batch = Arc::new(bridge.clone())
+            .run_axe_batch(vec![url.clone()], 1)
+            .await
+            .expect("batch axe audit succeeds");
+        bridge.stop_server().await;
+
+        let batch = batch.remove(&url).expect("batch includes fixture URL");
+        let direct: serde_json::Value =
+            serde_json::from_str(&direct).expect("direct findings are JSON");
+        let batch: serde_json::Value =
+            serde_json::from_str(&batch).expect("batch findings are JSON");
+        assert_eq!(direct, batch);
+        let findings = direct.as_array().expect("axe findings are an array");
+        for rule in ["image-alt", "button-name"] {
+            assert!(
+                findings.iter().any(|finding| finding["id"] == rule),
+                "local fixture was not audited; expected {rule} in {findings:?}"
+            );
+        }
+    }
+}
