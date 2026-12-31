@@ -1738,8 +1738,9 @@ async fn audit_discovered_urls(
         let capture_reseau = config.domains.contains(&AuditDomain::Traceurs)
             || config.domains.contains(&AuditDomain::Performance)
             || config.domains.contains(&AuditDomain::Rgesn);
-        let assistants = config.domains.contains(&AuditDomain::AssistantsIa);
-        if capture_reseau || assistants {
+        let veut_html = veut_html(&config.domains);
+        let mut pages_contenu = Vec::new();
+        if capture_reseau || veut_html {
             let bridge = async {
                 let mut bridge = ObscuraBridge::from_env()
                     .with_ephemeral_port()
@@ -1754,7 +1755,7 @@ async fn audit_discovered_urls(
                 let spider_html = raw_html.get(page_url).map(|page| page.html.as_str());
                 let page = match &bridge {
                     Ok(bridge) => {
-                        let html = assistants && spider_html.is_none();
+                        let html = veut_html && spider_html.is_none();
                         capturer_page(
                             bridge,
                             page_url,
@@ -1778,7 +1779,19 @@ async fn audit_discovered_urls(
                     spider_html.or(page.html.as_deref()),
                     page.page_evidence.as_ref(),
                 ));
+                pages_contenu.push((
+                    page_url.clone(),
+                    spider_html
+                        .or(page.html.as_deref())
+                        .map(crate::seo_content::texte_visible),
+                ));
             }
+        }
+        if config.domains.contains(&AuditDomain::Contenu) {
+            observations.extend(observations_contenu(
+                pages_contenu,
+                chrono::Datelike::year(&chrono::Utc::now()),
+            ));
         }
         if config.domains.contains(&AuditDomain::Seo) {
             let contexts = capture_seo_contexts(&urls, false).await;
@@ -2508,6 +2521,79 @@ async fn capturer_page(
         });
     }
     page
+}
+
+/// Whether a domain reads the rendered HTML of the pages (assistants IA, contenu).
+fn veut_html(domains: &[AuditDomain]) -> bool {
+    domains.contains(&AuditDomain::AssistantsIa) || domains.contains(&AuditDomain::Contenu)
+}
+
+/// Contenu (F-AUD-11) observations over the visible text of already captured pages
+/// (`None` = page not read). Assisté level: every finding is `needs_review` with its proof
+/// (pages, excerpt, measure, text hash); an unread page is `needs_review` too, never a pass.
+/// Never touches the RGAA score. Duplicates need several pages, so the caller passes them all.
+fn observations_contenu(
+    pages: Vec<(String, Option<String>)>,
+    annee_reference: i32,
+) -> Vec<DomainObservation> {
+    const SOURCE: &str = "rgaa-audit-contenu";
+    let observed_at = chrono::Utc::now().to_rfc3339();
+    let mut observations = Vec::new();
+    let mut lues = Vec::new();
+    for (url, texte) in pages {
+        match texte {
+            Some(texte) => lues.push(rgaa_audit_contenu::Page { url, texte }),
+            None => observations.push(observation_erreur_domaine(
+                AuditDomain::Contenu,
+                &url,
+                SOURCE,
+                "capture de la page impossible : texte non lu".into(),
+                observed_at.clone(),
+                None,
+            )),
+        }
+    }
+    match rgaa_audit_contenu::ContenuAuditor::auditer(&lues, annee_reference) {
+        Ok(constats) => {
+            // Plusieurs constats d'un même contrôle sur une même page (mentions, paires de
+            // doublons) : un rang les distingue, sinon la déduplication par source les perdrait.
+            let mut rangs = std::collections::HashMap::<(String, String), usize>::new();
+            for constat in constats {
+                let url = constat.preuve.pages.first().cloned().unwrap_or_default();
+                let rang = rangs
+                    .entry((url.clone(), constat.controle.clone()))
+                    .or_default();
+                let source = match *rang {
+                    0 => format!("{SOURCE}:{}", constat.controle),
+                    n => format!("{SOURCE}:{}#{n}", constat.controle),
+                };
+                *rang += 1;
+                observations.push(observation_verdict(
+                    AuditDomain::Contenu,
+                    &url,
+                    source,
+                    constat.statut.clone(),
+                    serde_json::json!(constat),
+                    observed_at.clone(),
+                    constat
+                        .preuve
+                        .empreintes
+                        .first()
+                        .cloned()
+                        .unwrap_or_default(),
+                ));
+            }
+        }
+        Err(error) => observations.push(observation_erreur_domaine(
+            AuditDomain::Contenu,
+            lues.first().map_or("", |page| page.url.as_str()),
+            SOURCE,
+            error.to_string(),
+            observed_at,
+            None,
+        )),
+    }
+    observations
 }
 
 /// Traceurs (F-AUD-7) and assistants IA (F-AUD-5) observations of one page.
@@ -3961,10 +4047,10 @@ async fn audit_one(
     let audit_type = config.audit_type;
     if seo_only {
         let urls = [url.clone()];
-        let assistants = config.domains.contains(&AuditDomain::AssistantsIa);
+        let veut_html = veut_html(&config.domains);
         let mut seo_html = None;
         let mut observations = if config.domains.contains(&AuditDomain::Seo) {
-            let contexts = capture_seo_contexts(&urls, assistants).await;
+            let contexts = capture_seo_contexts(&urls, veut_html).await;
             let context = contexts.get(url.as_str());
             seo_html = context
                 .and_then(|context| context.get("html"))
@@ -3989,7 +4075,7 @@ async fn audit_one(
                     AuditDomain::Traceurs | AuditDomain::Performance | AuditDomain::Rgesn
                 )
             }),
-            assistants && seo_html.is_none(),
+            veut_html && seo_html.is_none(),
             config.domains.contains(&AuditDomain::Rgesn),
             None,
         )
@@ -4001,6 +4087,18 @@ async fn audit_one(
             seo_html.as_deref().or(page.html.as_deref()),
             page.page_evidence.as_ref(),
         ));
+        if config.domains.contains(&AuditDomain::Contenu) {
+            observations.extend(observations_contenu(
+                vec![(
+                    url.clone(),
+                    seo_html
+                        .as_deref()
+                        .or(page.html.as_deref())
+                        .map(crate::seo_content::texte_visible),
+                )],
+                chrono::Datelike::year(&chrono::Utc::now()),
+            ));
+        }
         return Ok(seo_only_audit(&url, observations, audit_type));
     }
     let audit_id = audit_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -4344,7 +4442,7 @@ async fn audit_one(
         1,
         exclusions,
         config.domains.contains(&AuditDomain::Seo),
-        config.domains.contains(&AuditDomain::AssistantsIa),
+        veut_html(&config.domains),
     )
     .await?;
     crate::egress::retain_public_captures(&mut context_by_url).await;
@@ -4415,13 +4513,24 @@ async fn audit_one(
         observation,
     )
     .await;
-    let domain_observations = observations_traceurs_assistants(
+    let mut domain_observations = observations_traceurs_assistants(
         &url,
         &config.domains,
         page.reseau.as_ref(),
         rendered_html.as_deref(),
         page.page_evidence.as_ref(),
     );
+    if config.domains.contains(&AuditDomain::Contenu) {
+        domain_observations.extend(observations_contenu(
+            vec![(
+                url.clone(),
+                rendered_html
+                    .as_deref()
+                    .map(crate::seo_content::texte_visible),
+            )],
+            chrono::Datelike::year(&chrono::Utc::now()),
+        ));
+    }
     let plugins = match &page.analyse {
         Some(capture) => {
             crate::analysis_plugins::lancer_sur_la_page(
@@ -5229,6 +5338,57 @@ mod routing_tests {
                 .starts_with("rgaa-audit-assistants-ia:ia.")
                 && observation.evidence_sha256.is_some()
         }));
+        assert!(audit_with(&[AuditDomain::Seo], produced)
+            .domain_observations
+            .is_empty());
+    }
+
+    #[test]
+    fn contenu_observations_are_needs_review_with_proof_and_keep_distinct_sources() {
+        let page = |url: &str, html: &str| {
+            (
+                url.to_owned(),
+                Some(crate::seo_content::texte_visible(html)),
+            )
+        };
+        let produced = observations_contenu(
+            vec![
+                page(
+                    "https://a.test/aide",
+                    "<p>Installez Flash Player ou Internet Explorer.</p><script>var x = 2030;</script>",
+                ),
+                (
+                    "https://a.test/vide".to_owned(),
+                    None,
+                ),
+            ],
+            2026,
+        );
+        // Deux mentions périmées sur la même page + une page non lue.
+        assert_eq!(produced.len(), 3);
+        assert!(produced
+            .iter()
+            .all(|observation| observation.domain == AuditDomain::Contenu
+                && observation.state == rgaa_core::DomainObservationState::NeedsReview
+                && !observation.complete));
+        let lues: Vec<_> = produced
+            .iter()
+            .filter(|observation| observation.evidence_sha256.is_some())
+            .collect();
+        assert_eq!(lues.len(), 2);
+        assert_eq!(
+            lues[0].source,
+            "rgaa-audit-contenu:contenu.obsolescence.mentions"
+        );
+        assert_eq!(
+            lues[1].source,
+            "rgaa-audit-contenu:contenu.obsolescence.mentions#1"
+        );
+        assert!(lues[0].detail["preuve"]["extrait"]
+            .as_str()
+            .is_some_and(|extrait| extrait.contains("Flash Player")));
+        let audit = audit_with(&[AuditDomain::Contenu], produced.clone());
+        assert_eq!(audit.domain_observations.len(), produced.len());
         assert!(audit_with(&[AuditDomain::Seo], produced)
             .domain_observations
             .is_empty());

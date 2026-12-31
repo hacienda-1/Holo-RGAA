@@ -559,6 +559,7 @@ pub enum AuditDomain {
     AssistantsIa,
     Performance,
     Rgesn,
+    Contenu,
 }
 
 /// Confidence/state label attached to a domain observation.

@@ -141,6 +141,11 @@ fn descendant_text(element: &scraper::ElementRef<'_>) -> String {
         .join(" ")
 }
 
+/// Texte visible d'une page HTML (sans script, style ni gabarit), espaces normalisés.
+pub(crate) fn texte_visible(html: &str) -> String {
+    normalize_text(&descendant_text(&Html::parse_document(html).root_element()))
+}
+
 fn normalize_text(value: &str) -> String {
     let nfc: String = value.nfc().collect();
     nfc.split_whitespace().collect::<Vec<_>>().join(" ")

@@ -10023,6 +10023,7 @@ dependencies = [
  "rgaa-agent",
  "rgaa-analysis",
  "rgaa-audit-assistants-ia",
+ "rgaa-audit-contenu",
  "rgaa-audit-delivrabilite",
  "rgaa-audit-lisibilite-ia",
  "rgaa-audit-obsolescence",

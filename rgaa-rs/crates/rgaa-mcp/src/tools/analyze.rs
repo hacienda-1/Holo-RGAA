@@ -100,7 +100,8 @@ impl AuditUrlInput {
                 | AuditDomain::Traceurs
                 | AuditDomain::AssistantsIa
                 | AuditDomain::Performance
-                | AuditDomain::Rgesn => None,
+                | AuditDomain::Rgesn
+                | AuditDomain::Contenu => None,
             };
             if let Some(feature) = feature.filter(|f| !features.contains(f)) {
                 features.push(feature);
