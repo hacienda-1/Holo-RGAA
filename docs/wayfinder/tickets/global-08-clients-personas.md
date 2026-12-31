@@ -29,7 +29,7 @@ le développeur qui corrige le code et le client final qui reçoit le
 | Canal | Capacité livrée | Validation restante |
 |---|---|---|
 | Claude Desktop Chat | [Extension MCPB](../../mcpb.md) ou configuration locale | Rejouer la [procédure](../../distribution/matrice-clients.md#claude-desktop-chat) sur Windows et macOS. Le test du paquet Linux ne valide pas l’application. |
-| Claude Code | [Plugin et skills](../../plugin-integration.md), [installation des sources](../../../scripts/tests/install-plugin-sources.test.sh) et [serveur stdio](../../../rgaa-rs/crates/rgaa-mcp/tests/smoke_stdio.rs) testés séparément | Charger le plugin dans Claude Code et exécuter le parcours depuis un skill. |
+| Claude Code | [Plugin et skills](../../../rgaa-rs/plugins/holo-agency), [installation des sources](../../../scripts/tests/install-plugin-sources.test.sh) et [serveur stdio](../../../rgaa-rs/crates/rgaa-mcp/tests/smoke_stdio.rs) testés séparément | Exécuter le [parcours Claude Code](../../distribution/matrice-clients.md#claude-code) depuis un skill. |
 | Codex CLI et Codex Desktop | [Marketplace](../../../.agents/plugins/marketplace.json) ou configuration stdio | Consigner [deux essais distincts](../../distribution/matrice-clients.md#codex-cli-et-codex-desktop), même si la configuration est partagée. |
 | ChatGPT web et application desktop, Codex CLI distant | [Serveur OAuth et tests OIDC](../../../rgaa-rs/crates/rgaa-mcp-http/tests/oidc.rs) de [#1216](https://github.com/hacienda-1/Holo-RGAA/pull/1216) | Exécuter les [procédures hébergées](../../connecteur-chatgpt-codex.md) sur une instance par agence (#574). Vérifier aussi le refus dans l’application ChatGPT. |
 

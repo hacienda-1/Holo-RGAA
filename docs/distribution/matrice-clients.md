@@ -8,20 +8,22 @@ transport il parle, comment l'accès est contrôlé et ce qui le prouve. Toute
 ci-dessus. `scripts/tests/test_matrice_clients.py` vérifie la forme de cette
 page en CI.
 
-Statuts : `automatisé` (prouvé à chaque CI ou release), `manuel` (procédure
-ci-dessous, à exécuter par un humain sur un vrai client graphique),
-`non supporté` (prise en charge non validée de bout en bout).
+Le statut porte sur le parcours complet. `automatisé` indique un parcours
+couvert en CI, `manuel` un parcours local à vérifier dans le client et
+`non supporté` une cible hébergée dont la prise en charge reste à établir.
+Les deux derniers statuts indiquent une validation de bout en bout en attente,
+même quand des tests du serveur figurent dans la colonne Preuve.
 
 ## Matrice
 
 | Client | OS | Persona | Plugin / paquet | Transport | Auth | Preuve | Statut |
 |---|---|---|---|---|---|---|---|
 | Claude Desktop Chat | Windows x86_64, macOS Intel, macOS Apple Silicon, Linux x86_64 | agence, auditeur | `holo-agency-<version>-<cible>.mcpb` ou configuration locale `claude_desktop_config.json` | stdio | licence locale (`license.toml` du dossier de configuration `rgaa`, ou `RGAA_LICENSE_KEY`) ; clé du fournisseur LLM saisie dans l'extension | `smoke-mcpb` (release) ; [procédure Claude Desktop](#claude-desktop-chat) | manuel |
-| Claude Code | Linux, macOS, Windows | développeur, auditeur, agence | plugin `holo-agency` (marketplace `.claude-plugin`) et ses skills | stdio | licence locale (`RGAA_LICENSE_KEY`) | `smoke_stdio` (CI) ; `install-plugin-sources.test.sh` (CI) | automatisé |
+| Claude Code | Linux, macOS, Windows | développeur, auditeur, agence | plugin `holo-agency` (marketplace `.claude-plugin`) et ses skills | stdio | licence locale (`RGAA_LICENSE_KEY`) | `smoke_stdio` (CI) ; `install-plugin-sources.test.sh` (CI) ; [procédure Claude Code](#claude-code) | manuel |
 | Codex CLI | Linux, macOS, Windows | développeur, agence | plugin `holo-agency-codex` (marketplace locale) ou `[mcp_servers.rgaa-mcp]` dans `~/.codex/config.toml` | stdio | licence locale (`RGAA_LICENSE_KEY`) | `smoke_stdio` (CI) pour le serveur ; [procédure Codex](#codex-cli-et-codex-desktop) pour l'hôte | manuel |
 | Codex Desktop / extension IDE | macOS, Windows | agence, auditeur | même `~/.codex/config.toml`, partagé avec la CLI | stdio | licence locale (`RGAA_LICENSE_KEY`) | [procédure Codex](#codex-cli-et-codex-desktop) | manuel |
 | ChatGPT (web et desktop) | navigateur, macOS, Windows | agence, auditeur | connecteur MCP personnalisé | HTTP distant | OAuth 2.1 avec PKCE | contrat serveur OIDC testé, [procédure ChatGPT](#chatgpt) à exécuter | non supporté |
-| Codex CLI distant | Linux, macOS, Windows | agence, auditeur | URL MCP dans `~/.codex/config.toml` | HTTP distant | OAuth 2.1 avec PKCE | contrat serveur OIDC testé, [procédure Codex](#codex-cli-distant) à exécuter | manuel |
+| Codex CLI distant | Linux, macOS, Windows | agence, auditeur | URL MCP dans `~/.codex/config.toml` | HTTP distant | OAuth 2.1 avec PKCE | contrat serveur OIDC testé, [procédure Codex](#codex-cli-distant) à exécuter | non supporté |
 | Aucun client MCP (livrable) | tout OS | client final | rapport HTML / PDF et paquet de preuves livrés par l'agence | fichier | aucune (diffusion par l'agence) | tests de `rgaa-report` (CI) | automatisé |
 
 `smoke_stdio` est `rgaa-rs/crates/rgaa-mcp/tests/smoke_stdio.rs` : le binaire
@@ -116,6 +118,15 @@ version du paquet et le résultat de chaque étape.
 6. Variante configuration locale : déclarer `rgaa-mcp` dans
    `claude_desktop_config.json` (`mcpServers.rgaa-mcp.command`), redémarrer,
    rejouer les étapes 3 à 5.
+
+### Claude Code
+
+1. Installer `rgaa-mcp` dans le `PATH` et le [plugin Holo Agency](../../rgaa-rs/plugins/holo-agency/README.md)
+   avec `/plugin install holo-agency@holo-rgaa`, sans licence ni clé fournisseur.
+2. Charger le [skill agency](../../rgaa-rs/plugins/holo-agency/skills/agency/SKILL.md)
+   sur un compte fictif et vérifier que le plugin lance son serveur stdio.
+3. Rejouer les étapes 3 à 5 de Claude Desktop dans cette session et consigner
+   le résultat propre à Claude Code.
 
 ### Codex CLI et Codex Desktop
 
