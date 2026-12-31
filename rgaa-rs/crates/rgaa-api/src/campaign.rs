@@ -589,7 +589,9 @@ pub struct FindingGroup {
     pub description: String,
     /// Site (hôte) d'un finding transverse ; `None` pour un finding de page.
     pub site: Option<String>,
-    /// Sélecteur normalisé de l'occurrence ; `None` si aucun nœud n'expose de cible.
+    /// Sélecteur normalisé de l'occurrence (contrat v2) ; absent du JSON quand
+    /// aucun nœud n'expose de cible, donc toujours absent en contrat v1.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub selector: Option<String>,
     /// Nœuds affectés : somme sur les URLs pour un finding de page ; pour un
     /// finding transverse, le maximum, car le même bloc vu depuis plusieurs URLs
@@ -855,6 +857,8 @@ mod tests {
         assert_eq!(v1.grouped_findings.len(), 1);
         assert_eq!(v1.grouped_findings[0].selector, None);
         assert_eq!(v1.grouped_findings[0].occurrences, 2);
+        let json = serde_json::to_value(&v1.grouped_findings[0]).unwrap();
+        assert!(json.get("selector").is_none(), "{json}");
         let v2 = aggregate(&audited, &digests, None, 2);
         assert_eq!(v2.grouped_findings.len(), 2);
     }
