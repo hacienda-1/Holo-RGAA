@@ -725,6 +725,9 @@ jobs:
       - name: Run DOM probe harnesses
         working-directory: rgaa-rs/crates/rgaa-rules/tests/js
         run: ./run-harnesses.sh
+      - name: Run review proof rendering tests
+        working-directory: rgaa-rs/crates/rgaa-api/tests/js
+        run: node --test review_preuves.test.js
 
   e2e-browser:
     name: E2E (navigateur)

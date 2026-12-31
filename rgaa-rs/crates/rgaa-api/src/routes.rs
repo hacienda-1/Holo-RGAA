@@ -18,6 +18,7 @@ use crate::AppState;
 pub const ADMIN_SCOPE: &str = "admin:*";
 pub const AUDIT_SCOPE: &str = "audit:write";
 pub const COMPTE_SCOPE: &str = "compte:write";
+pub const CONNECTOR_SCOPE: &str = "connector:write";
 pub const BOOTSTRAP_SECRET_ENV: &str = "RGAA_BOOTSTRAP_SECRET";
 
 fn default_domains() -> Vec<rgaa_core::AuditDomain> {
@@ -74,6 +75,13 @@ pub fn compte_auth(validator: Arc<dyn ApiKeyValidator>) -> AuthState {
     AuthState {
         validator,
         required_scope: COMPTE_SCOPE,
+    }
+}
+
+pub fn connector_auth(validator: Arc<dyn ApiKeyValidator>) -> AuthState {
+    AuthState {
+        validator,
+        required_scope: CONNECTOR_SCOPE,
     }
 }
 

@@ -46,6 +46,7 @@ impl ApiKeyValidator for Keys {
     async fn authenticate(&self, key: &str, required_scope: &str) -> Option<AuthContext> {
         let scopes = match key {
             KEY => vec!["audit:write".to_string()],
+            "connector-test-key" => vec!["connector:write".to_string()],
             "admin-test-key" => vec!["admin:*".to_string()],
             _ => return None,
         };
@@ -287,6 +288,7 @@ fn app(gate: Arc<LicenseGate>) -> Router {
             Arc::new(LicenseGate::unrestricted()),
         ),
         eaa_retention_days: None,
+        connector_writes: None,
     };
     build_app_with_api_keys(state, gate, Arc::new(Keys)).expect("valid test CORS configuration")
 }
@@ -678,6 +680,11 @@ fn every_v1_route_has_the_agreed_classification() {
         (Method::GET, "/v1/audit-bundles/a-1", Access(FullAudit)),
         (Method::DELETE, "/v1/audit-bundles/a-1", Access(FullAudit)),
         (Method::GET, "/v1/findings", Access(FullAudit)),
+        (
+            Method::POST,
+            "/v1/connectors/github/issues/dry-run",
+            Access(FullAudit),
+        ),
         (Method::POST, "/v1/policy/evaluate", Metered(Remediation, 1)),
         (Method::POST, "/v1/batches", Access(Batch)),
         (Method::GET, "/v1/batches/b-1", Access(Batch)),
@@ -732,10 +739,51 @@ async fn browser_review_rejects_api_keys_even_without_a_page() {
         StatusCode::FORBIDDEN
     );
     let request = Request::builder()
+        .method(Method::POST)
+        .uri(format!(
+            "/review/connectors/github/issues/{}/confirm",
+            uuid::Uuid::nil()
+        ))
+        .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(request).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let request = Request::builder()
         .uri("/review")
         .body(Body::empty())
         .unwrap();
     let response = app.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(response.headers()[header::LOCATION], "/review/login");
+}
+
+#[tokio::test]
+async fn connector_dry_run_requires_the_connector_scope() {
+    let app = app(gate(Licence::Tier(Tier::Professional, None)));
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/v1/connectors/github/issues/dry-run")
+        .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"writes":[]}"#))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(request).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/v1/connectors/github/issues/dry-run")
+        .header(header::AUTHORIZATION, "Bearer connector-test-key")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"writes":[]}"#))
+        .unwrap();
+    assert_eq!(
+        app.oneshot(request).await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
 }
