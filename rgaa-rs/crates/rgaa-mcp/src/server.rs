@@ -2201,6 +2201,10 @@ macro_rules! tool_router_impl {
                 pub async fn compte_demander_validation(&self, request: rmcp::handler::server::wrapper::Parameters<CompteDemanderValidationInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteDemanderValidationResponse>, ErrorData> {
                     compte_demander_validation(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
+                #[tool(name = "compte.verifier_catalogue", description = "Vérifie un brouillon de catalogue d'agence et sa provenance, passés en texte TOML : offres, prix absents et violations (source manquante, validation écrite). Lecture seule : ne valide aucune offre.")]
+                pub async fn compte_verifier_catalogue(&self, request: rmcp::handler::server::wrapper::Parameters<CompteVerifierCatalogueInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteVerifierCatalogueResponse>, ErrorData> {
+                    compte_verifier_catalogue(request.0).map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
                 #[tool(name = "compte.verifier_rapport", description = "Vérifie l’empreinte canonique du rapport, la présence d’empreintes de preuves, le compte lié et la fraîcheur des versions des sources avant la revue humaine.")]
                 pub async fn compte_verifier_rapport(&self, request: rmcp::handler::server::wrapper::Parameters<CompteVerifierRapportInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteVerifierRapportResponse>, ErrorData> {
                     compte_verifier_rapport(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)

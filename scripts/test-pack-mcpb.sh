@@ -20,7 +20,7 @@ import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 assert m["manifest_version"] == "0.1"
 assert m["server"]["type"] == "binary"
-assert set(m["user_config"]) == {"import_dir", "output_dir", "provider", "api_key", "model", "base_url", "compte_base_url", "compte_api_key"}
+assert set(m["user_config"]) == {"import_dir", "output_dir", "provider", "api_key", "model", "base_url", "compte_base_url", "compte_api_key", "catalogue", "leviers", "regles"}
 assert m["user_config"]["api_key"]["sensitive"] is True
 assert m["user_config"]["compte_api_key"]["sensitive"] is True
 assert m["user_config"]["provider"]["default"] == "ollama"

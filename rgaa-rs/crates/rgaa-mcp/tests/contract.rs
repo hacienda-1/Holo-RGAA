@@ -94,6 +94,7 @@ fn exposes_every_registered_agent_tool() {
         "compte.connecteur_revoquer",
         "compte_proposer_recherche",
         "compte_demander_validation",
+        "compte.verifier_catalogue",
         "compte.verifier_rapport",
     ];
     #[cfg(feature = "dev-explore")]

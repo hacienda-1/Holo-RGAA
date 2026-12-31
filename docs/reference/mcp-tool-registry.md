@@ -44,6 +44,7 @@
 | `compte.connecteur_revoquer` | `compte` | `developer` | `exempt` | `compte.connecteur_revoquer` |
 | `compte_proposer_recherche` | `research` | `account` | `metered:research:1` | `compte_proposer_recherche` |
 | `compte_demander_validation` | `compte` | `account` | `exempt` | `compte_demander_validation` |
+| `compte.verifier_catalogue` | `compte` | `account` | `exempt` | `compte.verifier_catalogue` |
 | `compte.verifier_rapport` | `compte` | `account` | `exempt` | `compte.verifier_rapport` |
 
 ## Alias de compatibilité
