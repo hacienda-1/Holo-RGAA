@@ -101,6 +101,7 @@ fn decision(brouillon: &BrouillonEmail, key: &ReviewSigningKey) -> ReviewDecisio
         business_impact: None,
         geste: None,
         carried_from: None,
+        contests: None,
         event: ReviewEvent {
             status: CriterionStatus::Pass,
             author: "relectrice-fixture".into(),
