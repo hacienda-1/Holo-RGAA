@@ -49,7 +49,13 @@ impl<'a> Correction<'a> {
         };
         let mut matches = reaudit::findings(initial).filter(|f| f.id == id);
         let finding = matches.next().ok_or_else(review)?;
-        let tag = finding.html.as_deref().ok_or_else(review)?;
+        // axe keeps the whole outerHTML (<= 300 chars): only its opening tag is a source anchor.
+        let html = finding.html.as_deref().ok_or_else(review)?;
+        let tag = opening_tags(html)
+            .first()
+            .filter(|&&(start, _)| start == 0)
+            .map(|&(_, end)| &html[..=end])
+            .ok_or_else(review)?;
         if matches.next().is_some()
             || initial.audit_id.trim().is_empty()
             // 12.8 is review-capped (mechanisms.toml): a real audit never says Fail for tabindex.
@@ -238,6 +244,17 @@ mod tests {
         );
         a.preuves_plugins.push(a.preuves_plugins[0].clone());
         assert!(plan(&a, "<html>").is_err());
+    }
+
+    #[test]
+    fn anchors_on_the_opening_tag_of_a_full_element() {
+        let html = "<a href=\"/x\" tabindex=\"2\">Lien</a>";
+        let a = audit("tabindex", html);
+        assert_eq!(
+            plan(&a, html).unwrap().proposal().diff,
+            "<a href=\"/x\" tabindex=\"0\">Lien</a>"
+        );
+        assert!(plan(&audit("tabindex", " <a tabindex=2>"), "<a tabindex=2>").is_err());
     }
 
     #[test]
