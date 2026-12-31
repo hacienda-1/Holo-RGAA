@@ -5,6 +5,11 @@
 //! devient jamais un `Pass` ni un `Fail` par elle-même : [`TestObservation::to_outcome`]
 //! la traduit toujours en `NeedsReview`, donc [`crate::reduce_test_outcomes`] garde le
 //! critère ouvert tant qu'un [`crate::ReviewDecision`] humain ne l'a pas clos.
+//!
+//! Le résultat de [`TestObservation::to_outcome`] est une projection calculée à la lecture,
+//! à ne pas stocker dans `CriterionResult::tests` : l'observation reste l'enregistrement,
+//! et le test fermé par un relecteur est un autre `TestOutcome` (source `manual`) qui la
+//! remplace dans le calcul.
 
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +42,8 @@ pub enum Answer {
 /// Une observation, rattachée à un test exact.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TestObservation {
+    /// Critère RGAA du test, par exemple `1.1` : une clé de test n'a de sens que dans lui.
+    pub criterion_id: String,
     /// Clé du test dans son critère, comme [`TestOutcome::test_key`].
     pub test_key: String,
     pub source: ObservationSource,
@@ -56,7 +63,7 @@ pub struct TestObservation {
 /// Ce qui manque à une observation pour être enregistrée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ObservationError {
-    #[error("l'observation doit nommer le test, l'auteur, la date et l'environnement")]
+    #[error("l'observation doit nommer le critère, le test, l'auteur, la date et l'environnement")]
     MissingField,
     #[error("sans preuve, l'observation doit dire pourquoi il n'y en a pas")]
     MissingEvidenceOrReason,
@@ -68,6 +75,7 @@ impl TestObservation {
     pub fn validate(&self) -> Result<(), ObservationError> {
         let blank = |s: &str| s.trim().is_empty();
         if [
+            &self.criterion_id,
             &self.test_key,
             &self.author,
             &self.observed_at,
@@ -86,18 +94,32 @@ impl TestObservation {
     }
 
     /// Le test reste à revoir quelle que soit la réponse : ni témoignage, ni exploration,
-    /// ni mesure ne ferme un test sans décision humaine séparée.
-    #[must_use]
-    pub fn to_outcome(&self) -> TestOutcome {
-        TestOutcome {
+    /// ni mesure ne ferme un test sans décision humaine séparée. Refuse une observation
+    /// incomplète, pour qu'elle n'entre pas dans le calcul du critère.
+    pub fn to_outcome(&self) -> Result<TestOutcome, ObservationError> {
+        self.validate()?;
+        let proofs: Vec<String> = self
+            .evidence
+            .iter()
+            .map(|e| format!("{}:{}", e.kind, e.hash))
+            .collect();
+        let proofs = if proofs.is_empty() {
+            format!(
+                "sans preuve : {}",
+                self.absence_reason.as_deref().unwrap_or_default().trim()
+            )
+        } else {
+            format!("preuves : {}", proofs.join(", "))
+        };
+        Ok(TestOutcome {
             test_key: self.test_key.clone(),
             status: CriterionStatus::NeedsReview,
             source: format!("guided-observation:{}", self.source.label()),
             evidence: Some(format!(
-                "{:?} — {} ({}, {})",
+                "{:?} — {} ({}, {}) ; {proofs}",
                 self.answer, self.author, self.observed_at, self.environment
             )),
-        }
+        })
     }
 }
 
@@ -118,6 +140,7 @@ mod tests {
 
     fn observation(answer: Answer) -> TestObservation {
         TestObservation {
+            criterion_id: "1.1".into(),
             test_key: "1".into(),
             source: ObservationSource::ObservationUtilisateur,
             author: "Camille".into(),
@@ -142,7 +165,8 @@ mod tests {
                     source,
                     ..observation(answer)
                 }
-                .to_outcome();
+                .to_outcome()
+                .expect("complete observation");
                 assert_eq!(outcome.status, CriterionStatus::NeedsReview);
                 assert_eq!(
                     reduce_test_outcomes(&[outcome], &keys),
@@ -154,10 +178,10 @@ mod tests {
 
     #[test]
     fn a_guided_answer_does_not_close_a_test_another_mechanism_passed() {
-        let mut passed = observation(Answer::Yes).to_outcome();
+        let mut passed = observation(Answer::Yes).to_outcome().unwrap();
         passed.status = CriterionStatus::Pass;
         passed.source = "axe-core".into();
-        let both = [passed, observation(Answer::Yes).to_outcome()];
+        let both = [passed, observation(Answer::Yes).to_outcome().unwrap()];
         assert_eq!(
             reduce_test_outcomes(&both, &["1".to_owned()]),
             Some(CriterionStatus::NeedsReview)
@@ -178,10 +202,11 @@ mod tests {
 
     #[test]
     fn test_author_date_and_environment_are_required() {
-        for blank in 0..4 {
+        for blank in 0..5 {
             let mut o = observation(Answer::Yes);
             match blank {
                 0 => o.test_key.clear(),
+                4 => o.criterion_id.clear(),
                 1 => o.author = " ".into(),
                 2 => o.observed_at.clear(),
                 _ => o.environment.clear(),
@@ -195,8 +220,33 @@ mod tests {
         let mut o = observation(Answer::No);
         o.source = ObservationSource::ExplorationChrome;
         assert_eq!(
-            o.to_outcome().source,
+            o.to_outcome().unwrap().source,
             "guided-observation:exploration_chrome"
         );
+    }
+
+    #[test]
+    fn an_incomplete_observation_has_no_outcome() {
+        let mut o = observation(Answer::Yes);
+        o.author.clear();
+        assert_eq!(o.to_outcome(), Err(ObservationError::MissingField));
+    }
+
+    #[test]
+    fn the_outcome_keeps_the_proof_references_or_the_absence_reason() {
+        let with_proof = observation(Answer::Yes).to_outcome().unwrap();
+        assert!(with_proof
+            .evidence
+            .unwrap()
+            .contains("screenshot:sha256:abc"));
+        let mut o = observation(Answer::Unknown);
+        o.evidence.clear();
+        o.absence_reason = Some("Capture impossible".into());
+        assert!(o
+            .to_outcome()
+            .unwrap()
+            .evidence
+            .unwrap()
+            .contains("Capture impossible"));
     }
 }
