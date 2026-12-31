@@ -556,12 +556,24 @@ impl RgaaAgent {
     /// A bake-off run records this next to its verdicts; without it, a
     /// comparison between two models cannot be re-read later for *which*
     /// parameters produced it.
+    ///
+    /// Describes single-criterion calls, the only ones sent with a
+    /// `response_format`; see [`Self::batch_provenance`] for batch calls.
     #[must_use]
     pub fn provenance(&self, tier: ModelTier) -> &LlmProvenance {
         match tier {
             ModelTier::Tactical => &self.provenance_tactical,
             ModelTier::Reasoning => &self.provenance_reasoning,
         }
+    }
+
+    /// As [`Self::provenance`], for batch and automatic-estimate calls, which
+    /// answer with an array and so never carry a `response_format`.
+    #[must_use]
+    pub fn batch_provenance(&self, tier: ModelTier) -> LlmProvenance {
+        let mut provenance = self.provenance(tier).clone();
+        provenance.response_format = ResponseFormat::None.as_str().to_string();
+        provenance
     }
 
     /// Runs one prompt on `tier`'s agent and emits its cost event (#122).

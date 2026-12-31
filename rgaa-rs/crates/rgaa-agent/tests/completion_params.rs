@@ -337,6 +337,12 @@ async fn the_response_format_constrains_single_criterion_calls_on_both_paths() {
         agent_client.provenance(ModelTier::Tactical).response_format,
         "json_schema"
     );
+    assert_eq!(
+        agent_client
+            .batch_provenance(ModelTier::Tactical)
+            .response_format,
+        "none"
+    );
 
     let transport_stub = spawn_stub();
     let transport = transport_body(&transport_stub, &extra).await;
