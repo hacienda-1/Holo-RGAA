@@ -332,8 +332,12 @@ fn next_audit_type(current: rgaa_core::AuditType) -> rgaa_core::AuditType {
     all[(idx + 1) % all.len()]
 }
 
-/// Type line and, for a partial audit, the mandatory notice.
-fn scope_lines(audit_type: rgaa_core::AuditType) -> Vec<String> {
+/// Type line and, for a partial audit, the mandatory notice. Empty when no RGAA
+/// criterion was evaluated (domain-only run): the scope would claim otherwise.
+fn scope_lines(audit_type: rgaa_core::AuditType, total_criteria: usize) -> Vec<String> {
+    if total_criteria == 0 {
+        return Vec::new();
+    }
     let mut lines = vec![format!(
         "Type: {} ({} critères)",
         audit_type.label(),
@@ -452,7 +456,7 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
     // URL + score + passed/failed, then the domain counts: the summary needs its rows.
     let summary_height = match &*step {
         AuditStep::ResultsSummary { audit } => {
-            3 + scope_lines(audit.audit_type).len() as u16
+            3 + scope_lines(audit.audit_type, audit.total_criteria).len() as u16
                 + domain_count_lines(&audit.domain_observations).len() as u16
         }
         _ => 0,
@@ -545,7 +549,11 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
                 Color::Red
             };
             let mut lines = vec![Line::from(format!("URL: {}", audit.url))];
-            lines.extend(scope_lines(audit.audit_type).into_iter().map(Line::from));
+            lines.extend(
+                scope_lines(audit.audit_type, audit.total_criteria)
+                    .into_iter()
+                    .map(Line::from),
+            );
             if has_rgaa_results {
                 // A partial audit never states a conformity level.
                 lines.push(Line::from(if audit.audit_type.partial_notice().is_some() {
@@ -743,10 +751,13 @@ mod tests {
 
     #[test]
     fn scope_lines_flag_partial_audits_only() {
-        let rapide = scope_lines(rgaa_core::AuditType::Rapide);
+        use rgaa_core::AuditType::{Complet, Rapide};
+        let rapide = scope_lines(Rapide, 25);
         assert!(rapide[0].contains("25 critères"));
         assert!(rapide[1].contains("audit partiel"));
-        assert_eq!(scope_lines(rgaa_core::AuditType::Complet).len(), 1);
+        assert_eq!(scope_lines(Complet, 106).len(), 1);
+        // SEO-only run: no RGAA criterion evaluated, so no scope claim.
+        assert!(scope_lines(Rapide, 0).is_empty());
     }
 
     #[test]
