@@ -317,6 +317,46 @@ mod tests {
     }
 
     #[test]
+    fn language_is_only_added_to_a_bare_root() {
+        let proof = |a: &AuditBundle| {
+            serde_json::json!({
+                "plugin":"lang", "sujet":"Page", "page_url":a.url, "empreinte_entree":"a".repeat(64),
+                "mesures":{"detectee":"fr","confiance":0.95,"declaree":null}
+            })
+        };
+        let mut a = audit("html-has-lang", "<html>");
+        a.preuves_plugins.push(proof(&a));
+        assert!(plan(&a, "x<html>").is_err()); // content before the root: not a bare document
+        let mut b = audit("html-has-lang", "<html class=\"x\">");
+        b.preuves_plugins.push(proof(&b));
+        assert!(plan(&b, "<html class=\"x\">").is_err());
+    }
+
+    #[test]
+    fn verify_refuses_an_unreliable_reaudit() {
+        let tag = "<a tabindex=2>";
+        let a = audit("tabindex", tag);
+        let p = plan(&a, tag).unwrap();
+        let mut passed = a.clone();
+        passed.audit_id = "after".into();
+        passed.findings[0].status = CriterionStatus::Pass;
+        assert!(p.verify(&passed).is_some());
+        let mut same_id = passed.clone();
+        same_id.audit_id = "before".into();
+        let mut partial = passed.clone();
+        partial.audit_complete = Some(false);
+        let mut other_site = passed.clone();
+        other_site.url = "https://other.test".into();
+        let mut unproven = passed.clone();
+        unproven.findings[0].evidence.clear();
+        let mut still_failing = passed;
+        still_failing.findings[0].status = CriterionStatus::Fail;
+        for after in [same_id, partial, other_site, unproven, still_failing] {
+            assert!(p.verify(&after).is_none());
+        }
+    }
+
+    #[test]
     fn anchors_on_the_opening_tag_of_a_full_element() {
         let html = "<a href=\"/x\" tabindex=\"2\">Lien</a>";
         let a = audit("tabindex", html);
