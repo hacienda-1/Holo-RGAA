@@ -100,6 +100,10 @@ pub struct Champ {
 #[serde(default)]
 pub struct Bouton {
     pub id: String,
+    /// Localisation DOM capturée (CSS puis xpath), utilisée comme sujet de preuve
+    /// quand `id` n'est pas un attribut HTML. Vides : repli sur `#id`.
+    pub selecteur: String,
+    pub xpath: String,
     pub nom: String,
     /// Le nom visible se réduit à une icône (glyphe, emoji, image sans texte).
     pub icone_seule: bool,
@@ -114,6 +118,10 @@ pub struct Bouton {
 #[serde(default)]
 pub struct Formulaire {
     pub id: String,
+    /// Localisation DOM capturée (CSS puis xpath), utilisée comme sujet de preuve
+    /// quand `id` n'est pas un attribut HTML. Vides : repli sur `#id`.
+    pub selecteur: String,
+    pub xpath: String,
     pub intitule: String,
     /// Messages déjà capturés par une action simulée sans effet de bord (P-07).
     pub messages_erreur: Vec<String>,

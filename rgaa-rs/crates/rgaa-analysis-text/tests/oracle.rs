@@ -306,6 +306,56 @@ fn oracle_11_12_bouton_payer_aucune_soumission_etre_sensible() {
 }
 
 #[test]
+fn le_sujet_de_preuve_d_un_formulaire_et_d_un_bouton_sans_id_html_est_la_localisation_capturee() {
+    let snapshot = TextSnapshot {
+        page: PageText {
+            boutons: vec![Bouton {
+                id: "7".to_owned(),
+                selecteur: "form:nth-of-type(1) > button:nth-of-type(1)".to_owned(),
+                xpath: "//form[1]/button[1]".to_owned(),
+                ..Bouton::default()
+            }],
+            formulaires: vec![Formulaire {
+                id: "form-0".to_owned(),
+                selecteur: "body > form:nth-of-type(1)".to_owned(),
+                xpath: "//form[1]".to_owned(),
+                intitule: "Payer la commande".to_owned(),
+                ..Formulaire::default()
+            }],
+            ..PageText::default()
+        },
+        ..TextSnapshot::default()
+    };
+    let preuves = analyser(&snapshot, Arc::new(RecordingClient::default()));
+    let sujet = |test: &str| {
+        let preuve = preuves
+            .iter()
+            .find(|preuve| preuve.tests.iter().any(|t| t.id() == test))
+            .unwrap_or_else(|| panic!("preuve {test}"));
+        match &preuve.sujet {
+            rgaa_analysis::Subject::Element {
+                selecteur, xpath, ..
+            } => (selecteur.clone(), xpath.clone()),
+            autre => panic!("sujet inattendu : {autre:?}"),
+        }
+    };
+    assert_eq!(
+        sujet("11.12.1"),
+        (
+            "body > form:nth-of-type(1)".to_owned(),
+            "//form[1]".to_owned()
+        )
+    );
+    assert_eq!(
+        sujet("11.9.1"),
+        (
+            "form:nth-of-type(1) > button:nth-of-type(1)".to_owned(),
+            "//form[1]/button[1]".to_owned()
+        )
+    );
+}
+
+#[test]
 fn oracle_2_2_cadre_sans_titre_est_mesure() {
     let snapshot = TextSnapshot {
         page: PageText {

@@ -27,9 +27,22 @@ pub fn mesurer(snapshot: &TextSnapshot) -> Vec<Mesure> {
 
 /// Sujet d'une mesure attachée à un élément identifié.
 pub(crate) fn sujet_element(id: &str) -> Subject {
+    sujet_localise(id, "", "")
+}
+
+/// Comme [`sujet_element`], avec la localisation DOM capturée quand elle existe :
+/// `id` peut être un identifiant interne (formulaire sans attribut `id`).
+pub(crate) fn sujet_localise(id: &str, selecteur: &str, xpath: &str) -> Subject {
+    let ou = |capture: &str, repli: String| {
+        if capture.is_empty() {
+            repli
+        } else {
+            capture.to_owned()
+        }
+    };
     Subject::Element {
-        selecteur: format!("#{id}"),
-        xpath: format!("//*[@id='{id}']"),
+        selecteur: ou(selecteur, format!("#{id}")),
+        xpath: ou(xpath, format!("//*[@id='{id}']")),
         bbox: Rect::default(),
     }
 }

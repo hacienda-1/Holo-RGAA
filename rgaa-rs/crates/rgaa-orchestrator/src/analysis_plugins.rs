@@ -397,12 +397,14 @@ fn snapshot_textuel(
                 .iter()
                 .enumerate()
                 .map(|(index, _form)| {
-                    let extrait = form_nodes
-                        .get(index)
+                    let node = form_nodes.get(index);
+                    let extrait = node
                         .and_then(|node| node["text"].as_str())
                         .unwrap_or_default();
                     serde_json::json!({
                         "id": form_ids[index],
+                        "selecteur": node.and_then(|node| node["selector"].as_str()).unwrap_or_default(),
+                        "xpath": node.and_then(|node| node["xpath"].as_str()).unwrap_or_default(),
                         "intitule": extrait,
                         "messages_erreur": [],
                         "recapitulatif_detecte": null,
@@ -439,6 +441,8 @@ fn snapshot_textuel(
                     let nom = text_of(node);
                     serde_json::json!({
                         "id": id,
+                        "selecteur": node["selector"].as_str().unwrap_or_default(),
+                        "xpath": node["xpath"].as_str().unwrap_or_default(),
                         "nom": nom,
                         "icone_seule": false,
                         "texte_proche": node["parent_text"].as_str().unwrap_or_default(),
@@ -805,6 +809,40 @@ mod tests {
         assert_eq!(textuel["page"]["formulaires"][0]["id"], "commande");
         assert_eq!(textuel["page"]["boutons"][0]["nom"], "Payer");
         assert_eq!(textuel["page"]["boutons"][0]["formulaire"], "commande");
+    }
+
+    #[test]
+    fn le_snapshot_textuel_porte_la_localisation_des_formulaires_et_boutons_sans_id_html() {
+        let dom = DomSnapshot::new(
+            serde_json::json!({
+                "forms": [{"inputs": []}],
+                "nodes": [
+                    {"id": "3", "tag": "form", "parent": null, "text": "Payer",
+                     "selector": "body > form:nth-of-type(1)",
+                     "xpath": "body > form:nth-of-type(1)", "attrs": {}},
+                    {"id": "4", "tag": "button", "parent": "3", "text": "Payer",
+                     "selector": "body > form:nth-of-type(1) > button:nth-of-type(1)",
+                     "xpath": "body > form:nth-of-type(1) > button:nth-of-type(1)",
+                     "attrs": {"type": "submit"}}
+                ],
+                "page": {"formulaires": [], "champs": [], "boutons": []}
+            })
+            .to_string(),
+        );
+
+        let textuel = snapshot_textuel(&dom, "https://example.test/commande").expect("snapshot");
+        let textuel: serde_json::Value = serde_json::from_str(&textuel.json).expect("json");
+
+        assert_eq!(textuel["page"]["formulaires"][0]["id"], "form-0");
+        assert_eq!(
+            textuel["page"]["formulaires"][0]["selecteur"],
+            "body > form:nth-of-type(1)"
+        );
+        assert_eq!(
+            textuel["page"]["boutons"][0]["selecteur"],
+            "body > form:nth-of-type(1) > button:nth-of-type(1)"
+        );
+        assert_eq!(textuel["page"]["boutons"][0]["formulaire"], "form-0");
     }
 
     #[test]
