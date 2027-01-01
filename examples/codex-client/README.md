@@ -32,7 +32,7 @@ RGAA_MCP_URL=http://127.0.0.1:8080 node examples/codex-client/client.mjs
   server: rgaa-mcp-http 0.1.0
   protocol: 2025-03-26
   tools (N): a11y.analyze, a11y.audit_url, a11y.get_audit_result, …
-  a11y.list_criteria: 106 criteria
+  catalog.search: 106 criteria
     e.g. 1.1 — … (Deterministe)
 
 ✓ end-to-end tool call succeeded
@@ -41,7 +41,7 @@ RGAA_MCP_URL=http://127.0.0.1:8080 node examples/codex-client/client.mjs
 Exit code is `0` on success, `1` on any failure, so it works as a CI smoke
 check.
 
-## Why it calls `a11y.list_criteria`
+## Why it calls `catalog.search`
 
 It is the only tool that needs neither a browser nor network access, so it
 proves the transport, the JSON-RPC envelope and the tool dispatch without

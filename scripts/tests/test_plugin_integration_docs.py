@@ -11,15 +11,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CATALOGUE = json.loads((ROOT / "types/schemas.json").read_text(encoding="utf-8"))
-TOOLS = {t["name"] for t in CATALOGUE["tools"]}
-# `aliases` also carries three canonical `a11y.*` tools; the rest are
-# `[DEPRECATED] Use <canonical>` legacy names.
-CANONICAL = TOOLS | {
-    a["name"]
-    for a in CATALOGUE["aliases"]
-    if not a["description"].startswith("[DEPRECATED]")
-}
-LEGACY = {a["name"] for a in CATALOGUE["aliases"]} - CANONICAL
+# `tools/list` publishes `tools` only; `aliases` are callable legacy names
+# (plus three `a11y.*` handlers) that the server does not list.
+CANONICAL = {t["name"] for t in CATALOGUE["tools"]}
 
 
 class PluginIntegrationDocs(unittest.TestCase):
@@ -32,8 +26,7 @@ class PluginIntegrationDocs(unittest.TestCase):
         client = (ROOT / "examples/codex-client/client.mjs").read_text(encoding="utf-8")
         called = set(re.findall(r'name:\s*"([^"]+)"', client))
         self.assertTrue(called, "no tools/call found in client.mjs")
-        self.assertEqual(sorted(called - CANONICAL), [], "example calls an unknown or legacy tool")
-        self.assertEqual(sorted(called & LEGACY), [])
+        self.assertEqual(sorted(called - CANONICAL), [], "example calls a tool tools/list does not publish")
 
 
 if __name__ == "__main__":

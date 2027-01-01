@@ -238,7 +238,7 @@ do not control.
 
 ## 3. MCP tools
 
-52 canonical names are published. They are what `tools/list` returns; the
+49 canonical names are published. They are what `tools/list` returns; the
 authoritative catalogue, with every input and output schema, is
 [`types/schemas.json`](../types/schemas.json) (regenerated from the server by CI)
 and the typed view of it is `types/src/tools.d.ts` (§6). Each tool's
@@ -255,16 +255,13 @@ description comes from the server, so this table keeps only the first sentence.
 > namespacé. `explore` n'est listé qu'avec la feature `dev-explore`.
 
 | Tool | Purpose |
-|---|---|---|
+|---|---|
 | `a11y.analyze` | Analyze a URL for RGAA accessibility findings. |
 | `a11y.audit_url` | Run an RGAA audit on a URL using the orchestrator pipeline. |
 | `a11y.get_audit_result` | Retrieve a previously run audit by the `audit_id` that `audit_url` returned with `stored: true`. |
-| `a11y.get_test_methodology` | Return the official RGAA test method for one test key (e.g. |
 | `a11y.igt` | [DEPRECATED] Use `analyze` with `config.igt_tools: ["keyboard"]` instead. |
 | `a11y.lint_static` | Lint HTML, JSX/TSX or Vue source for accessibility defects without a browser: missing img alt, unlabelled form controls, nameless buttons and links. |
-| `a11y.list_analysis_plugins` | List compiled analysis plugins with their versions, RGAA tests, required models and presence. |
 | `a11y.list_audits` | List audit summaries newest first. |
-| `a11y.list_criteria` | List all 106 RGAA criteria with their IDs, titles, and classifications. |
 | `a11y.reaudit` | Compare a stored audit (`audit_id`) with the previous stored audit of the same URL, or with `reference_audit_id` when given. |
 | `a11y.remediate` | Create approval-gated remediation guidance for accessibility issues. |
 | `a11y.rgesn_audit` | Audit RGESN des 78 critères sur une URL publique ou depuis une capture JSON de fixture, avec rattachement facultatif à un audit_run. |
@@ -309,7 +306,7 @@ description comes from the server, so this table keeps only the first sentence.
 | `seo.list_controls` | Read the versioned reference list of deterministic SEO, AEO, GEO, structured-data and RGAA-crosswalk controls: stable ID, family, data source, nature (exigen… |
 | `seo.snapshot_on_audit_run` | Freeze and deterministically evaluate a bounded SEO snapshot inside the shared global audit run. |
 
-The 22 tools below are the names still callable besides the canonical ones (same tool, older name; `compte_demander_validation` and `compte_proposer_recherche` have no other name):
+The 22 tools below are the older names, still callable until the sunset date above but absent from `tools/list`. Most are the canonical tool under its former name. `list_criteria`, `get_test_methodology` and `list_analysis_plugins` (also as `a11y.*`) are not in the published catalogue: they keep their former response shape, and `catalog.search` is their replacement. `compte_demander_validation` and `compte_proposer_recherche` have no other name.
 
 | Legacy name | Canonical name |
 |---|---|
@@ -373,7 +370,7 @@ Two things clients get wrong:
   "jsonrpc": "2.0",
   "id": 1,
   "method": "tools/call",
-  "params": { "name": "a11y.list_criteria", "arguments": {} }
+  "params": { "name": "catalog.search", "arguments": { "type_resultat": "criteres", "limit": 500 } }
 }
 ```
 
@@ -385,7 +382,7 @@ Response:
   "id": 1,
   "result": {
     "content": [{ "type": "text", "text": "…" }],
-    "structuredContent": { "criteria": [ … ] },
+    "structuredContent": { "total": 106, "items": [ … ] },
     "isError": false
   }
 }
