@@ -709,14 +709,18 @@ mod tests {
             mandate_id: None,
             synthetic_data: true,
         };
-        let open = br#"{"success":true,"data":{"target":"fixture-android"},"error":null}"#;
-        let snapshot = br#"{"success":true,"data":{"origin":"com.example.public-fixture","snapshot":"- heading \"Accueil public\" [ref=e1]","refs":{"e1":{"role":"heading","name":"Accueil public"}},"verdict":{"backend":"fake","degraded":false}},"error":null}"#;
+        let open =
+            br#"{"success":true,"data":{"target":"fixture-android","settled":true},"error":null}"#;
+        let snapshot = br#"{"success":true,"data":{"target":"fixture-android","origin":"com.example.public-fixture","snapshot":"- heading \"Accueil public\" [ref=e1]","refs":{"e1":{"role":"heading","name":"Accueil public"}},"verdict":{"backend":"fake","degraded":true}},"error":null,"warning":"degraded snapshot: sparse tree"}"#;
+        let screenshot_response = br#"{"success":true,"data":{"target":"fixture-android","path":"/tmp/fixture.jpg"},"error":null}"#;
         let observation = crate::mobile_agent::normalize_fixture(
             &request,
             std::slice::from_ref(&requirement_id),
             crate::mobile_agent::MobileAgentEvidenceInput {
+                target: "fixture-android",
                 open,
                 snapshot,
+                screenshot_response,
                 capture: b"fixture-jpeg-capture",
                 cli_version: "mobile-agent fixture",
                 fixture: true,
@@ -734,6 +738,22 @@ mod tests {
             .limitations
             .iter()
             .any(|limitation| limitation.contains("not live device collection")));
+        assert!(observation.limitations.iter().any(|limitation| limitation
+            == "mobile-agent snapshot warning: degraded snapshot: sparse tree"));
+        assert!(observation.limitations.iter().any(
+            |limitation| limitation == "mobile-agent snapshot reported a degraded observation"
+        ));
+        let provenance = observation.events[0]
+            .evidence
+            .last()
+            .expect("mobile-agent provenance is attached to the event");
+        let provenance: serde_json::Value = serde_json::from_slice(
+            &store
+                .read_hashed_reference(&provenance.hashed_reference())
+                .expect("provenance evidence is hash verified"),
+        )
+        .expect("provenance is JSON");
+        assert_eq!(provenance["evidence_source"], "fixture");
 
         let assembly = assemble_eaa_dossier(
             &profile,
@@ -763,7 +783,7 @@ mod tests {
             verified_dossier_evidence(&assembly.dossier, &store)
                 .expect("archive evidence references verify")
                 .len(),
-            4
+            5
         );
         let _ = std::fs::remove_dir_all(root);
     }

@@ -29,7 +29,9 @@ MCP stdio server; this adapter uses the CLI's `MOBILE_AGENT_JSON=1` envelope, ru
 `snapshot -i` and `screenshot`, then writes the response, tree, frame and provenance to
 `EvidenceStore`. The observation enters `EaaDossierContext`, whose native mapping keeps every
 linked requirement at `RequiresReview`; archive creation re-verifies each local SHA-256. A
-fixture contract test covers this path and is explicitly not a live collection test.
+fixture contract test covers this path and is explicitly not a live collection test. `open`'s
+target is passed explicitly to `snapshot` and `screenshot`, returned target IDs are checked, and
+CLI warnings, unsettled opens and degraded verdicts are retained as review limitations.
 
 Other candidates were reviewed but are not integrated here:
 

@@ -34,6 +34,12 @@ pub enum MobileAgentError {
     Rejected(String),
     #[error("mobile-agent response omitted {0}")]
     MissingField(&'static str),
+    #[error("mobile-agent {command} target {actual:?} differs from open target {expected:?}")]
+    TargetMismatch {
+        command: &'static str,
+        expected: String,
+        actual: String,
+    },
     #[error("mobile-agent screenshot could not be read: {0}")]
     Screenshot(#[from] std::io::Error),
     #[error("native mobile evidence write failed: {0}")]
@@ -47,6 +53,7 @@ struct Envelope {
     success: bool,
     data: Option<Value>,
     error: Option<String>,
+    warning: Option<String>,
 }
 
 /// Run the public, unauthenticated mobile-agent path and attach it to the EAA dossier.
@@ -74,7 +81,11 @@ pub fn collect_mobile_agent_journey(
         executable.as_ref(),
         ["--platform", platform, "open", request.app_id.as_str()],
     )?;
-    let snapshot = run_json(executable.as_ref(), ["snapshot", "-i"])?;
+    let target = response_target(&open, "open.data.target")?;
+    let snapshot = run_json(
+        executable.as_ref(),
+        ["--device", target.as_str(), "snapshot", "-i"],
+    )?;
 
     let screenshot_path = std::env::temp_dir().join(format!(
         "eaa-mobile-agent-{}-{}.jpg",
@@ -84,13 +95,22 @@ pub fn collect_mobile_agent_journey(
             .unwrap_or_default()
             .as_nanos()
     ));
-    let screenshot = run_json(
+    let screenshot_response = run_json(
         executable.as_ref(),
-        ["screenshot", screenshot_path.to_string_lossy().as_ref()],
-    )
-    .and_then(|_| fs::read(&screenshot_path).map_err(MobileAgentError::from));
+        [
+            "--device",
+            target.as_str(),
+            "screenshot",
+            screenshot_path.to_string_lossy().as_ref(),
+        ],
+    );
+    let screenshot = screenshot_response.and_then(|response| {
+        fs::read(&screenshot_path)
+            .map(|capture| (response, capture))
+            .map_err(MobileAgentError::from)
+    });
     let _ = fs::remove_file(&screenshot_path);
-    let capture = screenshot?;
+    let (screenshot_response, capture) = screenshot?;
 
     let version = Command::new(executable.as_ref())
         .arg("--version")
@@ -106,8 +126,10 @@ pub fn collect_mobile_agent_journey(
         request,
         requirement_ids,
         MobileAgentEvidenceInput {
+            target: &target,
             open: &open,
             snapshot: &snapshot,
+            screenshot_response: &screenshot_response,
             capture: &capture,
             cli_version: &cli_version,
             fixture: false,
@@ -167,8 +189,10 @@ fn validate_envelope(bytes: &[u8]) -> Result<Envelope, MobileAgentError> {
 }
 
 pub(crate) struct MobileAgentEvidenceInput<'a> {
+    pub(crate) target: &'a str,
     pub(crate) open: &'a [u8],
     pub(crate) snapshot: &'a [u8],
+    pub(crate) screenshot_response: &'a [u8],
     pub(crate) capture: &'a [u8],
     pub(crate) cli_version: &'a str,
     pub(crate) fixture: bool,
@@ -193,6 +217,37 @@ pub(crate) fn normalize_fixture(
         .data
         .as_ref()
         .ok_or(MobileAgentError::MissingField("snapshot.data"))?;
+    let target = response_target(input.open, "open.data.target")?;
+    if target != input.target {
+        return Err(MobileAgentError::TargetMismatch {
+            command: "open",
+            expected: input.target.to_owned(),
+            actual: target.to_owned(),
+        });
+    }
+    let snapshot_target = response_target(input.snapshot, "snapshot.data.target")?;
+    if snapshot_target != input.target {
+        return Err(MobileAgentError::TargetMismatch {
+            command: "snapshot",
+            expected: input.target.to_owned(),
+            actual: snapshot_target.to_owned(),
+        });
+    }
+    let screenshot_envelope = validate_envelope(input.screenshot_response)?;
+    if let Some(screenshot_target) = screenshot_envelope
+        .data
+        .as_ref()
+        .and_then(|data| data.get("target"))
+        .and_then(Value::as_str)
+    {
+        if screenshot_target != input.target {
+            return Err(MobileAgentError::TargetMismatch {
+                command: "screenshot",
+                expected: input.target.to_owned(),
+                actual: screenshot_target.to_owned(),
+            });
+        }
+    }
     snapshot_data
         .get("snapshot")
         .filter(|value| value.is_string())
@@ -218,11 +273,33 @@ pub(crate) fn normalize_fixture(
     let tree_ref = write_ref(store, "tree", input.snapshot.to_vec())?;
     let capture_ref = write_ref(store, "capture", input.capture.to_vec())?;
     let action_ref = write_ref(store, "mobile-action", input.open.to_vec())?;
+    let screenshot_command_ref = write_ref(
+        store,
+        "mobile-screenshot-command",
+        input.screenshot_response.to_vec(),
+    )?;
+    let mut limitations = Vec::new();
+    append_review_limits("open", &open_envelope, Some(open_data), &mut limitations);
+    append_review_limits(
+        "snapshot",
+        &snapshot_envelope,
+        Some(snapshot_data),
+        &mut limitations,
+    );
+    append_review_limits(
+        "screenshot",
+        &screenshot_envelope,
+        screenshot_envelope.data.as_ref(),
+        &mut limitations,
+    );
     let provenance = serde_json::to_vec(&serde_json::json!({
         "collector": "mobile-agent CLI",
         "cli_version": input.cli_version,
-        "target": open_data.get("target"),
+        "target": input.target,
         "origin": snapshot_data.get("origin"),
+        "open_response": open_data,
+        "snapshot_response": snapshot_data,
+        "screenshot_response": screenshot_envelope.data,
         "platform": request.platform,
         "journey_id": request.journey_id,
         "evidence_source": if input.fixture { "fixture" } else { "live" },
@@ -271,12 +348,12 @@ pub(crate) fn normalize_fixture(
             kind: "open".into(),
             screen_id,
             action: Some(action),
-            evidence: vec![action_ref, provenance_ref],
+            evidence: vec![action_ref, screenshot_command_ref, provenance_ref],
         }],
         evidence: vec![tree_ref, capture_ref],
         requirement_ids: requirement_ids.to_vec(),
         mapping_references: vec![format!("mobile-agent-cli:{}", input.cli_version)],
-        limitations: vec![
+        limitations: [vec![
             "mobile-agent output is evidence only; a human must review the native journey".into(),
             "the pilot opens one public/synthetic screen and does not exercise multi-step workflows".into(),
             if input.fixture {
@@ -284,12 +361,52 @@ pub(crate) fn normalize_fixture(
             } else {
                 "live CLI output was not validated on physical hardware in this pilot".into()
             },
-        ],
+        ], limitations]
+        .concat(),
     };
     observation.validate().map_err(|error| {
         MobileAgentError::Rejected(format!("normalized observation is invalid: {error}"))
     })?;
     Ok(observation)
+}
+
+fn response_target(bytes: &[u8], field: &'static str) -> Result<String, MobileAgentError> {
+    let envelope = validate_envelope(bytes)?;
+    envelope
+        .data
+        .as_ref()
+        .and_then(|data| data.get("target"))
+        .and_then(Value::as_str)
+        .filter(|target| !target.is_empty())
+        .map(str::to_owned)
+        .ok_or(MobileAgentError::MissingField(field))
+}
+
+fn append_review_limits(
+    command: &'static str,
+    envelope: &Envelope,
+    data: Option<&Value>,
+    limitations: &mut Vec<String>,
+) {
+    if let Some(warning) = envelope
+        .warning
+        .as_deref()
+        .filter(|warning| !warning.is_empty())
+    {
+        limitations.push(format!("mobile-agent {command} warning: {warning}"));
+    }
+    if let Some(data) = data {
+        if data["verdict"]["degraded"] == Value::Bool(true) {
+            limitations.push(format!(
+                "mobile-agent {command} reported a degraded observation"
+            ));
+        }
+        if data["settled"] == Value::Bool(false) {
+            limitations.push(format!(
+                "mobile-agent {command} reported an unsettled screen"
+            ));
+        }
+    }
 }
 
 fn write_ref(
@@ -345,5 +462,64 @@ mod tests {
         request.journey_state = NativeJourneyState::Startup;
         request.synthetic_data = false;
         assert!(!is_safe_request(&request));
+    }
+
+    #[test]
+    fn snapshot_and_screenshot_responses_must_match_the_open_target() {
+        let request = request();
+        let store_root = tempfile::tempdir().expect("temporary evidence directory");
+        let store = EvidenceStore::new(store_root.path().join("evidence"));
+        let open = br#"{"success":true,"data":{"target":"device-a"},"error":null}"#;
+        let snapshot = br#"{"success":true,"data":{"target":"device-b","snapshot":"tree","refs":{}},"error":null}"#;
+        let screenshot = br#"{"success":true,"data":{"target":"device-a"},"error":null}"#;
+        let error = normalize_fixture(
+            &request,
+            &[],
+            MobileAgentEvidenceInput {
+                target: "device-a",
+                open,
+                snapshot,
+                screenshot_response: screenshot,
+                capture: b"fixture-capture",
+                cli_version: "fixture",
+                fixture: true,
+            },
+            &store,
+        )
+        .expect_err("snapshot from another target must be rejected");
+        assert!(matches!(
+            error,
+            MobileAgentError::TargetMismatch {
+                command: "snapshot",
+                expected,
+                actual,
+            } if expected == "device-a" && actual == "device-b"
+        ));
+
+        let snapshot = br#"{"success":true,"data":{"target":"device-a","snapshot":"tree","refs":{}},"error":null}"#;
+        let screenshot = br#"{"success":true,"data":{"target":"device-b"},"error":null}"#;
+        let error = normalize_fixture(
+            &request,
+            &[],
+            MobileAgentEvidenceInput {
+                target: "device-a",
+                open,
+                snapshot,
+                screenshot_response: screenshot,
+                capture: b"fixture-capture",
+                cli_version: "fixture",
+                fixture: true,
+            },
+            &store,
+        )
+        .expect_err("screenshot from another target must be rejected");
+        assert!(matches!(
+            error,
+            MobileAgentError::TargetMismatch {
+                command: "screenshot",
+                expected,
+                actual,
+            } if expected == "device-a" && actual == "device-b"
+        ));
     }
 }
