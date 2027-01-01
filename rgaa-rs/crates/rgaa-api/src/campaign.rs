@@ -134,12 +134,15 @@ pub fn observation_domain_scores(digests: &[UrlDigest]) -> BTreeMap<String, f64>
         (AuditDomain::Securite, "securite"),
         (AuditDomain::Performance, "performance"),
         (AuditDomain::Rgesn, "rgesn"),
+        (AuditDomain::Seo, "seo_aeo"),
     ] {
         let mut seen = HashSet::new();
         let (observed, issues) = digests
             .iter()
             .flat_map(|digest| &digest.observations)
-            .filter(|observation| observation.domain == domain && !observation.not_applicable)
+            .filter(|observation| {
+                observation.domain == domain && !observation.not_applicable && observation.complete
+            })
             .filter(|observation| {
                 seen.insert((
                     observation.asset.as_str(),
@@ -252,6 +255,7 @@ mod executive_score_tests {
                 source: source.into(),
                 state,
                 not_applicable: false,
+                complete: true,
                 provenance: None,
             };
         let digests = [UrlDigest {
@@ -298,6 +302,28 @@ mod executive_score_tests {
         assert_eq!(scores["rgesn"], 0.0);
         assert!(!scores.contains_key("seo_aeo"));
         assert!(!scores.contains_key("eaa"));
+
+        // SEO/AEO suit la même formule sous la clé `seo_aeo` ; l'EAA reste non évalué.
+        let seo = [UrlDigest {
+            observations: vec![
+                observation(AuditDomain::Seo, DomainObservationState::Observed, "seo-1"),
+                observation(AuditDomain::Seo, DomainObservationState::Issue, "seo-2"),
+                observation(AuditDomain::Seo, DomainObservationState::Unknown, "seo-3"),
+            ],
+            ..UrlDigest::default()
+        }];
+        let seo_scores = observation_domain_scores(&seo);
+        assert_eq!(seo_scores["seo_aeo"], 50.0);
+        // Une preuve incomplète (capture tronquée) ne compte pas, même `observed`.
+        let truncated = [UrlDigest {
+            observations: vec![ObservationDigest {
+                complete: false,
+                ..observation(AuditDomain::Seo, DomainObservationState::Issue, "seo-cut")
+            }],
+            ..UrlDigest::default()
+        }];
+        assert!(!observation_domain_scores(&truncated).contains_key("seo_aeo"));
+        assert!(!seo_scores.contains_key("rgaa") && !seo_scores.contains_key("eaa"));
 
         let review_only = [UrlDigest {
             observations: vec![observation(
@@ -503,8 +529,16 @@ pub struct ObservationDigest {
     /// `observed` pour les rapports, mais le score de domaine l'exclut.
     #[serde(default)]
     pub not_applicable: bool,
+    /// Preuve complète (`DomainObservation::complete`) ; une preuve tronquée n'entre
+    /// pas dans le score de domaine. Un digest stocké avant ce champ est tenu pour complet.
+    #[serde(default = "complete_by_default")]
+    pub complete: bool,
     #[serde(default)]
     pub provenance: Option<serde_json::Value>,
+}
+
+fn complete_by_default() -> bool {
+    true
 }
 
 /// Ce que le batch retient d'un audit réussi, indexé par `item_id`.
@@ -573,6 +607,7 @@ impl UrlDigest {
                     state: o.state,
                     not_applicable: o.detail.get("statut").and_then(|s| s.as_str())
                         == Some("not_applicable"),
+                    complete: o.complete,
                     provenance: o.detail.get("provenance").cloned(),
                 })
                 .collect(),
@@ -956,6 +991,7 @@ mod tests {
                 source: "controles-seo:titre".into(),
                 state: DomainObservationState::Issue,
                 not_applicable: false,
+                complete: true,
                 provenance: Some(serde_json::json!({"collector": "x"})),
             }],
             ..UrlDigest::default()
