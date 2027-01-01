@@ -1447,8 +1447,16 @@ async fn wait_for_deliveries(deliveries: &Deliveries, count: usize) {
 /// receivers. A request carrying `x-test-org: <uuid>` is authenticated as
 /// that tenant, as the real auth layer would.
 async fn spawn_tenants(runner: ScriptedRunner, store: InMemoryBatchStore) -> SocketAddr {
+    spawn_tenants_shared(runner, Arc::new(store)).await
+}
+
+/// [`spawn_tenants`] with a store the test keeps a handle on.
+async fn spawn_tenants_shared(
+    runner: ScriptedRunner,
+    store: Arc<InMemoryBatchStore>,
+) -> SocketAddr {
     let service = BatchService::new(
-        Arc::new(store),
+        store,
         Arc::new(runner),
         TestClock::new().as_clock(),
         Arc::new(LicenseGate::unrestricted()),
@@ -1651,4 +1659,119 @@ async fn a_failing_receiver_gets_three_attempts_and_the_batch_still_settles() {
     wait_for_deliveries(&deliveries, 3).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(deliveries.lock().unwrap().len(), 3, "retries are bounded");
+}
+
+async fn create_body(addr: SocketAddr, body: Value) -> reqwest::Response {
+    reqwest::Client::new()
+        .post(format!("http://{addr}/v1/batches"))
+        .json(&body)
+        .send()
+        .await
+        .expect("create batch")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_webhook_in_the_creation_body_is_signed_with_its_own_secret() {
+    let org = rgaa_storage::legacy_org_id();
+    let (batch_url, batch_hook) = fake_receiver(200).await;
+    let (org_url, org_hook) = fake_receiver(200).await;
+    let secret = "secret-propre-au-lot";
+    let store = Arc::new(InMemoryBatchStore::new().with_webhook(org, &org_url, b"secret-org"));
+    let addr = spawn_tenants_shared(
+        scripted(vec![(URL_A, Ok(audit(URL_A, 80.0)))]),
+        Arc::clone(&store),
+    )
+    .await;
+
+    let created = create_body(
+        addr,
+        json!({ "urls": [URL_A], "webhook": { "url": batch_url, "secret": secret } }),
+    )
+    .await;
+    assert_eq!(created.status(), 202);
+    let created = created.text().await.expect("create body");
+    let id = serde_json::from_str::<Value>(&created).expect("create json")["batch_id"]
+        .as_str()
+        .expect("batch id")
+        .to_string();
+    let status = poll_until(addr, &id, None, |b| b["state"] == "completed").await;
+    wait_for_deliveries(&batch_hook, 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // The batch's receiver is signed with the batch's secret; the
+    // organization's own webhook is not also fired.
+    let delivered = batch_hook.lock().unwrap().clone();
+    assert_eq!(delivered.len(), 1);
+    let (signature, body) = &delivered[0];
+    let now = chrono::Utc::now().timestamp().unsigned_abs();
+    assert!(rgaa_api::webhook::verify(secret.as_bytes(), signature.as_deref(), body, now).is_ok());
+    assert!(rgaa_api::webhook::verify(b"secret-org", signature.as_deref(), body, now).is_err());
+    assert!(org_hook.lock().unwrap().is_empty());
+    let body: Value = serde_json::from_slice(body).expect("webhook json");
+    assert_eq!(body["event"], "batch.completed");
+    assert_eq!(body["batch_id"], id.as_str());
+
+    // The secret is in no response, and not kept once the delivery was attempted.
+    let results = reqwest::Client::new()
+        .get(format!("http://{addr}/v1/batches/{id}/results"))
+        .send()
+        .await
+        .expect("results")
+        .text()
+        .await
+        .expect("results body");
+    for text in [created, status.to_string(), results] {
+        assert!(!text.contains(secret), "secret leaked in a response");
+    }
+    let stored = store.load(org, &id).await.expect("load").expect("record");
+    assert!(
+        stored.webhook.is_none(),
+        "secret must be erased after delivery"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_webhook_that_is_not_a_public_https_target_is_refused_without_echoing_it() {
+    let secret = "secret-a-ne-pas-renvoyer";
+    // With the test transport a loopback receiver is allowed; nothing else is.
+    let addr = spawn_tenants(scripted(vec![]), InMemoryBatchStore::new()).await;
+    for (url, hook_secret) in [
+        ("http://example.com/hook?jeton=abc", secret),
+        ("https://10.0.0.5/hook", secret),
+        ("https://user:pw@example.com/hook", secret),
+        ("ftp://example.com/hook", secret),
+        ("not a url", secret),
+        ("https://example.com/hook", ""),
+    ] {
+        let response = create_body(
+            addr,
+            json!({ "urls": [URL_A], "webhook": { "url": url, "secret": hook_secret } }),
+        )
+        .await;
+        assert_eq!(response.status(), 400, "{url:?} must be refused");
+        let text = response.text().await.expect("error body");
+        assert!(
+            !text.contains(secret) && !text.contains("jeton"),
+            "echoed: {text}"
+        );
+    }
+
+    // Production wiring has no test transport: loopback is refused too.
+    let production = spawn(scripted(vec![]), TestClock::new().as_clock()).await;
+    let response = create_body(
+        production,
+        json!({ "urls": [URL_A], "webhook": { "url": "http://127.0.0.1:9/hook", "secret": secret } }),
+    )
+    .await;
+    assert_eq!(response.status(), 400);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_without_webhook_field_still_uses_the_organization_webhook() {
+    let org = rgaa_storage::legacy_org_id();
+    let (org_url, org_hook) = fake_receiver(200).await;
+    let store = InMemoryBatchStore::new().with_webhook(org, &org_url, b"secret-org");
+    let addr = spawn_tenants(scripted(vec![(URL_A, Ok(audit(URL_A, 80.0)))]), store).await;
+    assert_eq!(create(addr, &[URL_A]).await.status(), 202);
+    wait_for_deliveries(&org_hook, 1).await;
 }

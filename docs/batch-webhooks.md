@@ -5,6 +5,26 @@ registered. Because that endpoint accepts unauthenticated inbound requests
 by construction, **anyone who learns the URL can forge a completion**. The
 signature is what makes the callback evidence rather than a rumour.
 
+## Asking for a webhook when creating a batch
+
+`POST /v1/batches` accepts an optional `webhook` object, for this batch only:
+
+```json
+{ "urls": ["https://exemple.fr/"], "webhook": { "url": "https://hooks.exemple.fr/rgaa", "secret": "…" } }
+```
+
+- It takes precedence over the organization's registered webhook; without the
+  field nothing changes.
+- `url` must be a public `https://` URL without credentials; anything else is a
+  `400` (the message never repeats the URL or the secret). `secret` is 1 to 256
+  bytes and signs the delivery as described below.
+- The secret is never returned by any route and never logged. It is stored with
+  the batch so it can sign, and erased as soon as the completion delivery has
+  been attempted (three tries; if the store stays unavailable it goes with the
+  batch at expiry).
+- Delivery is the same best-effort, three-attempt delivery as the
+  organization webhook.
+
 ## The header
 
 ```

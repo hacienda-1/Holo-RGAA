@@ -85,6 +85,7 @@ impl BatchRunInput {
             urls: self.urls,
             sampling: self.sampling,
             excluded_pages: self.excluded_pages,
+            webhook: None,
         };
         request.validate().map_err(McpFailure::invalid)?;
         if !all_urls_allowed(&request.urls).await {
