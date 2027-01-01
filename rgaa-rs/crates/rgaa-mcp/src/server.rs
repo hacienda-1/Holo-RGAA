@@ -2611,7 +2611,7 @@ macro_rules! tool_router_impl {
 
                 #[tool(
                     name = "audit.batch_run",
-                    description = "Start a multi-page audit campaign in ONE call and return its stable `batch_id`; do not call `a11y.audit_url` page by page. Pass `urls` (1 to 1000), optionally `compte_id`, `audit_type`, the `sampling` declaration (how the pages were chosen) and `excluded_pages` (each with a reason). The audits run in the background and the campaign is stored, so it survives a restart for 24 hours. Poll `audit.batch_status`, then read `audit.batch_result`. Metered at one unit per URL."
+                    description = "Start a multi-page audit campaign in ONE call and return its stable `batch_id`; do not call `a11y.audit_url` page by page. Pass `urls` (1 to 1000), optionally `compte_id`, `audit_type`, the `sampling` declaration (how the pages were chosen), `excluded_pages` (each with a reason) and a `webhook` (`url` + `secret`) to be notified with a signed POST when the campaign settles (the secret is never returned or logged). The audits run in the background and the campaign is stored, so it survives a restart for 24 hours. Poll `audit.batch_status`, then read `audit.batch_result`. Metered at one unit per URL."
                 )]
                 pub async fn audit_batch_run(
                     &self,

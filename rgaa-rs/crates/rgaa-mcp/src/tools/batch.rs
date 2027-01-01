@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use rgaa_api::batch::{
-    all_urls_allowed, BatchRecord, BatchState, CreateBatchRequest, CreateBatchResponse, UrlState,
-    BATCH_RUNNER_LEASE,
+    all_urls_allowed, deliver_completion_webhook, is_public_webhook_url, BatchRecord, BatchState,
+    BatchWebhook, CreateBatchRequest, CreateBatchResponse, UrlState, BATCH_RUNNER_LEASE,
 };
 use rgaa_api::campaign::{
     CampaignConfig, ExcludedPage, SamplingDeclaration, CAMPAIGN_CONTRACT_VERSION,
@@ -35,7 +35,8 @@ use crate::tools::analyze::CrawlConfigInput;
 /// peut pas prendre la campagne pour orpheline.
 const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(30);
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+// Pas de `Serialize` : l'entrée porte le secret du webhook, elle ne doit jamais être réécrite.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct BatchRunInput {
     /// Pages à auditer (1 à 1000, sans doublon). Une seule invocation pour toute la campagne.
     pub urls: Vec<String>,
@@ -53,6 +54,25 @@ pub struct BatchRunInput {
     /// Pages volontairement hors périmètre, avec leur raison. Jamais auditées.
     #[serde(default)]
     pub excluded_pages: Vec<ExcludedPage>,
+    /// Webhook de fin de campagne, pour cette campagne seulement : POST signé (HMAC-SHA256, en-tête `x-rgaa-signature`) une fois le lot réglé. Absent = aucun envoi.
+    #[serde(default)]
+    pub webhook: Option<BatchWebhookInput>,
+}
+
+// `Debug` masque tout : l'URL porte souvent un jeton.
+/// Cible et clé de signature du webhook de la campagne.
+#[derive(Clone, Deserialize, JsonSchema)]
+pub struct BatchWebhookInput {
+    /// URL `https://` publique, sans identifiants (2048 octets au plus).
+    pub url: String,
+    /// Secret de signature, 1 à 256 octets. Jamais renvoyé ni journalisé ; effacé après l'envoi.
+    pub secret: String,
+}
+
+impl std::fmt::Debug for BatchWebhookInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BatchWebhookInput(<redacted>)")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -85,9 +105,22 @@ impl BatchRunInput {
             urls: self.urls,
             sampling: self.sampling,
             excluded_pages: self.excluded_pages,
-            webhook: None,
+            webhook: self.webhook.map(|hook| BatchWebhook {
+                url: hook.url,
+                secret: hook.secret,
+            }),
         };
         request.validate().map_err(McpFailure::invalid)?;
+        if request
+            .webhook
+            .as_ref()
+            .is_some_and(|hook| !is_public_webhook_url(&hook.url))
+        {
+            // Même message que `POST /v1/batches` : il ne répète jamais l'URL.
+            return Err(McpFailure::invalid(
+                "webhook url must be a public https url",
+            ));
+        }
         if !all_urls_allowed(&request.urls).await {
             return Err(McpFailure::policy("url is not an allowed audit target"));
         }
@@ -112,6 +145,7 @@ pub(crate) async fn launch(
     let config = request.config.unwrap_or_default();
     let mut record = BatchRecord::new(Uuid::new_v4().to_string(), request.urls, config, now);
     record.compte_id = request.compte_id;
+    record.webhook = request.webhook;
     record.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
     record.campaign = CampaignConfig {
         contract_version: CAMPAIGN_CONTRACT_VERSION,
@@ -221,9 +255,29 @@ async fn run(
     record.runner_lease_until = None;
     for attempt in 1..=3u64 {
         match persist(storage.as_ref(), &record).await {
-            Ok(()) => return,
+            Ok(()) => return notify_completed(storage.as_ref(), record).await,
             Err(e) => {
                 tracing::warn!(batch_id = %record.batch_id, attempt, error = %e, "failed to settle batch");
+                tokio::time::sleep(std::time::Duration::from_millis(100 * attempt)).await;
+            }
+        }
+    }
+}
+
+/// Envoie le webhook du lot réglé, s'il en a un, puis efface son secret du stockage :
+/// une seule tentative de livraison (3 essais), le secret n'a plus d'usage ensuite.
+async fn notify_completed(storage: &dyn AuditStorageService, mut record: BatchRecord) {
+    let Some(hook) = record.webhook.take() else {
+        return;
+    };
+    if let Err(error) = deliver_completion_webhook(&record, &hook).await {
+        tracing::warn!(batch_id = %record.batch_id, %error, "batch completion webhook not delivered");
+    }
+    for attempt in 1..=3u64 {
+        match persist(storage, &record).await {
+            Ok(()) => return,
+            Err(e) => {
+                tracing::warn!(batch_id = %record.batch_id, attempt, error = %e, "batch webhook secret not erased");
                 tokio::time::sleep(std::time::Duration::from_millis(100 * attempt)).await;
             }
         }
