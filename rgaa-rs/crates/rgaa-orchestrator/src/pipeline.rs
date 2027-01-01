@@ -3987,18 +3987,16 @@ fn attacher_run_audit(
     let attached_count = |run: &rgaa_core::AuditRun| {
         run.observations
             .iter()
-            .filter(|observation| matches!(observation.domain.as_str(), "performance" | "rgesn"))
+            .filter(|observation| observation.domain != "rgaa")
             .count()
     };
     let before = attached_count(&run);
-    run.attach_performance_observations(audit);
-    run.attach_rgesn_observations(audit);
+    run.attach_domain_observations(audit);
     // A run built here is not in storage yet, whatever it holds.
     let mut changed = !had_run || attached_count(&run) > before;
     if let Some(id) = campaign_id {
         changed |= run.provenance.iter().any(|provenance| {
-            matches!(provenance.domain.as_str(), "performance" | "rgesn")
-                && provenance.campaign_id.as_deref() != Some(id)
+            provenance.domain != "rgaa" && provenance.campaign_id.as_deref() != Some(id)
         });
     }
     audit.audit_run = Some(match campaign_id {
