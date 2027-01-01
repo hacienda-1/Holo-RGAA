@@ -454,6 +454,34 @@ mod tests {
         ));
     }
 
+    /// Parity (#1218): `--domains` spells every domain exactly as the MCP and API JSON do.
+    #[test]
+    fn every_audit_domain_has_a_cli_spelling_equal_to_its_json_name() {
+        // No wildcard: a new `AuditDomain` variant does not compile until the CLI exposes it.
+        fn cli(domain: AuditDomain) -> AuditDomainArg {
+            match domain {
+                AuditDomain::A11y => AuditDomainArg::A11y,
+                AuditDomain::Seo => AuditDomainArg::Seo,
+                AuditDomain::Securite => AuditDomainArg::Securite,
+                AuditDomain::Delivrabilite => AuditDomainArg::Delivrabilite,
+                AuditDomain::Obsolescence => AuditDomainArg::Obsolescence,
+                AuditDomain::Traceurs => AuditDomainArg::Traceurs,
+                AuditDomain::AssistantsIa => AuditDomainArg::AssistantsIa,
+                AuditDomain::Performance => AuditDomainArg::Performance,
+                AuditDomain::Rgesn => AuditDomainArg::Rgesn,
+                AuditDomain::Contenu => AuditDomainArg::Contenu,
+            }
+        }
+        let name = |arg: AuditDomainArg| arg.to_possible_value().unwrap().get_name().to_owned();
+        for arg in AuditDomainArg::value_variants() {
+            let domain = AuditDomain::from(*arg);
+            assert_eq!(serde_json::to_value(domain).unwrap(), name(*arg));
+            assert_eq!(name(cli(domain)), name(*arg));
+            let json = serde_json::json!(name(*arg));
+            assert_eq!(serde_json::from_value::<AuditDomain>(json).unwrap(), domain);
+        }
+    }
+
     #[test]
     fn audit_type_argument_reaches_the_orchestrator_config() {
         let config = Config::default();
