@@ -327,8 +327,136 @@ fn rgesn_not_applicable_keeps_its_status_and_replay_does_not_duplicate_across_ve
     // Replay after a catalogue bump: the stored measurement keeps its version, nothing is added.
     run.observations[0].payload.as_mut().unwrap()["referential_version"] = "2023".into();
     run.provenance[0].referential_version = "2023".into();
-    run.attach_rgesn_observations(&audit);
+    run.attach_domain_observations(&audit);
     assert_eq!(run.observations.len(), 1);
     assert_eq!(run.provenance.len(), 1);
     assert_eq!(run.provenance[0].referential_version, "2023");
+}
+
+/// Transverse contract (#1043): every non-RGAA domain an audit can emit is attached to the run
+/// with its referential and version; missing evidence is `NoEvidence`, never an observed result.
+#[test]
+fn every_domain_observation_carries_the_provenance_contract() {
+    let domains = [
+        "seo",
+        "securite",
+        "delivrabilite",
+        "obsolescence",
+        "traceurs",
+        "assistants_ia",
+        "performance",
+        "rgesn",
+        "contenu",
+    ];
+    let hash = format!("sha256:{}", "a".repeat(64));
+    let observation = |domain: &str, evidence: Option<&str>| {
+        serde_json::json!({
+            "domain": domain,
+            "subject_url": "https://example.test/",
+            "source": format!("source-{domain}"),
+            "state": "observed",
+            "detail": {"domain": domain},
+            "observed_at": "2026-12-31T00:00:00Z",
+            "complete": true,
+            "evidence_sha256": evidence,
+        })
+    };
+    let audit: rgaa_core::AuditResult = serde_json::from_value(serde_json::json!({
+        "audit_id": "run-all-domains",
+        "url": "https://example.test/",
+        "navigateur_audit": null,
+        "pages": [],
+        "site_criteria": [],
+        "domain_observations": domains
+            .iter()
+            .flat_map(|domain| [observation(domain, Some(&hash)), observation(domain, None)])
+            .collect::<Vec<_>>(),
+        "total_criteria": 0,
+        "passed": 0,
+        "failed": 0,
+        "na": 0,
+        "overall_compliance": 0.0,
+        "taux_global": 0.0,
+        "coverage_percent": 0.0,
+        "etat_conformite": "à vérifier",
+        "duration_ms": 1
+    }))
+    .expect("audit fixture");
+
+    let run = AuditRun::from_domain_only_result(&audit, "org-1", "account-1");
+
+    assert_eq!(run.observations.len(), domains.len() * 2);
+    assert_eq!(run.provenance.len(), run.observations.len());
+    for domain in domains {
+        let entries: Vec<_> = run
+            .provenance
+            .iter()
+            .filter(|entry| entry.domain == domain)
+            .collect();
+        assert_eq!(entries.len(), 2, "{domain}: one provenance per observation");
+        for entry in &entries {
+            assert!(entry.is_consistent(), "{domain}: provenance inconsistent");
+            assert!(!entry.referential.is_empty(), "{domain}: no referential");
+            assert!(
+                !entry.referential_version.is_empty(),
+                "{domain}: no referential version"
+            );
+            assert_eq!(entry.account_id, "account-1");
+        }
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.status == rgaa_core::ObservationStatus::Observed),
+            "{domain}: verifiable evidence is observed"
+        );
+        assert!(
+            entries.iter().any(
+                |entry| entry.status == rgaa_core::ObservationStatus::NoEvidence
+                    && entry.confidence == rgaa_core::Confidence::Untrusted
+            ),
+            "{domain}: missing evidence is not evaluated"
+        );
+    }
+}
+
+#[test]
+fn seo_control_keeps_its_referential_version_and_non_applicable_verdict() {
+    let hash = format!("sha256:{}", "b".repeat(64));
+    let audit: rgaa_core::AuditResult = serde_json::from_value(serde_json::json!({
+        "audit_id": "run-seo-control",
+        "url": "https://example.test/",
+        "navigateur_audit": null,
+        "pages": [],
+        "site_criteria": [],
+        "domain_observations": [{
+            "domain": "seo",
+            "subject_url": "https://example.test/",
+            "source": "controles-seo:C-1",
+            "state": "unknown",
+            "detail": {"verdict": "non_applicable", "version_referentiel": 7},
+            "observed_at": "2026-12-31T00:00:00Z",
+            "complete": true,
+            "evidence_sha256": hash
+        }],
+        "total_criteria": 0,
+        "passed": 0,
+        "failed": 0,
+        "na": 0,
+        "overall_compliance": 0.0,
+        "taux_global": 0.0,
+        "coverage_percent": 0.0,
+        "etat_conformite": "à vérifier",
+        "duration_ms": 1
+    }))
+    .expect("audit fixture");
+
+    let mut run = AuditRun::from_domain_only_result(&audit, "org-1", "account-1");
+
+    assert_eq!(run.provenance[0].referential_version, "7");
+    assert_eq!(
+        run.provenance[0].status,
+        rgaa_core::ObservationStatus::NotApplicable
+    );
+    run.attach_domain_observations(&audit);
+    assert_eq!(run.observations.len(), 1);
 }
