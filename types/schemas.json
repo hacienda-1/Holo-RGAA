@@ -4129,13 +4129,18 @@
               },
               "snippet": {
                 "type": "string"
+              },
+              "source_hash": {
+                "description": "Fingerprint of the whole source file, the value a `remediate` anchor\ncarries as `source_hash`. A different value later means the file changed.",
+                "type": "string"
               }
             },
             "required": [
               "file",
               "line",
               "column",
-              "snippet"
+              "snippet",
+              "source_hash"
             ]
           },
           "MatchConfidence": {
@@ -7176,13 +7181,18 @@
               },
               "snippet": {
                 "type": "string"
+              },
+              "source_hash": {
+                "description": "Fingerprint of the whole source file, the value a `remediate` anchor\ncarries as `source_hash`. A different value later means the file changed.",
+                "type": "string"
               }
             },
             "required": [
               "file",
               "line",
               "column",
-              "snippet"
+              "snippet",
+              "source_hash"
             ]
           },
           "MatchConfidence": {

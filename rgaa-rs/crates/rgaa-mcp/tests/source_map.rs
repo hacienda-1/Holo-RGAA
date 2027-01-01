@@ -65,6 +65,21 @@ fn a_react_alt_attribute_is_traced_to_its_jsx_line() {
 }
 
 #[test]
+fn a_hit_carries_the_fingerprint_of_the_whole_file_a_remediation_anchor_uses() {
+    let response = run(
+        "vanilla-site",
+        vec![finding("h1", r#"<img src="/img/plan-acces.png">"#)],
+    );
+    let hit = &response.mapped[0];
+    let text = std::fs::read_to_string(format!("{}/index.html", fixture("vanilla-site")))
+        .expect("fixture file");
+    assert_eq!(
+        hit.source_location.source_hash,
+        rgaa_remediation::source_hash(&text)
+    );
+}
+
+#[test]
 fn a_react_id_wins_over_the_weaker_literals_on_the_same_element() {
     let response = run(
         "react-app",

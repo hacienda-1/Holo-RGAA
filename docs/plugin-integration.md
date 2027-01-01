@@ -262,7 +262,7 @@ verify against `#[tool(name = ...)]` in
 | `list_criteria` | *(none)* | The 106 RGAA criteria: id, title, classification |
 | `remediate` | `RemediationRequest` | Approval-gated fix proposals |
 | `run_analysis_plugin` | `RunAnalysisPluginInput` | Proofs emitted by one analysis plugin; never a status or verdict |
-| `source_map` | `SourceMapRequest` | `source_location` (file, line, column, snippet) per finding, mapping a browser finding back to the template that produced it; ambiguous ones return in `unmappable` |
+| `source_map` | `SourceMapRequest` | `source_location` (file, line, column, snippet, source_hash) per finding, mapping a browser finding back to the template that produced it; ambiguous ones return in `unmappable` |
 | `verify_fix` | `VerifyFixRequest` | Re-verification against a reference audit: `fixed` / `remaining` / `new`, plus `unverified` for pages that could not be re-analysed |
 | `igt` | `GuidedTestRequest` | Guided keyboard test — **deprecated**, use `analyze` with `config.igt_tools: ["keyboard"]` |
 | `compte_list` | `CompteListInput` (`limit: Option<u32>`, `offset: Option<u32>`) | `Json<Value>`; list agency accounts (`limit`: 1–500, default 100; `offset`: at most 1,000,000, default 0) |
