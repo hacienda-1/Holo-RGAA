@@ -457,6 +457,15 @@ fn collect_sources(root: Dir, replaced: &[InlineSourceFile]) -> SourceTree {
                     continue;
                 }
             };
+            // The inline version wins, whatever the disk entry is: it is neither
+            // read, nor charged to the scan budget, nor reported as skipped.
+            if !kind.is_dir()
+                && replaced
+                    .iter()
+                    .any(|f| f.path.replace('\\', "/") == shown(&path))
+            {
+                continue;
+            }
             if kind.is_symlink() {
                 skipped.push(SkippedFile {
                     file: shown(&path),
@@ -473,14 +482,6 @@ fn collect_sources(root: Dir, replaced: &[InlineSourceFile]) -> SourceTree {
             let Some(flavor) = flavor_for(&name) else {
                 continue;
             };
-            // The inline version wins, so the disk one is neither read nor
-            // charged to the scan budget.
-            if replaced
-                .iter()
-                .any(|f| f.path.replace('\\', "/") == shown(&path))
-            {
-                continue;
-            }
             if !kind.is_file() {
                 skipped.push(SkippedFile {
                     file: shown(&path),
@@ -537,17 +538,21 @@ fn inline_tree(inline: &[InlineSourceFile]) -> Result<SourceTree, McpFailure> {
         files: Vec::new(),
         skipped: Vec::new(),
     };
+    let mut seen = std::collections::HashSet::new();
     for file in inline {
         let path = file.path.replace('\\', "/");
+        let drive = matches!(path.as_bytes(), [d, b':', ..] if d.is_ascii_alphabetic());
         let plain = path.len() <= MAX_INLINE_PATH_BYTES
+            && !drive
             && path.split('/').all(|part| !matches!(part, "" | "." | ".."));
         if !plain {
             return Err(McpFailure::invalid(format!(
-                "source_files path {:?} must be a relative path without empty, `.` or `..` parts",
+                "source_files path {:?} must be a relative path without drive prefix nor empty, `.` or `..` parts",
                 file.path
             )));
         }
-        if tree.files.iter().any(|f| f.relative == path) {
+        // Every entry counts, including the ones skipped below.
+        if !seen.insert(path.clone()) {
             return Err(McpFailure::invalid(format!(
                 "source_files path {path:?} appears twice"
             )));
@@ -1522,10 +1527,23 @@ mod tests {
             .map(|i| inline(&format!("f{i}.html"), "", None))
             .collect();
         assert!(map_inline(&many).is_err());
-        for bad in ["../a.html", "/etc/a.html", "a//b.html", "a/./b.html", ""] {
+        for bad in [
+            "../a.html",
+            "/etc/a.html",
+            "a//b.html",
+            "a/./b.html",
+            "",
+            "C:/src/a.html",
+            "c:\\src\\a.html",
+        ] {
             assert!(map_inline(&[inline(bad, "", None)]).is_err(), "{bad:?}");
         }
         assert!(map_inline(&[inline("a.html", "", None), inline("a.html", "", None)]).is_err());
+        // Skipped entries count too, whatever the order.
+        let hinted = inline("n.md", "", Some(SourceFlavorDto::Html));
+        assert!(map_inline(&[inline("n.md", "", None), inline("n.md", "", None)]).is_err());
+        assert!(map_inline(&[inline("n.md", "", None), hinted.clone()]).is_err());
+        assert!(map_inline(&[hinted, inline("n.md", "", None)]).is_err());
     }
 
     #[test]
@@ -1552,5 +1570,31 @@ mod tests {
         .expect("root and inline");
         assert_eq!(response.mapped.len(), 1);
         assert_eq!(response.scanned_files, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_inline_file_replacing_a_disk_symlink_leaves_no_skip_record() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().canonicalize().expect("canonical root");
+        std::fs::write(root.join("real.html"), "<p>x</p>").expect("write");
+        std::os::unix::fs::symlink(root.join("real.html"), root.join("index.html")).expect("link");
+        std::os::unix::fs::symlink(root.join("real.html"), root.join("other.html")).expect("link");
+        let response = map_sources_racing(
+            root.to_str(),
+            &[inline("index.html", r#"<img alt="Logo du site">"#, None)],
+            &[finding("f", Some(r#"<img alt="Logo du site">"#), None)],
+            std::slice::from_ref(&root),
+            || {},
+        )
+        .expect("root and inline");
+        let skipped: Vec<_> = response
+            .skipped_files
+            .iter()
+            .map(|s| s.file.as_str())
+            .collect();
+        // The link without a replacement is still skipped, not followed.
+        assert_eq!(skipped, ["other.html"]);
+        assert_eq!(response.mapped.len(), 1);
     }
 }
