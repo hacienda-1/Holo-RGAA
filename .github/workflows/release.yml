@@ -366,6 +366,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: rgaa-rs-${{ env.TAG }}-*
@@ -413,6 +414,8 @@ jobs:
           - {os: windows-latest, target: x86_64-pc-windows-msvc}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: holo-agency-${{ env.TAG }}-mcpb
