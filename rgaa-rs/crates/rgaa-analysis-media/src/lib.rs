@@ -223,6 +223,11 @@ async fn analyse_media(
         .flat_map(|cue| align::normalize(&cue.text))
         .collect();
     let (median_ms, p95_ms) = align::sync_offsets(&cues, &reference).unwrap_or((0.0, 0.0));
+    let (passages_manquants, segments_manquants) = if reference_available {
+        align::missing_passages_and_segments(&reference, &fournie, FENETTE_MANQUANTE_S)
+    } else {
+        (Vec::new(), Vec::new())
+    };
 
     let mut mesures = Mesures {
         source: url.to_owned(),
@@ -233,7 +238,7 @@ async fn analyse_media(
         transcription_fournie: reference_available.then(|| TranscriptionMesure {
             url: media.transcript_url.clone().unwrap_or_default(),
             couverture: align::coverage(&reference_words, &fournie_words),
-            passages_manquants: align::missing_passages(&reference, &fournie, FENETTE_MANQUANTE_S),
+            passages_manquants,
         }),
         sous_titres: reference_available.then(|| SousTitresMesure {
             piste,
@@ -269,6 +274,13 @@ async fn analyse_media(
         preuves[0]
             .artefacts
             .push(transcription_artefact(&reference));
+        if has_transcript_text(&fournie) {
+            preuves[0].artefacts.push(transcription_diff_artefact(
+                &reference,
+                &fournie,
+                &segments_manquants,
+            ));
+        }
     }
 
     let duree_au_dessus = if media.autoplay && !media.muted {
@@ -401,6 +413,56 @@ fn transcription_artefact(segments: &[align::TimedText]) -> Artefact {
         sha256,
         contenu_base64: Some(STANDARD.encode(vtt)),
     }
+}
+
+fn transcription_diff_artefact(
+    whisper: &[align::TimedText],
+    fournie: &[align::TimedText],
+    missing_segments: &[bool],
+) -> Artefact {
+    let mut html = String::from(
+        "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\"><title>Diff de transcription</title><style>body{font:16px sans-serif;margin:2rem}main{display:grid;grid-template-columns:1fr 1fr;gap:2rem}section{min-width:0}li{margin:.75rem 0}mark{background:#ffe08a}</style><h1>Comparaison des transcriptions</h1><main><section><h2>Whisper</h2><ol>",
+    );
+    for (segment, missing) in whisper.iter().zip(missing_segments) {
+        html.push_str("<li>");
+        if *missing {
+            html.push_str("<mark>");
+        }
+        html.push_str(&html_escape(&segment.text));
+        if *missing {
+            html.push_str("</mark>");
+        }
+        html.push_str("</li>");
+    }
+    html.push_str("</ol></section><section><h2>Transcription fournie</h2><ol>");
+    for segment in fournie {
+        html.push_str("<li>");
+        html.push_str(&html_escape(&segment.text));
+        html.push_str("</li>");
+    }
+    html.push_str("</ol></section></main></html>");
+    let sha256 = sha256_hex(html.as_bytes());
+    Artefact {
+        nom: "diff-transcription.html".to_owned(),
+        media_type: "text/html".to_owned(),
+        chemin_bundle: format!("analysis/{PLUGIN_ID}/{sha256}.html"),
+        sha256,
+        contenu_base64: Some(STANDARD.encode(html)),
+    }
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn has_transcript_text(segments: &[align::TimedText]) -> bool {
+    segments
+        .iter()
+        .any(|segment| !segment.text.trim().is_empty())
 }
 
 fn to_value<T: serde::Serialize>(value: &T) -> Result<Value> {
@@ -722,6 +784,51 @@ mod tests {
         assert!(String::from_utf8(content)
             .unwrap()
             .contains("00:00:00.500 --> 00:00:02.000\nBonjour"));
+    }
+
+    #[test]
+    fn transcription_diff_artefact_highlights_missing_text_and_escapes_html() {
+        let whisper = vec![align::TimedText {
+            start_s: 12.0,
+            end_s: 28.0,
+            text: "<script>alert(1)</script> phrase absente".to_owned(),
+        }];
+        let fournie = vec![align::TimedText {
+            start_s: 0.0,
+            end_s: 5.0,
+            text: "Début couvert".to_owned(),
+        }];
+        let artefact = transcription_diff_artefact(&whisper, &fournie, &[true]);
+        let html =
+            String::from_utf8(STANDARD.decode(artefact.contenu_base64.unwrap()).unwrap()).unwrap();
+        assert!(html.contains("<mark>&lt;script&gt;alert(1)&lt;/script&gt; phrase absente</mark>"));
+        assert!(!html.contains("<mark><script>"));
+        assert!(html.contains("Transcription fournie"));
+        assert_eq!(artefact.sha256, sha256_hex(html.as_bytes()));
+    }
+
+    #[test]
+    fn empty_transcription_text_does_not_create_a_diff() {
+        let segments = vec![
+            align::TimedText {
+                start_s: 0.0,
+                end_s: 1.0,
+                text: String::new(),
+            },
+            align::TimedText {
+                start_s: 1.0,
+                end_s: 2.0,
+                text: "  \n\t".to_owned(),
+            },
+        ];
+        assert!(!has_transcript_text(&segments));
+
+        let valid = [align::TimedText {
+            start_s: 0.0,
+            end_s: 1.0,
+            text: "texte fourni".to_owned(),
+        }];
+        assert!(has_transcript_text(&valid));
     }
 
     #[tokio::test]

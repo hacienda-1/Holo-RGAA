@@ -429,3 +429,72 @@ fn labels_cover_nested_controls_and_matching_ids_but_not_unrelated_controls() {
     assert_eq!(report.findings[0].rule, RuleId::FormLabel);
     assert_eq!(report.findings[0].line, 3);
 }
+
+#[test]
+fn additive_finding_fields_and_the_info_counter_are_filled() {
+    let mut config = LintConfig::default();
+    config.rules.insert(RuleId::ButtonName, Severity::Info);
+    let options = LintOptions {
+        profile: Profile::Rgaa41,
+        config,
+        config_source: "test".into(),
+    };
+    let report = lint_sources(
+        &[Source {
+            path: "a.html".into(),
+            content: "<img\n  src='x.png'\n>\n<button></button>".into(),
+        }],
+        &options,
+    )
+    .expect("lint");
+    let img = report
+        .findings
+        .iter()
+        .find(|f| f.rule == RuleId::ImgAlt)
+        .expect("img");
+    assert_eq!((img.line, img.end_line), (1, Some(3)));
+    assert_eq!(
+        img.rule_name.as_deref(),
+        Some("Images must have alternate text")
+    );
+    let json = serde_json::to_value(img).expect("json");
+    assert_eq!(json["confidence"], "high");
+    assert_eq!(json["suggested_fix"]["type"], "insert_attribute");
+    assert_eq!(json["suggested_fix"]["attribute"], "alt");
+    assert!(json["suggested_fix"].get("value").is_none());
+    assert_eq!((report.error_count, report.info_count), (1, 1));
+}
+
+#[test]
+fn an_unterminated_tag_ending_in_a_multibyte_character_does_not_panic() {
+    let report = lint_sources(
+        &[Source {
+            path: "a.html".into(),
+            content: "<img src=\"é".into(),
+        }],
+        &default_options(),
+    )
+    .expect("lint");
+    assert!(report.findings.iter().all(|f| f.end_line == Some(1)));
+}
+
+#[test]
+fn no_insertion_is_suggested_when_the_attribute_already_exists_empty() {
+    let report = lint_sources(
+        &[Source {
+            path: "a.html".into(),
+            content: "<button aria-label=\"\"></button><button></button>".into(),
+        }],
+        &default_options(),
+    )
+    .expect("lint");
+    assert_eq!(report.findings.len(), 2);
+    assert!(report.findings[0].suggested_fix.is_none());
+    assert_eq!(
+        report.findings[1]
+            .suggested_fix
+            .as_ref()
+            .map(|f| f.attribute.as_str()),
+        Some("aria-label")
+    );
+}
