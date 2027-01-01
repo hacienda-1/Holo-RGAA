@@ -1400,9 +1400,11 @@ pub struct BatchResultsResponse {
     pub score_executif: ExecutiveScore,
     pub error: Option<String>,
     pub urls: Vec<UrlProgress>,
-    /// SHA-256 (hex) of this result serialized with this field empty (#1059,
-    /// story 11): a later rerun is compared to it, not to memory. Empty only if
-    /// the result could not be serialized, never a hash of nothing.
+    /// SHA-256 (hex) of the result content (#1059, story 11), so a later rerun is
+    /// compared to it, not to memory. Run identity (`batch_id`, `campaign_id`,
+    /// dates, per-URL `audit_id` and `cost`) and `domain_observations` (which carry
+    /// their own evidence hashes) are left out: the same findings hash the same.
+    /// Empty only if the result could not be serialized, never a hash of nothing.
     pub results_sha256: String,
 }
 
@@ -2381,8 +2383,32 @@ impl BatchRecord {
             urls: self.urls,
             results_sha256: String::new(),
         };
-        if let Ok(body) = serde_json::to_vec(&response) {
-            response.results_sha256 = format!("{:x}", sha2::Sha256::digest(&body));
+        if let Ok(mut content) = serde_json::to_value(&response) {
+            if let Some(fields) = content.as_object_mut() {
+                for run_identity in [
+                    "batch_id",
+                    "campaign_id",
+                    "created_at",
+                    "expires_at",
+                    "domain_observations",
+                    "results_sha256",
+                ] {
+                    fields.remove(run_identity);
+                }
+                for url in fields
+                    .get_mut("urls")
+                    .and_then(serde_json::Value::as_array_mut)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(serde_json::Value::as_object_mut)
+                {
+                    url.remove("audit_id");
+                    url.remove("cost");
+                }
+            }
+            if let Ok(body) = serde_json::to_vec(&content) {
+                response.results_sha256 = format!("{:x}", sha2::Sha256::digest(&body));
+            }
         }
         response
     }
@@ -2596,16 +2622,26 @@ mod tests {
     }
 
     #[test]
-    fn the_campaign_result_carries_a_stable_content_hash() {
+    fn the_campaign_result_hash_ignores_run_identity_and_follows_content() {
+        let rerun = |id: &str, at: DateTime<Utc>, second: &str| {
+            let mut record = BatchRecord::new(
+                id.to_string(),
+                vec!["https://a.test".to_string(), "https://b.test".to_string()],
+                CrawlConfig::default(),
+                at,
+            );
+            record.record_outcome(0, Err("boom"));
+            record.record_outcome(1, Err(second));
+            record.results_response().results_sha256
+        };
         let now = Utc::now();
-        let mut record = record_at(now);
-        record.record_outcome(0, Err("boom"));
-        let first = record.clone().results_response().results_sha256;
+        let first = rerun("b1", now, "boom");
         assert_eq!(first.len(), 64);
         assert!(first.bytes().all(|b| b.is_ascii_hexdigit()));
-        assert_eq!(first, record.clone().results_response().results_sha256);
-        record.record_outcome(1, Err("boom"));
-        assert_ne!(first, record.results_response().results_sha256);
+        // A rerun: other batch id and date, same findings, same hash.
+        assert_eq!(first, rerun("b2", now + ChronoDuration::hours(5), "boom"));
+        // Another outcome, another hash.
+        assert_ne!(first, rerun("b1", now, "other"));
     }
 
     #[test]

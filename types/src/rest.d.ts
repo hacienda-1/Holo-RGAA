@@ -224,7 +224,7 @@ export interface BatchResultsResponse {
   taux_global_moyen: number | null;
   error: string | null;
   urls: UrlProgress[];
-  /** SHA-256 (hex) of this result serialized with this field empty; compare it across reruns. */
+  /** SHA-256 (hex) of the result content, without run identity (ids, dates, `audit_id`, `cost`) or `domain_observations`: same findings, same hash across reruns. */
   results_sha256: string;
 }
 

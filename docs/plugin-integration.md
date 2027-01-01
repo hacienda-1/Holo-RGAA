@@ -178,7 +178,7 @@ and out of the coverage denominator), `grouped_findings` (identical findings mer
 DOM `selector`, all source URLs kept; `contract_version` 2 since #1057, the grouping per `selector`
 replaces the per-rule grouping of version 1, which stored campaigns keep reporting), `transverse_criteria` (decided once per site) and
 `domain_observations` (account, asset, opaque `provenance`; never part of the RGAA
-score). `results_sha256` is the SHA-256 of the result itself, so a rerun can be compared to it. `declaration_allowed` is true only when `completion_status` is `complete`.
+score). `results_sha256` is the SHA-256 of the result content (without batch id, dates, `audit_id` and `domain_observations`), so the same findings give the same hash across reruns. `declaration_allowed` is true only when `completion_status` is `complete`.
 
 The MCP servers (stdio and HTTP) expose the same campaign as three tools, so an agent
 never audits URL by URL (#1038): `audit.batch_run` (one call, returns the stable
