@@ -47,15 +47,23 @@ fn batches_by_tier(criteria: &[Criterion]) -> Vec<(Vec<Criterion>, ModelTier)> {
         .iter()
         .cloned()
         .partition(|criterion| tier_for(criterion.id) == ModelTier::Tactical);
-    tactical
-        .chunks(BATCH_SIZE)
-        .map(|batch| (batch.to_vec(), ModelTier::Tactical))
-        .chain(
-            reasoning
-                .chunks(BATCH_SIZE)
-                .map(|batch| (batch.to_vec(), ModelTier::Reasoning)),
-        )
-        .collect()
+    let mut tactical = tactical.chunks(BATCH_SIZE);
+    let mut reasoning = reasoning.chunks(BATCH_SIZE);
+    let mut batches = Vec::new();
+    loop {
+        match (tactical.next(), reasoning.next()) {
+            (None, None) => break,
+            (tactical, reasoning) => {
+                if let Some(batch) = tactical {
+                    batches.push((batch.to_vec(), ModelTier::Tactical));
+                }
+                if let Some(batch) = reasoning {
+                    batches.push((batch.to_vec(), ModelTier::Reasoning));
+                }
+            }
+        }
+    }
+    batches
 }
 
 fn failed_batch(results: &HashMap<String, CriterionResult>) -> bool {
@@ -1280,8 +1288,8 @@ mod batch_tests {
             ids,
             vec![
                 (ModelTier::Tactical, vec!["1.1", "1.2", "1.4", "1.5", "1.6"]),
-                (ModelTier::Tactical, vec!["1.8"]),
                 (ModelTier::Reasoning, vec!["3.1", "1.3"]),
+                (ModelTier::Tactical, vec!["1.8"]),
             ]
         );
     }
