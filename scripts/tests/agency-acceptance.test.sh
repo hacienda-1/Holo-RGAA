@@ -56,6 +56,16 @@ grep -Fq 'bash scripts/agency/acceptance.sh agency-acceptance-record.json' \
   echo "FAIL: CI does not retain the acceptance record"
   exit 1
 }
+grep -Fq 'shellcheck -S warning install.sh scripts/tests/install-ps1-version.test.sh scripts/diag-disque-basemind.sh scripts/tests/diag-disque-basemind.test.sh scripts/agency/acceptance.sh scripts/tests/agency-acceptance.test.sh' \
+  "$root/.github/workflows/ci.yml" || {
+  echo "FAIL: CI does not shellcheck the acceptance scripts"
+  exit 1
+}
+grep -Fq 'bash -n install.sh scripts/agency/acceptance.sh scripts/tests/agency-acceptance.test.sh' \
+  "$root/.github/workflows/ci.yml" || {
+  echo "FAIL: CI does not parse the acceptance scripts"
+  exit 1
+}
 grep -Fq 'name: agency-acceptance-record' "$root/.github/workflows/ci.yml" || {
   echo "FAIL: CI does not upload the acceptance record"
   exit 1

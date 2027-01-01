@@ -37,8 +37,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y shellcheck
-      - run: shellcheck -S warning install.sh scripts/tests/install-ps1-version.test.sh scripts/diag-disque-basemind.sh scripts/tests/diag-disque-basemind.test.sh
-      - run: bash -n install.sh
+      - run: shellcheck -S warning install.sh scripts/tests/install-ps1-version.test.sh scripts/diag-disque-basemind.sh scripts/tests/diag-disque-basemind.test.sh scripts/agency/acceptance.sh scripts/tests/agency-acceptance.test.sh
+      - run: bash -n install.sh scripts/agency/acceptance.sh scripts/tests/agency-acceptance.test.sh
       - run: bash scripts/tests/install-plugin-sources.test.sh
       - run: bash scripts/tests/agency-acceptance.test.sh
       - run: bash scripts/agency/acceptance.sh agency-acceptance-record.json
