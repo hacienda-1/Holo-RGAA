@@ -7,6 +7,7 @@ pub mod eaa_service_info;
 pub mod egress;
 pub mod gabarits;
 pub mod merge;
+pub mod mobile_agent;
 pub mod pipeline;
 pub(crate) mod seo_content;
 pub(crate) mod seo_controles;

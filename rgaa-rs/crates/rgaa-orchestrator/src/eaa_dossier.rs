@@ -689,6 +689,86 @@ mod tests {
     }
 
     #[test]
+    fn mobile_agent_fixture_evidence_reaches_dossier_and_archive_inputs() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let requirement_id = profile.requirement[0].id.to_string();
+        let root =
+            std::env::temp_dir().join(format!("eaa-mobile-agent-fixture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = EvidenceStore::new(root.join("evidence"));
+        let request = rgaa_core::NativeMobileCollectionRequest {
+            platform: rgaa_core::NativeMobilePlatform::Android,
+            app_id: "com.example.public-fixture".into(),
+            app_version: "fixture-1".into(),
+            os_version: "android-fixture".into(),
+            locale: "fr-FR".into(),
+            assistive_configuration: vec!["talkback:enabled".into()],
+            journey_id: "public-fixture".into(),
+            journey_state: rgaa_core::NativeJourneyState::Startup,
+            authenticated: false,
+            mandate_id: None,
+            synthetic_data: true,
+        };
+        let open = br#"{"success":true,"data":{"target":"fixture-android"},"error":null}"#;
+        let snapshot = br#"{"success":true,"data":{"origin":"com.example.public-fixture","snapshot":"- heading \"Accueil public\" [ref=e1]","refs":{"e1":{"role":"heading","name":"Accueil public"}},"verdict":{"backend":"fake","degraded":false}},"error":null}"#;
+        let observation = crate::mobile_agent::normalize_fixture(
+            &request,
+            std::slice::from_ref(&requirement_id),
+            crate::mobile_agent::MobileAgentEvidenceInput {
+                open,
+                snapshot,
+                capture: b"fixture-jpeg-capture",
+                cli_version: "mobile-agent fixture",
+                fixture: true,
+            },
+            &store,
+        )
+        .expect("documented CLI fixture envelope normalizes");
+        rgaa_obscura::verify_native_mobile_observation(&observation, &store)
+            .expect("all fixture evidence is local and hash verified");
+        assert_eq!(
+            observation.support,
+            rgaa_core::NativeMobileSupport::RequiresReview
+        );
+        assert!(observation
+            .limitations
+            .iter()
+            .any(|limitation| limitation.contains("not live device collection")));
+
+        let assembly = assemble_eaa_dossier(
+            &profile,
+            EaaDossierContext {
+                native_mobile_observations: vec![observation],
+                ..context()
+            },
+            None,
+            std::iter::empty(),
+        )
+        .expect("fixture observation maps to the EAA dossier");
+        let record = assembly
+            .dossier
+            .requirements
+            .iter()
+            .find(|record| record.requirement_id == requirement_id)
+            .expect("mapped requirement is present");
+        assert_eq!(
+            record
+                .measurement
+                .as_ref()
+                .map(|measurement| measurement.outcome),
+            Some(EaaTechnicalOutcome::RequiresReview)
+        );
+        assert!(!assembly.readiness.ready_for_human_review);
+        assert_eq!(
+            verified_dossier_evidence(&assembly.dossier, &store)
+                .expect("archive evidence references verify")
+                .len(),
+            4
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn rejette_les_observations_dupliquees_ou_hors_profil() {
         let profile = EaaProfile::embedded().expect("profil embarqué valide");
         let id = profile.requirement[0].id.clone();
