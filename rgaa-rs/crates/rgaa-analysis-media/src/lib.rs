@@ -29,14 +29,15 @@ pub mod vad;
 mod testing;
 
 use async_trait::async_trait;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use inventory::{MediaItem, ThirdParty, TrackItem};
 use mesures::{
     AudiodescriptionMesure, DecodageMesure, Mesures, SonAutoMesure, SousTitresMesure,
     TranscriptionMesure,
 };
 use rgaa_analysis::{
-    analysis_error, sha256_hex, AnalysisPlugin, Indice, PageCapture, PluginKind, PluginOptions,
-    Portee, Preuve, QualifiedId, Result, Subject,
+    analysis_error, sha256_hex, AnalysisPlugin, Artefact, Indice, PageCapture, PluginKind,
+    PluginOptions, Portee, Preuve, QualifiedId, Result, Subject,
 };
 use serde_json::Value;
 
@@ -264,6 +265,11 @@ async fn analyse_media(
         indice,
         &empreinte,
     )];
+    if options.use_models.unwrap_or(false) && !reference.is_empty() {
+        preuves[0]
+            .artefacts
+            .push(transcription_artefact(&reference));
+    }
 
     let duree_au_dessus = if media.autoplay && !media.muted {
         audio::loudness_above_threshold(&mono, audio::CIBLE_HZ, audio::SEUIL_LUFS, 100)?
@@ -380,6 +386,20 @@ fn new_preuve(
         indice,
         artefacts: Vec::new(),
         empreinte_entree: empreinte.to_owned(),
+    }
+}
+
+/// `transcription-whisper.vtt`: the Whisper segments kept by the VAD, so the
+/// reviewer can read them without re-running the model.
+fn transcription_artefact(segments: &[align::TimedText]) -> Artefact {
+    let vtt = subtitles::to_vtt(segments);
+    let sha256 = sha256_hex(vtt.as_bytes());
+    Artefact {
+        nom: "transcription-whisper.vtt".to_owned(),
+        media_type: "text/vtt".to_owned(),
+        chemin_bundle: format!("analysis/{PLUGIN_ID}/{sha256}.vtt"),
+        sha256,
+        contenu_base64: Some(STANDARD.encode(vtt)),
     }
 }
 
@@ -682,6 +702,26 @@ mod tests {
         assert!(!son_auto.muted);
         assert!(son_auto.duree_au_dessus_seuil_s > 3.0, "{son_auto:?}");
         assert!(matches!(proof.indice, Some(Indice::Suspect { .. })));
+    }
+
+    #[test]
+    fn whisper_transcription_artefact_carries_the_vtt_and_its_hash() {
+        let segments = vec![align::TimedText {
+            start_s: 0.5,
+            end_s: 2.0,
+            text: "Bonjour".to_owned(),
+        }];
+        let artefact = transcription_artefact(&segments);
+        assert_eq!(artefact.nom, "transcription-whisper.vtt");
+        assert_eq!(artefact.media_type, "text/vtt");
+        let content = STANDARD.decode(artefact.contenu_base64.unwrap()).unwrap();
+        assert_eq!(artefact.sha256, sha256_hex(&content));
+        assert!(artefact
+            .chemin_bundle
+            .ends_with(&format!("{}.vtt", artefact.sha256)));
+        assert!(String::from_utf8(content)
+            .unwrap()
+            .contains("00:00:00.500 --> 00:00:02.000\nBonjour"));
     }
 
     #[tokio::test]

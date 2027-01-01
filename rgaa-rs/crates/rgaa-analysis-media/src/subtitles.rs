@@ -24,6 +24,33 @@ pub fn parse_vtt(input: &str) -> Result<Vec<TimedText>> {
         .collect())
 }
 
+/// Writes segments as WebVTT (artefact `transcription-whisper.vtt`, spec §4).
+/// Empty segments are skipped; a cue never ends before it starts.
+pub fn to_vtt(segments: &[TimedText]) -> String {
+    let mut out = String::from("WEBVTT\n");
+    for segment in segments.iter().filter(|s| !s.text.trim().is_empty()) {
+        let end = segment.end_s.max(segment.start_s);
+        out.push_str(&format!(
+            "\n{} --> {}\n{}\n",
+            vtt_time(segment.start_s),
+            vtt_time(end),
+            segment.text.trim()
+        ));
+    }
+    out
+}
+
+fn vtt_time(seconds: f64) -> String {
+    let ms = (seconds.max(0.0) * 1000.0).round() as u64;
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
+}
+
 /// Reads SRT. Accepts `HH:MM:SS,mmm` and `MM:SS,mmm` timestamps.
 ///
 /// # Errors
@@ -134,6 +161,33 @@ mod tests {
                        2\n00:00:20,250 --> 00:00:40,000\nDeuxième phrase.\n";
     const VTT: &str = "WEBVTT\n\n00:00:01.000 --> 00:00:04.500\nBonjour <v Jean>le monde\n\n\
                        00:00:20.250 --> 00:00:40.000\nDeuxième phrase.\n";
+
+    #[test]
+    fn to_vtt_round_trips_through_the_vtt_parser() {
+        let segments = vec![
+            TimedText {
+                start_s: 1.0,
+                end_s: 4.5,
+                text: "Bonjour le monde".to_owned(),
+            },
+            TimedText {
+                start_s: 3725.25,
+                end_s: 3725.0,
+                text: "  ".to_owned(),
+            },
+            TimedText {
+                start_s: 3725.25,
+                end_s: 3726.0,
+                text: "Deuxième phrase.".to_owned(),
+            },
+        ];
+        let vtt = to_vtt(&segments);
+        assert!(vtt.contains("01:02:05.250 --> 01:02:06.000"), "{vtt}");
+        let parsed = parse_vtt(&vtt).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0], segments[0]);
+        assert_eq!(parsed[1], segments[2]);
+    }
 
     fn expected() -> Vec<TimedText> {
         vec![

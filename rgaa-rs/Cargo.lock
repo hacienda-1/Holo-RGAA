@@ -9280,6 +9280,7 @@ name = "rgaa-analysis-media"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "ebur128",
  "indexmap 2.14.2",
  "ndarray 0.17.2",
