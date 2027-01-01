@@ -11,7 +11,7 @@ use crate::snapshot::{Formulaire, TextSnapshot};
 use rgaa_analysis::{action_interdite, Result};
 use serde_json::json;
 
-use super::sujet_element;
+use super::{sujet_element, sujet_localise};
 
 /// Observation sans effet de bord d'une sonde de formulaire.
 ///
@@ -214,7 +214,7 @@ pub(super) fn boutons(snapshot: &TextSnapshot) -> Vec<Mesure> {
             });
             Mesure {
                 test: "11.9.1",
-                sujet: sujet_element(&bouton.id),
+                sujet: sujet_localise(&bouton.id, &bouton.selecteur, &bouton.xpath),
                 portee: if mesuree {
                     rgaa_analysis::Portee::Mesuree
                 } else {
@@ -282,7 +282,7 @@ pub(super) fn formulaires(snapshot: &TextSnapshot) -> Vec<Mesure> {
             );
             mesures.push(Mesure {
                 test: "11.11.1",
-                sujet: sujet_element(&formulaire.id),
+                sujet: sujet_localise(&formulaire.id, &formulaire.selecteur, &formulaire.xpath),
                 portee: rgaa_analysis::Portee::Estimee,
                 indice: Some(rgaa_analysis::Indice::Suspect {
                     raison: "message d'erreur générique ou sans suggestion".to_owned(),
@@ -309,7 +309,7 @@ pub(super) fn formulaires(snapshot: &TextSnapshot) -> Vec<Mesure> {
             );
             mesures.push(Mesure {
                 test: "11.12.1",
-                sujet: sujet_element(&formulaire.id),
+                sujet: sujet_localise(&formulaire.id, &formulaire.selecteur, &formulaire.xpath),
                 portee: rgaa_analysis::Portee::Mesuree,
                 indice: Some(rgaa_analysis::Indice::Suspect {
                     raison: format!(
