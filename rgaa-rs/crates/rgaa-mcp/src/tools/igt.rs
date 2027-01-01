@@ -107,6 +107,30 @@ fn default_audit_page_size() -> usize {
     50
 }
 
+/// Verdict of one criterion; evidence stays in `analyze`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CriterionStatusDto {
+    pub criterion_id: String,
+    pub status: rgaa_core::CriterionStatus,
+}
+
+/// Criterion verdicts of one audited page.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PageCriteriaDto {
+    pub url: String,
+    pub criteria: Vec<CriterionStatusDto>,
+}
+
+fn statuts(criteres: Vec<rgaa_core::CriterionResult>) -> Vec<CriterionStatusDto> {
+    criteres
+        .into_iter()
+        .map(|c| CriterionStatusDto {
+            criterion_id: c.criterion_id,
+            status: c.status,
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AuditResultDto {
     pub audit_id: String,
@@ -126,6 +150,12 @@ pub struct AuditResultDto {
     /// Page sample proposed by the pipeline; decide it with `a11y.valider_echantillon`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub echantillon_propose: Vec<rgaa_core::PageProposee>,
+    /// Status of every criterion, page by page (#244 B1).
+    #[serde(default)]
+    pub pages: Vec<PageCriteriaDto>,
+    /// Criteria decided once for the whole site ("set of pages" criteria); absent from `pages`.
+    #[serde(default)]
+    pub site_criteria: Vec<CriterionStatusDto>,
 }
 
 impl From<AuditResult> for AuditResultDto {
@@ -142,6 +172,15 @@ impl From<AuditResult> for AuditResultDto {
             duration_ms: result.duration_ms,
             domain_observations: result.domain_observations,
             echantillon_propose: result.echantillon_propose,
+            pages: result
+                .pages
+                .into_iter()
+                .map(|p| PageCriteriaDto {
+                    url: p.url,
+                    criteria: statuts(p.criteria),
+                })
+                .collect(),
+            site_criteria: statuts(result.site_criteria),
         }
     }
 }
@@ -450,6 +489,40 @@ mod tests {
             value["domain_observations"][0]["detail"]["http_status"],
             200
         );
+    }
+
+    #[test]
+    fn audit_result_dto_exposes_every_criterion_status_per_page_and_site() {
+        let critere = |id: &str, status: &str| -> rgaa_core::CriterionResult {
+            serde_json::from_value(serde_json::json!({
+                "criterion_id": id, "title": "t", "classification": "Deterministe",
+                "status": status, "violations": [], "confidence": null,
+                "justification": null, "source": "axe-core"
+            }))
+            .unwrap()
+        };
+        let mut result: AuditResult = serde_json::from_value(serde_json::json!({
+            "audit_id": "a", "url": "https://example.test", "navigateur_audit": null,
+            "pages": [], "total_criteria": 0, "passed": 0, "failed": 0, "na": 0,
+            "overall_compliance": 0.0, "taux_global": 0.0, "coverage_percent": 0.0,
+            "etat_conformite": "non conforme", "duration_ms": 1
+        }))
+        .unwrap();
+        result.pages.push(rgaa_core::PageResult {
+            url: "https://example.test/".into(),
+            title: None,
+            criteria: vec![critere("1.1", "pass"), critere("3.2", "not_tested")],
+            compliance_rate: 0.0,
+            crawl_depth: 0,
+        });
+        result.site_criteria = vec![critere("12.1", "needs_review")];
+        let value = serde_json::to_value(AuditResultDto::from(result)).unwrap();
+        assert_eq!(value["pages"][0]["url"], "https://example.test/");
+        assert_eq!(value["pages"][0]["criteria"][0]["criterion_id"], "1.1");
+        assert_eq!(value["pages"][0]["criteria"][0]["status"], "pass");
+        assert_eq!(value["pages"][0]["criteria"][1]["status"], "not_tested");
+        assert_eq!(value["site_criteria"][0]["criterion_id"], "12.1");
+        assert_eq!(value["site_criteria"][0]["status"], "needs_review");
     }
 
     #[test]
