@@ -41,7 +41,7 @@ use serde::{Deserialize, Serialize};
 
 pub use config::{ConfigError, LintConfig, CONFIG_ENV_VAR, CONFIG_FILE_NAME};
 pub use profile::{Profile, Reference};
-pub use rules::{Finding, FixHint, RuleId, Severity};
+pub use rules::{Confidence, Finding, FixHint, RuleId, Severity, SuggestedFix, SuggestedFixKind};
 pub use scan::Language;
 
 /// Largest file the linter will read from disk, in bytes.
@@ -192,6 +192,9 @@ pub struct LintReport {
     pub error_count: usize,
     /// Findings whose severity is `warning`.
     pub warning_count: usize,
+    /// Findings whose severity is `info`.
+    #[serde(default)]
+    pub info_count: usize,
     /// Wall-clock microseconds for the whole run.
     pub duration_us: u128,
 }
@@ -213,6 +216,10 @@ impl LintReport {
             .iter()
             .filter(|f| f.severity == Severity::Warning)
             .count();
+        let info_count = findings
+            .iter()
+            .filter(|f| f.severity == Severity::Info)
+            .count();
         Self {
             profile,
             config_source,
@@ -221,6 +228,7 @@ impl LintReport {
             findings,
             error_count,
             warning_count,
+            info_count,
             duration_us,
         }
     }

@@ -64,7 +64,7 @@ version = 1
 profile = "rgaa-4.1"   # rgaa-4.1 | wcag-2.1-aa | section-508
 
 [rules]
-img-alt     = "error"   # error | warning | off
+img-alt     = "error"   # error | warning | info | off
 form-label  = "error"
 button-name = "error"
 link-name   = "error"

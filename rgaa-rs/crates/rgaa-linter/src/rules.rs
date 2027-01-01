@@ -86,6 +86,25 @@ impl RuleId {
         Severity::Error
     }
 
+    /// Human-readable title, for `Finding::rule_name`.
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::ImgAlt => "Images must have alternate text",
+            Self::FormLabel => "Form controls must have a label",
+            Self::ButtonName => "Buttons must have an accessible name",
+            Self::LinkName => "Links must have an accessible name",
+        }
+    }
+
+    /// The attribute a fix can add. `alt` for images, `aria-label` elsewhere:
+    /// the one attribute that names the element without restructuring markup.
+    const fn fix_attribute(self) -> &'static str {
+        match self {
+            Self::ImgAlt => "alt",
+            Self::FormLabel | Self::ButtonName | Self::LinkName => "aria-label",
+        }
+    }
+
     /// One sentence on what the rule checks, for tool discovery.
     pub const fn description(self) -> &'static str {
         match self {
@@ -118,6 +137,8 @@ pub enum Severity {
     Error,
     /// Reported, not counted as a failure.
     Warning,
+    /// Reported as advice only; counted in `LintReport::info_count`.
+    Info,
     /// Not evaluated at all.
     Off,
 }
@@ -127,6 +148,7 @@ impl Severity {
         match self {
             Self::Error => "error",
             Self::Warning => "warning",
+            Self::Info => "info",
             Self::Off => "off",
         }
     }
@@ -139,6 +161,37 @@ pub struct FixHint {
     pub action: String,
     /// A concrete attribute or element to add, ready to paste and fill in.
     pub suggestion: String,
+}
+
+/// How sure the linter is that a finding is a real defect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum Confidence {
+    /// The defect is provable from the text of the file (every rule today:
+    /// they stand down whenever the scanner cannot decide).
+    High,
+}
+
+/// The kind of edit a [`SuggestedFix`] describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SuggestedFixKind {
+    /// Add an attribute to the opening tag.
+    InsertAttribute,
+}
+
+/// A machine-readable edit, next to the prose in [`FixHint`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SuggestedFix {
+    #[serde(rename = "type")]
+    pub kind: SuggestedFixKind,
+    pub attribute: String,
+    /// Absent when only the author can supply it: a value chosen for them
+    /// (`alt=""`) would silently declare an informative image decorative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
 }
 
 /// One defect, at one place in one file.
@@ -162,6 +215,16 @@ pub struct Finding {
     pub fix_hint: FixHint,
     /// Framework citations, chosen by the active [`Profile`].
     pub references: Vec<Reference>,
+    /// Human-readable title of `rule`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_name: Option<String>,
+    /// 1-based line on which the opening tag ends (`line` when it is on one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Confidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_fix: Option<SuggestedFix>,
 }
 
 /// Runs every enabled rule over one scanned document.
@@ -546,6 +609,8 @@ fn finding(
     fix_hint: FixHint,
 ) -> Finding {
     let (line, column) = document.position(element.start);
+    // `open_end` is just past the `>`, so the tag's last character is the one before.
+    let (end_line, _) = document.position(element.open_end.saturating_sub(1).max(element.start));
     Finding {
         rule,
         severity,
@@ -557,5 +622,13 @@ fn finding(
         snippet: document.opening_tag(element),
         fix_hint,
         references: profile.references(rule),
+        rule_name: Some(rule.title().to_string()),
+        end_line: Some(end_line),
+        confidence: Some(Confidence::High),
+        suggested_fix: Some(SuggestedFix {
+            kind: SuggestedFixKind::InsertAttribute,
+            attribute: rule.fix_attribute().to_string(),
+            value: None,
+        }),
     }
 }

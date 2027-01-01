@@ -103,7 +103,7 @@ impl LintConfig {
         );
         for rule in RuleId::ALL {
             out.push_str(&format!(
-                "{} = \"{}\"  # error | warning | off\n",
+                "{} = \"{}\"  # error | warning | info | off\n",
                 rule.as_str(),
                 rule.default_severity().as_str()
             ));
