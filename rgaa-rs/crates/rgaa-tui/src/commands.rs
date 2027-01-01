@@ -194,14 +194,10 @@ fn print_result_summary(result: &rgaa_core::AuditResult) {
     );
     println!();
 
-    let ia_criteria = rgaa_core::RgaaCriteria::ia_assiste();
-    let partial = rgaa_core::RgaaCriteria::partiellement_automatique();
-    let det_count = rgaa_core::RgaaCriteria::all()
-        .len()
-        .saturating_sub(ia_criteria.len() + partial.len());
+    let (det_count, ia_count, partial_count) = scope_breakdown(result.audit_type);
     println!("  {} deterministic criteria", det_count);
-    println!("  {} IA-Assistee criteria (agentic)", ia_criteria.len());
-    println!("  {} partially automatable criteria", partial.len());
+    println!("  {} IA-Assistee criteria (agentic)", ia_count);
+    println!("  {} partially automatable criteria", partial_count);
 
     if let Some(page) = result.pages.first() {
         let fail_count = page
@@ -229,6 +225,15 @@ fn print_result_summary(result: &rgaa_core::AuditResult) {
         println!();
     }
     println!("  Full report: use --export report.html");
+}
+
+/// Deterministic / IA-assisted / partially automatable counts inside the scope.
+fn scope_breakdown(audit_type: rgaa_core::AuditType) -> (usize, usize, usize) {
+    let in_scope =
+        |list: &[rgaa_core::Criterion]| list.iter().filter(|c| audit_type.contains(c.id)).count();
+    let ia = in_scope(rgaa_core::RgaaCriteria::ia_assiste());
+    let partial = in_scope(rgaa_core::RgaaCriteria::partiellement_automatique());
+    (audit_type.count().saturating_sub(ia + partial), ia, partial)
 }
 
 fn audit_scope_lines(audit_type: rgaa_core::AuditType) -> String {
@@ -313,6 +318,18 @@ fn domain_observation_summary(result: &rgaa_core::AuditResult) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn breakdown_stays_inside_the_selected_scope() {
+        for audit_type in [
+            rgaa_core::AuditType::Rapide,
+            rgaa_core::AuditType::Complementaire,
+            rgaa_core::AuditType::Complet,
+        ] {
+            let (det, ia, partial) = scope_breakdown(audit_type);
+            assert_eq!(det + ia + partial, audit_type.count());
+        }
+    }
 
     #[test]
     fn scope_lines_name_the_type_and_flag_partial_audits_only() {

@@ -66,6 +66,18 @@ pub fn export_json(audit: &rgaa_core::AuditResult, path: &Path) -> std::io::Resu
     Ok(())
 }
 
+fn scope_html(audit_type: rgaa_core::AuditType) -> String {
+    let mut out = format!(
+        "<p>Type d’audit : {} ({} critères)</p>",
+        audit_type.label(),
+        audit_type.count()
+    );
+    if let Some(notice) = audit_type.partial_notice() {
+        out.push_str(&format!("<p><strong>{}</strong></p>", echappe(notice)));
+    }
+    out
+}
+
 pub fn export_html(audit: &rgaa_core::AuditResult, path: &Path) -> std::io::Result<()> {
     let domain_only = audit.pages.is_empty()
         && audit.site_criteria.is_empty()
@@ -77,12 +89,21 @@ pub fn export_html(audit: &rgaa_core::AuditResult, path: &Path) -> std::io::Resu
         _ => ("Non conforme", "#ef4444"),
     };
     let taux = audit.taux_global;
+    // A partial audit states no conformity level (it is not a declaration).
+    let label = if audit.audit_type.partial_notice().is_some() {
+        String::new()
+    } else {
+        format!(" — {label}")
+    };
     let summary = if domain_only {
         "<p>Aucune métrique RGAA n’a été calculée pour cet audit de domaine.</p>".to_owned()
     } else {
         format!(
-            "<p>Score: <span class=\"score\">{taux:.1}%</span> — {label}</p><p>Passed: {} | Failed: {} | N/A: {}</p>",
-            audit.passed, audit.failed, audit.na
+            "{}<p>Score: <span class=\"score\">{taux:.1}%</span>{label}</p><p>Passed: {} | Failed: {} | N/A: {}</p>",
+            scope_html(audit.audit_type),
+            audit.passed,
+            audit.failed,
+            audit.na
         )
     };
 
@@ -256,6 +277,13 @@ pub fn export(audit: &rgaa_core::AuditResult, path: &Path) -> Result<ExportForma
 mod tests {
     use super::*;
     use rgaa_core::{AuditType, Classification, CriterionResult, CriterionStatus};
+
+    #[test]
+    fn scope_html_flags_partial_audits_only() {
+        let rapide = scope_html(AuditType::Rapide);
+        assert!(rapide.contains("25 critères") && rapide.contains("audit partiel"));
+        assert!(!scope_html(AuditType::Complet).contains("audit partiel"));
+    }
 
     #[test]
     fn html_export_includes_site_level_criteria() {
