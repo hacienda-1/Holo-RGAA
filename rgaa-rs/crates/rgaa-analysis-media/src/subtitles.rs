@@ -25,16 +25,26 @@ pub fn parse_vtt(input: &str) -> Result<Vec<TimedText>> {
 }
 
 /// Writes segments as WebVTT (artefact `transcription-whisper.vtt`, spec §4).
-/// Empty segments are skipped; a cue never ends before it starts.
+/// Empty segments are skipped, blank lines inside a cue are dropped (they
+/// would end it) and a cue always lasts at least 1 ms.
 pub fn to_vtt(segments: &[TimedText]) -> String {
     let mut out = String::from("WEBVTT\n");
-    for segment in segments.iter().filter(|s| !s.text.trim().is_empty()) {
-        let end = segment.end_s.max(segment.start_s);
+    for segment in segments {
+        let text: Vec<&str> = segment
+            .text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        if text.is_empty() {
+            continue;
+        }
+        let end = segment.end_s.max(segment.start_s + 0.001);
         out.push_str(&format!(
             "\n{} --> {}\n{}\n",
             vtt_time(segment.start_s),
             vtt_time(end),
-            segment.text.trim()
+            text.join("\n")
         ));
     }
     out
@@ -180,13 +190,23 @@ mod tests {
                 end_s: 3726.0,
                 text: "Deuxième phrase.".to_owned(),
             },
+            TimedText {
+                start_s: 10.0,
+                end_s: 10.0,
+                text: "Un\n\nDeux".to_owned(),
+            },
         ];
         let vtt = to_vtt(&segments);
         assert!(vtt.contains("01:02:05.250 --> 01:02:06.000"), "{vtt}");
         let parsed = parse_vtt(&vtt).unwrap();
-        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed.len(), 3);
         assert_eq!(parsed[0], segments[0]);
         assert_eq!(parsed[1], segments[2]);
+        // Zero-length cue gets 1 ms; the blank line no longer cuts it short.
+        assert!(
+            vtt.contains("00:00:10.000 --> 00:00:10.001\nUn\nDeux"),
+            "{vtt}"
+        );
     }
 
     fn expected() -> Vec<TimedText> {
