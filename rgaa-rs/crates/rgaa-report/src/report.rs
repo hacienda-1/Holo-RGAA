@@ -55,13 +55,16 @@ pub fn render_with_brand(
 ///
 /// Composed from the same bundle data as the Markdown report (summary,
 /// non-conformities, sources, findings), not from the HTML: no visual parity
-/// with the HTML report is claimed. `font` comes from a local file; the crate
-/// ships none.
+/// with the HTML report is claimed. `font` comes from a local file, or `None`
+/// for the embedded default font.
 ///
 /// # Errors
 /// Fails when the font or the document is rejected by the native renderer.
 #[cfg(feature = "pdf-native")]
-pub fn render_report_pdf(bundle: &AuditBundle, font: &[u8]) -> Result<Vec<u8>, ReportError> {
+pub fn render_report_pdf(
+    bundle: &AuditBundle,
+    font: Option<&[u8]>,
+) -> Result<Vec<u8>, ReportError> {
     use crate::pdf_native::{render_pdf, Block};
 
     let title = format!("Rapport d'audit RGAA : {}", bundle.audit_id);
@@ -589,21 +592,30 @@ mod tests {
     #[test]
     fn rapport_pdf_natif_est_balise_et_porte_la_langue() {
         let font = crate::pdf_native::tests::font_bytes();
-        let pdf = render_report_pdf(&sample_bundle(), &font).expect("PDF/UA-1 valide");
+        let pdf = render_report_pdf(&sample_bundle(), Some(&font)).expect("PDF/UA-1 valide");
         assert!(pdf.starts_with(b"%PDF-"));
         let has = |needle: &[u8]| pdf.windows(needle.len()).any(|w| w == needle);
         assert!(has(b"/StructTreeRoot"), "pas d'arbre de structure");
         assert!(has(b"/MarkInfo"), "non marqué balisé");
         assert!(has(b"/Lang"), "pas de langue");
-        let sourced = render_report_pdf(&bundle_with_citations(), &font).expect("PDF avec sources");
+        let sourced =
+            render_report_pdf(&bundle_with_citations(), Some(&font)).expect("PDF avec sources");
         assert!(sourced.starts_with(b"%PDF-"));
+    }
+
+    /// #152: no font supplied, the embedded default renders the report.
+    #[cfg(feature = "pdf-native")]
+    #[test]
+    fn rapport_pdf_natif_utilise_la_police_embarquee_par_defaut() {
+        let pdf = render_report_pdf(&sample_bundle(), None).expect("PDF/UA-1 valide");
+        assert!(pdf.windows(20).any(|w| w == b"AtkinsonHyperlegible"));
     }
 
     /// A broken font must fail loudly rather than ship an unreadable report.
     #[cfg(feature = "pdf-native")]
     #[test]
     fn rapport_pdf_natif_refuse_une_police_illisible() {
-        assert!(render_report_pdf(&sample_bundle(), b"pas une police").is_err());
+        assert!(render_report_pdf(&sample_bundle(), Some(b"pas une police")).is_err());
     }
 
     /// The citations field has existed since the dual-router work and the

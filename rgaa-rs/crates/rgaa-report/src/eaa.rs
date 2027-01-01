@@ -685,7 +685,7 @@ fn eaa_dossier_html(profile: &EaaProfile, dossier: &EaaDossier) -> String {
 
 /// Render an EAA dossier as tagged PDF/UA using the crate's validated native renderer.
 ///
-/// `font` must be supplied from a local font source. No network access is performed.
+/// `font` is read from a local source, or `None` for the embedded default font. No network access is performed.
 ///
 /// # Errors
 ///
@@ -695,7 +695,7 @@ fn eaa_dossier_html(profile: &EaaProfile, dossier: &EaaDossier) -> String {
 pub fn render_eaa_dossier_pdf(
     profile: &EaaProfile,
     dossier: &EaaDossier,
-    font: &[u8],
+    font: Option<&[u8]>,
 ) -> Result<Vec<u8>, crate::ReportError> {
     EaaReadinessGate::check(profile, dossier)
         .map_err(|issues| crate::ReportError::invalid_input(format_readiness_issues(&issues)))?;
@@ -1561,7 +1561,7 @@ mod tests {
     fn tagged_pdf_renderer_rejects_the_embedded_draft_profile() {
         let profile = EaaProfile::embedded().expect("embedded profile loads");
         let dossier = dossier(&profile);
-        let error = render_eaa_dossier_pdf(&profile, &dossier, &[]).unwrap_err();
+        let error = render_eaa_dossier_pdf(&profile, &dossier, None).unwrap_err();
         assert!(error.to_string().contains("mapping incomplete"));
     }
 
