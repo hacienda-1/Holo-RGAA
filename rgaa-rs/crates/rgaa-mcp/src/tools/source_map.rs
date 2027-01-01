@@ -395,7 +395,7 @@ fn open_root(base: &Dir, base_path: &Path, root: &Path) -> std::io::Result<Dir> 
 /// Every directory and file is opened relative to its parent's descriptor,
 /// without following links, so a component swapped during the walk cannot
 /// lead it out of the tree either (#603).
-fn collect_sources(root: Dir) -> SourceTree {
+fn collect_sources(root: Dir, replaced: &[InlineSourceFile]) -> SourceTree {
     let mut files = Vec::new();
     let mut skipped = Vec::new();
     let mut total_bytes = 0u64;
@@ -473,6 +473,14 @@ fn collect_sources(root: Dir) -> SourceTree {
             let Some(flavor) = flavor_for(&name) else {
                 continue;
             };
+            // The inline version wins, so the disk one is neither read nor
+            // charged to the scan budget.
+            if replaced
+                .iter()
+                .any(|f| f.path.replace('\\', "/") == shown(&path))
+            {
+                continue;
+            }
             if !kind.is_file() {
                 skipped.push(SkippedFile {
                     file: shown(&path),
@@ -1192,15 +1200,15 @@ fn map_findings_racing(
 
 fn map_sources_racing(
     source_root: Option<&str>,
-    inline: &[InlineSourceFile],
+    inline_files: &[InlineSourceFile],
     findings: &[SourceMapFindingInput],
     allowed: &[PathBuf],
     between: impl FnOnce(),
 ) -> Result<SourceMapResponse, crate::server::McpFailure> {
     SourceMapRequest::validate_finding_count(findings.len())?;
-    let mut inline = inline_tree(inline)?;
+    let mut inline = inline_tree(inline_files)?;
     let mut tree = match source_root {
-        Some(source_root) => scan_root(source_root, allowed, between)?,
+        Some(source_root) => scan_root(source_root, inline_files, allowed, between)?,
         None if inline.files.is_empty() && inline.skipped.is_empty() => {
             return Err(McpFailure::invalid(
                 "provide source_root, source_files, or both",
@@ -1211,9 +1219,6 @@ fn map_sources_racing(
             skipped: Vec::new(),
         },
     };
-    // An inline file is the caller's current version of that path.
-    tree.files
-        .retain(|f| !inline.files.iter().any(|i| i.relative == f.relative));
     tree.files.append(&mut inline.files);
     tree.files.sort_by(|a, b| a.relative.cmp(&b.relative));
     tree.skipped.append(&mut inline.skipped);
@@ -1238,6 +1243,7 @@ fn map_sources_racing(
 
 fn scan_root(
     source_root: &str,
+    replaced: &[InlineSourceFile],
     allowed: &[PathBuf],
     between: impl FnOnce(),
 ) -> Result<SourceTree, McpFailure> {
@@ -1259,6 +1265,7 @@ fn scan_root(
     between();
     Ok(collect_sources(
         open_root(&base, base_path, &root).map_err(scan_error)?,
+        replaced,
     ))
 }
 
