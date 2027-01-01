@@ -604,7 +604,7 @@ jobs:
       - name: Budgets de temps des plugins d'analyse (release)
         # Profil release complet voulu : les budgets mesurent le niveau d'optimisation livré.
         # Le graphe compilé ici (quatre crates d'analyse) reste loin de lancedb/arrow.
-        if: contains(fromJSON(needs.changes.outputs.packages), '--workspace') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-contrast') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-colorvision') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-layout')
+        if: contains(fromJSON(needs.changes.outputs.packages), '--workspace') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-contrast') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-colorvision') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-layout') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-analysis-lang')
         env:
           RUSTC_WRAPPER: sccache
           CARGO_BUILD_JOBS: "2"
