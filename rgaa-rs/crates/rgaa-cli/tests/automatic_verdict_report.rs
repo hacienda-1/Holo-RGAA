@@ -368,7 +368,10 @@ async fn estimate_every_criterion(
     context: &rgaa_holo::PageContext,
 ) -> std::collections::HashMap<String, rgaa_core::CriterionResult> {
     let mut estimates = std::collections::HashMap::new();
-    for chunk in RgaaCriteria::all().chunks(50) {
+    // One call gets at most 10 completions (MAX_COMPLETIONS_PER_PAGE) and each
+    // model tier batches apart, so a chunk of N criteria needs up to N/5 + 1
+    // completions: 45 stays within 10, 50 (the old size) could need 11.
+    for chunk in RgaaCriteria::all().chunks(45) {
         estimates.extend(agent.run_automatic_estimates(chunk, context, &[]).await);
     }
     estimates

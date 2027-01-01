@@ -829,6 +829,18 @@ export type CompteProposerRechercheArguments = {
   "requetes": number;
 };
 
+/** One source file sent with the request instead of read from `source_root`. */
+export type InlineSourceFile = {
+  /** Relative path with `/` separators (no `..`). Never read from disk; it is */
+  /** only reported back as `source_location.file`. */
+  "path": string;
+  "content": string;
+  /** Framework of the file. Guessed from the extension of `path` when absent. */
+  "framework"?: SourceFlavorDto | null;
+};
+
+export type SourceFlavorDto = "react_jsx" | "vue_sfc" | "angular" | "html";
+
 export type SourceMapFindingInput = {
   "id": string;
   /** CSS selector of the offending node, as reported by the browser. */
@@ -840,11 +852,15 @@ export type SourceMapFindingInput = {
 };
 
 /**
- * Relocate browser findings to the template that produced them. Takes a source_root directory and findings carrying a CSS selector and/or the element's outerHTML, and returns a source_location (file, line, column, snippet) per mapped finding. Matching is a best-effort literal search — the browser reports the rendered DOM while the repository holds templates, so there is no exact inverse. Supports React JSX, Vue SFC, Angular and vanilla HTML. Findings that stay ambiguous are returned in `unmappable` with a reason instead of a guessed location; always check `confidence` and `matched_on` before editing.
+ * Relocate browser findings to the template that produced them. Takes a source_root directory, inline source_files ({path, content, framework?}, e.g. unsaved buffers; either or both) and findings carrying a CSS selector and/or the element's outerHTML, and returns a source_location (file, line, column, snippet) per mapped finding. Matching is a best-effort literal search — the browser reports the rendered DOM while the repository holds templates, so there is no exact inverse. Supports React JSX, Vue SFC, Angular and vanilla HTML. Findings that stay ambiguous are returned in `unmappable` with a reason instead of a guessed location; always check `confidence` and `matched_on` before editing.
  */
 export type Depot_SourceMapArguments = {
   /** Root directory of the project sources. The scan never leaves it. */
-  "source_root": string;
+  /** Optional when `source_files` is given. */
+  "source_root"?: string | null;
+  /** Sources supplied inline, e.g. an unsaved editor buffer. Used next to */
+  /** `source_root`, where a file with the same `path` replaces the one on disk. */
+  "source_files"?: Array<InlineSourceFile>;
   "findings": Array<SourceMapFindingInput>;
 };
 
@@ -1025,7 +1041,11 @@ export type Seo_SnapshotOnAuditRunArguments = {
  */
 export type SourceMapArguments = {
   /** Root directory of the project sources. The scan never leaves it. */
-  "source_root": string;
+  /** Optional when `source_files` is given. */
+  "source_root"?: string | null;
+  /** Sources supplied inline, e.g. an unsaved editor buffer. Used next to */
+  /** `source_root`, where a file with the same `path` replaces the one on disk. */
+  "source_files"?: Array<InlineSourceFile>;
   "findings": Array<SourceMapFindingInput>;
 };
 
