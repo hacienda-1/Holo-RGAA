@@ -609,8 +609,11 @@ fn finding(
     fix_hint: FixHint,
 ) -> Finding {
     let (line, column) = document.position(element.start);
-    // `open_end` is just past the `>`, so the tag's last character is the one before.
-    let (end_line, _) = document.position(element.open_end.saturating_sub(1).max(element.start));
+    // Start of the tag's last character: `open_end - 1` can fall inside a multibyte
+    // character when the tag is unterminated at the end of the file.
+    let tag = &document.source[element.start..element.open_end.min(document.source.len())];
+    let last = element.start + tag.char_indices().next_back().map_or(0, |(i, _)| i);
+    let (end_line, _) = document.position(last);
     Finding {
         rule,
         severity,

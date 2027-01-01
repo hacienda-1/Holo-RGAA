@@ -464,3 +464,16 @@ fn additive_finding_fields_and_the_info_counter_are_filled() {
     assert!(json["suggested_fix"].get("value").is_none());
     assert_eq!((report.error_count, report.info_count), (1, 1));
 }
+
+#[test]
+fn an_unterminated_tag_ending_in_a_multibyte_character_does_not_panic() {
+    let report = lint_sources(
+        &[Source {
+            path: "a.html".into(),
+            content: "<img src=\"é".into(),
+        }],
+        &default_options(),
+    )
+    .expect("lint");
+    assert!(report.findings.iter().all(|f| f.end_line == Some(1)));
+}
