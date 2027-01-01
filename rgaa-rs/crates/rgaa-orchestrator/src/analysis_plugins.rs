@@ -363,15 +363,25 @@ fn snapshot_textuel(
         }
         None
     };
+    // Accessible label and visible text/value are both kept: an `aria-label` must not hide a
+    // sensitive visible action such as `<input type="submit" value="Payer" aria-label="Submit">`.
     let text_of = |node: &serde_json::Value| {
-        node["ariaLabel"]
-            .as_str()
-            .filter(|text| !text.trim().is_empty())
-            .or_else(|| node["text"].as_str().filter(|text| !text.trim().is_empty()))
-            .or_else(|| node["attrs"]["value"].as_str())
-            .unwrap_or_default()
-            .trim()
-            .to_owned()
+        let mut parts: Vec<&str> = Vec::new();
+        for candidate in [
+            node["ariaLabel"].as_str(),
+            node["text"].as_str(),
+            node["attrs"]["value"].as_str(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        {
+            if !parts.contains(&candidate) {
+                parts.push(candidate);
+            }
+        }
+        parts.join(" ")
     };
 
     let page = root.get_mut("page")?.as_object_mut()?;
@@ -795,6 +805,29 @@ mod tests {
         assert_eq!(textuel["page"]["formulaires"][0]["id"], "commande");
         assert_eq!(textuel["page"]["boutons"][0]["nom"], "Payer");
         assert_eq!(textuel["page"]["boutons"][0]["formulaire"], "commande");
+    }
+
+    #[test]
+    fn le_nom_du_bouton_garde_la_valeur_visible_malgre_l_aria_label() {
+        let dom = DomSnapshot::new(
+            serde_json::json!({
+                "forms": [{"id": "commande", "inputs": []}],
+                "nodes": [
+                    {"id": "form-node", "tag": "form", "parent": null,
+                     "text": "", "attrs": {"id": "commande"}},
+                    {"id": "button-node", "tag": "input", "parent": "form-node",
+                     "ariaLabel": "Submit", "text": "",
+                     "attrs": {"type": "submit", "value": "Payer"}}
+                ],
+                "page": {"formulaires": [], "champs": [], "boutons": []}
+            })
+            .to_string(),
+        );
+
+        let textuel = snapshot_textuel(&dom, "https://example.test/commande").expect("snapshot");
+        let textuel: serde_json::Value = serde_json::from_str(&textuel.json).expect("json");
+
+        assert_eq!(textuel["page"]["boutons"][0]["nom"], "Submit Payer");
     }
 
     struct SansModele;
