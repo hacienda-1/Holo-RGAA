@@ -1646,7 +1646,7 @@ async fn a_tenant_never_receives_or_streams_another_tenants_batch() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_failing_receiver_gets_three_attempts_and_the_batch_still_settles() {
+async fn a_failing_receiver_gets_two_attempts_and_the_batch_still_settles() {
     let org = rgaa_storage::legacy_org_id();
     let (hook_url, deliveries) = fake_receiver(500).await;
     let store = InMemoryBatchStore::new().with_webhook(org, &hook_url, b"secret");
@@ -1656,9 +1656,9 @@ async fn a_failing_receiver_gets_three_attempts_and_the_batch_still_settles() {
     let id = created["batch_id"].as_str().expect("batch id");
     poll_until(addr, id, None, |b| b["state"] == "completed").await;
 
-    wait_for_deliveries(&deliveries, 3).await;
+    wait_for_deliveries(&deliveries, 2).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(deliveries.lock().unwrap().len(), 3, "retries are bounded");
+    assert_eq!(deliveries.lock().unwrap().len(), 2, "retries are bounded");
 }
 
 async fn create_body(addr: SocketAddr, body: Value) -> reqwest::Response {
