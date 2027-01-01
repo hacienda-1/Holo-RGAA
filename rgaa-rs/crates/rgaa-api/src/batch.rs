@@ -153,7 +153,36 @@ pub struct BatchRecord {
     /// a former runner cannot renew, checkpoint or settle after a takeover.
     #[serde(default)]
     pub runner_generation: u64,
+    /// Completion webhook asked for at creation. It takes precedence over the
+    /// organization's registered one. Never part of a response (status and
+    /// results are built from dedicated structs), and erased once delivery
+    /// has been attempted: the secret only has to outlive the batch's run.
+    #[serde(default)]
+    pub webhook: Option<BatchWebhook>,
 }
+
+/// Where and how to sign the completion webhook of one batch. The secret must
+/// stay readable to sign the delivery, so it is stored with the record;
+/// `Debug` hides it so it cannot reach a log line.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct BatchWebhook {
+    pub url: String,
+    pub secret: String,
+}
+
+impl std::fmt::Debug for BatchWebhook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BatchWebhook")
+            .field("url", &"<redacted>")
+            .field("secret", &"<redacted>")
+            .finish()
+    }
+}
+
+const MAX_WEBHOOK_URL_BYTES: usize = 2048;
+
+/// Longest secret accepted: a signing key, not a document.
+const MAX_WEBHOOK_SECRET_BYTES: usize = 256;
 
 /// What the batch keeps of one successful audit.
 struct Summary {
@@ -215,6 +244,7 @@ impl BatchRecord {
             campaign: CampaignConfig::default(),
             digests: Vec::new(),
             runner_generation: 0,
+            webhook: None,
         }
     }
 
@@ -1069,6 +1099,30 @@ impl BatchService {
         (self.clock)()
     }
 
+    /// Same target rule as delivery (public HTTPS), checked at creation so a
+    /// batch never starts with a webhook that could not be sent. With the test
+    /// transport, a loopback host is also accepted, since the fake receiver is
+    /// local. The message never echoes the URL, which often carries a token.
+    fn webhook_url_allowed(&self, raw: &str) -> bool {
+        if raw.len() > MAX_WEBHOOK_URL_BYTES {
+            return false;
+        }
+        if self.webhook_transport.is_some() {
+            if let Ok(url) = url::Url::parse(raw) {
+                let loopback = match url.host() {
+                    Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+                    Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                    Some(url::Host::Domain(name)) => name == "localhost",
+                    None => false,
+                };
+                if loopback && matches!(url.scheme(), "http" | "https") {
+                    return true;
+                }
+            }
+        }
+        raw.starts_with("https://") && rgaa_spider::public_http_url(raw)
+    }
+
     /// Admits a batch of `urls` URLs against the organization's quotas, or
     /// returns the refusal. Refuses only a *new* batch: a running one is never
     /// cut. When the plan limits simultaneous batches, the returned guard must
@@ -1292,6 +1346,9 @@ pub struct CreateBatchRequest {
     /// Pages left out on purpose, each with its reason. Never audited.
     #[serde(default)]
     pub excluded_pages: Vec<ExcludedPage>,
+    /// Signed completion webhook for this batch only (`url` + `secret`).
+    #[serde(default)]
+    pub webhook: Option<BatchWebhook>,
 }
 
 impl CreateBatchRequest {
@@ -1320,6 +1377,13 @@ impl CreateBatchRequest {
             .is_some_and(|s| s.method.trim().is_empty())
         {
             return Err("a sampling declaration needs a method".into());
+        }
+        if let Some(webhook) = &self.webhook {
+            if webhook.secret.trim().is_empty() || webhook.secret.len() > MAX_WEBHOOK_SECRET_BYTES {
+                return Err(format!(
+                    "webhook secret must be 1 to {MAX_WEBHOOK_SECRET_BYTES} bytes"
+                ));
+            }
         }
         // An excluded page may not also be audited, nor listed twice.
         let declared: Vec<String> = self
@@ -1525,6 +1589,13 @@ pub async fn create_batch(
     if let Err(message) = payload.validate() {
         return bad_request(&message).into_response();
     }
+    if payload
+        .webhook
+        .as_ref()
+        .is_some_and(|hook| !service.webhook_url_allowed(&hook.url))
+    {
+        return bad_request("webhook url must be a public https url").into_response();
+    }
     // #1181: without an account, the batch would be stored unreadable (`load` refuses it).
     if payload.compte_id.is_none() {
         match crate::autorisation::accords_clients_configures() {
@@ -1657,6 +1728,7 @@ pub async fn create_batch(
     );
     record.org_id = batch_org(&auth);
     record.compte_id = payload.compte_id;
+    record.webhook = payload.webhook;
     record.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
     record.campaign = CampaignConfig {
         contract_version: CAMPAIGN_CONTRACT_VERSION,
@@ -2014,20 +2086,38 @@ struct BatchWebhookBody<'a> {
 /// `alertes::livrer_corps`), no persistent queue, and a failure is logged
 /// without the URL, which often carries a token.
 async fn notify_batch_completed(service: &BatchService, org_id: Uuid, batch_id: &str) {
-    let config = match service.store.webhook_config(org_id).await {
-        Ok(Some(config)) => config,
-        Ok(None) => return,
-        Err(error) => {
-            tracing::warn!(batch_id, %error, "batch webhook config unreadable");
-            return;
-        }
-    };
     let record = match service.store.load(org_id, batch_id).await {
         Ok(Some(record)) if record.org_id == org_id => record,
         _ => {
             tracing::warn!(batch_id, "settled batch unreadable; webhook not sent");
             return;
         }
+    };
+    // The batch's own webhook wins over the organization's.
+    let config = match record.webhook.clone() {
+        Some(hook) => {
+            // Erased before sending: whatever the outcome, the secret is not
+            // needed again (delivery is best effort, never re-attempted).
+            if let Err(error) = service
+                .store
+                .update(org_id, batch_id, &|r| r.webhook = None)
+                .await
+            {
+                tracing::warn!(batch_id, %error, "batch webhook secret not erased");
+            }
+            WebhookConfig {
+                url: hook.url,
+                secret: hook.secret.into_bytes(),
+            }
+        }
+        None => match service.store.webhook_config(org_id).await {
+            Ok(Some(config)) => config,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(batch_id, %error, "batch webhook config unreadable");
+                return;
+            }
+        },
     };
     let summary = record.summary();
     let body = match serde_json::to_vec(&BatchWebhookBody {
