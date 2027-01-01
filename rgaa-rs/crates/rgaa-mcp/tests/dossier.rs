@@ -83,6 +83,16 @@ fn decision(reason: &str, detail: Option<Value>) -> impl Fn(&str) -> DossierDeci
     }
 }
 
+/// No MCP tool records a decision (owner decision, #562): the CLI does, through this same operation.
+async fn decider(
+    storage: &Arc<dyn AuditStorageService>,
+    input: DossierDecisionInput,
+) -> Result<Value, String> {
+    storage
+        .local_store(rgaa_mcp::tools::dossier::noter_arbitrage(input))
+        .await
+}
+
 async fn journal(server: &ToolServer, dossier_id: &str) -> Value {
     server
         .dossier_journal(Parameters(DossierRefInput {
@@ -99,7 +109,8 @@ async fn a_dossier_is_resumed_after_a_restart_with_its_audit_and_decision() {
     let path = directory.path().join("audits.db");
     let storage = Arc::new(LocalAuditStorage::new(path.clone()));
     storage.save_audit(&audit("audit-1")).await.expect("audit");
-    let first = server(storage);
+    let storage: Arc<dyn AuditStorageService> = storage;
+    let first = server(Arc::clone(&storage));
 
     let dossier = first
         .dossier_creer(Parameters(creer()))
@@ -122,11 +133,9 @@ async fn a_dossier_is_resumed_after_a_restart_with_its_audit_and_decision() {
     assert_eq!(linked["snapshots"][0]["audit_id"], "audit-1");
     assert_eq!(linked["snapshots"][0]["source"], "mcp");
 
-    let recorded = first
-        .dossier_noter_arbitrage(Parameters(decision("Contraste sous 4,5:1", None)(&id)))
+    let recorded = decider(&storage, decision("Contraste sous 4,5:1", None)(&id))
         .await
-        .expect("decision")
-        .0;
+        .expect("decision");
     assert_eq!(recorded["evenement"]["kind"], "decision");
 
     // A new process on the same file: the same dossier, snapshot and decision.
@@ -156,9 +165,9 @@ async fn a_dossier_is_resumed_after_a_restart_with_its_audit_and_decision() {
 #[tokio::test]
 async fn a_decision_without_reason_or_with_a_secret_is_refused_and_leaves_no_event() {
     let directory = tempfile::tempdir().expect("temporary directory");
-    let server = server(Arc::new(LocalAuditStorage::new(
-        directory.path().join("audits.db"),
-    )));
+    let storage: Arc<dyn AuditStorageService> =
+        Arc::new(LocalAuditStorage::new(directory.path().join("audits.db")));
+    let server = server(Arc::clone(&storage));
     let id = server
         .dossier_creer(Parameters(creer()))
         .await
@@ -168,29 +177,19 @@ async fn a_decision_without_reason_or_with_a_secret_is_refused_and_leaves_no_eve
         .unwrap()
         .to_owned();
 
-    let no_reason = server
-        .dossier_noter_arbitrage(Parameters(decision("  ", None)(&id)))
+    let no_reason = decider(&storage, decision("  ", None)(&id))
         .await
         .err()
         .expect("a decision needs a justification");
-    assert!(
-        no_reason.message.starts_with("INVALID_INPUT: "),
-        "{}",
-        no_reason.message
-    );
-    let secret = server
-        .dossier_noter_arbitrage(Parameters(decision(
-            "motif",
-            Some(json!({"session_cookie": "abc"})),
-        )(&id)))
-        .await
-        .err()
-        .expect("a secret never reaches the journal");
-    assert!(
-        secret.message.starts_with("INVALID_INPUT: "),
-        "{}",
-        secret.message
-    );
+    assert!(no_reason.contains("invalid dossier:"), "{no_reason}");
+    let secret = decider(
+        &storage,
+        decision("motif", Some(json!({"session_cookie": "abc"})))(&id),
+    )
+    .await
+    .err()
+    .expect("a secret never reaches the journal");
+    assert!(secret.contains("invalid dossier:"), "{secret}");
 
     let events = journal(&server, &id).await["events"]
         .as_array()
@@ -297,19 +296,8 @@ fn the_dossier_tool_schemas_are_pinned() {
             set(&["dossier_id", "audit_id"])
         )
     );
-    assert_eq!(
-        shape("dossier.noter_arbitrage"),
-        (
-            set(&[
-                "dossier_id",
-                "declared_actor",
-                "reason",
-                "evidence_ref",
-                "detail"
-            ]),
-            set(&["dossier_id", "declared_actor", "reason", "evidence_ref"])
-        )
-    );
+    // Owner decision (#562): no MCP tool records a dossier decision.
+    assert!(!ToolServer::tool_names().contains(&"dossier.noter_arbitrage"));
     assert_eq!(
         shape("dossier.journal"),
         (set(&["dossier_id"]), set(&["dossier_id"]))
@@ -376,7 +364,6 @@ fn the_dossier_tools_are_in_the_a11y_profile_and_not_in_minimal() {
         "dossier.creer",
         "dossier.lister",
         "dossier.rattacher_audit",
-        "dossier.noter_arbitrage",
         "dossier.journal",
     ] {
         let entry = registry::entry(name).expect("registered");

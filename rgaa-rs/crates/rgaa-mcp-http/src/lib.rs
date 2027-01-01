@@ -897,7 +897,6 @@ async fn jsonrpc(
                     | "creer"
                     | "lister"
                     | "rattacher_audit"
-                    | "noter_arbitrage"
                     | "journal"
             ) && authenticated.is_none()
             {
@@ -1221,12 +1220,6 @@ async fn call_tool(
             refuser_dossier_sous_controle_de_compte(contexte)?;
             let req: rgaa_mcp::DossierRattacherInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.dossier_rattacher_audit(Parameters(req)).await?;
-            resp
-        }
-        "noter_arbitrage" => {
-            refuser_dossier_sous_controle_de_compte(contexte)?;
-            let req: rgaa_mcp::DossierDecisionInput = parse_args(name, arguments)?;
-            let McpJson(resp) = server.dossier_noter_arbitrage(Parameters(req)).await?;
             resp
         }
         "journal" => {

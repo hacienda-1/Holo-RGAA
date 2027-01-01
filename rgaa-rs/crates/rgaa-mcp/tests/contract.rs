@@ -72,7 +72,6 @@ fn exposes_every_registered_agent_tool() {
         "dossier.creer",
         "dossier.lister",
         "dossier.rattacher_audit",
-        "dossier.noter_arbitrage",
         "dossier.journal",
         "a11y.reaudit",
         "catalog.search",

@@ -57,8 +57,8 @@ pub struct DossierRattacherInput {
     pub source: Option<String>,
 }
 
-/// Entrée de `dossier.noter_arbitrage` : les quatre premiers champs sont
-/// obligatoires, un modèle n'enregistre jamais une décision à la place d'une personne.
+/// Entrée de la décision de dossier, enregistrée par la CLI seulement (aucun outil MCP
+/// n'enregistre de décision) : les quatre premiers champs sont obligatoires.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct DossierDecisionInput {
     pub dossier_id: String,

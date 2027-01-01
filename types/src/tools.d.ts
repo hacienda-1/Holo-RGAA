@@ -64,7 +64,6 @@ export type RgaaToolName =
   | "dossier.creer"
   | "dossier.journal"
   | "dossier.lister"
-  | "dossier.noter_arbitrage"
   | "dossier.rattacher_audit"
   | "eaa.get_profile"
   | "eaa.get_requirement"
@@ -883,21 +882,6 @@ export type Dossier_ListerArguments = {
 };
 
 /**
- * Record a HUMAN decision in a dossier's append-only journal. `declared_actor`, `reason` and `evidence_ref` are all required: a model never records a decision on a person's behalf, and a decision without evidence is refused. `declared_actor` is free text declared by the caller, not an authenticated identity. A `detail` key naming a cookie or session secret is refused. Local storage only for now.
- */
-export type Dossier_NoterArbitrageArguments = {
-  "dossier_id": string;
-  /** Qui décide, tel que l'appelant le déclare (texte libre, non authentifié). */
-  "declared_actor": string;
-  /** Justification de la décision. */
-  "reason": string;
-  /** Référence de la preuve (par exemple `audit-1#contraste`). */
-  "evidence_ref": string;
-  /** Détail structuré. Une clé qui nomme un cookie ou un secret de session est refusée. */
-  "detail"?: unknown;
-};
-
-/**
  * Attach a stored audit (`audit_id`) to a dossier as a snapshot, so a re-audit is a second snapshot of the same dossier. The audit itself is referenced, never copied or rewritten; attaching it twice changes nothing. An unknown dossier or audit is refused. Returns the dossier's snapshots. Local storage only for now.
  */
 export type Dossier_RattacherAuditArguments = {
@@ -1120,7 +1104,6 @@ export interface RgaaToolArguments {
   "dossier.creer": Dossier_CreerArguments;
   "dossier.journal": Dossier_JournalArguments;
   "dossier.lister": Dossier_ListerArguments;
-  "dossier.noter_arbitrage": Dossier_NoterArbitrageArguments;
   "dossier.rattacher_audit": Dossier_RattacherAuditArguments;
   "eaa.get_profile": Eaa_GetProfileArguments;
   "eaa.get_requirement": Eaa_GetRequirementArguments;
