@@ -2683,7 +2683,7 @@ macro_rules! tool_router_impl {
 
                 #[tool(
                     name = "depot.source_map",
-                    description = "Relocate browser findings to the template that produced them. Takes a source_root directory and findings carrying a CSS selector and/or the element's outerHTML, and returns a source_location (file, line, column, snippet) per mapped finding. Matching is a best-effort literal search — the browser reports the rendered DOM while the repository holds templates, so there is no exact inverse. Supports React JSX, Vue SFC, Angular and vanilla HTML. Findings that stay ambiguous are returned in `unmappable` with a reason instead of a guessed location; always check `confidence` and `matched_on` before editing."
+                    description = "Relocate browser findings to the template that produced them. Takes a source_root directory, inline source_files ({path, content, framework?}, e.g. unsaved buffers; either or both) and findings carrying a CSS selector and/or the element's outerHTML, and returns a source_location (file, line, column, snippet) per mapped finding. Matching is a best-effort literal search — the browser reports the rendered DOM while the repository holds templates, so there is no exact inverse. Supports React JSX, Vue SFC, Angular and vanilla HTML. Findings that stay ambiguous are returned in `unmappable` with a reason instead of a guessed location; always check `confidence` and `matched_on` before editing."
                 )]
                 pub async fn source_map(
                     &self,
@@ -2699,7 +2699,7 @@ macro_rules! tool_router_impl {
                     // ever yielding, so a scan on a slow filesystem stalls unrelated
                     // requests and the SSE progress stream on the same worker.
                     let response = tokio::task::spawn_blocking(move || {
-                        crate::tools::source_map::map_findings(&request.source_root, &request.findings)
+                        crate::tools::source_map::map_request(&request)
                     })
                     .await
                     .map_err(|error| {
