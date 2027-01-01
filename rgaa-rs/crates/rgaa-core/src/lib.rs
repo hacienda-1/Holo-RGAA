@@ -70,10 +70,11 @@ pub use methodologies::{
     Methodology, RgaaMethodologies, METHODOLOGIES_COMMIT, METHODOLOGIES_SHA256,
 };
 pub use native_mobile::{
-    NativeAccessibilityTreeStatus, NativeJourneyState, NativeMobileAction, NativeMobileAdapter,
-    NativeMobileCapability, NativeMobileCollectionRequest, NativeMobileElement, NativeMobileEvent,
-    NativeMobileObservation, NativeMobileObservationError, NativeMobilePlatform,
-    NativeMobileScreen, NativeMobileSupport, NATIVE_MOBILE_OBSERVATION_SCHEMA_VERSION,
+    NativeAccessibilityTreeStatus, NativeEvidenceRef, NativeJourneyState, NativeMobileAction,
+    NativeMobileAdapter, NativeMobileCapability, NativeMobileCollectionRequest,
+    NativeMobileElement, NativeMobileEvent, NativeMobileObservation, NativeMobileObservationError,
+    NativeMobilePlatform, NativeMobileScreen, NativeMobileSupport,
+    NATIVE_MOBILE_OBSERVATION_SCHEMA_VERSION,
 };
 pub use non_conformity::{
     compare_non_conformities, impact_rank, propose_impact_for_criterion, propose_impact_for_kind,

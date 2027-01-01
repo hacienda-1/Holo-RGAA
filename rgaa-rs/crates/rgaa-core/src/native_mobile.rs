@@ -3,8 +3,6 @@ use std::collections::BTreeSet;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::EvidenceRef;
-
 /// Version of the native Android/iOS observation contract.
 pub const NATIVE_MOBILE_OBSERVATION_SCHEMA_VERSION: u16 = 1;
 
@@ -32,6 +30,7 @@ pub enum NativeJourneyState {
     Startup,
     Navigation,
     Forms,
+    Errors,
     AuthenticatedTest,
     Security,
     SimulatedPayment,
@@ -103,7 +102,7 @@ pub struct NativeMobileScreen {
     pub elements: Vec<NativeMobileElement>,
     pub focus_order: Vec<String>,
     pub actions: Vec<NativeMobileAction>,
-    pub evidence: Vec<EvidenceRef>,
+    pub evidence: Vec<NativeEvidenceRef>,
 }
 
 /// A screen change or user interaction event.
@@ -114,7 +113,24 @@ pub struct NativeMobileEvent {
     pub kind: String,
     pub screen_id: String,
     pub action: Option<NativeMobileAction>,
-    pub evidence: Vec<EvidenceRef>,
+    pub evidence: Vec<NativeEvidenceRef>,
+}
+
+/// A local evidence artifact. The artifact ID is a store filename, never an arbitrary path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NativeEvidenceRef {
+    pub kind: String,
+    pub sha256: String,
+    pub artifact_id: String,
+}
+
+impl NativeEvidenceRef {
+    /// Return the compact reference accepted by the local evidence store.
+    #[must_use]
+    pub fn hashed_reference(&self) -> String {
+        format!("{}:{}", self.sha256, self.artifact_id)
+    }
 }
 
 /// Normalized native observation shared by Android and iOS adapters.
@@ -134,7 +150,10 @@ pub struct NativeMobileObservation {
     pub journey_state: NativeJourneyState,
     pub screens: Vec<NativeMobileScreen>,
     pub events: Vec<NativeMobileEvent>,
-    pub evidence: Vec<EvidenceRef>,
+    pub evidence: Vec<NativeEvidenceRef>,
+    /// Profile requirements linked by the adapter; absent in pre-linking payloads.
+    #[serde(default)]
+    pub requirement_ids: Vec<String>,
     pub mapping_references: Vec<String>,
     pub limitations: Vec<String>,
 }
@@ -165,7 +184,7 @@ impl NativeMobileAdapter {
     pub fn capability(platform: NativeMobilePlatform) -> NativeMobileCapability {
         NativeMobileCapability {
             platform,
-            support: NativeMobileSupport::Unsupported,
+            support: NativeMobileSupport::RequiresReview,
             collector: None,
             real_device_collection: false,
             reason: "no Android/iOS real-device collector is configured".into(),
@@ -180,7 +199,7 @@ impl NativeMobileAdapter {
         ]
     }
 
-    /// Produce an explicit unsupported observation until a real-device collector is available.
+    /// Produce an explicit review-required observation until a real-device collector is available.
     pub fn collect(
         request: &NativeMobileCollectionRequest,
     ) -> Result<NativeMobileObservation, NativeMobileObservationError> {
@@ -195,7 +214,7 @@ impl NativeMobileAdapter {
         Ok(NativeMobileObservation {
             schema_version: NATIVE_MOBILE_OBSERVATION_SCHEMA_VERSION,
             capability,
-            support: NativeMobileSupport::Unsupported,
+            support: NativeMobileSupport::RequiresReview,
             platform: request.platform,
             app_id: request.app_id.clone(),
             app_version: request.app_version.clone(),
@@ -207,6 +226,7 @@ impl NativeMobileAdapter {
             screens: Vec::new(),
             events: Vec::new(),
             evidence: Vec::new(),
+            requirement_ids: Vec::new(),
             mapping_references: Vec::new(),
             limitations: vec![
                 "native UI was not collected; browser and Chromium mobile viewport evidence is not native evidence".into(),
@@ -216,7 +236,19 @@ impl NativeMobileAdapter {
 }
 
 impl NativeMobileObservation {
-    /// Validate IDs, focus references, evidence hashes, and collection claims.
+    /// Iterate over every evidence reference attached to the observation.
+    pub fn evidence_refs(&self) -> impl Iterator<Item = &NativeEvidenceRef> {
+        self.evidence
+            .iter()
+            .chain(
+                self.screens
+                    .iter()
+                    .flat_map(|screen| screen.evidence.iter()),
+            )
+            .chain(self.events.iter().flat_map(|event| event.evidence.iter()))
+    }
+
+    /// Validate IDs, focus references, local evidence names, and collection claims.
     pub fn validate(&self) -> Result<(), NativeMobileObservationError> {
         if self.schema_version != NATIVE_MOBILE_OBSERVATION_SCHEMA_VERSION {
             return Err(NativeMobileObservationError::UnsupportedSchemaVersion(
@@ -228,17 +260,19 @@ impl NativeMobileObservation {
         {
             return Err(NativeMobileObservationError::CollectorUnavailable);
         }
-        for evidence in self
-            .evidence
-            .iter()
-            .chain(
-                self.screens
-                    .iter()
-                    .flat_map(|screen| screen.evidence.iter()),
-            )
-            .chain(self.events.iter().flat_map(|event| event.evidence.iter()))
-        {
-            if !evidence.hash.starts_with("sha256:") || evidence.hash.len() <= "sha256:".len() {
+        for evidence in self.evidence_refs() {
+            let Some(digest) = evidence.sha256.strip_prefix("sha256:") else {
+                return Err(NativeMobileObservationError::InvalidEvidence);
+            };
+            let valid_artifact = [".bin", ".json", ".png"]
+                .iter()
+                .any(|suffix| evidence.artifact_id == format!("{digest}{suffix}"));
+            if digest.len() != 64
+                || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                || !valid_artifact
+                || evidence.artifact_id.contains('/')
+                || evidence.artifact_id.contains('\\')
+            {
                 return Err(NativeMobileObservationError::InvalidEvidence);
             }
         }
@@ -314,20 +348,20 @@ mod tests {
     }
 
     #[test]
-    fn both_platforms_are_explicitly_unsupported_without_real_device_collectors() {
+    fn both_platforms_require_review_without_real_device_collectors() {
         let capabilities = NativeMobileAdapter::capabilities();
-        assert_eq!(capabilities[0].support, NativeMobileSupport::Unsupported);
-        assert_eq!(capabilities[1].support, NativeMobileSupport::Unsupported);
+        assert_eq!(capabilities[0].support, NativeMobileSupport::RequiresReview);
+        assert_eq!(capabilities[1].support, NativeMobileSupport::RequiresReview);
         assert!(capabilities.iter().all(|capability| {
             !capability.real_device_collection && capability.collector.is_none()
         }));
     }
 
     #[test]
-    fn unsupported_collection_keeps_metadata_and_never_claims_platform_support() {
+    fn missing_collection_keeps_metadata_and_requires_review() {
         let observation =
-            NativeMobileAdapter::collect(&request(false)).expect("unsupported result");
-        assert_eq!(observation.support, NativeMobileSupport::Unsupported);
+            NativeMobileAdapter::collect(&request(false)).expect("review-required result");
+        assert_eq!(observation.support, NativeMobileSupport::RequiresReview);
         assert_eq!(observation.locale, "fr-FR");
         assert!(observation.screens.is_empty());
         assert!(observation

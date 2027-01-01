@@ -27,7 +27,8 @@ fn native_fixture_covers_required_journeys_and_validates_contract() {
             "forms",
             "authenticated-test",
             "security",
-            "simulated-payment-and-absent-tree"
+            "simulated-payment-and-absent-tree",
+            "errors"
         ]
     );
     let states: Vec<_> = fixtures
@@ -37,6 +38,7 @@ fn native_fixture_covers_required_journeys_and_validates_contract() {
     assert!(states.contains(&NativeJourneyState::Startup));
     assert!(states.contains(&NativeJourneyState::Navigation));
     assert!(states.contains(&NativeJourneyState::Forms));
+    assert!(states.contains(&NativeJourneyState::Errors));
     assert!(states.contains(&NativeJourneyState::AuthenticatedTest));
     assert!(states.contains(&NativeJourneyState::Security));
     assert!(states.contains(&NativeJourneyState::SimulatedPayment));
@@ -84,4 +86,24 @@ fn native_fixture_covers_screen_changes_roles_focus_actions_and_absent_tree() {
         .limitations
         .iter()
         .any(|limitation| limitation.contains("vendor SDK")));
+}
+
+#[test]
+fn native_evidence_requires_prefixed_digest_and_store_filename() {
+    let fixtures: Vec<FixtureCase> =
+        serde_json::from_str(include_str!("fixtures/native-mobile-journeys.json"))
+            .expect("native mobile fixtures parse");
+    let mut observation = fixtures[0].observation.clone();
+    observation.evidence[0].sha256 = "a".repeat(64);
+    assert!(matches!(
+        observation.validate(),
+        Err(rgaa_core::NativeMobileObservationError::InvalidEvidence)
+    ));
+
+    let mut observation = fixtures[0].observation.clone();
+    observation.evidence[0].artifact_id = format!("nested/{}", "a".repeat(64));
+    assert!(matches!(
+        observation.validate(),
+        Err(rgaa_core::NativeMobileObservationError::InvalidEvidence)
+    ));
 }

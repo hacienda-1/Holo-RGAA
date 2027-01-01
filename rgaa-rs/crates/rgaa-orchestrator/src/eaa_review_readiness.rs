@@ -91,6 +91,10 @@ pub enum EaaReviewReadinessError {
     UnknownRequirement(QualifiedId),
     /// The caller supplied the same profile requirement more than once.
     DuplicateRequirement(QualifiedId),
+    /// The native observation contained an undeclared or malformed requirement ID.
+    InvalidNativeRequirement(String),
+    /// The native observation failed structural validation.
+    InvalidNativeObservation(String),
 }
 
 impl std::fmt::Display for EaaReviewReadinessError {
@@ -98,6 +102,12 @@ impl std::fmt::Display for EaaReviewReadinessError {
         match self {
             Self::UnknownRequirement(id) => write!(f, "unknown EAA requirement: {id}"),
             Self::DuplicateRequirement(id) => write!(f, "duplicate EAA requirement: {id}"),
+            Self::InvalidNativeRequirement(id) => {
+                write!(f, "invalid native EAA requirement: {id}")
+            }
+            Self::InvalidNativeObservation(error) => {
+                write!(f, "invalid native observation: {error}")
+            }
         }
     }
 }

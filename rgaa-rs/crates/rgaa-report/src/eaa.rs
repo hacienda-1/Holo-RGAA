@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use rgaa_core::eaa_approbation::{ConclusionProposee, JURIDICTION_V1, MENTION_NON_OPPOSABLE};
 use rgaa_core::{
     EaaApplicabilityStatus, EaaCoverageStatus, EaaProfile, EaaRequirementClassification,
-    EaaTechnicalOutcome,
+    EaaTechnicalOutcome, NativeMobileObservation,
 };
 
 /// Service-level EAA data for a technical report without a legal conclusion.
@@ -41,6 +41,9 @@ pub struct EaaDossier {
     /// Versioned inventory of documents, products and other service artifacts.
     #[serde(default)]
     pub artifact_inventory: EaaArtifactInventory,
+    /// Native Android/iOS observations retained for human review and archive traceability.
+    #[serde(default)]
+    pub native_mobile_observations: Vec<NativeMobileObservation>,
     /// Retention rules by information type, separate from measurement outcomes.
     pub retention_policies: Vec<EaaRetentionPolicy>,
     /// Generated proposal, never opposable; the gate rejects a hand-edited one.
@@ -378,6 +381,13 @@ impl EaaReadinessGate {
         }
         if let Err(error) = dossier.artifact_inventory.validate(profile) {
             issues.push(EaaReadinessIssue(error.to_string()));
+        }
+        for observation in &dossier.native_mobile_observations {
+            if let Err(error) = observation.validate() {
+                issues.push(EaaReadinessIssue(format!(
+                    "native mobile observation invalid: {error}"
+                )));
+            }
         }
         for (field, value) in [
             ("service_id", dossier.service_id.as_str()),
@@ -1502,6 +1512,7 @@ mod tests {
             ],
             document_observations: vec![],
             artifact_inventory: EaaArtifactInventory::default(),
+            native_mobile_observations: vec![],
             retention_policies: vec![
                 EaaRetentionPolicy {
                     category: EaaRetentionCategory::PublicServiceInformation,

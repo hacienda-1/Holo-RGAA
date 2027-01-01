@@ -12,10 +12,11 @@
       "locale": "fr-FR",
       "assistive_configuration": ["talkback:enabled"],
       "journey_id": "native-eaa-fixture",
+      "requirement_ids": ["eaa:annex-i-iii-c"],
       "journey_state": "startup",
-      "screens": [{"id": "home", "title": "Accueil", "accessibility_tree": "present", "elements": [{"id": "catalog", "role": "button", "name": "Catalogue", "states": ["enabled"]}], "focus_order": ["catalog"], "actions": [{"kind": "activate", "target_id": "catalog", "outcome": "screen_change"}], "evidence": [{"kind": "screen", "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "location": "fixtures/native/startup.json"}]}],
+      "screens": [{"id": "home", "title": "Accueil", "accessibility_tree": "present", "elements": [{"id": "catalog", "role": "button", "name": "Catalogue", "states": ["enabled"]}], "focus_order": ["catalog"], "actions": [{"kind": "activate", "target_id": "catalog", "outcome": "screen_change"}], "evidence": [{"kind": "screen", "sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "artifact_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin"}]}],
       "events": [],
-      "evidence": [{"kind": "journey", "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "location": "fixtures/native/startup.json"}],
+      "evidence": [{"kind": "journey", "sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "artifact_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin"}],
       "mapping_references": ["eaa:annex-i-iii-c"],
       "limitations": ["fixture only; no real-device collection"]
     }
@@ -33,13 +34,14 @@
       "locale": "fr-FR",
       "assistive_configuration": ["talkback:enabled"],
       "journey_id": "native-eaa-fixture",
+      "requirement_ids": ["eaa:annex-i-iii-c"],
       "journey_state": "navigation",
       "screens": [
         {"id": "home", "title": "Accueil", "accessibility_tree": "present", "elements": [{"id": "catalog", "role": "button", "name": "Catalogue", "states": ["enabled"]}], "focus_order": ["catalog"], "actions": [], "evidence": []},
         {"id": "catalog", "title": "Catalogue", "accessibility_tree": "present", "elements": [{"id": "product", "role": "link", "name": "Produit test", "states": ["visible"]}], "focus_order": ["product"], "actions": [], "evidence": []}
       ],
       "events": [{"sequence": 1, "kind": "screen_change", "screen_id": "catalog", "action": {"kind": "activate", "target_id": "catalog", "outcome": "changed"}, "evidence": []}],
-      "evidence": [{"kind": "navigation", "hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "location": "fixtures/native/navigation.json"}],
+      "evidence": [{"kind": "navigation", "sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "artifact_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bin"}],
       "mapping_references": ["eaa:annex-i-iii-c"],
       "limitations": ["fixture only; no real-device collection"]
     }
@@ -57,10 +59,11 @@
       "locale": "fr-FR",
       "assistive_configuration": ["talkback:enabled"],
       "journey_id": "native-eaa-fixture",
+      "requirement_ids": ["eaa:annex-i-iv-g-ii"],
       "journey_state": "forms",
       "screens": [{"id": "form", "title": "Coordonnées", "accessibility_tree": "present", "elements": [{"id": "email", "role": "textbox", "name": "Adresse électronique", "states": ["editable"]}, {"id": "submit", "role": "button", "name": "Continuer", "states": ["enabled"]}], "focus_order": ["email", "submit"], "actions": [{"kind": "input", "target_id": "email", "outcome": "accepted"}, {"kind": "activate", "target_id": "submit", "outcome": "submitted"}], "evidence": []}],
       "events": [],
-      "evidence": [{"kind": "form", "hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "location": "fixtures/native/forms.json"}],
+      "evidence": [{"kind": "form", "sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "artifact_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.bin"}],
       "mapping_references": ["eaa:annex-i-iv-g-ii"],
       "limitations": ["fixture only; no real-device collection"]
     }
@@ -78,10 +81,11 @@
       "locale": "fr-FR",
       "assistive_configuration": ["voiceover:enabled"],
       "journey_id": "native-eaa-auth-test",
+      "requirement_ids": ["eaa:annex-i-iv-g-iii"],
       "journey_state": "authenticated_test",
       "screens": [{"id": "account", "title": "Compte de test", "accessibility_tree": "present", "elements": [{"id": "logout", "role": "button", "name": "Se déconnecter", "states": ["enabled"]}], "focus_order": ["logout"], "actions": [], "evidence": []}],
       "events": [],
-      "evidence": [{"kind": "auth-test", "hash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "location": "fixtures/native/authenticated-test.json"}],
+      "evidence": [{"kind": "auth-test", "sha256": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "artifact_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.bin"}],
       "mapping_references": ["eaa:annex-i-iv-g-iii"],
       "limitations": ["synthetic account only; explicit mandate required", "fixture only; no real-device collection"]
     }
@@ -99,10 +103,11 @@
       "locale": "fr-FR",
       "assistive_configuration": ["voiceover:enabled"],
       "journey_id": "native-eaa-security",
+      "requirement_ids": ["eaa:annex-i-iv-g-iii"],
       "journey_state": "security",
       "screens": [{"id": "security", "title": "Vérification", "accessibility_tree": "present", "elements": [{"id": "code", "role": "textbox", "name": "Code à usage unique", "states": ["secure", "editable"]}], "focus_order": ["code"], "actions": [], "evidence": []}],
       "events": [],
-      "evidence": [{"kind": "security", "hash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "location": "fixtures/native/security.json"}],
+      "evidence": [{"kind": "security", "sha256": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "artifact_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.bin"}],
       "mapping_references": ["eaa:annex-i-iv-g-iii"],
       "limitations": ["fixture only; no real-device collection"]
     }
@@ -120,12 +125,35 @@
       "locale": "fr-FR",
       "assistive_configuration": ["talkback:enabled"],
       "journey_id": "native-eaa-payment-simulation",
+      "requirement_ids": ["eaa:annex-i-iv-g-ii"],
       "journey_state": "simulated_payment",
-      "screens": [{"id": "payment-sdk", "title": "Paiement simulé", "accessibility_tree": "absent", "elements": [], "focus_order": [], "actions": [], "evidence": [{"kind": "screen", "hash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "location": "fixtures/native/simulated-payment.json"}]}],
+      "screens": [{"id": "payment-sdk", "title": "Paiement simulé", "accessibility_tree": "absent", "elements": [], "focus_order": [], "actions": [], "evidence": [{"kind": "screen", "sha256": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "artifact_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff.bin"}]}],
       "events": [{"sequence": 1, "kind": "accessibility_tree_absent", "screen_id": "payment-sdk", "action": null, "evidence": []}],
-      "evidence": [{"kind": "payment-simulation", "hash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "location": "fixtures/native/simulated-payment.json"}],
+      "evidence": [{"kind": "payment-simulation", "sha256": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "artifact_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff.bin"}],
       "mapping_references": ["eaa:annex-i-iv-g-ii"],
       "limitations": ["payment is simulated; no transaction or account data egress", "vendor SDK tree unavailable", "fixture only; no real-device collection"]
+    }
+  },
+  {
+    "name": "errors",
+    "observation": {
+      "schema_version": 1,
+      "capability": {"platform": "android", "support": "requires_review", "collector": null, "real_device_collection": false, "reason": "fixture requires a real device"},
+      "support": "requires_review",
+      "platform": "android",
+      "app_id": "com.example.shop",
+      "app_version": "1.2.3-test",
+      "os_version": "14",
+      "locale": "fr-FR",
+      "assistive_configuration": ["talkback:enabled"],
+      "journey_id": "native-eaa-errors",
+      "requirement_ids": ["eaa:annex-i-iv-g-ii"],
+      "journey_state": "errors",
+      "screens": [{"id": "error", "title": "Erreur", "accessibility_tree": "present", "elements": [{"id": "message", "role": "alert", "name": "Impossible de charger le catalogue", "states": ["visible"]}, {"id": "retry", "role": "button", "name": "Réessayer", "states": ["enabled"]}], "focus_order": ["message", "retry"], "actions": [{"kind": "activate", "target_id": "retry", "outcome": "retry_requested"}], "evidence": []}],
+      "events": [{"sequence": 1, "kind": "error_presented", "screen_id": "error", "action": null, "evidence": []}],
+      "evidence": [{"kind": "error", "sha256": "sha256:9999999999999999999999999999999999999999999999999999999999999999", "artifact_id": "9999999999999999999999999999999999999999999999999999999999999999.bin"}],
+      "mapping_references": ["eaa:annex-i-iv-g-ii"],
+      "limitations": ["fixture only; no real-device collection"]
     }
   }
 ]
