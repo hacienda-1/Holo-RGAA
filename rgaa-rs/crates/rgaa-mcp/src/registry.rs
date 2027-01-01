@@ -216,6 +216,7 @@ define_registry! {
     "dossier.lister" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "dossier.rattacher_audit" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "dossier.journal" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
+    "dossier.changer_etape" => "a11y", Gated, ToolLicense::Access(Feature::FullAudit);
     "a11y.reaudit" => "a11y", Gated, ToolLicense::Metered(Feature::FullAudit, 1);
     "catalog.search" => "a11y", Gated, ToolLicense::Exempt;
     "a11y.lint_static" => "a11y", Gated, ToolLicense::Metered(Feature::StaticLint, 1);

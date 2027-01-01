@@ -2571,6 +2571,18 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
+                    name = "dossier.changer_etape",
+                    description = "Set the dossier's current workflow stage explicitly and append the before/after event to its journal. This records the chosen stage; it does not check or assert that the stage's work is complete. `etape` uses one of the snake_case EtapeDossier values. Local storage only for now."
+                )]
+                pub async fn dossier_changer_etape(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<DossierEtapeInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("dossier.changer_etape")?;
+                    dossier_op(self.storage_service.as_ref(), crate::tools::dossier::changer_etape(request.0)).await
+                }
+
+                #[tool(
                     name = "a11y.reaudit",
                     description = "Compare a stored audit (`audit_id`) with the previous stored audit of the same URL, or with `reference_audit_id` when given. Nothing is re-run: both audits are read from the audit history. Returns each finding as corrigée / toujours présente / régressée / nouvelle, counts per criterion and per page (site-wide elements under `transverses`), the matching rate, both conformity rates, and the reviewer decisions of the initial audit proposed for unchanged criteria (never applied). Fails with a clear message when either audit is not stored or no previous audit of that URL exists."
                 )]

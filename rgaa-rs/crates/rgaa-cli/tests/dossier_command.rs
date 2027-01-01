@@ -79,6 +79,16 @@ fn the_cli_creates_links_decides_and_reads_the_same_dossier() {
     .expect("link");
     executer(
         &store,
+        DossierCommand::Etape {
+            dossier: id.clone(),
+            etape: "tests_guides".into(),
+            declared_actor: Some("auditrice".into()),
+            reason: Some("étape choisie manuellement".into()),
+        },
+    )
+    .expect("change stage");
+    executer(
+        &store,
         decider(&id, "Contraste sous 4,5:1", Some(r#"{"critere":"3.2"}"#)),
     )
     .expect("decision");
@@ -97,8 +107,13 @@ fn the_cli_creates_links_decides_and_reads_the_same_dossier() {
         .iter()
         .map(|event| event["kind"].as_str().unwrap())
         .collect();
-    assert_eq!(kinds, ["creation", "snapshot_lie", "decision"]);
-    assert_eq!(journal["events"][2]["detail"]["critere"], "3.2");
+    assert_eq!(
+        kinds,
+        ["creation", "snapshot_lie", "etape_changee", "decision"]
+    );
+    assert_eq!(journal["dossier"]["etape"], "tests_guides");
+    assert_eq!(journal["events"][2]["detail"]["avant"], "cadrage");
+    assert_eq!(journal["events"][3]["detail"]["critere"], "3.2");
 
     let listed: Value = executer(&store, DossierCommand::Lister { limit: 10 }).expect("list");
     assert_eq!(listed[0]["id"], id.as_str());
@@ -114,6 +129,12 @@ fn a_refused_decision_is_invalid_input_and_writes_nothing() {
         .to_owned();
 
     for command in [
+        DossierCommand::Etape {
+            dossier: id.clone(),
+            etape: "inconnue".into(),
+            declared_actor: None,
+            reason: None,
+        },
         decider(&id, "  ", None),
         decider(&id, "motif", Some(r#"{"cookie":"abc"}"#)),
         decider(&id, "motif", Some("pas du json")),

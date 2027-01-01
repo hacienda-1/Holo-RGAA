@@ -73,6 +73,7 @@ fn exposes_every_registered_agent_tool() {
         "dossier.lister",
         "dossier.rattacher_audit",
         "dossier.journal",
+        "dossier.changer_etape",
         "a11y.reaudit",
         "catalog.search",
         "a11y.lint_static",

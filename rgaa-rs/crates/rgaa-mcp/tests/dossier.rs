@@ -12,8 +12,9 @@ use rgaa_mcp::server::{
     RemediationServiceImpl,
 };
 use rgaa_mcp::{
-    DossierCreerInput, DossierDecisionInput, DossierListerInput, DossierRattacherInput,
-    DossierRefInput, LazyObscuraBridge, ObscuraAnalyzeService, ObscuraGuidedService, ToolServer,
+    DossierCreerInput, DossierDecisionInput, DossierEtapeInput, DossierListerInput,
+    DossierRattacherInput, DossierRefInput, LazyObscuraBridge, ObscuraAnalyzeService,
+    ObscuraGuidedService, ToolServer,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{json, Value};
@@ -300,6 +301,13 @@ fn the_dossier_tool_schemas_are_pinned() {
         shape("dossier.journal"),
         (set(&["dossier_id"]), set(&["dossier_id"]))
     );
+    assert_eq!(
+        shape("dossier.changer_etape"),
+        (
+            set(&["dossier_id", "etape", "declared_actor", "reason"]),
+            set(&["dossier_id", "etape"])
+        )
+    );
 }
 
 #[tokio::test]
@@ -355,6 +363,36 @@ async fn the_journal_replays_into_the_versioned_store_types() {
     assert!(dossier.moteur_version.starts_with("rgaa-mcp "));
 }
 
+#[tokio::test]
+async fn changing_a_stage_records_the_manual_choice_in_the_journal() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let server = server(Arc::new(LocalAuditStorage::new(
+        directory.path().join("audits.db"),
+    )));
+    let id = server.dossier_creer(Parameters(creer())).await.unwrap().0["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let changed = server
+        .dossier_changer_etape(Parameters(DossierEtapeInput {
+            dossier_id: id.clone(),
+            etape: "tests_guides".into(),
+            declared_actor: Some("auditrice".into()),
+            reason: Some("étape choisie manuellement".into()),
+        }))
+        .await
+        .expect("change stage")
+        .0;
+    assert_eq!(changed["etape"], "tests_guides");
+    let events = journal(&server, &id).await["events"].clone();
+    assert_eq!(
+        events[1]["detail"],
+        json!({"avant": "cadrage", "apres": "tests_guides"})
+    );
+    assert_eq!(events[1]["reason"], "étape choisie manuellement");
+}
+
 /// `minimal` stays at its 8-tool target, like `a11y.valider_echantillon`.
 #[test]
 fn the_dossier_tools_are_in_the_a11y_profile_and_not_in_minimal() {
@@ -363,6 +401,7 @@ fn the_dossier_tools_are_in_the_a11y_profile_and_not_in_minimal() {
         "dossier.lister",
         "dossier.rattacher_audit",
         "dossier.journal",
+        "dossier.changer_etape",
     ] {
         let entry = registry::entry(name).expect("registered");
         assert!(CapabilityProfile::A11y.includes(entry), "{name}");

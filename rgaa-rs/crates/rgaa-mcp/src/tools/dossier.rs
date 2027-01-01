@@ -4,7 +4,7 @@
 //! `declared_actor` est un texte libre déclaré par l'appelant : il n'est pas
 //! authentifié (décision ouverte, à relier au compte avec #447 / #433).
 
-use rgaa_local_store::{NewDecision, NewDossier, Storage, StorageError};
+use rgaa_local_store::{EtapeDossier, NewDecision, NewDossier, Storage, StorageError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -79,6 +79,19 @@ pub struct DossierRefInput {
     pub dossier_id: String,
 }
 
+/// Entrée de `dossier.changer_etape`. L’étape est choisie explicitement; cela ne
+/// déclare pas que les critères de cette étape sont satisfaits.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct DossierEtapeInput {
+    pub dossier_id: String,
+    /// Une valeur de l’énumération `EtapeDossier` sérialisée en snake_case.
+    pub etape: String,
+    #[serde(default)]
+    pub declared_actor: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
 pub fn creer(input: DossierCreerInput) -> LocalStoreOp {
     Box::new(move |store| {
         let dossier = store.create_dossier(&NewDossier {
@@ -137,6 +150,23 @@ pub fn noter_arbitrage(input: DossierDecisionInput) -> LocalStoreOp {
 
 pub fn journal(input: DossierRefInput) -> LocalStoreOp {
     Box::new(move |store| journal_de(store, &input.dossier_id))
+}
+
+pub fn changer_etape(input: DossierEtapeInput) -> LocalStoreOp {
+    Box::new(move |store| {
+        let etape = EtapeDossier::ALL
+            .into_iter()
+            .find(|etape| etape.as_str() == input.etape)
+            .ok_or_else(|| {
+                StorageError::InvalidDossier(format!("étape inconnue : {}", input.etape))
+            })?;
+        Ok(serde_json::to_value(store.set_etape(
+            &input.dossier_id,
+            etape,
+            input.declared_actor.as_deref(),
+            input.reason.as_deref(),
+        )?)?)
+    })
 }
 
 /// Le dossier, ses snapshots et son journal complet : de quoi le reprendre.

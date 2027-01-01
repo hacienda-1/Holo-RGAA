@@ -55,6 +55,17 @@ pub enum DossierCommand {
         #[clap(long)]
         source: Option<String>,
     },
+    /// Change explicitement l'étape courante et l'ajoute au journal.
+    Etape {
+        #[clap(long)]
+        dossier: String,
+        #[clap(long)]
+        etape: String,
+        #[clap(long)]
+        declared_actor: Option<String>,
+        #[clap(long)]
+        reason: Option<String>,
+    },
     /// Consigne une décision humaine : acteur, justification et preuve sont obligatoires.
     Decider {
         #[clap(long)]
@@ -115,6 +126,17 @@ pub fn executer(store: &Storage, command: DossierCommand) -> Result<Value, CliEr
             dossier_id,
             audit_id: audit,
             source: Some(source.unwrap_or_else(|| "cli".to_owned())),
+        }),
+        DossierCommand::Etape {
+            dossier: dossier_id,
+            etape,
+            declared_actor,
+            reason,
+        } => dossier::changer_etape(dossier::DossierEtapeInput {
+            dossier_id,
+            etape,
+            declared_actor,
+            reason,
         }),
         DossierCommand::Decider {
             dossier: dossier_id,
