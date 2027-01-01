@@ -65,12 +65,18 @@ pub fn render_report_pdf(
     bundle: &AuditBundle,
     font: Option<&[u8]>,
 ) -> Result<Vec<u8>, ReportError> {
-    use crate::pdf_native::{render_pdf, Block};
+    let title = format!("Rapport d'audit RGAA : {}", bundle.audit_id);
+    crate::pdf_native::render_pdf(&title, "fr", &native_report_blocks(bundle), font)
+}
+
+#[cfg(feature = "pdf-native")]
+fn native_report_blocks(bundle: &AuditBundle) -> Vec<crate::pdf_native::Block> {
+    use crate::pdf_native::Block;
 
     let title = format!("Rapport d'audit RGAA : {}", bundle.audit_id);
     let indisponibles = criteres_indisponibles(bundle);
     let mut blocks = vec![
-        Block::Title(title.clone()),
+        Block::Title(title),
         Block::Paragraph(format!("URL : {}", bundle.url)),
         Block::Paragraph(format!("Navigateur : {}", navigateur_audit(bundle))),
         Block::Paragraph(format!(
@@ -92,6 +98,15 @@ pub fn render_report_pdf(
     )));
     let summary = &bundle.summary;
     blocks.push(Block::Heading(2, "Synthèse".into()));
+    // Same three states as the HTML report: a finished page does not prove complete criterion coverage.
+    blocks.push(Block::Paragraph(
+        match bundle.audit_complete {
+            Some(true) => "Audit automatique complet.",
+            Some(false) => "Audit automatique incomplet : la couverture des critères n'est pas complète, les décomptes ci-dessous sont des verdicts bruts et non une conformité vérifiée.",
+            None => "Complétude de l'audit automatique non renseignée : les décomptes ci-dessous sont des verdicts bruts et non une conformité vérifiée.",
+        }
+        .into(),
+    ));
     blocks.push(Block::Paragraph(format!(
         "Pages : {} (terminées : {}). Constats : {}.",
         summary.total_pages, summary.completed_pages, summary.total_findings
@@ -164,7 +179,7 @@ pub fn render_report_pdf(
         blocks.push(Block::ListItem(text));
     }
 
-    render_pdf(&title, "fr", &blocks, font)
+    blocks
 }
 
 fn render_markdown(bundle: &AuditBundle) -> String {
@@ -601,6 +616,36 @@ mod tests {
         let sourced =
             render_report_pdf(&bundle_with_citations(), Some(&font)).expect("PDF avec sources");
         assert!(sourced.starts_with(b"%PDF-"));
+    }
+
+    /// An incomplete bundle must say so in the native PDF, as the HTML report does.
+    #[cfg(feature = "pdf-native")]
+    #[test]
+    fn rapport_pdf_natif_signale_un_audit_incomplet() {
+        use crate::pdf_native::Block;
+        let summary = |complete: Option<bool>| {
+            let mut bundle = sample_bundle();
+            bundle.audit_complete = complete;
+            native_report_blocks(&bundle)
+                .into_iter()
+                .filter_map(|b| match b {
+                    Block::Paragraph(t) => Some(t),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let incomplete = summary(Some(false));
+        assert!(
+            incomplete.contains("Audit automatique incomplet"),
+            "{incomplete}"
+        );
+        assert!(
+            incomplete.contains("non une conformité vérifiée"),
+            "{incomplete}"
+        );
+        assert!(summary(Some(true)).contains("Audit automatique complet"));
+        assert!(summary(None).contains("non renseignée"));
     }
 
     /// #152: no font supplied, the embedded default renders the report.
