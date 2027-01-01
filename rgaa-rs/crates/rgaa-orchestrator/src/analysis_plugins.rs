@@ -854,11 +854,11 @@ mod tests {
                 "forms": [{"inputs": []}],
                 "nodes": [
                     {"id": "3", "tag": "form", "parent": null, "text": "Payer",
-                     "selector": "body > form:nth-of-type(1)",
-                     "xpath": "body > form:nth-of-type(1)", "attrs": {}},
+                     "selector": "body:nth-of-type(1) > form:nth-of-type(1)",
+                     "xpath": "body:nth-of-type(1) > form:nth-of-type(1)", "attrs": {}},
                     {"id": "4", "tag": "button", "parent": "3", "text": "Payer",
-                     "selector": "body > form:nth-of-type(1) > button:nth-of-type(1)",
-                     "xpath": "body > form:nth-of-type(1) > button:nth-of-type(1)",
+                     "selector": "body:nth-of-type(1) > form:nth-of-type(1) > button:nth-of-type(1)",
+                     "xpath": "body:nth-of-type(1) > form:nth-of-type(1) > button:nth-of-type(1)",
                      "attrs": {"type": "submit"}}
                 ],
                 "page": {"formulaires": [], "champs": [], "boutons": []}
@@ -872,11 +872,11 @@ mod tests {
         assert_eq!(textuel["page"]["formulaires"][0]["id"], "form-0");
         assert_eq!(
             textuel["page"]["formulaires"][0]["selecteur"],
-            "body > form:nth-of-type(1)"
+            "body:nth-of-type(1) > form:nth-of-type(1)"
         );
         assert_eq!(
             textuel["page"]["boutons"][0]["selecteur"],
-            "body > form:nth-of-type(1) > button:nth-of-type(1)"
+            "body:nth-of-type(1) > form:nth-of-type(1) > button:nth-of-type(1)"
         );
         assert_eq!(textuel["page"]["boutons"][0]["formulaire"], "form-0");
         assert_eq!(
