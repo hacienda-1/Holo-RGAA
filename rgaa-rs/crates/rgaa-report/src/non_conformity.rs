@@ -17,7 +17,7 @@ pub fn sorted_non_conformities(bundle: &AuditBundle) -> Vec<&NonConformity> {
     items
 }
 
-fn impact_cell(item: &NonConformity) -> String {
+pub(crate) fn impact_cell(item: &NonConformity) -> String {
     if let Some(impact) = item.authoritative_impact() {
         impact.as_str().to_owned()
     } else if let Some(proposed) = item.proposed_user_impact {
@@ -27,7 +27,7 @@ fn impact_cell(item: &NonConformity) -> String {
     }
 }
 
-fn quick_win_cell(item: &NonConformity) -> &'static str {
+pub(crate) fn quick_win_cell(item: &NonConformity) -> &'static str {
     if item.quick_win {
         "oui"
     } else {

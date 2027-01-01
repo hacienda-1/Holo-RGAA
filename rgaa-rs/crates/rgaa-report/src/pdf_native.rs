@@ -488,7 +488,7 @@ pub fn declaration_fr_blocks(input: &DeclarationFrInput) -> Result<Vec<Block>, R
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::guard::{Contact, ContenuNonSoumis, Derogation, PageEchantillon};
     use crate::{compute_metrics, NcEntry, SiteMetrics, RGAA_41};
@@ -497,7 +497,7 @@ mod tests {
     /// Any font that carries the French accents will do; the crate ships none.
     /// A missing font fails loudly: skipping would let these tests pass on a
     /// machine that exercises nothing.
-    fn font_bytes() -> Vec<u8> {
+    pub(crate) fn font_bytes() -> Vec<u8> {
         let candidates = [
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/dejavu/DejaVuSans.ttf",

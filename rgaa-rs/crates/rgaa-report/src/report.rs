@@ -51,6 +51,119 @@ pub fn render_with_brand(
     }
 }
 
+/// Renders the audit report as a tagged PDF/UA document without Chromium (#152).
+///
+/// Composed from the same bundle data as the Markdown report (summary,
+/// non-conformities, sources, findings), not from the HTML: no visual parity
+/// with the HTML report is claimed. `font` comes from a local file; the crate
+/// ships none.
+///
+/// # Errors
+/// Fails when the font or the document is rejected by the native renderer.
+#[cfg(feature = "pdf-native")]
+pub fn render_report_pdf(bundle: &AuditBundle, font: &[u8]) -> Result<Vec<u8>, ReportError> {
+    use crate::pdf_native::{render_pdf, Block};
+
+    let title = format!("Rapport d'audit RGAA : {}", bundle.audit_id);
+    let indisponibles = criteres_indisponibles(bundle);
+    let mut blocks = vec![
+        Block::Title(title.clone()),
+        Block::Paragraph(format!("URL : {}", bundle.url)),
+        Block::Paragraph(format!("Navigateur : {}", navigateur_audit(bundle))),
+        Block::Paragraph(format!(
+            "Type d'audit : {} ({} critères).",
+            bundle.config.audit_type.label(),
+            bundle.config.audit_type.count()
+        )),
+    ];
+    if let Some(notice) = bundle.config.audit_type.partial_notice() {
+        blocks.push(Block::Paragraph(format!("Mention : {notice}")));
+    }
+    blocks.push(Block::Paragraph(format!(
+        "Critères indisponibles (moteur absent) : {}",
+        if indisponibles.is_empty() {
+            "aucun".to_string()
+        } else {
+            indisponibles.join(", ")
+        }
+    )));
+    let summary = &bundle.summary;
+    blocks.push(Block::Heading(2, "Synthèse".into()));
+    blocks.push(Block::Paragraph(format!(
+        "Pages : {} (terminées : {}). Constats : {}.",
+        summary.total_pages, summary.completed_pages, summary.total_findings
+    )));
+    blocks.extend(
+        [
+            ("Conformes", summary.passed),
+            ("Non conformes", summary.failed),
+            ("À vérifier", summary.needs_review),
+            ("Erreurs", summary.errors),
+        ]
+        .map(|(label, count)| Block::ListItem(format!("{label} : {count}"))),
+    );
+
+    let non_conformities = crate::non_conformity::sorted_non_conformities(bundle);
+    if !non_conformities.is_empty() {
+        blocks.push(Block::Heading(2, "Non-conformités".into()));
+        blocks.extend(non_conformities.into_iter().map(|item| {
+            Block::ListItem(format!(
+                "{} ({}) : {} ({}) — impact utilisateur : {}, quick win : {}",
+                item.id,
+                item.criterion_id,
+                item.description,
+                item.page_url,
+                crate::non_conformity::impact_cell(item),
+                crate::non_conformity::quick_win_cell(item),
+            ))
+        }));
+    }
+
+    let sourced = crate::sources::sourced_criteria(bundle);
+    if !sourced.is_empty() {
+        blocks.push(Block::Heading(2, "Sources".into()));
+        for (page_url, criterion) in sourced {
+            let line = crate::sources::sources_line(criterion).unwrap_or_default();
+            blocks.push(Block::ListItem(format!(
+                "{page_url} : {} {} (verdict brut : {} ; statut vérifié : {}) {line}",
+                criterion.criterion_id,
+                criterion.title,
+                status_str(&criterion.status),
+                crate::verified_status_for(criterion)
+                    .as_ref()
+                    .map_or("non vérifié", status_str)
+            )));
+        }
+    }
+
+    let findings = all_findings(bundle);
+    blocks.push(Block::Heading(2, "Constats".into()));
+    if findings.is_empty() {
+        blocks.push(Block::Paragraph("Aucun constat.".into()));
+    }
+    for finding in findings {
+        let mut text = format!(
+            "{} {} : {} ({}, {})",
+            finding.id,
+            finding.rule,
+            finding.target,
+            finding.severity.as_deref().unwrap_or("inconnue"),
+            status_str(&finding.status)
+        );
+        if let Some(description) = &finding.description {
+            text.push_str(" — ");
+            text.push_str(description);
+        }
+        if let Some(remediation) = &finding.remediation {
+            text.push_str(" — Remédiation : ");
+            text.push_str(remediation);
+        }
+        blocks.push(Block::ListItem(text));
+    }
+
+    render_pdf(&title, "fr", &blocks, font)
+}
+
 fn render_markdown(bundle: &AuditBundle) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "# RGAA Audit Report: {}", bundle.audit_id);
@@ -469,6 +582,28 @@ mod tests {
             duration_ms: 10,
         });
         bundle
+    }
+
+    /// #152: the audit report exports as a tagged PDF/UA without Chromium.
+    #[cfg(feature = "pdf-native")]
+    #[test]
+    fn rapport_pdf_natif_est_balise_et_porte_la_langue() {
+        let font = crate::pdf_native::tests::font_bytes();
+        let pdf = render_report_pdf(&sample_bundle(), &font).expect("PDF/UA-1 valide");
+        assert!(pdf.starts_with(b"%PDF-"));
+        let has = |needle: &[u8]| pdf.windows(needle.len()).any(|w| w == needle);
+        assert!(has(b"/StructTreeRoot"), "pas d'arbre de structure");
+        assert!(has(b"/MarkInfo"), "non marqué balisé");
+        assert!(has(b"/Lang"), "pas de langue");
+        let sourced = render_report_pdf(&bundle_with_citations(), &font).expect("PDF avec sources");
+        assert!(sourced.starts_with(b"%PDF-"));
+    }
+
+    /// A broken font must fail loudly rather than ship an unreadable report.
+    #[cfg(feature = "pdf-native")]
+    #[test]
+    fn rapport_pdf_natif_refuse_une_police_illisible() {
+        assert!(render_report_pdf(&sample_bundle(), b"pas une police").is_err());
     }
 
     /// The citations field has existed since the dual-router work and the
