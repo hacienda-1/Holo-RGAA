@@ -24,6 +24,8 @@ signature is what makes the callback evidence rather than a rumour.
   batch at expiry).
 - Delivery is the same best-effort, three-attempt delivery as the
   organization webhook.
+- The MCP tool `audit.batch_run` takes the same optional `webhook` (`url` + `secret`),
+  with the same checks and the same delivery; its status and result never carry it.
 
 ## The header
 

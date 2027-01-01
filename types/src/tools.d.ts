@@ -457,8 +457,16 @@ export type ExcludedPage = {
   "reason": string;
 };
 
+/** Cible et clé de signature du webhook de la campagne. */
+export type BatchWebhookInput = {
+  /** URL `https://` publique, sans identifiants (2048 octets au plus). */
+  "url": string;
+  /** Secret de signature, 1 à 256 octets. Jamais renvoyé ni journalisé ; effacé après l'envoi. */
+  "secret": string;
+};
+
 /**
- * Start a multi-page audit campaign in ONE call and return its stable `batch_id`; do not call `a11y.audit_url` page by page. Pass `urls` (1 to 1000), optionally `compte_id`, `audit_type`, the `sampling` declaration (how the pages were chosen) and `excluded_pages` (each with a reason). The audits run in the background and the campaign is stored, so it survives a restart for 24 hours. Poll `audit.batch_status`, then read `audit.batch_result`. Metered at one unit per URL.
+ * Start a multi-page audit campaign in ONE call and return its stable `batch_id`; do not call `a11y.audit_url` page by page. Pass `urls` (1 to 1000), optionally `compte_id`, `audit_type`, the `sampling` declaration (how the pages were chosen), `excluded_pages` (each with a reason) and a `webhook` (`url` + `secret`) to be notified with a signed POST when the campaign settles (the secret is never returned or logged). The audits run in the background and the campaign is stored, so it survives a restart for 24 hours. Poll `audit.batch_status`, then read `audit.batch_result`. Metered at one unit per URL.
  */
 export type Audit_BatchRunArguments = {
   /** Pages à auditer (1 à 1000, sans doublon). Une seule invocation pour toute la campagne. */
@@ -472,6 +480,8 @@ export type Audit_BatchRunArguments = {
   "sampling"?: SamplingDeclaration | null;
   /** Pages volontairement hors périmètre, avec leur raison. Jamais auditées. */
   "excluded_pages"?: Array<ExcludedPage>;
+  /** Webhook de fin de campagne, pour cette campagne seulement : POST signé (HMAC-SHA256, en-tête `x-rgaa-signature`) une fois le lot réglé. Absent = aucun envoi. */
+  "webhook"?: BatchWebhookInput | null;
 };
 
 /**

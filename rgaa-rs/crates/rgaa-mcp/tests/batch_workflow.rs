@@ -242,6 +242,42 @@ async fn a_fully_audited_campaign_declares_its_sampling_and_exclusions_outside_t
 }
 
 #[tokio::test]
+async fn a_campaign_webhook_is_accepted_and_its_secret_is_never_returned() {
+    const SECRET: &str = "s3cr3t-signing-key";
+    let directory = tempfile::tempdir().expect("directory");
+    // Never released: the campaign stays running, so nothing is delivered.
+    let server = server(
+        Simulated {
+            gate: Some(Arc::new(Notify::new())),
+        },
+        Arc::new(LocalAuditStorage::new(directory.path().join("audits.db"))),
+        Arc::new(rgaa_license::LicenseGate::unrestricted()),
+    );
+    let input = json!({
+        "urls": [PAGE_A],
+        "webhook": {"url": "https://93.184.216.34/hook?token=t0k3n", "secret": SECRET}
+    });
+    assert!(!format!("{:?}", run_input(input.clone()).0).contains(SECRET));
+
+    let response = server
+        .audit_batch_run(run_input(input))
+        .await
+        .expect("batch_run")
+        .0;
+    let status = server
+        .audit_batch_status(reference(response["batch_id"].as_str().expect("id"), None))
+        .await
+        .expect("status")
+        .0;
+    for shown in [response.to_string(), status.to_string()] {
+        assert!(
+            !shown.contains(SECRET) && !shown.contains("t0k3n"),
+            "{shown}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_running_campaign_has_no_final_result() {
     let directory = tempfile::tempdir().expect("directory");
     let release = Arc::new(Notify::new());
@@ -398,6 +434,10 @@ async fn an_invalid_or_unstorable_campaign_is_refused_before_anything_runs() {
         json!({"urls": [PAGE_A], "sampling": {"method": ""}}),
         json!({"urls": ["http://127.0.0.1:8080/"]}),
         json!({"urls": [PAGE_A], "compte_id": "nope"}),
+        json!({"urls": [PAGE_A], "webhook": {"url": "https://93.184.216.34/h", "secret": "  "}}),
+        json!({"urls": [PAGE_A], "webhook": {"url": "http://93.184.216.34/h", "secret": "s"}}),
+        json!({"urls": [PAGE_A], "webhook": {"url": "https://127.0.0.1/h", "secret": "s"}}),
+        json!({"urls": [PAGE_A], "webhook": {"url": "https://u:p@93.184.216.34/h", "secret": "s"}}),
     ] {
         server
             .audit_batch_run(run_input(bad.clone()))
