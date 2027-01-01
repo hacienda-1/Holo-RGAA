@@ -1,0 +1,19 @@
+{
+  "target_audits": 1000,
+  "concurrency": 8,
+  "started": null,
+  "settled": null,
+  "audit_errors": null,
+  "peak_concurrency": null,
+  "cpu_count": null,
+  "obscura_workers": null,
+  "duration_seconds": null,
+  "peak_rss_mib": null,
+  "obscura_version": null,
+  "budget": {
+    "max_duration_seconds": null,
+    "max_peak_rss_mib": null,
+    "decision_ref": null,
+    "decided_by": null
+  }
+}
