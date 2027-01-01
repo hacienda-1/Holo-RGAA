@@ -655,6 +655,7 @@ pub fn appliquer_preuves(criteria: &mut [CriterionResult], preuves: &[serde_json
                         .collect::<Vec<_>>()
                         .join(","),
                 ),
+                provenance: None,
             });
             let tests = tests_en_echec(preuve, &criterion.criterion_id);
             if tests.is_empty() {

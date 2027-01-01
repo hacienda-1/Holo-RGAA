@@ -545,3 +545,73 @@ fn a_plain_review_carries_no_qualification_and_impact_needs_a_failed_status() {
         None
     );
 }
+
+#[test]
+fn partial_probe_and_manual_criteria_need_evidence_attached_by_the_reviewer() {
+    let when = Utc::now();
+    // 1.6 carries a machine `dom_snapshot`: not enough to close it (#799).
+    let mut partial = criterion("1.6");
+    assert_eq!(
+        apply_review(&mut partial, CriterionStatus::Pass, "A", when, "ok"),
+        Err(ReviewError::MissingHumanEvidence)
+    );
+    assert!(partial.review_events.is_empty());
+    assert_eq!(partial.verified_status, None);
+
+    partial
+        .evidence
+        .push(EvidenceRef::human("screenshot", "sha256:mine"));
+    apply_review(&mut partial, CriterionStatus::Pass, "A", when, "ok").unwrap();
+    assert!(partial.review_events[0]
+        .evidence
+        .iter()
+        .any(|e| e.is_human()));
+
+    let mut manual = criterion("7.5");
+    manual.classification = Classification::Manuel;
+    assert_eq!(
+        apply_review(&mut manual, CriterionStatus::Fail, "A", when, "ko"),
+        Err(ReviewError::MissingHumanEvidence)
+    );
+
+    // A criterion outside that set keeps accepting the machine evidence.
+    apply_review(
+        &mut criterion("1.1"),
+        CriterionStatus::Pass,
+        "A",
+        when,
+        "ok",
+    )
+    .unwrap();
+}
+
+#[test]
+fn command_marks_the_reviewer_evidence_as_human_and_requires_it_for_partial_criteria() {
+    let directory = TestDirectory::new();
+    let input = directory.path("audit.json");
+    fs::write(
+        &input,
+        serde_json::to_vec(&audit(&["https://a.test"], &["4.13"])).unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        run(args(&input, "4.13", ReviewStatus::Pass))
+            .unwrap_err()
+            .exit_code(),
+        2
+    );
+    let unchanged: AuditResult = serde_json::from_slice(&fs::read(&input).unwrap()).unwrap();
+    assert!(unchanged.pages[0].criteria[0].review_events.is_empty());
+
+    let mut with_proof = args(&input, "4.13", ReviewStatus::Pass);
+    with_proof.evidence = Some("screenshot:sha256:mine".to_owned());
+    run(with_proof).unwrap();
+    let reviewed: AuditResult = serde_json::from_slice(&fs::read(&input).unwrap()).unwrap();
+    let evidence = &reviewed.pages[0].criteria[0].evidence;
+    assert!(
+        !evidence[0].is_human(),
+        "the machine snapshot stays machine"
+    );
+    assert!(evidence[1].is_human());
+}

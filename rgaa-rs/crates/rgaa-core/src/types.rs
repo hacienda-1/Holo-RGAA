@@ -800,6 +800,7 @@ mod tests {
             kind: "dom_snapshot".into(),
             hash: "sha256:abc".into(),
             location: Some("snapshots/page.html".into()),
+            provenance: None,
         }];
         result.confidence_calibration_version = Some("v1".into());
         result.raw_confidence = Some(0.91);

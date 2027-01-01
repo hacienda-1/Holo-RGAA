@@ -102,6 +102,7 @@ fn reference_evidence() -> Vec<EvidenceRef> {
             kind: "dom_snapshot".into(),
             hash: "sha256:reference-page".into(),
             location: Some("reference.json".into()),
+            provenance: None,
         },
         EvidenceRef::new("screenshot", "sha256:reference-shot"),
     ]
@@ -117,6 +118,7 @@ fn rescan_evidence() -> Vec<EvidenceRef> {
         kind: "dom_snapshot".into(),
         hash: "sha256:rescan-page".into(),
         location: Some("rescan.json".into()),
+        provenance: None,
     }]
 }
 
