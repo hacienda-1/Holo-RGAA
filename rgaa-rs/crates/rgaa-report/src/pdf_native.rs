@@ -10,8 +10,9 @@
 //! that is not a valid tagged PDF fails at export instead of shipping.
 //!
 //! Spike limits, deliberately left open:
-//! - The caller supplies the font bytes. Every font a PDF/UA file uses must be
-//!   embedded, and which font ships with the crate is a licensing decision.
+//! - Every font a PDF/UA file uses must be embedded. The caller may supply the
+//!   font bytes; without one, [`DEFAULT_FONT`] (Atkinson Hyperlegible Regular,
+//!   SIL OFL 1.1, from google/fonts) is used. Only the regular face is drawn.
 //! - Layout is a plain greedy line wrap on a single column. No visual parity
 //!   with the HTML declaration is claimed.
 //! - Lists are drawn as dash-prefixed paragraphs, not as `L`/`LI`/`LBody`.
@@ -96,11 +97,14 @@ impl Block {
         }
     }
 
+    /// U+202F (narrow no-break space, used in RGAA criterion titles) is missing
+    /// from the default font and would draw as .notdef: U+00A0 is covered.
     fn text_to_draw(&self) -> String {
         match self {
             Self::ListItem(t) => format!("– {t}"),
             other => other.text().to_string(),
         }
+        .replace('\u{202f}', "\u{a0}")
     }
 
     fn tag(&self) -> Result<krilla::tagging::TagKind, ReportError> {
@@ -206,10 +210,17 @@ fn layout(face: &rustybuzz::Face<'_>, blocks: &[Block]) -> Vec<Page> {
     pages
 }
 
+/// Font embedded when the caller supplies none: Atkinson Hyperlegible Regular
+/// (SIL OFL 1.1, google/fonts; licence in `fonts/atkinson-hyperlegible/OFL.txt`).
+/// The Bold face ships beside it but the renderer draws a single face.
+pub const DEFAULT_FONT: &[u8] =
+    include_bytes!("../fonts/atkinson-hyperlegible/AtkinsonHyperlegible-Regular.ttf");
+
 /// Renders `blocks` as a tagged PDF/UA-1 document.
 ///
 /// `lang` is the document language (`"fr"`), written to the catalog. `font` is
-/// the bytes of a TrueType/OpenType font that contains every glyph of the text.
+/// the bytes of a TrueType/OpenType font that contains every glyph of the text,
+/// or `None` for [`DEFAULT_FONT`].
 ///
 /// # Errors
 /// Fails when the font cannot be parsed, a heading level is invalid, or krilla's
@@ -218,7 +229,7 @@ pub fn render_pdf(
     title: &str,
     lang: &str,
     blocks: &[Block],
-    font: &[u8],
+    font: Option<&[u8]>,
 ) -> Result<Vec<u8>, ReportError> {
     render_pdf_marque(title, lang, blocks, font, None)
 }
@@ -232,9 +243,10 @@ pub fn render_pdf_marque(
     title: &str,
     lang: &str,
     blocks: &[Block],
-    font: &[u8],
+    font: Option<&[u8]>,
     mention: Option<&str>,
 ) -> Result<Vec<u8>, ReportError> {
+    let font = font.unwrap_or(DEFAULT_FONT);
     let face = rustybuzz::Face::from_slice(font, 0)
         .ok_or_else(|| ReportError::execution("police illisible pour le PDF natif"))?;
     let krilla_font = Font::new(Arc::new(font.to_vec()).into(), 0)
@@ -605,7 +617,7 @@ pub(crate) mod tests {
             "Déclaration d'accessibilité — Service Client",
             "fr",
             &blocks,
-            &font_bytes(),
+            Some(&font_bytes()),
         )
         .expect("krilla's PDF/UA-1 validation accepts the document");
 
@@ -618,6 +630,43 @@ pub(crate) mod tests {
         assert!(has(b"/StructTreeRoot"), "no structure tree");
         assert!(has(b"/MarkInfo"), "not marked as tagged");
         assert!(has(b"/Lang"), "no document language");
+    }
+
+    /// #152: with no font supplied, the embedded Google Fonts default is used
+    /// for the declaration and the EAA dossier (footer mention included).
+    #[test]
+    fn without_a_font_the_embedded_default_is_used() {
+        let blocks = blocks_for(&[nc("https://example.test/contact")]);
+        let pdf = render_pdf("Déclaration d'accessibilité", "fr", &blocks, None)
+            .expect("PDF/UA-1 with the default font");
+        let marque = render_pdf_marque("Dossier", "fr", &blocks, None, Some("Œuvre « brouillon »"))
+            .expect("marked PDF/UA-1 with the default font");
+        for bytes in [&pdf, &marque] {
+            let needle = b"AtkinsonHyperlegible";
+            assert!(
+                bytes.windows(needle.len()).any(|w| w == needle),
+                "default font not embedded"
+            );
+        }
+    }
+
+    #[test]
+    fn narrow_no_break_space_is_drawn_as_a_covered_glyph() {
+        let block = Block::Paragraph("Quelle\u{202f}? Oui".into());
+        assert_eq!(block.text_to_draw(), "Quelle\u{a0}? Oui");
+    }
+
+    /// Regular and Bold must cover the French text, or accents turn into .notdef.
+    #[test]
+    fn the_embedded_fonts_cover_french() {
+        let bold = include_bytes!("../fonts/atkinson-hyperlegible/AtkinsonHyperlegible-Bold.ttf");
+        for bytes in [DEFAULT_FONT, &bold[..]] {
+            let face = rustybuzz::Face::from_slice(bytes, 0).expect("face");
+            for ch in "àâäçéèêëîïôöùûüÿœæÀÂÇÉÈÊËÎÏÔÙÛŒÆ«»’–—…€°\u{a0}".chars()
+            {
+                assert!(face.glyph_index(ch).is_some(), "missing glyph {ch:?}");
+            }
+        }
     }
 
     #[test]
@@ -704,8 +753,13 @@ pub(crate) mod tests {
 
     #[test]
     fn a_heading_below_level_two_is_refused() {
-        let error = render_pdf("t", "fr", &[Block::Heading(1, "x".into())], &font_bytes())
-            .expect_err("H1 is reserved for the title");
+        let error = render_pdf(
+            "t",
+            "fr",
+            &[Block::Heading(1, "x".into())],
+            Some(&font_bytes()),
+        )
+        .expect_err("H1 is reserved for the title");
         assert!(error.to_string().contains("niveau"));
     }
 
