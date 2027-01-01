@@ -4,6 +4,7 @@ pub async fn audit(
     url: Option<String>,
     output: Option<PathBuf>,
     domains: Vec<rgaa_core::AuditDomain>,
+    audit_type: rgaa_core::AuditType,
 ) -> anyhow::Result<()> {
     // The installed `rgaa` binary lives in this crate, not in rgaa-cli, so the
     // CLI gate must be applied here too or the tier restriction is bypassed.
@@ -25,7 +26,7 @@ pub async fn audit(
         max_depth: 3,
         respect_robots: true,
         sample_mode: false,
-        audit_type: rgaa_core::AuditType::Complet,
+        audit_type,
         domains,
         plugins: Vec::new(),
     };
@@ -180,7 +181,13 @@ fn print_result_summary(result: &rgaa_core::AuditResult) {
     println!("  ╚══════════════════════════════════════╝");
     println!();
     println!("  URL:     {}", result.url);
-    println!("  Score:   \x1b[{}m{:.1}%\x1b[0m ({})", color, taux, label);
+    print!("{}", audit_scope_lines(result.audit_type));
+    if result.audit_type.partial_notice().is_some() {
+        // A partial audit never states a conformity level.
+        println!("  Score:   \x1b[{}m{:.1}%\x1b[0m", color, taux);
+    } else {
+        println!("  Score:   \x1b[{}m{:.1}%\x1b[0m ({})", color, taux, label);
+    }
     println!(
         "  Passed:  {}  Failed: {}  N/A: {}",
         result.passed, result.failed, result.na
@@ -222,6 +229,18 @@ fn print_result_summary(result: &rgaa_core::AuditResult) {
         println!();
     }
     println!("  Full report: use --export report.html");
+}
+
+fn audit_scope_lines(audit_type: rgaa_core::AuditType) -> String {
+    let mut out = format!(
+        "  Type:    {} ({} criteria)\n",
+        audit_type.label(),
+        audit_type.count()
+    );
+    if let Some(notice) = audit_type.partial_notice() {
+        let _ = writeln!(out, "  Notice:  {notice}");
+    }
+    out
 }
 
 fn is_domain_only(result: &rgaa_core::AuditResult) -> bool {
@@ -294,6 +313,14 @@ fn domain_observation_summary(result: &rgaa_core::AuditResult) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scope_lines_name_the_type_and_flag_partial_audits_only() {
+        let rapide = audit_scope_lines(rgaa_core::AuditType::Rapide);
+        assert!(rapide.contains("25 criteria") && rapide.contains("Notice:"));
+        let complet = audit_scope_lines(rgaa_core::AuditType::Complet);
+        assert!(complet.contains("106 criteria") && !complet.contains("Notice:"));
+    }
 
     #[test]
     fn domain_only_summary_shows_observations_without_an_rgaa_verdict() {

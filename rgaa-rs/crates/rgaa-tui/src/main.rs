@@ -24,6 +24,9 @@ enum TopCommand {
         /// Domains to audit (repeat or pass comma-separated values)
         #[arg(long, value_enum, value_delimiter = ',', default_value = "a11y")]
         domains: Vec<AuditDomainArg>,
+        /// Audit scope: rapide (25 criteria), complementaire (50), complet (106)
+        #[arg(long, value_enum, default_value = "complet")]
+        audit_type: rgaa_cli::commands::analyze::AuditTypeArg,
     },
     /// View audit history
     History {
@@ -167,11 +170,13 @@ async fn run() {
             url,
             export,
             domains,
+            audit_type,
         }) => {
             if let Err(e) = rgaa_tui::commands::audit(
                 url,
                 export,
                 domains.into_iter().map(Into::into).collect(),
+                audit_type.into(),
             )
             .await
             {
@@ -256,5 +261,22 @@ mod tests {
                 rgaa_core::AuditDomain::Rgesn
             ]
         );
+    }
+
+    #[test]
+    fn audit_accepts_an_audit_type_and_defaults_to_complet() {
+        let parse = |args: &[&str]| {
+            let Some(TopCommand::Audit { audit_type, .. }) =
+                Cli::try_parse_from(args).expect("must parse").command
+            else {
+                panic!("expected the audit command");
+            };
+            rgaa_core::AuditType::from(audit_type)
+        };
+        assert_eq!(
+            parse(&["rgaa", "audit", "--audit-type", "rapide"]),
+            rgaa_core::AuditType::Rapide
+        );
+        assert_eq!(parse(&["rgaa", "audit"]), rgaa_core::AuditType::Complet);
     }
 }
