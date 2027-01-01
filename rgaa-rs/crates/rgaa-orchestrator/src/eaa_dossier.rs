@@ -490,9 +490,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let store = EvidenceStore::new(root.join("evidence"));
         let missing_reference = format!("sha256:{}:{}.bin", "0".repeat(64), "0".repeat(64));
-        let mut dossier = archive_test_dossier(&profile, "review:evidence", "public:evidence");
+        // Use valid sha256 references for the initial dossier
+        let valid_review_evidence = format!("sha256:{}:review.bin", "a".repeat(64));
+        let valid_public_evidence = format!("sha256:{}:public.bin", "b".repeat(64));
+        let mut dossier =
+            archive_test_dossier(&profile, &valid_review_evidence, &valid_public_evidence);
         dossier.applicability_review = None;
         dossier.public_information.clear();
+        // Clear requirement applicability evidence
+        for req in &mut dossier.requirements {
+            req.applicability = None;
+        }
         dossier.product_inventory.push(EaaProductInventoryItem {
             category: EaaProductCategory::Product,
             supplier: "supplier".into(),
@@ -538,7 +546,17 @@ mod tests {
             .and_then(|name| name.to_str())
             .expect("evidence filename");
         let reference = format!("{}:{artifact_id}", written.sha256);
-        let mut dossier = archive_test_dossier(&profile, "review:evidence", "public:evidence");
+        // Use valid sha256 references for the initial dossier
+        let valid_review_evidence = format!("sha256:{}:review.bin", "a".repeat(64));
+        let valid_public_evidence = format!("sha256:{}:public.bin", "b".repeat(64));
+        let mut dossier =
+            archive_test_dossier(&profile, &valid_review_evidence, &valid_public_evidence);
+        // Clear requirement applicability evidence
+        for req in &mut dossier.requirements {
+            req.applicability = None;
+        }
+        dossier.applicability_review = None;
+        dossier.public_information.clear();
         dossier.product_inventory.push(EaaProductInventoryItem {
             category: EaaProductCategory::Product,
             supplier: "supplier".into(),
