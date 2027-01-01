@@ -143,6 +143,8 @@ pub fn apply_review(
             evidence.is_human()
                 && !evidence.kind.trim().is_empty()
                 && !evidence.hash.trim().is_empty()
+                // Proof already cited by an earlier decision does not support a new one.
+                && !result.review_events.iter().any(|event| event.evidence.contains(evidence))
         })
     {
         return Err(ReviewError::MissingHumanEvidence);

@@ -574,6 +574,16 @@ fn partial_probe_and_manual_criteria_need_evidence_attached_by_the_reviewer() {
         Err(ReviewError::MissingHumanEvidence)
     );
 
+    // A second decision needs its own proof: the first one is already spent.
+    assert_eq!(
+        apply_review(&mut partial, CriterionStatus::Fail, "A", when, "revu"),
+        Err(ReviewError::MissingHumanEvidence)
+    );
+    partial
+        .evidence
+        .push(EvidenceRef::human("screenshot", "sha256:second"));
+    apply_review(&mut partial, CriterionStatus::Fail, "A", when, "revu").unwrap();
+
     // A criterion outside that set keeps accepting the machine evidence.
     apply_review(
         &mut criterion("1.1"),
