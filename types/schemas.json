@@ -1038,6 +1038,42 @@
                 "items": {
                   "$ref": "#/$defs/Reference"
                 }
+              },
+              "rule_name": {
+                "description": "Human-readable title of `rule`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "end_line": {
+                "description": "1-based line on which the opening tag ends (`line` when it is on one).",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint",
+                "minimum": 0
+              },
+              "confidence": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Confidence"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "suggested_fix": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SuggestedFix"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -1092,6 +1128,11 @@
                 "const": "warning"
               },
               {
+                "description": "Reported as advice only; counted in `LintReport::info_count`.",
+                "type": "string",
+                "const": "info"
+              },
+              {
                 "description": "Not evaluated at all.",
                 "type": "string",
                 "const": "off"
@@ -1140,6 +1181,49 @@
               "framework",
               "id"
             ]
+          },
+          "Confidence": {
+            "description": "How sure the linter is that a finding is a real defect.",
+            "oneOf": [
+              {
+                "description": "The defect is provable from the text of the file (every rule today:\nthey stand down whenever the scanner cannot decide).",
+                "type": "string",
+                "const": "high"
+              }
+            ]
+          },
+          "SuggestedFix": {
+            "description": "A machine-readable edit, next to the prose in [`FixHint`].",
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/$defs/SuggestedFixKind"
+              },
+              "attribute": {
+                "type": "string"
+              },
+              "value": {
+                "description": "Absent when only the author can supply it: a value chosen for them\n(`alt=\"\"`) would silently declare an informative image decorative.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "attribute"
+            ]
+          },
+          "SuggestedFixKind": {
+            "description": "The kind of edit a [`SuggestedFix`] describes.",
+            "oneOf": [
+              {
+                "description": "Add an attribute to the opening tag.",
+                "type": "string",
+                "const": "insert_attribute"
+              }
+            ]
           }
         },
         "required": [
@@ -1150,6 +1234,7 @@
           "findings",
           "error_count",
           "warning_count",
+          "info_count",
           "duration_us"
         ],
         "type": "object",
@@ -1188,6 +1273,13 @@
             "type": "integer",
             "format": "uint",
             "minimum": 0
+          },
+          "info_count": {
+            "description": "Findings whose severity is `info`.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 0
           },
           "duration_us": {
             "description": "Wall-clock microseconds for the whole run.",
@@ -6116,6 +6208,42 @@
                 "items": {
                   "$ref": "#/$defs/Reference"
                 }
+              },
+              "rule_name": {
+                "description": "Human-readable title of `rule`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "end_line": {
+                "description": "1-based line on which the opening tag ends (`line` when it is on one).",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint",
+                "minimum": 0
+              },
+              "confidence": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Confidence"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "suggested_fix": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SuggestedFix"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -6170,6 +6298,11 @@
                 "const": "warning"
               },
               {
+                "description": "Reported as advice only; counted in `LintReport::info_count`.",
+                "type": "string",
+                "const": "info"
+              },
+              {
                 "description": "Not evaluated at all.",
                 "type": "string",
                 "const": "off"
@@ -6218,6 +6351,49 @@
               "framework",
               "id"
             ]
+          },
+          "Confidence": {
+            "description": "How sure the linter is that a finding is a real defect.",
+            "oneOf": [
+              {
+                "description": "The defect is provable from the text of the file (every rule today:\nthey stand down whenever the scanner cannot decide).",
+                "type": "string",
+                "const": "high"
+              }
+            ]
+          },
+          "SuggestedFix": {
+            "description": "A machine-readable edit, next to the prose in [`FixHint`].",
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/$defs/SuggestedFixKind"
+              },
+              "attribute": {
+                "type": "string"
+              },
+              "value": {
+                "description": "Absent when only the author can supply it: a value chosen for them\n(`alt=\"\"`) would silently declare an informative image decorative.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "attribute"
+            ]
+          },
+          "SuggestedFixKind": {
+            "description": "The kind of edit a [`SuggestedFix`] describes.",
+            "oneOf": [
+              {
+                "description": "Add an attribute to the opening tag.",
+                "type": "string",
+                "const": "insert_attribute"
+              }
+            ]
           }
         },
         "required": [
@@ -6228,6 +6404,7 @@
           "findings",
           "error_count",
           "warning_count",
+          "info_count",
           "duration_us"
         ],
         "type": "object",
@@ -6266,6 +6443,13 @@
             "type": "integer",
             "format": "uint",
             "minimum": 0
+          },
+          "info_count": {
+            "description": "Findings whose severity is `info`.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 0
           },
           "duration_us": {
             "description": "Wall-clock microseconds for the whole run.",
