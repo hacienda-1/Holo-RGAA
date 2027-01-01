@@ -4257,6 +4257,119 @@
       }
     },
     {
+      "name": "dossier.creer",
+      "description": "Create a mission dossier (client, site, authorised scope) at the `cadrage` stage and return it with its `id`: the durable, resumable record that audits and human decisions are attached to. `referentiel_version` defaults to RGAA 4.1.2; `declared_actor` is free text declared by the caller, never an authenticated identity. Local storage only for now.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "required": [
+          "client",
+          "site",
+          "perimetre"
+        ],
+        "properties": {
+          "client": {
+            "description": "Entité cliente.",
+            "type": "string"
+          },
+          "site": {
+            "description": "Site ou service audité.",
+            "type": "string"
+          },
+          "perimetre": {
+            "description": "Périmètre que le client a autorisé.",
+            "type": "string"
+          },
+          "referentiel_version": {
+            "description": "Défaut : `RGAA 4.1.2`.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "moteur_version": {
+            "description": "Version du moteur. Défaut : la version de ce serveur MCP.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "declared_actor": {
+            "description": "Qui crée le dossier, tel que l'appelant le déclare (texte libre, non authentifié).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "dossier.journal",
+      "description": "Read a dossier to resume it: the dossier (current stage, versions), its audit snapshots and its full event journal, oldest first (creation, stage changes, snapshots linked, decisions with actor, reason and evidence). Local storage only for now.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "required": [
+          "dossier_id"
+        ],
+        "properties": {
+          "dossier_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "dossier.lister",
+      "description": "List mission dossiers, most recently updated first (limit clamped to 1..=200), to resume one after a restart. Local storage only for now.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "limit": {
+            "description": "Borné à 1..=200. Les dossiers modifiés le plus récemment d'abord.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "default": 50
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "dossier.rattacher_audit",
+      "description": "Attach a stored audit (`audit_id`) to a dossier as a snapshot, so a re-audit is a second snapshot of the same dossier. The audit itself is referenced, never copied or rewritten; attaching it twice changes nothing. An unknown dossier or audit is refused. Returns the dossier's snapshots. Local storage only for now.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "required": [
+          "dossier_id",
+          "audit_id"
+        ],
+        "properties": {
+          "dossier_id": {
+            "type": "string"
+          },
+          "audit_id": {
+            "description": "Audit déjà stocké (`audit_id` renvoyé par `audit_url` avec `stored: true`).",
+            "type": "string"
+          },
+          "source": {
+            "description": "D'où vient l'audit. Défaut : `mcp`.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
       "name": "eaa.get_profile",
       "description": "Read the embedded EAA e-commerce profile and its sources. The profile is a technical draft and records no operator applicability, conformity or presumption.",
       "inputSchema": {

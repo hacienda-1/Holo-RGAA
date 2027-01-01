@@ -274,7 +274,7 @@ pub(crate) fn insert_event(
     reason: Option<&str>,
     evidence_ref: Option<&str>,
     detail: &Value,
-) -> Result<(), StorageError> {
+) -> Result<i64, StorageError> {
     reject_secrets(detail)?;
     conn.execute(
         "INSERT INTO dossier_events (dossier_id, kind, declared_actor, reason, evidence_ref, detail, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -288,7 +288,7 @@ pub(crate) fn insert_event(
             now()
         ],
     )?;
-    Ok(())
+    Ok(conn.last_insert_rowid())
 }
 
 /// Bumps `updated_at`; the dossier not existing is the one error.
@@ -501,19 +501,20 @@ impl Storage {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Records a human decision. Author, justification and evidence are all
-    /// required: a model never records one on a person's behalf.
+    /// Records a human decision and returns the `seq` of its event. Author,
+    /// justification and evidence are all required: a model never records one
+    /// on a person's behalf.
     pub fn record_decision(
         &self,
         dossier_id: &str,
         decision: &NewDecision,
-    ) -> Result<(), StorageError> {
+    ) -> Result<i64, StorageError> {
         required("declared_actor", &decision.declared_actor)?;
         required("reason", &decision.reason)?;
         required("evidence_ref", &decision.evidence_ref)?;
         let tx = self.immediate()?;
         touch(&tx, dossier_id)?;
-        insert_event(
+        let seq = insert_event(
             &tx,
             dossier_id,
             EvenementKind::Decision,
@@ -523,7 +524,7 @@ impl Storage {
             &decision.detail,
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(seq)
     }
 
     /// The dossier's events, oldest first.

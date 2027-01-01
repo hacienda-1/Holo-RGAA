@@ -611,6 +611,17 @@ pub trait AuditOrchestrationService: Send + Sync {
     }
 }
 
+/// A dossier operation (#562) run on the Local SQLite store, returning the JSON the tool answers.
+pub type LocalStoreOp = Box<
+    dyn FnOnce(
+            &rgaa_local_store::Storage,
+        ) -> Result<serde_json::Value, rgaa_local_store::StorageError>
+        + Send,
+>;
+
+const DOSSIERS_LOCAL_SEULEMENT: &str =
+    "les dossiers de mission ne sont pris en charge que par le stockage Local pour l'instant";
+
 /// Persistence behind `audit_url` and `get_audit_result` (ADR 0009).
 pub trait AuditStorageService: Send + Sync {
     /// Stores a finished audit under its own `audit_id`. An `Err` is reported
@@ -667,6 +678,16 @@ pub trait AuditStorageService: Send + Sync {
     > {
         Box::pin(async { Err(DECISIONS_NON_PRISES_EN_CHARGE.to_owned()) })
     }
+    /// Runs a dossier operation (#562) on the Local store. Only the Local backend has dossiers.
+    fn local_store<'a>(
+        &'a self,
+        _op: LocalStoreOp,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<serde_json::Value, String>> + Send + 'a>,
+    > {
+        Box::pin(async { Err(DOSSIERS_LOCAL_SEULEMENT.to_owned()) })
+    }
+
     /// Stores a campaign batch (#1038) as the JSON its owner serialised, so it
     /// outlives the process. `expires_at` is unix seconds.
     fn save_batch<'a>(
@@ -700,6 +721,26 @@ pub struct AuditsCibles {
     pub action: crate::autorisation::Action,
     /// The previous audit a `reaudit` without `reference_audit_id` compares with.
     pub reference_implicite: Option<String>,
+}
+
+/// Runs a dossier operation and maps its failure: a refused input is `INVALID_INPUT`.
+async fn dossier_op(
+    storage: &dyn AuditStorageService,
+    op: LocalStoreOp,
+) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+    storage
+        .local_store(op)
+        .await
+        .map(rmcp::handler::server::wrapper::Json)
+        .map_err(|e| {
+            // The store words a refused input `invalid dossier: ...` and an unknown id `not found: ...`.
+            let failure = if e.contains("invalid dossier:") || e.contains("not found: ") {
+                McpFailure::invalid(e)
+            } else {
+                McpFailure::execution(e)
+            };
+            failure.into_error_data()
+        })
 }
 
 async fn stored_audit(
@@ -1322,6 +1363,15 @@ impl AuditStorageService for LocalAuditStorage {
             self.with_store(move |store| store.list_audits(limit, offset))
                 .await
         })
+    }
+
+    fn local_store<'a>(
+        &'a self,
+        op: LocalStoreOp,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<serde_json::Value, String>> + Send + 'a>,
+    > {
+        Box::pin(async move { self.with_store(op).await })
     }
 
     fn append_review_decision<'a>(
@@ -2470,6 +2520,54 @@ macro_rules! tool_router_impl {
                         urls_non_auditees: echantillon.non_auditees(&audit),
                         echantillon,
                     }))
+                }
+
+                #[tool(
+                    name = "dossier.creer",
+                    description = "Create a mission dossier (client, site, authorised scope) at the `cadrage` stage and return it with its `id`: the durable, resumable record that audits and human decisions are attached to. `referentiel_version` defaults to RGAA 4.1.2; `declared_actor` is free text declared by the caller, never an authenticated identity. Local storage only for now."
+                )]
+                pub async fn dossier_creer(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<DossierCreerInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("dossier.creer")?;
+                    dossier_op(self.storage_service.as_ref(), crate::tools::dossier::creer(request.0)).await
+                }
+
+                #[tool(
+                    name = "dossier.lister",
+                    description = "List mission dossiers, most recently updated first (limit clamped to 1..=200), to resume one after a restart. Local storage only for now."
+                )]
+                pub async fn dossier_lister(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<DossierListerInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("dossier.lister")?;
+                    dossier_op(self.storage_service.as_ref(), crate::tools::dossier::lister(request.0)).await
+                }
+
+                #[tool(
+                    name = "dossier.rattacher_audit",
+                    description = "Attach a stored audit (`audit_id`) to a dossier as a snapshot, so a re-audit is a second snapshot of the same dossier. The audit itself is referenced, never copied or rewritten; attaching it twice changes nothing. An unknown dossier or audit is refused. Returns the dossier's snapshots. Local storage only for now."
+                )]
+                pub async fn dossier_rattacher_audit(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<DossierRattacherInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("dossier.rattacher_audit")?;
+                    dossier_op(self.storage_service.as_ref(), crate::tools::dossier::rattacher_audit(request.0)).await
+                }
+
+                #[tool(
+                    name = "dossier.journal",
+                    description = "Read a dossier to resume it: the dossier (current stage, versions), its audit snapshots and its full event journal, oldest first (creation, stage changes, snapshots linked, decisions with actor, reason and evidence). Local storage only for now."
+                )]
+                pub async fn dossier_journal(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<DossierRefInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("dossier.journal")?;
+                    dossier_op(self.storage_service.as_ref(), crate::tools::dossier::journal(request.0)).await
                 }
 
                 #[tool(

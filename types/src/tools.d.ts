@@ -61,6 +61,10 @@ export type RgaaToolName =
   | "compte_proposer_levier"
   | "compte_proposer_recherche"
   | "depot.source_map"
+  | "dossier.creer"
+  | "dossier.journal"
+  | "dossier.lister"
+  | "dossier.rattacher_audit"
   | "eaa.get_profile"
   | "eaa.get_requirement"
   | "get_audit_result"
@@ -845,6 +849,50 @@ export type Depot_SourceMapArguments = {
 };
 
 /**
+ * Create a mission dossier (client, site, authorised scope) at the `cadrage` stage and return it with its `id`: the durable, resumable record that audits and human decisions are attached to. `referentiel_version` defaults to RGAA 4.1.2; `declared_actor` is free text declared by the caller, never an authenticated identity. Local storage only for now.
+ */
+export type Dossier_CreerArguments = {
+  /** Entité cliente. */
+  "client": string;
+  /** Site ou service audité. */
+  "site": string;
+  /** Périmètre que le client a autorisé. */
+  "perimetre": string;
+  /** Défaut : `RGAA 4.1.2`. */
+  "referentiel_version"?: string | null;
+  /** Version du moteur. Défaut : la version de ce serveur MCP. */
+  "moteur_version"?: string | null;
+  /** Qui crée le dossier, tel que l'appelant le déclare (texte libre, non authentifié). */
+  "declared_actor"?: string | null;
+};
+
+/**
+ * Read a dossier to resume it: the dossier (current stage, versions), its audit snapshots and its full event journal, oldest first (creation, stage changes, snapshots linked, decisions with actor, reason and evidence). Local storage only for now.
+ */
+export type Dossier_JournalArguments = {
+  "dossier_id": string;
+};
+
+/**
+ * List mission dossiers, most recently updated first (limit clamped to 1..=200), to resume one after a restart. Local storage only for now.
+ */
+export type Dossier_ListerArguments = {
+  /** Borné à 1..=200. Les dossiers modifiés le plus récemment d'abord. */
+  "limit"?: number;
+};
+
+/**
+ * Attach a stored audit (`audit_id`) to a dossier as a snapshot, so a re-audit is a second snapshot of the same dossier. The audit itself is referenced, never copied or rewritten; attaching it twice changes nothing. An unknown dossier or audit is refused. Returns the dossier's snapshots. Local storage only for now.
+ */
+export type Dossier_RattacherAuditArguments = {
+  "dossier_id": string;
+  /** Audit déjà stocké (`audit_id` renvoyé par `audit_url` avec `stored: true`). */
+  "audit_id": string;
+  /** D'où vient l'audit. Défaut : `mcp`. */
+  "source"?: string | null;
+};
+
+/**
  * Read the embedded EAA e-commerce profile and its sources. The profile is a technical draft and records no operator applicability, conformity or presumption.
  */
 export type Eaa_GetProfileArguments = Record<string, unknown>;
@@ -1053,6 +1101,10 @@ export interface RgaaToolArguments {
   "compte_proposer_levier": CompteProposerLevierArguments;
   "compte_proposer_recherche": CompteProposerRechercheArguments;
   "depot.source_map": Depot_SourceMapArguments;
+  "dossier.creer": Dossier_CreerArguments;
+  "dossier.journal": Dossier_JournalArguments;
+  "dossier.lister": Dossier_ListerArguments;
+  "dossier.rattacher_audit": Dossier_RattacherAuditArguments;
   "eaa.get_profile": Eaa_GetProfileArguments;
   "eaa.get_requirement": Eaa_GetRequirementArguments;
   "get_audit_result": GetAuditResultArguments;

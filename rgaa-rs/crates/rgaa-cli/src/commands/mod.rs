@@ -2,6 +2,7 @@ pub mod analyze;
 pub mod approve;
 pub mod campaign;
 pub mod deliver;
+pub mod dossier;
 pub mod echantillon;
 #[cfg(feature = "dev-explore")]
 pub mod explore;
@@ -64,6 +65,8 @@ pub enum AuditCommand {
     Review(review::ReviewArgs),
     /// Accept the proposed page sample of a saved audit JSON, or replace it.
     Echantillon(echantillon::EchantillonArgs),
+    /// Mission dossier in the Local store: create, attach an audit, record a decision, read the journal.
+    Dossier(dossier::DossierArgs),
     /// Check compliance against the configured policy.
     Policy(policy::PolicyArgs),
     /// Copy the Local audits to the configured Instance (ADR 0009, slice 4). Each uploaded
@@ -84,6 +87,7 @@ impl AuditCommand {
             AuditCommand::Report(args) => &args.common,
             AuditCommand::Review(args) => &args.common,
             AuditCommand::Echantillon(args) => &args.common,
+            AuditCommand::Dossier(args) => &args.common,
             AuditCommand::Policy(args) => &args.common,
             AuditCommand::Migrate(args) => &args.common,
         }
@@ -118,6 +122,7 @@ pub async fn dispatch(command: AuditCommand) -> Result<i32, crate::CliError> {
         AuditCommand::Report(args) => report::run(args),
         AuditCommand::Review(args) => review::run(args),
         AuditCommand::Echantillon(args) => echantillon::run(args),
+        AuditCommand::Dossier(args) => dossier::run(args),
         AuditCommand::Policy(args) => policy::run(args),
         AuditCommand::Migrate(args) => migrate::run(args).await,
     }
