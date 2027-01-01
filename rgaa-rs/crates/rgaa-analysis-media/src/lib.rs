@@ -223,6 +223,11 @@ async fn analyse_media(
         .flat_map(|cue| align::normalize(&cue.text))
         .collect();
     let (median_ms, p95_ms) = align::sync_offsets(&cues, &reference).unwrap_or((0.0, 0.0));
+    let (passages_manquants, segments_manquants) = if reference_available {
+        align::missing_passages_and_segments(&reference, &fournie, FENETTE_MANQUANTE_S)
+    } else {
+        (Vec::new(), Vec::new())
+    };
 
     let mut mesures = Mesures {
         source: url.to_owned(),
@@ -233,7 +238,7 @@ async fn analyse_media(
         transcription_fournie: reference_available.then(|| TranscriptionMesure {
             url: media.transcript_url.clone().unwrap_or_default(),
             couverture: align::coverage(&reference_words, &fournie_words),
-            passages_manquants: align::missing_passages(&reference, &fournie, FENETTE_MANQUANTE_S),
+            passages_manquants,
         }),
         sous_titres: reference_available.then(|| SousTitresMesure {
             piste,
@@ -270,10 +275,11 @@ async fn analyse_media(
             .artefacts
             .push(transcription_artefact(&reference));
         if !fournie.is_empty() {
-            let passages = align::missing_passages(&reference, &fournie, FENETTE_MANQUANTE_S);
-            preuves[0]
-                .artefacts
-                .push(transcription_diff_artefact(&reference, &fournie, &passages));
+            preuves[0].artefacts.push(transcription_diff_artefact(
+                &reference,
+                &fournie,
+                &segments_manquants,
+            ));
         }
     }
 
@@ -412,21 +418,18 @@ fn transcription_artefact(segments: &[align::TimedText]) -> Artefact {
 fn transcription_diff_artefact(
     whisper: &[align::TimedText],
     fournie: &[align::TimedText],
-    passages: &[mesures::Passage],
+    missing_segments: &[bool],
 ) -> Artefact {
     let mut html = String::from(
         "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\"><title>Diff de transcription</title><style>body{font:16px sans-serif;margin:2rem}main{display:grid;grid-template-columns:1fr 1fr;gap:2rem}section{min-width:0}li{margin:.75rem 0}mark{background:#ffe08a}</style><h1>Comparaison des transcriptions</h1><main><section><h2>Whisper</h2><ol>",
     );
-    for segment in whisper {
-        let missing = passages
-            .iter()
-            .any(|passage| segment.start_s < passage.fin_s && segment.end_s > passage.debut_s);
+    for (segment, missing) in whisper.iter().zip(missing_segments) {
         html.push_str("<li>");
-        if missing {
+        if *missing {
             html.push_str("<mark>");
         }
         html.push_str(&html_escape(&segment.text));
-        if missing {
+        if *missing {
             html.push_str("</mark>");
         }
         html.push_str("</li>");
@@ -789,13 +792,7 @@ mod tests {
             end_s: 5.0,
             text: "Début couvert".to_owned(),
         }];
-        let passages = vec![mesures::Passage {
-            debut_s: 12.0,
-            fin_s: 28.0,
-            extrait: whisper[0].text.clone(),
-        }];
-
-        let artefact = transcription_diff_artefact(&whisper, &fournie, &passages);
+        let artefact = transcription_diff_artefact(&whisper, &fournie, &[true]);
         let html =
             String::from_utf8(STANDARD.decode(artefact.contenu_base64.unwrap()).unwrap()).unwrap();
         assert!(html.contains("<mark>&lt;script&gt;alert(1)&lt;/script&gt; phrase absente</mark>"));

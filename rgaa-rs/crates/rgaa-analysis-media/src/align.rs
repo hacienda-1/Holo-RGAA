@@ -135,16 +135,27 @@ pub fn missing_passages(
     covered: &[TimedText],
     min_window_s: f64,
 ) -> Vec<Passage> {
+    missing_passages_and_segments(reference, covered, min_window_s).0
+}
+
+pub(super) fn missing_passages_and_segments(
+    reference: &[TimedText],
+    covered: &[TimedText],
+    min_window_s: f64,
+) -> (Vec<Passage>, Vec<bool>) {
     let covered_words: Vec<String> = covered
         .iter()
         .flat_map(|cue| normalize(&cue.text))
         .collect();
     let mut groups: Vec<(f64, f64, String)> = Vec::new();
+    let mut missing_segments = Vec::with_capacity(reference.len());
     for segment in reference {
         let words = normalize(&segment.text);
         if coverage(&words, &covered_words) >= 0.5 {
+            missing_segments.push(false);
             continue;
         }
+        missing_segments.push(true);
         if let Some(last) = groups.last_mut() {
             if segment.start_s - last.1 <= min_window_s {
                 last.1 = last.1.max(segment.end_s);
@@ -155,7 +166,7 @@ pub fn missing_passages(
         }
         groups.push((segment.start_s, segment.end_s, segment.text.clone()));
     }
-    groups
+    let passages = groups
         .into_iter()
         .filter(|(start, end, _)| end - start > min_window_s)
         .map(|(debut_s, fin_s, extrait)| Passage {
@@ -163,7 +174,8 @@ pub fn missing_passages(
             fin_s,
             extrait,
         })
-        .collect()
+        .collect();
+    (passages, missing_segments)
 }
 
 /// Median and p95 of `cue.start - segment.start` in milliseconds, matching
@@ -315,6 +327,37 @@ mod tests {
         assert!((passages[0].debut_s - 20.0).abs() < 0.001);
         assert!((passages[0].fin_s - 40.0).abs() < 0.001);
         assert!(passages[0].extrait.contains("deuxième"));
+    }
+
+    #[test]
+    fn missing_segment_flags_do_not_spread_across_merged_passages() {
+        let reference = vec![
+            TimedText {
+                start_s: 0.0,
+                end_s: 8.0,
+                text: "phrase absente un deux".to_owned(),
+            },
+            TimedText {
+                start_s: 9.0,
+                end_s: 11.0,
+                text: "segment couvert trois quatre".to_owned(),
+            },
+            TimedText {
+                start_s: 12.0,
+                end_s: 21.0,
+                text: "autre phrase absente cinq".to_owned(),
+            },
+        ];
+        let covered = vec![TimedText {
+            start_s: 9.0,
+            end_s: 11.0,
+            text: "segment couvert trois quatre".to_owned(),
+        }];
+
+        let (passages, missing) = missing_passages_and_segments(&reference, &covered, 5.0);
+        assert_eq!(missing, [true, false, true]);
+        assert_eq!(passages.len(), 1);
+        assert!(!passages[0].extrait.contains("segment couvert"));
     }
 
     #[test]
