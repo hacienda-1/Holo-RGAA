@@ -61,10 +61,6 @@ pub enum DossierCommand {
         dossier: String,
         #[clap(long)]
         etape: String,
-        #[clap(long)]
-        declared_actor: Option<String>,
-        #[clap(long)]
-        reason: Option<String>,
     },
     /// Consigne une décision humaine : acteur, justification et preuve sont obligatoires.
     Decider {
@@ -130,14 +126,7 @@ pub fn executer(store: &Storage, command: DossierCommand) -> Result<Value, CliEr
         DossierCommand::Etape {
             dossier: dossier_id,
             etape,
-            declared_actor,
-            reason,
-        } => dossier::changer_etape(dossier::DossierEtapeInput {
-            dossier_id,
-            etape,
-            declared_actor,
-            reason,
-        }),
+        } => dossier::changer_etape(dossier::DossierEtapeInput { dossier_id, etape }),
         DossierCommand::Decider {
             dossier: dossier_id,
             declared_actor,

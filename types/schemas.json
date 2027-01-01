@@ -4418,20 +4418,6 @@
           "etape": {
             "description": "Une valeur de l’énumération `EtapeDossier` sérialisée en snake_case.",
             "type": "string"
-          },
-          "declared_actor": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
           }
         },
         "type": "object"

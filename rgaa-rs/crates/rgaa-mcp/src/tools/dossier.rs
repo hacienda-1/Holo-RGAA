@@ -86,10 +86,6 @@ pub struct DossierEtapeInput {
     pub dossier_id: String,
     /// Une valeur de l’énumération `EtapeDossier` sérialisée en snake_case.
     pub etape: String,
-    #[serde(default)]
-    pub declared_actor: Option<String>,
-    #[serde(default)]
-    pub reason: Option<String>,
 }
 
 pub fn creer(input: DossierCreerInput) -> LocalStoreOp {
@@ -163,8 +159,8 @@ pub fn changer_etape(input: DossierEtapeInput) -> LocalStoreOp {
         Ok(serde_json::to_value(store.set_etape(
             &input.dossier_id,
             etape,
-            input.declared_actor.as_deref(),
-            input.reason.as_deref(),
+            None,
+            None,
         )?)?)
     })
 }

@@ -82,8 +82,6 @@ fn the_cli_creates_links_decides_and_reads_the_same_dossier() {
         DossierCommand::Etape {
             dossier: id.clone(),
             etape: "tests_guides".into(),
-            declared_actor: Some("auditrice".into()),
-            reason: Some("étape choisie manuellement".into()),
         },
     )
     .expect("change stage");
@@ -132,8 +130,6 @@ fn a_refused_decision_is_invalid_input_and_writes_nothing() {
         DossierCommand::Etape {
             dossier: id.clone(),
             etape: "inconnue".into(),
-            declared_actor: None,
-            reason: None,
         },
         decider(&id, "  ", None),
         decider(&id, "motif", Some(r#"{"cookie":"abc"}"#)),

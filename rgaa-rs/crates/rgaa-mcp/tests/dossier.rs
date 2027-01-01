@@ -303,10 +303,7 @@ fn the_dossier_tool_schemas_are_pinned() {
     );
     assert_eq!(
         shape("dossier.changer_etape"),
-        (
-            set(&["dossier_id", "etape", "declared_actor", "reason"]),
-            set(&["dossier_id", "etape"])
-        )
+        (set(&["dossier_id", "etape"]), set(&["dossier_id", "etape"]))
     );
 }
 
@@ -378,8 +375,6 @@ async fn changing_a_stage_records_the_manual_choice_in_the_journal() {
         .dossier_changer_etape(Parameters(DossierEtapeInput {
             dossier_id: id.clone(),
             etape: "tests_guides".into(),
-            declared_actor: Some("auditrice".into()),
-            reason: Some("étape choisie manuellement".into()),
         }))
         .await
         .expect("change stage")
@@ -390,7 +385,7 @@ async fn changing_a_stage_records_the_manual_choice_in_the_journal() {
         events[1]["detail"],
         json!({"avant": "cadrage", "apres": "tests_guides"})
     );
-    assert_eq!(events[1]["reason"], "étape choisie manuellement");
+    assert!(events[1]["reason"].is_null());
 }
 
 /// `minimal` stays at its 8-tool target, like `a11y.valider_echantillon`.

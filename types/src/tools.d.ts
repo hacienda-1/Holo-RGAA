@@ -872,8 +872,6 @@ export type Dossier_ChangerEtapeArguments = {
   "dossier_id": string;
   /** Une valeur de l’énumération `EtapeDossier` sérialisée en snake_case. */
   "etape": string;
-  "declared_actor"?: string | null;
-  "reason"?: string | null;
 };
 
 /**
