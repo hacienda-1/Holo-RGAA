@@ -477,3 +477,24 @@ fn an_unterminated_tag_ending_in_a_multibyte_character_does_not_panic() {
     .expect("lint");
     assert!(report.findings.iter().all(|f| f.end_line == Some(1)));
 }
+
+#[test]
+fn no_insertion_is_suggested_when_the_attribute_already_exists_empty() {
+    let report = lint_sources(
+        &[Source {
+            path: "a.html".into(),
+            content: "<button aria-label=\"\"></button><button></button>".into(),
+        }],
+        &default_options(),
+    )
+    .expect("lint");
+    assert_eq!(report.findings.len(), 2);
+    assert!(report.findings[0].suggested_fix.is_none());
+    assert_eq!(
+        report.findings[1]
+            .suggested_fix
+            .as_ref()
+            .map(|f| f.attribute.as_str()),
+        Some("aria-label")
+    );
+}

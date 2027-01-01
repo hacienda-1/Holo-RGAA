@@ -628,10 +628,14 @@ fn finding(
         rule_name: Some(rule.title().to_string()),
         end_line: Some(end_line),
         confidence: Some(Confidence::High),
-        suggested_fix: Some(SuggestedFix {
-            kind: SuggestedFixKind::InsertAttribute,
-            attribute: rule.fix_attribute().to_string(),
-            value: None,
-        }),
+        // An attribute already present (`aria-label=""`) needs replacing, not a second insertion.
+        suggested_fix: element
+            .attr(rule.fix_attribute())
+            .is_none()
+            .then(|| SuggestedFix {
+                kind: SuggestedFixKind::InsertAttribute,
+                attribute: rule.fix_attribute().to_string(),
+                value: None,
+            }),
     }
 }
