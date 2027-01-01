@@ -10,6 +10,11 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 script="$root/scripts/agency/acceptance.sh"
 
+if grep -Fq $'\u2019' "$script"; then
+  echo "FAIL: acceptance script contains a Unicode apostrophe"
+  exit 1
+fi
+
 w=$(mktemp -d)
 trap 'rm -rf "$w"' EXIT
 
