@@ -66,7 +66,7 @@ grep -Fq 'shellcheck -S warning install.sh scripts/tests/install-ps1-version.tes
   echo "FAIL: CI does not shellcheck the acceptance scripts"
   exit 1
 }
-grep -Fq 'bash -n install.sh scripts/agency/acceptance.sh scripts/tests/agency-acceptance.test.sh' \
+grep -Fq 'bash -n install.sh && bash -n scripts/agency/acceptance.sh && bash -n scripts/tests/agency-acceptance.test.sh' \
   "$root/.github/workflows/ci.yml" || {
   echo "FAIL: CI does not parse the acceptance scripts"
   exit 1
