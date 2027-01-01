@@ -214,6 +214,15 @@ pub trait Storage: Send + Sync {
         Err(StorageError::UnsupportedReviewDecisions)
     }
 
+    /// The decision of `org_id` carrying `signature`, if any: what a contestation points at.
+    async fn review_decision_by_signature(
+        &self,
+        _org_id: Uuid,
+        _signature: &str,
+    ) -> Result<Option<ReviewDecision>, StorageError> {
+        Err(StorageError::UnsupportedReviewDecisions)
+    }
+
     /// Saves the audit under `org_id` without ever overwriting an existing
     /// row. Saving the same id with the same content again succeeds.
     ///

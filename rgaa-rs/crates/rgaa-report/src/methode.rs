@@ -68,6 +68,26 @@ fn relecture_validee(c: &CriterionResult) -> Option<&rgaa_core::ReviewEvent> {
         .flatten()
 }
 
+/// (relu par au moins deux auteurs distincts, nombre de contestations) pour un résultat : une
+/// contestation est un événement d'un autre auteur que le précédent, avec un autre statut.
+fn seconde_relecture(evenements: &[rgaa_core::ReviewEvent]) -> (bool, usize) {
+    let auteur = |e: &rgaa_core::ReviewEvent| e.author.trim().to_lowercase();
+    let contestations = evenements
+        .windows(2)
+        .filter(|p| {
+            !auteur(&p[1]).is_empty()
+                && auteur(&p[0]) != auteur(&p[1])
+                && p[0].status != p[1].status
+        })
+        .count();
+    let distincts: std::collections::BTreeSet<String> = evenements
+        .iter()
+        .map(auteur)
+        .filter(|a| !a.is_empty())
+        .collect();
+    (distincts.len() > 1, contestations)
+}
+
 /// `version_modele` n'est une preuve d'usage que si un avis a été rendu : le plugin `text`
 /// l'inscrit même avec son client par défaut, qui ne contacte personne.
 /// shortcut: seul `text` a un client débrayable ; les autres plugins (`lang`) exécutent
@@ -231,6 +251,22 @@ pub fn lignes_methode(bundle: &AuditBundle) -> Vec<String> {
                 "Décision finale non validée par un auditeur pour {sans} résultats de critères."
             ));
         }
+    }
+
+    // Seconde relecture facultative (#447) : mentionnée quand elle a eu lieu, sans rien effacer.
+    let (secondes, contestations) = criteres
+        .iter()
+        .filter(|c| relecture_validee(c).is_some())
+        .map(|c| seconde_relecture(&c.review_events))
+        .fold((0, 0), |(s, n), (seconde, contestee)| {
+            (s + usize::from(seconde), n + contestee)
+        });
+    if secondes > 0 {
+        lignes.push(format!(
+            "Seconde relecture par un autre relecteur sur {secondes} résultat(s), dont \
+             {contestations} contestation(s) d'une décision précédente ; toutes les décisions \
+             restent consultables dans le détail des critères."
+        ));
     }
 
     // Limites, toutes tirées du bundle.
@@ -449,6 +485,30 @@ mod tests {
             "{texte}"
         );
         assert!(!texte.contains("Camille"), "{texte}");
+    }
+
+    #[test]
+    fn une_seconde_relecture_et_sa_contestation_sont_mentionnees() {
+        let mut contestee = critere("axe-core", CriterionStatus::Pass);
+        let mut seconde = relecture("Alex");
+        seconde.status = CriterionStatus::Fail;
+        contestee.review_events = vec![relecture("Camille"), seconde];
+        let mut confirmee = critere("axe-core", CriterionStatus::Pass);
+        confirmee.review_events = vec![relecture("Camille"), relecture("alex")];
+        let mut seul = critere("axe-core", CriterionStatus::Pass);
+        seul.review_events = vec![relecture("Camille"), relecture("camille ")];
+
+        let texte = rendu(&bundle(vec![contestee, confirmee, seul]));
+        assert!(
+            texte.contains("Seconde relecture par un autre relecteur sur 2 résultat(s), dont 1 contestation(s)"),
+            "{texte}"
+        );
+        let texte = rendu(&bundle(vec![{
+            let mut c = critere("axe-core", CriterionStatus::Pass);
+            c.review_events = vec![relecture("Camille")];
+            c
+        }]));
+        assert!(!texte.contains("Seconde relecture"), "{texte}");
     }
 
     #[test]
