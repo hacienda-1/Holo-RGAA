@@ -154,23 +154,23 @@ async function main() {
   const { tools } = await rpc("tools/list", {});
   console.log(`  tools (${tools.length}): ${tools.map((t) => t.name).join(", ")}`);
 
-  // `list_criteria` is the one tool that needs neither a browser nor the
+  // `a11y.list_criteria` is the one tool that needs neither a browser nor the
   // network, so it proves the path end to end without external dependencies.
   const result = await rpc("tools/call", {
-    name: "list_criteria",
+    name: "a11y.list_criteria",
     arguments: {},
   });
 
   const criteria = result.structuredContent?.criteria;
   if (!Array.isArray(criteria)) {
-    throw new Error("list_criteria returned no structuredContent.criteria");
+    throw new Error("a11y.list_criteria returned no structuredContent.criteria");
   }
   if (criteria.length !== 106) {
     throw new Error(`expected 106 RGAA criteria, got ${criteria.length}`);
   }
 
   const [first] = criteria;
-  console.log(`  list_criteria: ${criteria.length} criteria`);
+  console.log(`  a11y.list_criteria: ${criteria.length} criteria`);
   console.log(`    e.g. ${first.id} — ${first.title} (${first.classification})`);
   console.log("\n✓ end-to-end tool call succeeded");
 }

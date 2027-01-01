@@ -46,6 +46,7 @@ jobs:
       - run: bash scripts/tests/check-pinned-actions.test.sh
       - run: bash scripts/tests/diag-disque-basemind.test.sh
       - run: python3 -m unittest discover -s scripts/tests -p 'test_matrice_clients.py' -v
+      - run: python3 -m unittest discover -s scripts/tests -p 'test_plugin_integration_docs.py' -v
       - run: bash scripts/check-pinned-actions.sh
 
   instance-agence:
