@@ -9978,6 +9978,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rgaa-analysis",
  "rgaa-analysis-contrast",
+ "rgaa-analysis-images",
  "rgaa-core",
  "rgaa-holo",
  "rgaa-rules",

@@ -53,10 +53,23 @@ pub struct ImageNode {
 /// Snapshot attendu : `{"page": "...", "images": [ ... ]}`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Snapshot {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "page_ou_objet")]
     pub page: String,
     #[serde(default)]
     pub images: Vec<ImageNode>,
+}
+
+/// La capture réelle porte `page` en objet (`{url, titre, …}`) : on en garde l'URL, sans échouer.
+fn page_ou_objet<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    let valeur = serde_json::Value::deserialize(d)?;
+    let url = match &valeur {
+        serde_json::Value::Object(page) => page.get("url"),
+        autre => Some(autre),
+    };
+    Ok(url
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned())
 }
 
 impl Snapshot {
@@ -114,6 +127,14 @@ mod tests {
         assert_eq!(snapshot.images.len(), 9);
         assert_eq!(snapshot.page, "https://exemple.test");
         assert_eq!(snapshot.images[0].type_noeud, "img");
+    }
+
+    #[test]
+    fn page_given_as_an_object_by_the_real_capture_is_accepted() {
+        let json = r#"{"page":{"url":"https://exemple.test","titre":"t"},"images":[{"type_noeud":"img"}]}"#;
+        let snapshot = Snapshot::parse(json).expect("snapshot");
+        assert_eq!(snapshot.page, "https://exemple.test");
+        assert_eq!(snapshot.images.len(), 1);
     }
 
     #[test]

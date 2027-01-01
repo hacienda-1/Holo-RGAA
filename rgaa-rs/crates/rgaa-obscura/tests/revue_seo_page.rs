@@ -6,7 +6,9 @@
 //! couvre les cas de la file (non conforme, « à revoir » non relu, décision reprise) et
 //! les preuves des plugins contrast et images (`review_preuves.js`, #426), puis
 //! passe la page rendue aux moteurs déterministes de l'outil : axe-core (via `AxeMapper`) et
-//! toutes les sondes gap-fix. Aucun critère ne doit sortir en `Fail`.
+//! toutes les sondes gap-fix. Aucun critère ne doit sortir en `Fail`. Les plugins `contrast`
+//! et `images` (les commandes `/rgaa:contraste` et `/rgaa:images`, P-09 §3) passent aussi sur
+//! la page rendue : aucune de leurs preuves ne doit porter l'indice `Suspect` (#426, critère 3).
 //!
 //! Câblé dans le job CI `E2E (navigateur)`, qui pose `RUN_E2E=1`. En local, lancer
 //! à la main avec `RUN_E2E=1` (nécessite le binaire Obscura épinglé sur le PATH).
@@ -17,6 +19,11 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::sync::Arc;
 
+use rgaa_analysis::{
+    AnalysisPlugin, DomSnapshot, Indice, NoopResourceFetcher, PageCapture, PluginOptions, Preuve,
+};
+use rgaa_analysis_contrast::ContrastPlugin;
+use rgaa_analysis_images::ImagesPlugin;
 use rgaa_core::CriterionStatus;
 use rgaa_obscura::ObscuraBridge;
 use rgaa_rules::{AxeMapper, GapFixRules};
@@ -184,4 +191,83 @@ async fn revue_seo_page_has_no_detected_non_conformity() {
             .map(|(id, r)| format!("sonde {id} : {:?}", r.violations)),
     );
     assert!(echecs.is_empty(), "non-conformités détectées : {echecs:#?}");
+}
+
+/// `/rgaa:contraste` et `/rgaa:images` sur la page de revue chargée avec les preuves de fixture :
+/// ni l'un ni l'autre ne doit marquer un de ses éléments `Suspect`. Le plugin `images` tourne sans
+/// modèle (règles seules, OCR et CLIP en « preuve manquante » neutre) : rien n'est téléchargé.
+#[tokio::test]
+async fn revue_page_has_no_suspect_contrast_or_image_proof() {
+    if !rgaa_test_corpus::e2e::enabled("revue_seo_page") {
+        return;
+    }
+    rgaa_test_corpus::e2e::allow_private_network();
+    let port = serve(page()).expect("serveur de la page");
+    let url = format!("http://127.0.0.1:{port}/review");
+
+    let mut server = ObscuraBridge::new()
+        .with_ephemeral_port()
+        .expect("port CDP libre");
+    server
+        .start_server()
+        .await
+        .expect("démarrage du serveur CDP d'Obscura");
+    let capture = server
+        .capture_analysis_page(&url)
+        .await
+        .expect("capture de la page de revue");
+    // Comme `run_analysis_plugin` : le plugin images lit la liste d'images que la capture lui prépare.
+    let mut dom: serde_json::Value =
+        serde_json::from_str(&capture.dom_snapshot.json).expect("DOM de la capture");
+    dom["images"] = dom["images_for_plugins"].clone();
+    let dom_images = DomSnapshot::new(dom.to_string());
+    // La page n'a qu'une vignette `data:` et l'URL locale est refusée par le récupérateur de même
+    // origine (la production retombe alors sur celui-ci) : rien à télécharger.
+    let resources = NoopResourceFetcher;
+    let page = PageCapture {
+        url: &url,
+        dom_snapshot: &capture.dom_snapshot,
+        ax_tree: Some(&capture.ax_tree),
+        screenshot: Some(&capture.screenshot),
+        dpr: capture.dpr,
+        resources: &resources,
+        lang_declared: capture.lang_declared.as_deref(),
+        frames: &[],
+    };
+    let page_images = PageCapture {
+        dom_snapshot: &dom_images,
+        ..page
+    };
+    let options = PluginOptions::default();
+    let contraste = ContrastPlugin
+        .analyze(&page, &options)
+        .await
+        .expect("plugin contrast sur la page de revue");
+    let images = ImagesPlugin::new()
+        .analyze(&page_images, &options)
+        .await
+        .expect("plugin images sur la page de revue");
+
+    // Témoins : sans eux, un plugin muet ou une page sans preuve rendue passerait à vide.
+    assert!(
+        !contraste.is_empty(),
+        "le plugin contrast doit mesurer le texte de la page de revue"
+    );
+    assert!(
+        images
+            .iter()
+            .any(|p| p.mesures["nom_accessible"] == "Capture de l’élément mesuré a.plus"),
+        "la vignette d'une preuve de fixture doit être rendue et vue par le plugin images : {images:#?}"
+    );
+
+    let suspectes: Vec<String> = contraste
+        .iter()
+        .chain(&images)
+        .filter(|p: &&Preuve| matches!(p.indice, Some(Indice::Suspect { .. })))
+        .map(|p| format!("{} {:?} : {:?}", p.plugin, p.sujet, p.indice))
+        .collect();
+    assert!(
+        suspectes.is_empty(),
+        "preuves Suspect sur la page de revue : {suspectes:#?}"
+    );
 }

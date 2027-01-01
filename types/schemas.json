@@ -427,7 +427,8 @@
               "traceurs",
               "assistants_ia",
               "performance",
-              "rgesn"
+              "rgesn",
+              "contenu"
             ]
           }
         },
@@ -2844,7 +2845,8 @@
               "traceurs",
               "assistants_ia",
               "performance",
-              "rgesn"
+              "rgesn",
+              "contenu"
             ]
           },
           "SamplingDeclaration": {
@@ -3455,6 +3457,37 @@
             ]
           }
         }
+      }
+    },
+    {
+      "name": "compte.importer_piece",
+      "description": "Importer une pièce (PDF, document bureautique, image) du répertoire d'import dans un dossier de mission : type réel vérifié, taille limitée, exécutables et macros refusés, empreinte SHA-256, doublon détecté, nouvelle version sans écraser la précédente. La pièce reste une référence non analysée tant qu'aucun contrôle n'a tourné et ne compte jamais comme vérifiée à l'import.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "required": [
+          "dossier_id",
+          "chemin"
+        ],
+        "type": "object",
+        "properties": {
+          "dossier_id": {
+            "description": "Identifiant du dossier de mission qui reçoit la pièce.",
+            "type": "string"
+          },
+          "chemin": {
+            "description": "Chemin du fichier, sous le répertoire d'import configuré.",
+            "type": "string"
+          },
+          "description": {
+            "description": "Description donnée par l'auditeur (facultative).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
       }
     },
     {
@@ -4960,7 +4993,8 @@
               "traceurs",
               "assistants_ia",
               "performance",
-              "rgesn"
+              "rgesn",
+              "contenu"
             ]
           }
         },
