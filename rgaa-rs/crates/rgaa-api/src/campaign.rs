@@ -134,6 +134,7 @@ pub fn observation_domain_scores(digests: &[UrlDigest]) -> BTreeMap<String, f64>
         (AuditDomain::Securite, "securite"),
         (AuditDomain::Performance, "performance"),
         (AuditDomain::Rgesn, "rgesn"),
+        (AuditDomain::Seo, "seo_aeo"),
     ] {
         let mut seen = HashSet::new();
         let (observed, issues) = digests
@@ -298,6 +299,19 @@ mod executive_score_tests {
         assert_eq!(scores["rgesn"], 0.0);
         assert!(!scores.contains_key("seo_aeo"));
         assert!(!scores.contains_key("eaa"));
+
+        // SEO/AEO suit la même formule sous la clé `seo_aeo` ; l'EAA reste non évalué.
+        let seo = [UrlDigest {
+            observations: vec![
+                observation(AuditDomain::Seo, DomainObservationState::Observed, "seo-1"),
+                observation(AuditDomain::Seo, DomainObservationState::Issue, "seo-2"),
+                observation(AuditDomain::Seo, DomainObservationState::Unknown, "seo-3"),
+            ],
+            ..UrlDigest::default()
+        }];
+        let seo_scores = observation_domain_scores(&seo);
+        assert_eq!(seo_scores["seo_aeo"], 50.0);
+        assert!(!seo_scores.contains_key("rgaa") && !seo_scores.contains_key("eaa"));
 
         let review_only = [UrlDigest {
             observations: vec![observation(

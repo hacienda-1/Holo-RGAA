@@ -633,8 +633,10 @@ async fn campaign_results_group_findings_once_per_site_and_keep_seo_out_of_the_s
     );
     assert_eq!(r["score_executif"]["status"], "partial");
     assert_eq!(r["score_executif"]["score"], Value::Null);
-    assert_eq!(r["score_executif"]["evaluated_weight_percent"], 40.0);
+    // RGAA 40 % + SEO/AEO 15 % (une observation `issue` par URL) : sous le seuil de 60 %.
+    assert_eq!(r["score_executif"]["evaluated_weight_percent"], 55.0);
     assert_eq!(r["score_executif"]["domain_scores"]["rgaa"], 70.0);
+    assert_eq!(r["score_executif"]["domain_scores"]["seo_aeo"], 0.0);
     assert_eq!(
         r["score_executif"]["domain_scores"]["securite"],
         Value::Null
