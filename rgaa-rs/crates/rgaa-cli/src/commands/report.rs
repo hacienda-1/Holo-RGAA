@@ -40,6 +40,15 @@ pub struct ReportArgs {
     /// Print the report to this PDF with Chromium (`RGAA_CHROMIUM`, default `chromium`).
     #[clap(long, value_name = "PDF", conflicts_with_all = ["format", "output"])]
     pub pdf: Option<std::path::PathBuf>,
+    /// With `--pdf`: tagged PDF/UA built natively, without Chromium (needs the `pdf-native` feature).
+    /// Opt-in and not visually identical to the HTML report: no agency identity (`RGAA_COMPTE_MARQUE`
+    /// is ignored) and no AEO/GEO section.
+    #[clap(
+        long,
+        requires = "pdf",
+        conflicts_with_all = ["marque", "aeo_observations", "aeo_marque"]
+    )]
+    pub pdf_natif: bool,
     /// Imported assistant answers (`.csv`, otherwise JSON): adds the AEO/GEO section to HTML/PDF.
     #[clap(long, value_name = "OBSERVATIONS")]
     pub aeo_observations: Option<std::path::PathBuf>,
@@ -57,6 +66,9 @@ pub struct ReportArgs {
 /// Returns `CliError` if the bundle is invalid or rendering fails.
 pub fn run(args: ReportArgs) -> Result<i32, CliError> {
     let bundle = load_bundle(&args)?;
+    if let (true, Some(pdf)) = (args.pdf_natif, &args.pdf) {
+        return print_pdf_natif(&bundle, pdf).map(|()| 0);
+    }
     let format = match args.pdf {
         Some(_) => ReportFormat::Html,
         None => parse_format(args.common.format)?,
@@ -127,6 +139,21 @@ fn print_pdf(html: &str, pdf: &Path) -> Result<(), CliError> {
     let chromium = std::env::var("RGAA_CHROMIUM").unwrap_or_else(|_| "chromium".into());
     rgaa_report::pdf::print_to_pdf_chromium(&chromium, source.path(), pdf)
         .map_err(|error| CliError::execution(error.to_string()))
+}
+
+#[cfg(feature = "pdf-native")]
+fn print_pdf_natif(bundle: &AuditBundle, pdf: &Path) -> Result<(), CliError> {
+    let bytes = rgaa_report::render_report_pdf(bundle, None)
+        .map_err(|error| CliError::execution(error.to_string()))?;
+    std::fs::write(pdf, bytes)
+        .map_err(|error| CliError::execution(format!("failed to write PDF: {error}")))
+}
+
+#[cfg(not(feature = "pdf-native"))]
+fn print_pdf_natif(_bundle: &AuditBundle, _pdf: &Path) -> Result<(), CliError> {
+    Err(CliError::invalid_input(
+        "--pdf-natif nécessite un binaire compilé avec la feature `pdf-native`",
+    ))
 }
 
 fn load_bundle(args: &ReportArgs) -> Result<AuditBundle, CliError> {

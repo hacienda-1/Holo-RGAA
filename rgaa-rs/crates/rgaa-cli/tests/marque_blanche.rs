@@ -35,6 +35,7 @@ fn le_rapport_marque_est_le_livrable_approuve() {
             pdf: None,
             aeo_observations: None,
             aeo_marque: None,
+            pdf_natif: false,
         })
         .map(|_| std::fs::read(output).expect("rapport"))
     };

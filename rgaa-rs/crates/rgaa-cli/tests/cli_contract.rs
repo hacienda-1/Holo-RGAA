@@ -81,6 +81,7 @@ fn report_renders_each_format_without_failing() {
             pdf: None,
             aeo_observations: None,
             aeo_marque: None,
+            pdf_natif: false,
         };
         assert_eq!(
             report::run(args).unwrap(),
@@ -101,6 +102,7 @@ fn report_rejects_invalid_bundle_as_invalid_input() {
         pdf: None,
         aeo_observations: None,
         aeo_marque: None,
+        pdf_natif: false,
     };
     let error = report::run(args).expect_err("invalid bundle");
     assert_eq!(error.exit_code(), 2);
@@ -117,6 +119,7 @@ fn report_rejects_aeo_brand_without_observations() {
         pdf: None,
         aeo_observations: None,
         aeo_marque: Some("Exemple".into()),
+        pdf_natif: false,
     })
     .expect_err("AEO brand requires observations");
     assert_eq!(error.exit_code(), 2);
@@ -134,6 +137,7 @@ fn report_missing_file_is_execution_error() {
         pdf: None,
         aeo_observations: None,
         aeo_marque: None,
+        pdf_natif: false,
     };
     let error = report::run(args).expect_err("missing file");
     assert_eq!(error.exit_code(), 3);
