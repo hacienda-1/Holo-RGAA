@@ -55,6 +55,12 @@ const MAX_LITERALS: usize = 128;
 /// over a large source tree, or many searches over small projects.
 const MAX_MATCH_WORK: usize = 256 * 1024 * 1024;
 
+/// Bounds on `source_files`, which arrive in the request body rather than from
+/// a directory the server chose to read.
+const MAX_INLINE_FILES: usize = 200;
+const MAX_INLINE_TOTAL_BYTES: usize = 8 * 1024 * 1024;
+const MAX_INLINE_PATH_BYTES: usize = 1024;
+
 /// Directory nesting limit; cheap insurance against a pathological tree.
 const MAX_DEPTH: usize = 32;
 
@@ -80,8 +86,26 @@ const SKIPPED_DIRS: &[&str] = &[
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SourceMapRequest {
     /// Root directory of the project sources. The scan never leaves it.
-    pub source_root: String,
+    /// Optional when `source_files` is given.
+    #[serde(default)]
+    pub source_root: Option<String>,
+    /// Sources supplied inline, e.g. an unsaved editor buffer. Used next to
+    /// `source_root`, where a file with the same `path` replaces the one on disk.
+    #[serde(default)]
+    pub source_files: Vec<InlineSourceFile>,
     pub findings: Vec<SourceMapFindingInput>,
+}
+
+/// One source file sent with the request instead of read from `source_root`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct InlineSourceFile {
+    /// Relative path with `/` separators (no `..`). Never read from disk; it is
+    /// only reported back as `source_location.file`.
+    pub path: String,
+    pub content: String,
+    /// Framework of the file. Guessed from the extension of `path` when absent.
+    #[serde(default)]
+    pub framework: Option<SourceFlavorDto>,
 }
 
 impl SourceMapRequest {
@@ -211,6 +235,17 @@ impl From<SourceFlavor> for SourceFlavorDto {
             SourceFlavor::VueSfc => Self::VueSfc,
             SourceFlavor::Angular => Self::Angular,
             SourceFlavor::Html => Self::Html,
+        }
+    }
+}
+
+impl From<SourceFlavorDto> for SourceFlavor {
+    fn from(flavor: SourceFlavorDto) -> Self {
+        match flavor {
+            SourceFlavorDto::ReactJsx => Self::ReactJsx,
+            SourceFlavorDto::VueSfc => Self::VueSfc,
+            SourceFlavorDto::Angular => Self::Angular,
+            SourceFlavorDto::Html => Self::Html,
         }
     }
 }
@@ -472,6 +507,58 @@ fn collect_sources(root: Dir) -> SourceTree {
     files.sort_by(|a, b| a.relative.cmp(&b.relative));
     skipped.sort_by(|a, b| a.file.cmp(&b.file));
     SourceTree { files, skipped }
+}
+
+/// Turns the inline files into a tree, or refuses the request when they exceed
+/// the bounds or carry a path that is not a plain relative one.
+fn inline_tree(inline: &[InlineSourceFile]) -> Result<SourceTree, McpFailure> {
+    if inline.len() > MAX_INLINE_FILES {
+        return Err(McpFailure::invalid(format!(
+            "source_files may contain at most {MAX_INLINE_FILES} files"
+        )));
+    }
+    let total = inline
+        .iter()
+        .fold(0usize, |n, f| n.saturating_add(f.content.len()));
+    if total > MAX_INLINE_TOTAL_BYTES {
+        return Err(McpFailure::invalid(format!(
+            "source_files content may total at most {MAX_INLINE_TOTAL_BYTES} bytes"
+        )));
+    }
+    let mut tree = SourceTree {
+        files: Vec::new(),
+        skipped: Vec::new(),
+    };
+    for file in inline {
+        let path = file.path.replace('\\', "/");
+        let plain = path.len() <= MAX_INLINE_PATH_BYTES
+            && path.split('/').all(|part| !matches!(part, "" | "." | ".."));
+        if !plain {
+            return Err(McpFailure::invalid(format!(
+                "source_files path {:?} must be a relative path without empty, `.` or `..` parts",
+                file.path
+            )));
+        }
+        if tree.files.iter().any(|f| f.relative == path) {
+            return Err(McpFailure::invalid(format!(
+                "source_files path {path:?} appears twice"
+            )));
+        }
+        let Some(flavor) = file.framework.map(Into::into).or_else(|| flavor_for(&path)) else {
+            tree.skipped.push(SkippedFile {
+                file: path,
+                reason: "unknown extension and no framework hint".into(),
+            });
+            continue;
+        };
+        tree.files.push(SourceFile {
+            relative: path,
+            flavor,
+            source_hash: rgaa_remediation::source_hash(&file.content),
+            lines: file.content.lines().map(str::to_owned).collect(),
+        });
+    }
+    Ok(tree)
 }
 
 fn shown(relative: &Path) -> String {
@@ -1064,6 +1151,17 @@ fn confine_root_within(
 }
 
 /// Entry point used by the `source_map` tool.
+pub fn map_request(request: &SourceMapRequest) -> Result<SourceMapResponse, McpFailure> {
+    map_sources_racing(
+        request.source_root.as_deref(),
+        &request.source_files,
+        &request.findings,
+        &allowed_roots(),
+        || {},
+    )
+}
+
+/// Maps findings against the tree under `source_root` only.
 pub fn map_findings(
     source_root: &str,
     findings: &[SourceMapFindingInput],
@@ -1089,24 +1187,37 @@ fn map_findings_racing(
     allowed: &[PathBuf],
     between: impl FnOnce(),
 ) -> Result<SourceMapResponse, crate::server::McpFailure> {
+    map_sources_racing(Some(source_root), &[], findings, allowed, between)
+}
+
+fn map_sources_racing(
+    source_root: Option<&str>,
+    inline: &[InlineSourceFile],
+    findings: &[SourceMapFindingInput],
+    allowed: &[PathBuf],
+    between: impl FnOnce(),
+) -> Result<SourceMapResponse, crate::server::McpFailure> {
     SourceMapRequest::validate_finding_count(findings.len())?;
-    let root = confine_root_within(source_root, allowed)?;
-    let scan_error = |error: std::io::Error| {
-        crate::server::McpFailure::execution(format!("scanning {source_root:?}: {error}"))
+    let mut inline = inline_tree(inline)?;
+    let mut tree = match source_root {
+        Some(source_root) => scan_root(source_root, allowed, between)?,
+        None if inline.files.is_empty() && inline.skipped.is_empty() => {
+            return Err(McpFailure::invalid(
+                "provide source_root, source_files, or both",
+            ));
+        }
+        None => SourceTree {
+            files: Vec::new(),
+            skipped: Vec::new(),
+        },
     };
-    // Only the base that holds the root is opened, as in path_guard::read_within.
-    let base_path = allowed
-        .iter()
-        .find(|base| root.starts_with(base))
-        .ok_or_else(|| {
-            crate::server::McpFailure::invalid(format!(
-                "source_root {source_root:?} resolves outside the allowed roots"
-            ))
-        })?;
-    let base =
-        Dir::open_ambient_dir(base_path, cap_std::ambient_authority()).map_err(scan_error)?;
-    between();
-    let tree = collect_sources(open_root(&base, base_path, &root).map_err(scan_error)?);
+    // An inline file is the caller's current version of that path.
+    tree.files
+        .retain(|f| !inline.files.iter().any(|i| i.relative == f.relative));
+    tree.files.append(&mut inline.files);
+    tree.files.sort_by(|a, b| a.relative.cmp(&b.relative));
+    tree.skipped.append(&mut inline.skipped);
+    tree.skipped.sort_by(|a, b| a.file.cmp(&b.file));
 
     let mut mapped = Vec::new();
     let mut unmappable = Vec::new();
@@ -1123,6 +1234,32 @@ fn map_findings_racing(
         scanned_files: tree.files.len(),
         skipped_files: tree.skipped,
     })
+}
+
+fn scan_root(
+    source_root: &str,
+    allowed: &[PathBuf],
+    between: impl FnOnce(),
+) -> Result<SourceTree, McpFailure> {
+    let root = confine_root_within(source_root, allowed)?;
+    let scan_error = |error: std::io::Error| {
+        crate::server::McpFailure::execution(format!("scanning {source_root:?}: {error}"))
+    };
+    // Only the base that holds the root is opened, as in path_guard::read_within.
+    let base_path = allowed
+        .iter()
+        .find(|base| root.starts_with(base))
+        .ok_or_else(|| {
+            crate::server::McpFailure::invalid(format!(
+                "source_root {source_root:?} resolves outside the allowed roots"
+            ))
+        })?;
+    let base =
+        Dir::open_ambient_dir(base_path, cap_std::ambient_authority()).map_err(scan_error)?;
+    between();
+    Ok(collect_sources(
+        open_root(&base, base_path, &root).map_err(scan_error)?,
+    ))
 }
 
 #[cfg(test)]
@@ -1323,5 +1460,90 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(query.literals[0].value, "banner.png");
+    }
+
+    fn inline(path: &str, content: &str, framework: Option<SourceFlavorDto>) -> InlineSourceFile {
+        InlineSourceFile {
+            path: path.into(),
+            content: content.into(),
+            framework,
+        }
+    }
+
+    fn map_inline(
+        files: &[InlineSourceFile],
+    ) -> Result<SourceMapResponse, crate::server::McpFailure> {
+        let findings = [finding("f", Some(r#"<img alt="Logo du site">"#), None)];
+        map_sources_racing(None, files, &findings, &[], || {})
+    }
+
+    #[test]
+    fn an_inline_file_is_mapped_with_its_path_and_framework_hint() {
+        let source = "<template>\n  <img alt=\"Logo du site\">\n</template>\n";
+        let response = map_inline(&[inline(
+            "src/Logo.txt",
+            source,
+            Some(SourceFlavorDto::VueSfc),
+        )])
+        .expect("inline only");
+        let hit = &response.mapped[0];
+        assert_eq!(hit.source_location.file, "src/Logo.txt");
+        assert_eq!(hit.source_location.line, 2);
+        assert_eq!(hit.framework, SourceFlavorDto::VueSfc);
+        assert_eq!(
+            hit.source_location.source_hash,
+            rgaa_remediation::source_hash(source)
+        );
+        assert_eq!(response.scanned_files, 1);
+
+        let guessed = map_inline(&[inline("a/Logo.tsx", source, None)]).expect("guessed");
+        assert_eq!(guessed.mapped[0].framework, SourceFlavorDto::ReactJsx);
+    }
+
+    #[test]
+    fn an_inline_file_of_unknown_type_is_reported_as_skipped() {
+        let response = map_inline(&[inline("notes.md", "x", None)]).expect("one skipped file");
+        assert!(response.mapped.is_empty());
+        assert_eq!(response.skipped_files[0].file, "notes.md");
+    }
+
+    #[test]
+    fn inline_files_are_bounded_and_paths_must_be_plain() {
+        let big = "x".repeat(MAX_INLINE_TOTAL_BYTES + 1);
+        assert!(map_inline(&[inline("a.html", &big, None)]).is_err());
+        let many: Vec<_> = (0..=MAX_INLINE_FILES)
+            .map(|i| inline(&format!("f{i}.html"), "", None))
+            .collect();
+        assert!(map_inline(&many).is_err());
+        for bad in ["../a.html", "/etc/a.html", "a//b.html", "a/./b.html", ""] {
+            assert!(map_inline(&[inline(bad, "", None)]).is_err(), "{bad:?}");
+        }
+        assert!(map_inline(&[inline("a.html", "", None), inline("a.html", "", None)]).is_err());
+    }
+
+    #[test]
+    fn a_request_without_any_source_is_invalid() {
+        assert_eq!(
+            map_inline(&[]).expect_err("no source").code(),
+            "INVALID_INPUT"
+        );
+    }
+
+    #[test]
+    fn an_inline_file_replaces_the_one_read_from_the_root() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().canonicalize().expect("canonical root");
+        std::fs::write(root.join("index.html"), r#"<img alt="Ancien logo">"#).expect("write");
+        let findings = [finding("f", Some(r#"<img alt="Logo du site">"#), None)];
+        let response = map_sources_racing(
+            root.to_str(),
+            &[inline("index.html", r#"<img alt="Logo du site">"#, None)],
+            &findings,
+            std::slice::from_ref(&root),
+            || {},
+        )
+        .expect("root and inline");
+        assert_eq!(response.mapped.len(), 1);
+        assert_eq!(response.scanned_files, 1);
     }
 }
