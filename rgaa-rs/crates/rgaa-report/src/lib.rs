@@ -54,9 +54,9 @@ pub use eaa::{
     hashed_evidence_reference, render_eaa_dossier_html, AnnexVInformation,
     EaaApplicabilityDecision, EaaArtifact, EaaArtifactInventory, EaaArtifactInventoryError,
     EaaArtifactKind, EaaArtifactStatus, EaaDocumentObservation, EaaDossier, EaaException,
-    EaaMeasurement, EaaPublicInformation, EaaPublicInformationFormat, EaaReadinessGate,
-    EaaReadinessIssue, EaaRequirementRecord, EaaRetentionCategory, EaaRetentionPolicy,
-    EaaRetentionRule,
+    EaaMeasurement, EaaProductCategory, EaaProductInventoryItem, EaaProductReview,
+    EaaPublicInformation, EaaPublicInformationFormat, EaaReadinessGate, EaaReadinessIssue,
+    EaaRequirementRecord, EaaRetentionCategory, EaaRetentionPolicy, EaaRetentionRule,
 };
 pub use environnements::environnements_du_bundle;
 pub use format::ReportFormat;

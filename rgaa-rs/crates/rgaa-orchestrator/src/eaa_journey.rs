@@ -611,6 +611,7 @@ mod tests {
             public_information: vec![],
             document_observations: vec![],
             artifact_inventory: EaaArtifactInventory::default(),
+            product_inventory: vec![],
             sampled_pages: vec![],
             retention_policies: vec![],
         }

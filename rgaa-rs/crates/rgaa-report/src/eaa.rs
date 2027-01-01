@@ -43,6 +43,15 @@ pub struct EaaDossier {
     pub artifact_inventory: EaaArtifactInventory,
     /// Retention rules by information type, separate from measurement outcomes.
     pub retention_policies: Vec<EaaRetentionPolicy>,
+    /// Operator inventory of products (and services, documents, content) used to
+    /// deliver the service, as required by Annex I, Section III(a). Each entry
+    /// records provenance and evidence; completeness is validated at readiness
+    /// gate time. Missing evidence, version, or owner blocks completeness for
+    /// the affected requirement and requires human review. A product version
+    /// change requires fresh human review. Non-observable items remain visible
+    /// with outcome RequiresReview.
+    #[serde(default)]
+    pub product_inventory: Vec<EaaProductInventoryItem>,
     /// Generated proposal, never opposable; the gate rejects a hand-edited one.
     pub conclusion: ConclusionProposee,
 }
@@ -355,6 +364,79 @@ pub enum EaaRetentionRule {
     WhileServiceAvailable,
     FiveYearsAfterLastServiceProvision,
     ToBeDefinedByOperator,
+}
+
+/// Category of an item in the operator's product inventory for Annex I, Section III(a).
+/// This classification distinguishes the nature of the item; it does not infer
+/// applicability, exemption, or conformity of any requirement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EaaProductCategory {
+    Product,
+    Service,
+    Document,
+    Content,
+    Unknown,
+}
+
+fn default_product_outcome() -> EaaTechnicalOutcome {
+    EaaTechnicalOutcome::RequiresReview
+}
+
+/// Human review snapshot for one product inventory item.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EaaProductReview {
+    /// Model/version that was reviewed by a human.
+    pub model_version: String,
+    pub reviewed_by: String,
+    pub reviewed_at: String,
+}
+
+/// Structured operator inventory entry for a product (or service, document, content)
+/// used to deliver the service, as required by Annex I, Section III(a).
+///
+/// This record captures provenance and evidence only. It does not evaluate
+/// product accessibility, establish applicability, or assert conformity.
+/// Missing evidence, version, or owner blocks completeness for the affected
+/// requirement and must be resolved by human review before the dossier passes
+/// the readiness gate. A product version change requires fresh human review.
+/// Non-observable items remain visible with outcome RequiresReview.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EaaProductInventoryItem {
+    /// Classification of the item; does not imply applicability or conformity.
+    pub category: EaaProductCategory,
+    /// Supplier or vendor of the item.
+    pub supplier: String,
+    /// Model and/or version identifier. A change in this field requires
+    /// fresh human review for the associated requirement.
+    pub model_version: String,
+    /// Role or functions this item fulfills in delivering the service.
+    pub role_functions: String,
+    /// Person or team responsible for this inventory entry.
+    pub owner: String,
+    /// Provenance description (e.g., contract reference, procurement record).
+    pub provenance: String,
+    /// Technical observation state; `RequiresReview` is explicit and never
+    /// inferred from the category.
+    #[serde(default = "default_product_outcome")]
+    pub outcome: EaaTechnicalOutcome,
+    /// Snapshot proving which version received the last human review.
+    #[serde(default)]
+    pub review: Option<EaaProductReview>,
+    /// Hashed evidence references (sha256:<digest>:<artifact_id>) supporting
+    /// this entry. Must not be empty; each reference is verified against the
+    /// dossier archive at readiness check time.
+    pub evidence: Vec<String>,
+    /// Service function identifiers this item supports (free-text, for traceability).
+    #[serde(default)]
+    pub linked_service_functions: Vec<String>,
+    /// Artifact identifiers this entry links to (e.g., evidence artifact IDs).
+    #[serde(default)]
+    pub linked_artifacts: Vec<String>,
+    /// Annex I, Section III(a) crosswalk row identifiers this entry maps to,
+    /// only through existing profile/crosswalk mappings.
+    #[serde(default)]
+    pub linked_iiia_mappings: Vec<String>,
 }
 
 /// A concrete reason the dossier is not ready for export.
@@ -674,6 +756,171 @@ impl EaaReadinessGate {
                 )));
             }
         }
+
+        // Validate product inventory for Annex I, Section III(a)
+        // Only required when the profile includes eaa:annex-i-iii-a AND allows technical dossier output
+        if profile.profile.dossier_output_allowed
+            && profile
+                .requirement
+                .iter()
+                .any(|r| r.id.to_string() == "eaa:annex-i-iii-a")
+        {
+            let iii_a_requirement = profile
+                .requirement
+                .iter()
+                .find(|r| r.id.to_string() == "eaa:annex-i-iii-a")
+                .expect("eaa:annex-i-iii-a is in profile");
+
+            // Check if requirement is applicable or out-of-engine
+            let iii_a_applicable = dossier
+                .requirements
+                .iter()
+                .find(|r| r.requirement_id == "eaa:annex-i-iii-a")
+                .and_then(|r| r.applicability.as_ref())
+                .map(|a| a.status == EaaApplicabilityStatus::Applicable)
+                .unwrap_or(false);
+
+            let iii_a_out_of_engine =
+                iii_a_requirement.classification == EaaRequirementClassification::OutOfEngine;
+
+            // If applicable or out-of-engine, product inventory must be present and complete
+            if iii_a_applicable || iii_a_out_of_engine {
+                if dossier.product_inventory.is_empty() {
+                    issues.push(EaaReadinessIssue(
+                        "product inventory missing for requirement eaa:annex-i-iii-a".into(),
+                    ));
+                } else {
+                    for (index, item) in dossier.product_inventory.iter().enumerate() {
+                        // All fields must be non-empty
+                        if !nonempty(&item.supplier) {
+                            issues.push(EaaReadinessIssue(format!(
+                                "product inventory item {index} missing supplier"
+                            )));
+                        }
+                        if !nonempty(&item.model_version) {
+                            issues.push(EaaReadinessIssue(format!(
+                                "product inventory item {index} missing model_version"
+                            )));
+                        }
+                        if !nonempty(&item.role_functions) {
+                            issues.push(EaaReadinessIssue(format!(
+                                "product inventory item {index} missing role_functions"
+                            )));
+                        }
+                        if !nonempty(&item.owner) {
+                            issues.push(EaaReadinessIssue(format!(
+                                "product inventory item {index} missing owner"
+                            )));
+                        }
+                        if !nonempty(&item.provenance) {
+                            issues.push(EaaReadinessIssue(format!(
+                                "product inventory item {index} missing provenance"
+                            )));
+                        }
+                        // Evidence must be non-empty and all entries must be valid hashed references
+                        if item.evidence.is_empty() || !has_hashed_evidence(&item.evidence) {
+                            issues.push(EaaReadinessIssue(format!(
+                                "product inventory item {index} missing or invalid hashed evidence"
+                            )));
+                        }
+                        if item.outcome == EaaTechnicalOutcome::RequiresReview {
+                            issues.push(EaaReadinessIssue(format!(
+                                "product inventory item {index} requires human review"
+                            )));
+                        }
+                        if item.category == EaaProductCategory::Unknown
+                            && item.outcome != EaaTechnicalOutcome::RequiresReview
+                        {
+                            issues.push(EaaReadinessIssue(format!(
+                                "product inventory item {index} unknown category must remain RequiresReview"
+                            )));
+                        }
+                        if let Some(review) = item.review.as_ref() {
+                            if !nonempty(&review.model_version)
+                                || !nonempty(&review.reviewed_by)
+                                || !nonempty(&review.reviewed_at)
+                            {
+                                issues.push(EaaReadinessIssue(format!(
+                                    "product inventory item {index} human review is incomplete"
+                                )));
+                            } else if review.model_version != item.model_version {
+                                issues.push(EaaReadinessIssue(format!(
+                                    "product inventory item {index} model_version changed; fresh human review required"
+                                )));
+                            }
+                        } else {
+                            issues.push(EaaReadinessIssue(format!(
+                                "product inventory item {index} missing human review"
+                            )));
+                        }
+                        if item.linked_service_functions.is_empty() {
+                            issues.push(EaaReadinessIssue(format!(
+                                "product inventory item {index} missing linked service function"
+                            )));
+                        }
+                        if item.linked_artifacts.is_empty() {
+                            issues.push(EaaReadinessIssue(format!(
+                                "product inventory item {index} missing linked artifact"
+                            )));
+                        }
+                        let artifact_ids: BTreeSet<_> = dossier
+                            .artifact_inventory
+                            .artifacts
+                            .iter()
+                            .map(|artifact| artifact.id.as_str())
+                            .collect();
+                        for artifact in &item.linked_artifacts {
+                            if !artifact_ids.contains(artifact.as_str()) {
+                                issues.push(EaaReadinessIssue(format!(
+                                    "product inventory item {index} links unknown artifact {artifact}"
+                                )));
+                            }
+                        }
+                        // III(a) links must resolve to the selected profile crosswalk.
+                        let iii_a_mapping_exists = profile
+                            .technical_crosswalk
+                            .as_ref()
+                            .is_some_and(|crosswalk| {
+                                crosswalk
+                                    .requirement
+                                    .iter()
+                                    .any(|mapping| mapping.id.to_string() == "eaa:annex-i-iii-a")
+                            });
+                        if item.linked_iiia_mappings.is_empty() {
+                            issues.push(EaaReadinessIssue(format!(
+                                "product inventory item {index} missing linked III(a) mapping"
+                            )));
+                        }
+                        for mapping in &item.linked_iiia_mappings {
+                            if !nonempty(mapping)
+                                || mapping != "eaa:annex-i-iii-a"
+                                || !iii_a_mapping_exists
+                            {
+                                issues.push(EaaReadinessIssue(format!(
+                                    "product inventory item {index} has invalid linked III(a) mapping {mapping}"
+                                )));
+                            }
+                        }
+                        // Linked service functions must not contain blank identifiers.
+                        for func in &item.linked_service_functions {
+                            if !nonempty(func) {
+                                issues.push(EaaReadinessIssue(format!(
+                                    "product inventory item {index} has empty linked_service_function"
+                                )));
+                            }
+                        }
+                        for artifact in &item.linked_artifacts {
+                            if !nonempty(artifact) {
+                                issues.push(EaaReadinessIssue(format!(
+                                    "product inventory item {index} has empty linked_artifact"
+                                )));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if issues.is_empty() {
             Ok(())
         } else {
@@ -889,6 +1136,51 @@ fn eaa_dossier_html(profile: &EaaProfile, dossier: &EaaDossier) -> String {
         html.push_str(".</li>");
     }
     html.push_str("</ul></section>");
+
+    // Product inventory (Annex I, Section III(a))
+    if !dossier.product_inventory.is_empty() {
+        html.push_str("<section aria-labelledby=\"product-inventory\"><h2 id=\"product-inventory\">Inventaire des produits utilisés pour fournir le service (Annexe I, Section III(a))</h2>");
+        for item in &dossier.product_inventory {
+            html.push_str("<section><h3>Produit : ");
+            html.push_str(&escape_html(&item.supplier));
+            html.push_str(" — ");
+            html.push_str(&escape_html(&item.model_version));
+            html.push_str("</h3>");
+            html.push_str("<p>Catégorie : ");
+            html.push_str(&escape_html(&format!("{:?}", item.category)));
+            html.push_str("</p><p>Rôle/fonctions : ");
+            html.push_str(&escape_html(&item.role_functions));
+            html.push_str("</p><p>Propriétaire : ");
+            html.push_str(&escape_html(&item.owner));
+            html.push_str("</p><p>Provenance : ");
+            html.push_str(&escape_html(&item.provenance));
+            html.push_str("</p><p>Éléments de preuve : ");
+            render_values_html(&mut html, &item.evidence);
+            html.push_str("</p><p>Statut d'observation : ");
+            html.push_str(&escape_html(&format!("{:?}", item.outcome)));
+            html.push_str("</p>");
+            if !item.linked_service_functions.is_empty() {
+                render_list_html(
+                    &mut html,
+                    "Fonctions de service liées",
+                    &item.linked_service_functions,
+                );
+            }
+            if !item.linked_artifacts.is_empty() {
+                render_list_html(&mut html, "Artefacts liés", &item.linked_artifacts);
+            }
+            if !item.linked_iiia_mappings.is_empty() {
+                render_list_html(
+                    &mut html,
+                    "Correspondances Annexe I Section III(a)",
+                    &item.linked_iiia_mappings,
+                );
+            }
+            html.push_str("</section>");
+        }
+        html.push_str("</section>");
+    }
+
     html.push_str("</main></body></html>");
     html
 }
@@ -1091,6 +1383,59 @@ fn eaa_dossier_blocks(profile: &EaaProfile, dossier: &EaaDossier) -> Vec<crate::
             policy.reviewed_at
         )));
     }
+
+    // Product inventory (Annex I, Section III(a))
+    if !dossier.product_inventory.is_empty() {
+        blocks.push(Block::Heading(
+            2,
+            "Inventaire des produits utilisés pour fournir le service (Annexe I, Section III(a))"
+                .into(),
+        ));
+        for item in &dossier.product_inventory {
+            blocks.push(Block::Heading(
+                3,
+                format!("{} — {}", item.supplier, item.model_version),
+            ));
+            blocks.push(Block::Paragraph(format!("Catégorie : {:?}", item.category)));
+            blocks.push(Block::Paragraph(format!(
+                "Rôle/fonctions : {}",
+                item.role_functions
+            )));
+            blocks.push(Block::Paragraph(format!("Propriétaire : {}", item.owner)));
+            blocks.push(Block::Paragraph(format!(
+                "Provenance : {}",
+                item.provenance
+            )));
+            blocks.push(Block::Paragraph(format!(
+                "Éléments de preuve : {}",
+                item.evidence.join(", ")
+            )));
+            blocks.push(Block::Paragraph(format!(
+                "Statut d'observation : {:?}",
+                item.outcome
+            )));
+            if !item.linked_service_functions.is_empty() {
+                push_list_blocks(
+                    &mut blocks,
+                    4,
+                    "Fonctions de service liées",
+                    &item.linked_service_functions,
+                );
+            }
+            if !item.linked_artifacts.is_empty() {
+                push_list_blocks(&mut blocks, 4, "Artefacts liés", &item.linked_artifacts);
+            }
+            if !item.linked_iiia_mappings.is_empty() {
+                push_list_blocks(
+                    &mut blocks,
+                    4,
+                    "Correspondances Annexe I Section III(a)",
+                    &item.linked_iiia_mappings,
+                );
+            }
+        }
+    }
+
     blocks
 }
 
@@ -1525,6 +1870,7 @@ mod tests {
                     reviewed_at: "2026-12-10".into(),
                 },
             ],
+            product_inventory: vec![],
         };
         dossier.conclusion =
             conclusion_du_dossier(profile, &dossier.assessed_at, &dossier.requirements);
@@ -1621,9 +1967,13 @@ mod tests {
         json.as_object_mut()
             .expect("dossier is an object")
             .remove("artifact_inventory");
+        json.as_object_mut()
+            .expect("dossier is an object")
+            .remove("product_inventory");
 
         let restored: EaaDossier = serde_json::from_value(json).expect("legacy dossier loads");
         assert_eq!(restored.artifact_inventory, EaaArtifactInventory::default());
+        assert!(restored.product_inventory.is_empty());
     }
 
     #[test]

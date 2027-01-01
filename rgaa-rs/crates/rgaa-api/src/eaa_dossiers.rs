@@ -469,6 +469,13 @@ fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
                 .flat_map(|artifact| artifact.evidence.iter())
                 .map(String::as_str),
         )
+        .chain(
+            dossier
+                .product_inventory
+                .iter()
+                .flat_map(|item| item.evidence.iter())
+                .map(String::as_str),
+        )
 }
 
 fn map_storage_error(error: StorageError) -> StatusCode {
@@ -487,7 +494,8 @@ mod tests {
     use rgaa_core::{EaaApplicabilityStatus, EaaProfile};
     use rgaa_report::eaa::{
         conclusion_du_dossier, EaaArtifact, EaaArtifactInventory, EaaArtifactKind,
-        EaaArtifactStatus, EaaDossier,
+        EaaArtifactStatus, EaaDossier, EaaProductCategory, EaaProductInventoryItem,
+        EaaProductReview,
     };
     use std::io::{Cursor, Write};
     use zip::{write::SimpleFileOptions, ZipWriter};
@@ -518,6 +526,7 @@ mod tests {
     fn dossier_archive_manifest_includes_artifact_inventory_evidence() {
         let profile = EaaProfile::embedded().expect("embedded profile loads");
         let evidence = format!("sha256:{}:artifact.bin", "a".repeat(64));
+        let product_evidence = format!("sha256:{}:product.bin", "b".repeat(64));
         let dossier = EaaDossier {
             conclusion: conclusion_du_dossier(&profile, "2026-12-31", &[]),
             service_id: "service-1".into(),
@@ -552,10 +561,29 @@ mod tests {
                     limitations: vec![],
                 }],
             },
+            product_inventory: vec![EaaProductInventoryItem {
+                category: EaaProductCategory::Product,
+                supplier: "supplier".into(),
+                model_version: "v1".into(),
+                role_functions: "checkout".into(),
+                owner: "team".into(),
+                provenance: "contract".into(),
+                outcome: rgaa_core::EaaTechnicalOutcome::NoFindingObserved,
+                review: Some(EaaProductReview {
+                    model_version: "v1".into(),
+                    reviewed_by: "reviewer".into(),
+                    reviewed_at: "2026-12-31".into(),
+                }),
+                evidence: vec![product_evidence.clone()],
+                linked_service_functions: vec!["checkout".into()],
+                linked_artifacts: vec!["artifact-1".into()],
+                linked_iiia_mappings: vec!["eaa:annex-i-iii-a".into()],
+            }],
             retention_policies: vec![],
         };
 
         assert!(dossier_evidence(&dossier).any(|reference| reference == evidence));
+        assert!(dossier_evidence(&dossier).any(|reference| reference == product_evidence));
     }
 
     #[test]
