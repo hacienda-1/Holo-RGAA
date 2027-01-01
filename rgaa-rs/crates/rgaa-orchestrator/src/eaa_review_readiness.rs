@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use rgaa_core::{
     EaaApplicabilityStatus, EaaCoverageStatus, EaaProfile, EaaRequirementClassification,
-    EaaTechnicalOutcome, QualifiedId,
+    EaaResponsibilityEvidence, EaaTechnicalOutcome, QualifiedId,
 };
 
 /// Caller-supplied information for one profile requirement.
@@ -23,6 +23,8 @@ pub struct EaaRequirementObservation {
     pub evidence: Vec<String>,
     /// Human-readable technical context retained for the dossier.
     pub technical_details: Vec<String>,
+    /// Typed checkout responsibility evidence, sorted during aggregation.
+    pub responsibility_evidence: Vec<EaaResponsibilityEvidence>,
 }
 
 /// Human-documented applicability decision for the service or a requirement.
@@ -173,6 +175,14 @@ where
                 Some(EaaApplicabilityStatus::Exempted | EaaApplicabilityStatus::OutOfScope) => {
                     EaaCoverageStatus::NotApplicable
                 }
+                Some(EaaApplicabilityStatus::Applicable)
+                    if observation
+                        .responsibility_evidence
+                        .iter()
+                        .any(EaaResponsibilityEvidence::requires_review) =>
+                {
+                    EaaCoverageStatus::ReviewRequired
+                }
                 Some(EaaApplicabilityStatus::Applicable) => match requirement.classification {
                     EaaRequirementClassification::OutOfEngine => EaaCoverageStatus::OutsideEngine,
                     _ => match observation.outcome {
@@ -281,6 +291,7 @@ mod tests {
             mapping_references: vec!["ui:control".into()],
             evidence: vec!["capture:1".into()],
             technical_details: Vec::new(),
+            responsibility_evidence: Vec::new(),
         }
     }
 

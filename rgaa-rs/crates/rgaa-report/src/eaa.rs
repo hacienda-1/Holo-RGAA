@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 
 use rgaa_core::eaa_approbation::{ConclusionProposee, JURIDICTION_V1, MENTION_NON_OPPOSABLE};
 use rgaa_core::{
-    EaaApplicabilityStatus, EaaCoverageStatus, EaaProfile, EaaRequirementClassification,
-    EaaTechnicalOutcome,
+    EaaApplicabilityStatus, EaaCoverageStatus, EaaProfile, EaaProviderAttestation,
+    EaaRequirementClassification, EaaResponsibilityEvidence, EaaTechnicalOutcome,
 };
 
 /// Service-level EAA data for a technical report without a legal conclusion.
@@ -41,6 +41,9 @@ pub struct EaaDossier {
     /// Versioned inventory of documents, products and other service artifacts.
     #[serde(default)]
     pub artifact_inventory: EaaArtifactInventory,
+    /// Manually imported provider reports, retained with provenance and human review.
+    #[serde(default)]
+    pub provider_attestations: Vec<EaaProviderAttestation>,
     /// Retention rules by information type, separate from measurement outcomes.
     pub retention_policies: Vec<EaaRetentionPolicy>,
     /// Generated proposal, never opposable; the gate rejects a hand-edited one.
@@ -103,6 +106,9 @@ pub struct EaaMeasurement {
     pub measured_at: String,
     pub evidence: Vec<String>,
     pub limitations: Vec<String>,
+    /// Responsibility boundaries for checkout steps; never a provider conformity verdict.
+    #[serde(default)]
+    pub responsibility_evidence: Vec<EaaResponsibilityEvidence>,
 }
 
 /// Exception request and its documented review; no legal exemption is inferred.
@@ -376,6 +382,13 @@ impl EaaReadinessGate {
         if let Err(error) = dossier.artifact_inventory.validate(profile) {
             issues.push(EaaReadinessIssue(error.to_string()));
         }
+        for attestation in &dossier.provider_attestations {
+            if let Err(error) = attestation.validate() {
+                issues.push(EaaReadinessIssue(format!(
+                    "provider attestation invalid: {error}"
+                )));
+            }
+        }
         for (field, value) in [
             ("service_id", dossier.service_id.as_str()),
             ("profile_id", dossier.profile_id.as_str()),
@@ -487,6 +500,15 @@ impl EaaReadinessGate {
                     && has_hashed_evidence(&measurement.evidence)
                     && measurement.outcome != EaaTechnicalOutcome::RequiresReview
             };
+            if let Some(measurement) = &record.measurement {
+                for evidence in &measurement.responsibility_evidence {
+                    if let Err(error) = evidence.validate() {
+                        issues.push(EaaReadinessIssue(format!(
+                            "requirement {id} has invalid responsibility evidence: {error}"
+                        )));
+                    }
+                }
+            }
             if record
                 .measurement
                 .as_ref()
@@ -764,6 +786,27 @@ fn eaa_dossier_html(profile: &EaaProfile, dossier: &EaaDossier) -> String {
             html.push_str(".</p><p>Références des éléments de preuve : ");
             render_values_html(&mut html, &measurement.evidence);
             html.push_str("</p>");
+            if !measurement.responsibility_evidence.is_empty() {
+                html.push_str("<h5>Frontières de responsabilité du parcours</h5><ul>");
+                for responsibility in &measurement.responsibility_evidence {
+                    html.push_str("<li><strong>");
+                    html.push_str(&escape_html(&responsibility.step));
+                    html.push_str("</strong> — frontière : ");
+                    html.push_str(responsibility.boundary.as_str());
+                    html.push_str("; propriétaire : ");
+                    html.push_str(&escape_html(&responsibility.owner));
+                    html.push_str("; source : ");
+                    html.push_str(&escape_html(&responsibility.source));
+                    html.push_str("; date/version : ");
+                    html.push_str(&escape_html(&responsibility.date));
+                    html.push_str(" / ");
+                    html.push_str(&escape_html(&responsibility.version));
+                    html.push_str("; limites : ");
+                    render_values_html(&mut html, &responsibility.limitations);
+                    html.push_str(".</li>");
+                }
+                html.push_str("</ul>");
+            }
             render_list_html(&mut html, "Limites de la mesure", &measurement.limitations);
         }
         if let Some(exception) = &record.exception {
@@ -870,6 +913,31 @@ fn eaa_dossier_html(profile: &EaaProfile, dossier: &EaaDossier) -> String {
         html.push_str(". Observations techniques uniquement; revue humaine requise.</p></section>");
     }
     html.push_str("</section>");
+    html.push_str("<section aria-labelledby=\"provider-attestations\"><h2 id=\"provider-attestations\">Attestations fournisseurs importées</h2><ul>");
+    for attestation in &dossier.provider_attestations {
+        html.push_str("<li><strong>");
+        html.push_str(&escape_html(&attestation.provider));
+        html.push_str("</strong> — version ");
+        html.push_str(&escape_html(&attestation.version));
+        html.push_str("; provenance : ");
+        html.push_str(&escape_html(&attestation.provenance));
+        html.push_str("; validité : ");
+        html.push_str(&escape_html(&attestation.valid_from));
+        if let Some(until) = &attestation.valid_until {
+            html.push_str(" à ");
+            html.push_str(&escape_html(until));
+        }
+        html.push_str("; réviseur : ");
+        html.push_str(&escape_html(&attestation.reviewed_by));
+        html.push_str(" le ");
+        html.push_str(&escape_html(&attestation.reviewed_at));
+        html.push_str("; rapport : ");
+        html.push_str(&escape_html(&attestation.report_reference));
+        html.push_str("; preuves : ");
+        render_values_html(&mut html, &attestation.evidence);
+        html.push_str(".</li>");
+    }
+    html.push_str("</ul></section>");
     html.push_str("<section aria-labelledby=\"retention\"><h2 id=\"retention\">Conservation par type d’information</h2><ul>");
     for policy in &dossier.retention_policies {
         html.push_str("<li><strong>");
@@ -1444,6 +1512,7 @@ mod tests {
             assessed_at: "2026-12-10".into(),
             limitations: vec!["technical draft".into()],
             applicability_review: Some(review(true)),
+            provider_attestations: Vec::new(),
             requirements: profile
                 .requirement
                 .iter()
@@ -1459,6 +1528,7 @@ mod tests {
                         measured_at: "2026-12-10".into(),
                         evidence: vec![hashed_evidence_reference("evidence-1", b"evidence")],
                         limitations: vec![],
+                        responsibility_evidence: Vec::new(),
                     }),
                     exception: None,
                 })

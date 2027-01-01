@@ -46,6 +46,11 @@ pub struct GuidedTest {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GuidedStep {
     Navigate { url: String },
+    OpenWindow { url: String },
+    ObserveRedirect,
+    ObserveEmbedded { embedded_kind: String },
+    SyntheticOtp { reference: String, value: String },
+    RetryAfterError,
     AccessibilityTree,
     PressKey { key: String },
     ClickRef { reference: String },
@@ -301,6 +306,11 @@ impl From<GuidedStep> for GuidedAction {
     fn from(step: GuidedStep) -> Self {
         match step {
             GuidedStep::Navigate { url } => Self::Navigate { url },
+            GuidedStep::OpenWindow { url } => Self::Navigate { url },
+            GuidedStep::ObserveRedirect
+            | GuidedStep::ObserveEmbedded { .. }
+            | GuidedStep::RetryAfterError => Self::AccessibilityTree,
+            GuidedStep::SyntheticOtp { reference, value } => Self::FillRef { reference, value },
             GuidedStep::AccessibilityTree => Self::AccessibilityTree,
             GuidedStep::PressKey { key } => Self::PressKey { key },
             GuidedStep::ClickRef { reference } => Self::ClickRef { reference },
@@ -315,16 +325,23 @@ fn is_mutating(step: &GuidedStep) -> bool {
     matches!(
         step,
         GuidedStep::Navigate { .. }
+            | GuidedStep::OpenWindow { .. }
             | GuidedStep::PressKey { .. }
             | GuidedStep::ClickRef { .. }
             | GuidedStep::FillRef { .. }
+            | GuidedStep::SyntheticOtp { .. }
     )
 }
 
 fn is_observation_or_assertion(step: &GuidedStep) -> bool {
     matches!(
         step,
-        GuidedStep::AccessibilityTree | GuidedStep::Screenshot | GuidedStep::AssertState { .. }
+        GuidedStep::AccessibilityTree
+            | GuidedStep::ObserveRedirect
+            | GuidedStep::ObserveEmbedded { .. }
+            | GuidedStep::RetryAfterError
+            | GuidedStep::Screenshot
+            | GuidedStep::AssertState { .. }
     )
 }
 
@@ -333,6 +350,11 @@ fn mark_unanalyzed(result: &mut GuidedRunResult, steps: &[GuidedStep]) {
     for step in steps {
         let target = match step {
             GuidedStep::Navigate { url } => format!("navigate:{url}"),
+            GuidedStep::OpenWindow { url } => format!("open-window:{url}"),
+            GuidedStep::ObserveRedirect => "redirects".into(),
+            GuidedStep::ObserveEmbedded { embedded_kind } => format!("embedded:{embedded_kind}"),
+            GuidedStep::SyntheticOtp { reference, .. } => format!("otp:{reference}"),
+            GuidedStep::RetryAfterError => "retry-after-error".into(),
             GuidedStep::AccessibilityTree => "accessibility-tree".into(),
             GuidedStep::PressKey { key } => format!("key:{key}"),
             GuidedStep::ClickRef { reference } | GuidedStep::FillRef { reference, .. } => {

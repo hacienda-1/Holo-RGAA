@@ -301,6 +301,11 @@ fn merge_observation(
         unique.extend(values);
         *target = unique.into_iter().collect();
     }
+    let mut responsibilities = existing.responsibility_evidence.clone();
+    responsibilities.extend(incoming.responsibility_evidence);
+    responsibilities.sort();
+    responsibilities.dedup();
+    existing.responsibility_evidence = responsibilities;
     Ok(())
 }
 
@@ -452,6 +457,7 @@ fn observations_from_run(
                     mapping_references,
                     evidence: evidence.clone(),
                     technical_details: requirement_details,
+                    responsibility_evidence: plan.responsibilities().to_vec(),
                 },
             )
         })
@@ -611,6 +617,7 @@ mod tests {
             public_information: vec![],
             document_observations: vec![],
             artifact_inventory: EaaArtifactInventory::default(),
+            provider_attestations: Vec::new(),
             sampled_pages: vec![],
             retention_policies: vec![],
         }

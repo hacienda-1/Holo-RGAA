@@ -10,6 +10,7 @@ pub mod criteria;
 pub mod domain_observation;
 pub mod eaa;
 pub mod eaa_approbation;
+pub mod eaa_responsibility;
 pub mod echantillon;
 pub mod engine_plan;
 pub mod error;
@@ -55,6 +56,10 @@ pub use domain_observation::sha256_hex;
 pub use eaa::{
     EaaApplicabilityStatus, EaaCoverageStatus, EaaProfile, EaaRequirement,
     EaaRequirementClassification, EaaSource, EaaTechnicalOutcome,
+};
+pub use eaa_responsibility::{
+    EaaProviderAttestation, EaaProviderAttestationError, EaaResponsibilityBoundary,
+    EaaResponsibilityEvidence, EaaStepEvidenceStatus,
 };
 pub use echantillon::{
     decider_echantillon, echantillon_retenu, empreinte_audit, DecisionEchantillon,

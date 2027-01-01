@@ -1,0 +1,13 @@
+{
+  "schema_version": "checkout-third-party-providers-v1",
+  "synthetic_only": true,
+  "transactions_submitted": false,
+  "scenarios": [
+    {"id": "integrated-payment", "boundary": "embedded_provider", "path": "payment"},
+    {"id": "redirect-psp", "boundary": "redirected_provider", "path": "redirect"},
+    {"id": "iframe-sdk", "boundary": "embedded_provider", "path": "iframe"},
+    {"id": "identity-otp", "boundary": "redirected_provider", "path": "otp", "otp": "synthetic-000000"},
+    {"id": "e-signature", "boundary": "embedded_provider", "path": "signature"},
+    {"id": "unknown-provider", "boundary": "unknown", "path": "unobservable", "requires_review": true}
+  ]
+}
