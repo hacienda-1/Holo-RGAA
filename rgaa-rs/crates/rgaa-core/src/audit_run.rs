@@ -353,15 +353,36 @@ impl AuditRun {
     }
 
     fn attach_one_domain(&mut self, audit: &crate::AuditResult, domain: crate::AuditDomain) {
-        let Some((record_domain, subject, referential, version)) = Self::domain_contract(domain)
+        let Some((record_domain, subject, referential, default_version)) =
+            Self::domain_contract(domain)
         else {
             return;
         };
+        // The version is left out of the key: a replay after a catalogue bump must not duplicate a
+        // measurement already attached under the version it was judged against.
+        let measured = |record: &AuditRunRecord| {
+            let mut payload = record.payload.clone();
+            if let Some(fields) = payload.as_mut().and_then(serde_json::Value::as_object_mut) {
+                fields.remove("referential_version");
+            }
+            (
+                record.domain.clone(),
+                record.source.clone(),
+                serde_json::to_string(&payload).unwrap_or_default(),
+            )
+        };
+        let mut seen: std::collections::HashSet<_> =
+            self.observations.iter().map(measured).collect();
         for observation in audit
             .domain_observations
             .iter()
             .filter(|observation| observation.domain == domain)
         {
+            // A control that records the referential version it ran against (SEO) keeps it.
+            let version = observation.detail["version_referentiel"]
+                .as_u64()
+                .map_or_else(|| default_version.to_owned(), |v| v.to_string());
+            let version = version.as_str();
             let has_verifiable_evidence = observation
                 .evidence_sha256
                 .as_deref()
@@ -394,21 +415,7 @@ impl AuditRun {
                 canonical_hash: crate::domain_observation_detail_sha256(&payload),
                 payload: Some(payload),
             };
-            // The version is left out of the comparison: a replay after a catalogue bump must not
-            // duplicate a measurement already attached under the version it was judged against.
-            let measured = |payload: &Option<serde_json::Value>| {
-                payload.clone().map(|mut payload| {
-                    if let Some(fields) = payload.as_object_mut() {
-                        fields.remove("referential_version");
-                    }
-                    payload
-                })
-            };
-            if self.observations.iter().any(|existing| {
-                existing.domain == record.domain
-                    && existing.source == record.source
-                    && measured(&existing.payload) == measured(&record.payload)
-            }) {
+            if !seen.insert(measured(&record)) {
                 continue;
             }
             let mut provenance = crate::ObservationProvenance::for_record(
@@ -424,6 +431,12 @@ impl AuditRun {
                     crate::ObservationStatus::NoEvidence,
                     format!("aucune preuve {subject} vérifiable collectée"),
                 );
+            } else if observation.complete
+                && (observation.detail["statut"] == "not_applicable"
+                    || observation.detail["verdict"] == "non_applicable")
+            {
+                // Not applicable is a verdict of its own, not an observed or incomplete result.
+                provenance.status = crate::ObservationStatus::NotApplicable;
             } else if !observation.complete
                 || matches!(
                     observation.state,
@@ -438,9 +451,6 @@ impl AuditRun {
                         observation.state
                     ),
                 );
-            } else if observation.detail["statut"] == "not_applicable" {
-                // Not applicable is a verdict of its own, not an observed result.
-                provenance.status = crate::ObservationStatus::NotApplicable;
             }
             self.observations.push(record);
             self.provenance.push(provenance);

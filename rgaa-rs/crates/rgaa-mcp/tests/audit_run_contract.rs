@@ -418,3 +418,45 @@ fn every_domain_observation_carries_the_provenance_contract() {
         );
     }
 }
+
+#[test]
+fn seo_control_keeps_its_referential_version_and_non_applicable_verdict() {
+    let hash = format!("sha256:{}", "b".repeat(64));
+    let audit: rgaa_core::AuditResult = serde_json::from_value(serde_json::json!({
+        "audit_id": "run-seo-control",
+        "url": "https://example.test/",
+        "navigateur_audit": null,
+        "pages": [],
+        "site_criteria": [],
+        "domain_observations": [{
+            "domain": "seo",
+            "subject_url": "https://example.test/",
+            "source": "controles-seo:C-1",
+            "state": "unknown",
+            "detail": {"verdict": "non_applicable", "version_referentiel": 7},
+            "observed_at": "2026-12-31T00:00:00Z",
+            "complete": true,
+            "evidence_sha256": hash
+        }],
+        "total_criteria": 0,
+        "passed": 0,
+        "failed": 0,
+        "na": 0,
+        "overall_compliance": 0.0,
+        "taux_global": 0.0,
+        "coverage_percent": 0.0,
+        "etat_conformite": "à vérifier",
+        "duration_ms": 1
+    }))
+    .expect("audit fixture");
+
+    let mut run = AuditRun::from_domain_only_result(&audit, "org-1", "account-1");
+
+    assert_eq!(run.provenance[0].referential_version, "7");
+    assert_eq!(
+        run.provenance[0].status,
+        rgaa_core::ObservationStatus::NotApplicable
+    );
+    run.attach_domain_observations(&audit);
+    assert_eq!(run.observations.len(), 1);
+}
