@@ -109,7 +109,7 @@ fn default_audit_page_size() -> usize {
 
 /// Verdict of one criterion; evidence stays in `analyze`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct CriterionStatusDto {
+pub struct AuditCriterionStatusDto {
     pub criterion_id: String,
     pub status: rgaa_core::CriterionStatus,
 }
@@ -118,13 +118,13 @@ pub struct CriterionStatusDto {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct PageCriteriaDto {
     pub url: String,
-    pub criteria: Vec<CriterionStatusDto>,
+    pub criteria: Vec<AuditCriterionStatusDto>,
 }
 
-fn statuts(criteres: Vec<rgaa_core::CriterionResult>) -> Vec<CriterionStatusDto> {
+fn statuts(criteres: Vec<rgaa_core::CriterionResult>) -> Vec<AuditCriterionStatusDto> {
     criteres
         .into_iter()
-        .map(|c| CriterionStatusDto {
+        .map(|c| AuditCriterionStatusDto {
             criterion_id: c.criterion_id,
             status: c.status,
         })
@@ -155,7 +155,7 @@ pub struct AuditResultDto {
     pub pages: Vec<PageCriteriaDto>,
     /// Criteria decided once for the whole site ("set of pages" criteria); absent from `pages`.
     #[serde(default)]
-    pub site_criteria: Vec<CriterionStatusDto>,
+    pub site_criteria: Vec<AuditCriterionStatusDto>,
 }
 
 impl From<AuditResult> for AuditResultDto {
