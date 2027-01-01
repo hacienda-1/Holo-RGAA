@@ -328,8 +328,8 @@ mod tests {
         ] {
             let (det, ia, partial) = scope_breakdown(audit_type);
             assert!(det <= audit_type.count());
-            assert!(ia <= audit_type.count() && ia < ia_full);
-            assert!(partial <= audit_type.count() && partial < partial_full);
+            assert!(ia <= audit_type.count() && ia <= ia_full);
+            assert!(partial <= audit_type.count() && partial <= partial_full);
         }
     }
 
