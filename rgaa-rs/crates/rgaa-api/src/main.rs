@@ -1,4 +1,7 @@
-use rgaa_api::batch::{system_clock, BatchService, OrchestratorRunner, PostgresBatchStore};
+use rgaa_api::batch::{
+    system_clock, BatchService, BatchStore, OrchestratorRunner, PostgresBatchStore,
+};
+use rgaa_api::batch_sqlite::SqliteBatchStore;
 use rgaa_api::{build_app, AppState};
 use rgaa_license::LicenseGate;
 use rgaa_orchestrator::Orchestrator;
@@ -89,6 +92,22 @@ fn spawn_retention_job(storage: Arc<PostgresStorage>) {
     });
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum BatchBackend {
+    Postgres,
+    Sqlite,
+}
+
+/// `RGAA_BATCH_STORE`: `postgres` (default) or `sqlite`. An unknown value is an
+/// error, not a silent fallback: a typo must not put batches in another store.
+fn batch_backend(value: Option<&str>) -> anyhow::Result<BatchBackend> {
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        None | Some("postgres") => Ok(BatchBackend::Postgres),
+        Some("sqlite") => Ok(BatchBackend::Sqlite),
+        Some(other) => anyhow::bail!("RGAA_BATCH_STORE inconnu : {other} (postgres ou sqlite)"),
+    }
+}
+
 async fn run() -> anyhow::Result<()> {
     let subscriber = FmtSubscriber::builder()
         .with_max_level(Level::INFO)
@@ -118,11 +137,20 @@ async fn run() -> anyhow::Result<()> {
         "licence loaded"
     );
 
-    // Postgres-backed, not in-memory: a batch is readable for 24h and the
-    // API process is restarted far more often than that, so in-memory state
-    // would hand clients a batch id that stops resolving after a deploy.
+    // Durable, not in-memory: a batch is readable for 24h and the API process
+    // is restarted far more often than that, so in-memory state would hand
+    // clients a batch id that stops resolving after a deploy.
+    let batch_store: Arc<dyn BatchStore> =
+        match batch_backend(std::env::var("RGAA_BATCH_STORE").ok().as_deref())? {
+            BatchBackend::Postgres => Arc::new(PostgresBatchStore::new(storage.pool().clone())),
+            BatchBackend::Sqlite => {
+                let path = std::env::var("RGAA_BATCH_SQLITE_PATH")
+                    .unwrap_or_else(|_| "rgaa-batches.db".into());
+                Arc::new(SqliteBatchStore::open(&path)?)
+            }
+        };
     let batches = BatchService::new(
-        Arc::new(PostgresBatchStore::new(storage.pool().clone())),
+        batch_store,
         Arc::new(OrchestratorRunner::new(batch_orchestrator)),
         system_clock(),
         license.clone(),
@@ -163,6 +191,20 @@ async fn run() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_backend_defaults_to_postgres_and_rejects_unknown_values() {
+        assert_eq!(batch_backend(None).expect("défaut"), BatchBackend::Postgres);
+        assert_eq!(
+            batch_backend(Some(" ")).expect("vide"),
+            BatchBackend::Postgres
+        );
+        assert_eq!(
+            batch_backend(Some("sqlite")).expect("sqlite"),
+            BatchBackend::Sqlite
+        );
+        assert!(batch_backend(Some("sqlit")).is_err());
+    }
 
     #[test]
     fn listen_address_defaults_to_loopback_and_honors_explicit_override() {
