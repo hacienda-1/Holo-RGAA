@@ -108,8 +108,13 @@ pub fn render_report_pdf(bundle: &AuditBundle, font: &[u8]) -> Result<Vec<u8>, R
         blocks.push(Block::Heading(2, "Non-conformités".into()));
         blocks.extend(non_conformities.into_iter().map(|item| {
             Block::ListItem(format!(
-                "{} ({}) : {} ({})",
-                item.id, item.criterion_id, item.description, item.page_url
+                "{} ({}) : {} ({}) — impact utilisateur : {}, quick win : {}",
+                item.id,
+                item.criterion_id,
+                item.description,
+                item.page_url,
+                crate::non_conformity::impact_cell(item),
+                crate::non_conformity::quick_win_cell(item),
             ))
         }));
     }
@@ -120,10 +125,13 @@ pub fn render_report_pdf(bundle: &AuditBundle, font: &[u8]) -> Result<Vec<u8>, R
         for (page_url, criterion) in sourced {
             let line = crate::sources::sources_line(criterion).unwrap_or_default();
             blocks.push(Block::ListItem(format!(
-                "{page_url} : {} {} ({}) {line}",
+                "{page_url} : {} {} (verdict brut : {} ; statut vérifié : {}) {line}",
                 criterion.criterion_id,
                 criterion.title,
-                status_str(&criterion.status)
+                status_str(&criterion.status),
+                crate::verified_status_for(criterion)
+                    .as_ref()
+                    .map_or("non vérifié", status_str)
             )));
         }
     }
