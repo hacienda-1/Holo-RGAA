@@ -6,18 +6,21 @@
 //! is one JSON document, with the few fields the store queries on lifted into
 //! columns, so a new progress field never needs a migration.
 //!
-//! Scope: this replaces the batch store only. Quotas, plans and the
-//! organization webhook live in Postgres tables; here they keep the trait
-//! defaults (unlimited, no webhook).
+//! Scope: this replaces the persistence of the batch *records* only. Account
+//! ownership, plan quotas and the organization webhook live in Postgres tables
+//! that the API requires anyway; [`SqliteBatchStore::with_postgres`] delegates
+//! them there so a local batch store never skips a check. Without it (tests)
+//! they keep the trait defaults.
 //!
 //! shortcut: one connection behind a mutex, used synchronously from async
 //! methods. Each call is a single short statement on a local file, so it never
 //! holds a worker for long; move to `spawn_blocking` plus a pool if the batch
 //! write rate ever makes that visible.
 
-use crate::batch::{BatchRecord, BatchStore, BatchStoreError};
+use crate::batch::{BatchRecord, BatchStore, BatchStoreError, PostgresBatchStore, WebhookConfig};
+use crate::quota::{OrgQuotaUsage, QuotaLimits};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -29,6 +32,7 @@ fn store_err(e: impl std::fmt::Display) -> BatchStoreError {
 
 pub struct SqliteBatchStore {
     conn: Mutex<Connection>,
+    postgres: Option<PostgresBatchStore>,
 }
 
 impl SqliteBatchStore {
@@ -52,7 +56,16 @@ impl SqliteBatchStore {
         .map_err(store_err)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            postgres: None,
         })
+    }
+
+    /// Delegates account ownership, quotas and the organization webhook to
+    /// Postgres, where those tables live.
+    #[must_use]
+    pub fn with_postgres(mut self, postgres: PostgresBatchStore) -> Self {
+        self.postgres = Some(postgres);
+        self
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
@@ -67,6 +80,17 @@ fn decode(json: &str) -> Result<BatchRecord, BatchStoreError> {
 
 #[async_trait]
 impl BatchStore for SqliteBatchStore {
+    async fn account_belongs_to_org(
+        &self,
+        org_id: Uuid,
+        compte_id: Uuid,
+    ) -> Result<bool, BatchStoreError> {
+        match &self.postgres {
+            Some(pg) => pg.account_belongs_to_org(org_id, compte_id).await,
+            None => Ok(true),
+        }
+    }
+
     async fn insert(&self, record: &BatchRecord) -> Result<(), BatchStoreError> {
         let json = serde_json::to_string(record).map_err(store_err)?;
         self.conn()
@@ -158,6 +182,52 @@ impl BatchStore for SqliteBatchStore {
             )
             .map_err(store_err)?;
         Ok(purged as u64)
+    }
+
+    async fn quota_limits(&self, org_id: Uuid) -> Result<QuotaLimits, BatchStoreError> {
+        match &self.postgres {
+            Some(pg) => pg.quota_limits(org_id).await,
+            None => Ok(QuotaLimits::default()),
+        }
+    }
+
+    async fn consume_urls(
+        &self,
+        org_id: Uuid,
+        month: NaiveDate,
+        urls: u64,
+        limit: Option<u64>,
+    ) -> Result<Result<(), u64>, BatchStoreError> {
+        match &self.postgres {
+            Some(pg) => pg.consume_urls(org_id, month, urls, limit).await,
+            None => Ok(Ok(())),
+        }
+    }
+
+    async fn refund_urls(
+        &self,
+        org_id: Uuid,
+        month: NaiveDate,
+        urls: u64,
+    ) -> Result<(), BatchStoreError> {
+        match &self.postgres {
+            Some(pg) => pg.refund_urls(org_id, month, urls).await,
+            None => Ok(()),
+        }
+    }
+
+    async fn quota_usage(&self, month: NaiveDate) -> Result<Vec<OrgQuotaUsage>, BatchStoreError> {
+        match &self.postgres {
+            Some(pg) => pg.quota_usage(month).await,
+            None => Ok(Vec::new()),
+        }
+    }
+
+    async fn webhook_config(&self, org_id: Uuid) -> Result<Option<WebhookConfig>, BatchStoreError> {
+        match &self.postgres {
+            Some(pg) => pg.webhook_config(org_id).await,
+            None => Ok(None),
+        }
     }
 }
 

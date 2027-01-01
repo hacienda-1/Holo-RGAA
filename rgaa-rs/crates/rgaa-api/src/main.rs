@@ -146,7 +146,10 @@ async fn run() -> anyhow::Result<()> {
             BatchBackend::Sqlite => {
                 let path = std::env::var("RGAA_BATCH_SQLITE_PATH")
                     .unwrap_or_else(|_| "rgaa-batches.db".into());
-                Arc::new(SqliteBatchStore::open(&path)?)
+                Arc::new(
+                    SqliteBatchStore::open(&path)?
+                        .with_postgres(PostgresBatchStore::new(storage.pool().clone())),
+                )
             }
         };
     let batches = BatchService::new(
