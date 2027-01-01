@@ -242,6 +242,7 @@ fn domain_observation_summary(result: &rgaa_core::AuditResult) -> String {
         rgaa_core::AuditDomain::AssistantsIa,
         rgaa_core::AuditDomain::Performance,
         rgaa_core::AuditDomain::Rgesn,
+        rgaa_core::AuditDomain::Contenu,
     ] {
         let group: Vec<_> = result
             .domain_observations
@@ -261,6 +262,7 @@ fn domain_observation_summary(result: &rgaa_core::AuditResult) -> String {
             rgaa_core::AuditDomain::AssistantsIa => "Assistants IA",
             rgaa_core::AuditDomain::Performance => "Performance",
             rgaa_core::AuditDomain::Rgesn => "RGESN",
+            rgaa_core::AuditDomain::Contenu => "Contenu",
         };
         let count = |state| group.iter().filter(|o| o.state == state).count();
         let _ = writeln!(

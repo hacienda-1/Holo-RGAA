@@ -475,11 +475,12 @@ wrong doc because it compiles. This repo has already had that failure: the
 plugin docs described three tools for a six-tool server and named three
 that no server has ever registered (#161).
 
-CI regenerates on every PR and fails if the **tool names** disagree with the
-server's `#[tool(name = ...)]` registrations — that is the drift that would
-lie to a consumer. The generated files are not committed: `release.yml`
-regenerates from the binary it publishes, so the package always matches the
-released server.
+`types/schemas.json` (the catalogue dumped from the server) and
+`types/src/tools.d.ts` (generated from it, offline, by the stdlib-only
+script) are **committed**. The `ts-types` CI job regenerates both from the
+server and fails on any difference, so a PR that changes a tool schema must
+commit the regenerated files. `release.yml` still regenerates from the binary
+it publishes.
 
 ---
 

@@ -59,6 +59,7 @@ enum AuditDomainArg {
     AssistantsIa,
     Performance,
     Rgesn,
+    Contenu,
 }
 
 impl From<AuditDomainArg> for rgaa_core::AuditDomain {
@@ -73,6 +74,7 @@ impl From<AuditDomainArg> for rgaa_core::AuditDomain {
             AuditDomainArg::AssistantsIa => Self::AssistantsIa,
             AuditDomainArg::Performance => Self::Performance,
             AuditDomainArg::Rgesn => Self::Rgesn,
+            AuditDomainArg::Contenu => Self::Contenu,
         }
     }
 }

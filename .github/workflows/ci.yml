@@ -140,18 +140,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y protobuf-compiler libprotobuf-dev cmake clang libssl-dev binutils
-      # What must never drift is the TOOL NAME SET: a published type naming a
-      # tool the server does not register, or missing one it does, is a lie
-      # that compiles at the consumer. That is the failure this repo already
-      # shipped in its docs (#161), and it is checked strictly below.
-      #
-      # The argument-type *detail* is not checked for byte-staleness, and
-      # deliberately so. It used to be, and the cost was serialisation: every
-      # PR adding a tool had to regenerate, and merging one made every other
-      # open PR fail on an artifact neither of them had touched. The strong
-      # guarantee now lives in `release.yml`, which regenerates from the
-      # binary it is publishing — so consumers get types matching the
-      # released server by construction, not by someone remembering.
+      # `types/schemas.json` and `types/src/tools.d.ts` are committed. The job
+      # regenerates both from the server and fails on any difference, so a PR
+      # that changes a tool schema must commit the regenerated files (#169).
+      # The tool-name check below stays as a second, readable diagnostic.
       - name: Generate the tool types
         env:
           RUSTC_WRAPPER: sccache
@@ -163,6 +155,23 @@ jobs:
           (cd rgaa-rs && cargo run -p rgaa-analysis --bin dump-analysis-schemas) > types/analysis-schemas.json
           kill "$heartbeat" 2>/dev/null || true
           python3 scripts/generate-ts-types.py
+
+      - name: The committed types must match the server
+        run: |
+          # `status --porcelain` also reports files that are not tracked yet.
+          if [ -n "$(git status --porcelain -- types/schemas.json types/src/tools.d.ts)" ]; then
+            git --no-pager diff --stat -- types/schemas.json types/src/tools.d.ts
+            echo "::error::types/schemas.json or types/src/tools.d.ts is stale. Download the 'ts-types-generated' artifact of this run, or run: (cd rgaa-rs && cargo run -p rgaa-mcp --bin dump-tool-schemas) > types/schemas.json && python3 scripts/generate-ts-types.py"
+            exit 1
+          fi
+      - name: Keep the regenerated types when the check fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ts-types-generated
+          path: |
+            types/schemas.json
+            types/src/tools.d.ts
 
       - name: The published tool names must match the registered ones
         run: |
@@ -324,7 +333,7 @@ jobs:
               print("catalogue=" + str(windows or bool(crates & {"rgaa-mcp", "rgaa-catalogue"})).lower(), file=out)
               print("approval=" + str(windows or "rgaa-cli" in crates).lower(), file=out)
               print("intel_macos=" + str(windows or "rgaa-agent" in crates).lower(), file=out)
-          tools = windows or not pr or bool(crates & {"rgaa-mcp", "rgaa-analysis"}) or any(
+          tools = windows or not pr or bool(crates & {"rgaa-mcp", "rgaa-analysis", "rgaa-remediation"}) or any(
               path.startswith(("types/", "examples/codex-client/")) or path == "scripts/generate-ts-types.py"
               for path in paths)
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
@@ -838,7 +847,7 @@ jobs:
         # (`with_ephemeral_port`) qui rend ça possible, et la faire exercer par
         # la CI est la meilleure garde contre son retour à un port fixe.
         run: |
-          filter='binary(/^criterion_.+_coverage$/) + binary(=alt_carriers) + binary(=network_capture) + binary(=egress_guard) + binary(=consentement_e2e) + binary(=keyboard_focus) + binary(=state_replay) + binary(=revue_seo_page)'
+          filter='binary(/^criterion_.+_coverage$/) + binary(=alt_carriers) + binary(=network_capture) + binary(=egress_guard) + binary(=consentement_e2e) + binary(=keyboard_focus) + binary(=state_replay) + binary(=revue_seo_page) + test(=batch_regression_tests::direct_and_batch_axe_match_on_local_fixture)'
           cargo nextest run -p rgaa-obscura -p rgaa-audit-traceurs --no-tests=fail --test-threads 2 -E "$filter"
           # Cycle de vie : il faut des processus enfants. Obscura n'en crée qu'à
           # partir de 2 workers, et un pont reçoit au plus la moitié du budget.

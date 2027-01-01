@@ -104,6 +104,179 @@ pub struct SetAeoEnabled {
     pub enabled: bool,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportAeoSnapshot {
+    pub compte_id: Uuid,
+    pub site: String,
+    pub version_schema: u32,
+    pub observations: Vec<serde_json::Value>,
+}
+
+#[derive(Serialize)]
+struct AeoImportPayload {
+    version_schema: u32,
+    observations: Vec<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct AeoSnapshotRecord {
+    pub id: Uuid,
+    pub compte_id: Uuid,
+    pub version_schema: i32,
+    pub site: String,
+    pub empreinte_sha256: String,
+    pub snapshot: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+}
+
+pub async fn import_aeo_snapshot(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Json(input): Json<ImportAeoSnapshot>,
+) -> Result<(StatusCode, Json<AeoSnapshotRecord>), (StatusCode, String)> {
+    crate::autorisation::ensure_compte_autorise(
+        &auth,
+        input.compte_id,
+        rgaa_core::autorisation::Action::Collecter,
+    )
+    .map_err(|status| (status, "accès au compte refusé".into()))?;
+    let payload = serde_json::to_vec(&AeoImportPayload {
+        version_schema: input.version_schema,
+        observations: input.observations,
+    })
+    .map_err(|_| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "import AEO invalide".into(),
+        )
+    })?;
+    let snapshot = rgaa_seo::aeo_geo::importer_json(&input.site, &payload).map_err(|_| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "import AEO invalide".into(),
+        )
+    })?;
+    let version_schema = i32::try_from(snapshot.version_schema).map_err(|_| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "version du snapshot AEO invalide".into(),
+        )
+    })?;
+    let mut tx = state.storage.tenant_tx(auth.org_id).await.map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "snapshot AEO indisponible".into(),
+        )
+    })?;
+    let compte_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM comptes_clients WHERE org_id = $1 AND id = $2)",
+    )
+    .bind(auth.org_id)
+    .bind(input.compte_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "snapshot AEO indisponible".into(),
+        )
+    })?;
+    if !compte_exists {
+        return Err((StatusCode::NOT_FOUND, "compte introuvable".into()));
+    }
+    let snapshot_json = serde_json::to_value(&snapshot).map_err(|_| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "snapshot AEO invalide".into(),
+        )
+    })?;
+    let contenu_sha256 = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&snapshot).map_err(|_| {
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "snapshot AEO invalide".into(),
+            )
+        })?)
+    );
+    let created = sqlx::query_as::<_, AeoSnapshotRecord>(
+        "INSERT INTO aeo_import_snapshots (org_id, compte_id, version_schema, site, empreinte_sha256, contenu_sha256, snapshot) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (org_id, compte_id, contenu_sha256) DO NOTHING RETURNING id, compte_id, version_schema, site, empreinte_sha256, snapshot, created_at",
+    )
+    .bind(auth.org_id)
+    .bind(input.compte_id)
+    .bind(version_schema)
+    .bind(&snapshot.site)
+    .bind(&snapshot.empreinte)
+    .bind(&contenu_sha256)
+    .bind(snapshot_json)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "snapshot AEO non enregistré".into()))?;
+    let (record, status) = match created {
+        Some(record) => (record, StatusCode::CREATED),
+        None => {
+            let record = sqlx::query_as::<_, AeoSnapshotRecord>(
+                "SELECT id, compte_id, version_schema, site, empreinte_sha256, snapshot, created_at FROM aeo_import_snapshots WHERE org_id = $1 AND compte_id = $2 AND contenu_sha256 = $3",
+            )
+            .bind(auth.org_id)
+            .bind(input.compte_id)
+            .bind(&contenu_sha256)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "snapshot AEO non enregistré".into(),
+                )
+            })?;
+            (record, StatusCode::OK)
+        }
+    };
+    tx.commit().await.map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "snapshot AEO non enregistré".into(),
+        )
+    })?;
+    Ok((status, Json(record)))
+}
+
+pub async fn get_aeo_snapshot(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<AeoSnapshotRecord>, (StatusCode, String)> {
+    let mut tx = state.storage.tenant_tx(auth.org_id).await.map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "snapshot AEO indisponible".into(),
+        )
+    })?;
+    let record = sqlx::query_as::<_, AeoSnapshotRecord>(
+        "SELECT id, compte_id, version_schema, site, empreinte_sha256, snapshot, created_at FROM aeo_import_snapshots WHERE org_id = $1 AND id = $2",
+    )
+    .bind(auth.org_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "snapshot AEO indisponible".into()))?
+    .ok_or((StatusCode::NOT_FOUND, "snapshot AEO introuvable".into()))?;
+    crate::autorisation::ensure_compte_autorise(
+        &auth,
+        record.compte_id,
+        rgaa_core::autorisation::Action::Lire,
+    )
+    .map_err(|status| (status, "accès au compte refusé".into()))?;
+    tx.commit().await.map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "snapshot AEO indisponible".into(),
+        )
+    })?;
+    Ok(Json(record))
+}
+
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct AeoConfigResponse {
     pub enabled: bool,
@@ -1346,6 +1519,11 @@ fn exiger_relecteur(auth: &AuthContext) -> Result<(), (StatusCode, String)> {
 /// touchent jamais la route historique `/audit`.
 pub fn research_router() -> Router<AppState> {
     Router::new()
+        .route(
+            "/v1/research/aeo/snapshots",
+            post(import_aeo_snapshot).layer(DefaultBodyLimit::max(MAX_GSC_IMPORT_BYTES)),
+        )
+        .route("/v1/research/aeo/snapshots/:id", get(get_aeo_snapshot))
         .route("/v1/research/plans", post(create_plan).get(list_plans))
         .route("/v1/research/plans/import", post(import_plan))
         .route("/v1/research/plans/:id", get(get_plan))
@@ -1508,6 +1686,17 @@ pub fn aeo_config_router() -> Router<AppState> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn import_aeo_conserve_les_lignes_refusees_sans_les_evaluer() {
+        let snapshot = rgaa_seo::aeo_geo::importer_json(
+            "https://example.test",
+            br#"{"version_schema":1,"observations":[{"assistant":"","date":"2026-12-31","prompt":"p","reponse":"r"}]}"#,
+        )
+        .expect("snapshot valide");
+        assert!(snapshot.observations.is_empty());
+        assert_eq!(snapshot.rejets.len(), 1);
+    }
+
     #[test]
     fn import_research_valide_le_bundle_local() {
         let org = Uuid::new_v4();

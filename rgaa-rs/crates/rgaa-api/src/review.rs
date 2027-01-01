@@ -95,6 +95,7 @@ pub(crate) async fn submit(
         business_impact: input.impact.filter(|_| is_control),
         geste: None,
         carried_from: None,
+        contests: None,
         event: ReviewEvent {
             status: decision_status,
             author: account,

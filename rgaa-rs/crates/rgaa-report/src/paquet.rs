@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use rgaa_core::{sha256_hex, AuditBundle, CriterionResult};
+use rgaa_linter::{lint_sources, LintConfig, LintOptions, Profile, Source};
 use serde_json::{json, Value};
 
 use crate::declaration::{echappe, gates_declaration_rgaa, DeclarationFrInput};
@@ -54,6 +55,9 @@ pub struct Fichier {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paquet {
     pub fichiers: Vec<Fichier>,
+    /// `false` si le contrôle d'accessibilité des HTML du paquet a relevé une erreur ou n'a
+    /// pas pu s'exécuter : le paquet est écrit (pour être inspecté) mais ne doit pas être déposé.
+    pub accessibilite_ok: bool,
 }
 
 impl Paquet {
@@ -105,6 +109,60 @@ fn non_verifies(bundle: &AuditBundle) -> Vec<Value> {
             .map(|c| ligne(None, c)),
     );
     lignes
+}
+
+/// Résultat du contrôle statique d'accessibilité des HTML du paquet.
+struct Controle {
+    effectue: bool,
+    erreurs: usize,
+    avertissements: usize,
+    constats: Vec<Value>,
+    motif: Option<String>,
+}
+
+impl Controle {
+    fn ok(&self) -> bool {
+        self.effectue && self.erreurs == 0
+    }
+}
+
+/// Contrôle d'accessibilité des HTML livrés, avec le linter statique du workspace (profil RGAA
+/// par défaut, sans lire de configuration utilisateur : le résultat ne dépend pas de la machine).
+/// Un contrôle impossible n'est jamais un succès.
+fn controle_accessibilite(livrables: &[Fichier]) -> Controle {
+    let sources: Vec<Source> = livrables
+        .iter()
+        .filter(|f| f.nom.ends_with(".html"))
+        .map(|f| Source {
+            path: f.nom.clone(),
+            content: f.contenu.clone(),
+        })
+        .collect();
+    let options = LintOptions {
+        profile: Profile::default(),
+        config: LintConfig::default(),
+        config_source: "défauts intégrés".into(),
+    };
+    match lint_sources(&sources, &options) {
+        Ok(rapport) => Controle {
+            effectue: true,
+            erreurs: rapport.error_count,
+            avertissements: rapport.warning_count,
+            constats: rapport
+                .findings
+                .iter()
+                .map(|c| json!({ "fichier": c.file, "regle": c.rule, "severite": c.severity, "ligne": c.line, "message": c.message }))
+                .collect(),
+            motif: None,
+        },
+        Err(erreur) => Controle {
+            effectue: false,
+            erreurs: 0,
+            avertissements: 0,
+            constats: Vec::new(),
+            motif: Some(erreur.to_string()),
+        },
+    }
 }
 
 /// Déclaration du paquet : mêmes gardes et même rendu que la déclaration signée.
@@ -193,13 +251,14 @@ pub fn assembler(entree: &EntreePaquet) -> Result<Paquet, ReportError> {
         Err(erreur) => Some(erreur.to_string()),
     };
 
+    let controle = controle_accessibilite(&livrables);
     let empreintes: Vec<(String, String)> = livrables
         .iter()
         .map(|f| (f.nom.clone(), sha256_hex(f.contenu.as_bytes())))
         .collect();
     let checklist = Fichier {
         nom: "checklist-publication.md".into(),
-        contenu: checklist(entree, &empreintes, refus_declaration.as_deref()),
+        contenu: checklist(entree, &empreintes, refus_declaration.as_deref(), &controle),
     };
     let mut tous = empreintes;
     tous.push((
@@ -228,6 +287,15 @@ pub fn assembler(entree: &EntreePaquet) -> Result<Paquet, ReportError> {
             .collect::<Vec<_>>(),
         "pages_auditees": bundle.pages.len(),
         "non_verifies": non_verifies,
+        "controle_accessibilite": {
+            "outil": "rgaa-linter (analyse statique : alt, étiquettes de champs, boutons et liens sans nom)",
+            "effectue": controle.effectue,
+            "erreurs": controle.erreurs,
+            "avertissements": controle.avertissements,
+            "constats": controle.constats,
+            "motif": controle.motif,
+            "limite": "Contrôle partiel du HTML du paquet : il ne vaut pas verdict de conformité.",
+        },
     });
     livrables.push(Fichier {
         nom: "index.json".into(),
@@ -236,6 +304,7 @@ pub fn assembler(entree: &EntreePaquet) -> Result<Paquet, ReportError> {
     });
     Ok(Paquet {
         fichiers: livrables,
+        accessibilite_ok: controle.ok(),
     })
 }
 
@@ -244,6 +313,7 @@ fn checklist(
     entree: &EntreePaquet,
     empreintes: &[(String, String)],
     refus_declaration: Option<&str>,
+    controle: &Controle,
 ) -> String {
     let mut out = format!(
         "# Checklist de publication — dossier {}\n\nÉtat : **{}** (jamais « publié » tant qu'une \
@@ -256,6 +326,24 @@ fn checklist(
         let _ = writeln!(out, "| {nom} | `{sha}` |");
     }
     out.push_str("\n## Avant dépôt\n\n");
+    if controle.ok() {
+        let _ = writeln!(
+            out,
+            "- [ ] Contrôle statique d'accessibilité du HTML du paquet : 0 erreur, {} avertissement(s) \
+             (règles limitées : il ne remplace pas un audit navigateur).",
+            controle.avertissements
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "- [ ] **Contrôle d'accessibilité du HTML en échec** : {}. Ne rien déposer avant \
+             correction (détail dans `controle_accessibilite` de `index.json`).",
+            controle
+                .motif
+                .clone()
+                .unwrap_or_else(|| format!("{} erreur(s)", controle.erreurs))
+        );
+    }
     out.push_str("- [ ] Le responsable de l'organisme a relu `rapport.html` et `methode.md`.\n");
     match refus_declaration {
         None => out.push_str(
@@ -436,6 +524,44 @@ mod tests {
             let contenu = paquet.fichier(nom).expect("fichier du paquet");
             assert_eq!(livrable["sha256"], sha256_hex(contenu.as_bytes()), "{nom}");
         }
+    }
+
+    #[test]
+    fn le_html_du_paquet_passe_le_controle_d_accessibilite() {
+        let paquet = assembler_de(&bundle_complet(), &pack());
+        let controle = &index(&paquet)["controle_accessibilite"];
+        assert_eq!(controle["effectue"], true);
+        assert_eq!(controle["erreurs"], 0, "{controle}");
+        assert!(paquet.accessibilite_ok);
+    }
+
+    #[test]
+    fn une_image_sans_alt_bloque_le_paquet() {
+        let html = Fichier {
+            nom: "rapport.html".into(),
+            contenu: "<html><body><img src=\"a.png\"></body></html>".into(),
+        };
+        let controle = controle_accessibilite(&[html]);
+        assert!(controle.effectue);
+        assert!(controle.erreurs >= 1);
+        assert!(!controle.ok());
+        let checklist = checklist(
+            &EntreePaquet {
+                bundle: &bundle_complet(),
+                pack: &pack(),
+                service: "s",
+                organisme: "o",
+                technologies: &[],
+                schema_pluriannuel_url: None,
+                plan_action_url: None,
+                brand: None,
+                genere_le: "2026-12-31T10:00:00Z",
+            },
+            &[],
+            None,
+            &controle,
+        );
+        assert!(checklist.contains("Contrôle d'accessibilité du HTML en échec"));
     }
 
     #[test]

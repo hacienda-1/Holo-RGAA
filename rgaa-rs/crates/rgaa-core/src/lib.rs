@@ -89,7 +89,9 @@ pub use registry::{
     ChromeProof, Engine, GapStatus, Mechanism, MechanismKind, MechanismRegistry, ObscuraGap,
     Outcome,
 };
-pub use review_decision::{BusinessImpact, Geste, ReviewDecision, ReviewSigningKey, ReviewTarget};
+pub use review_decision::{
+    decision_history, BusinessImpact, Geste, ReviewDecision, ReviewSigningKey, ReviewTarget,
+};
 pub use rgesn::RgesnCatalog;
 pub use rgesn_donnees::{
     BlocFiche, ErreurMapping, Exigence, Extrait, FamilleOfficielle, FicheCritere, MappingRgesn,

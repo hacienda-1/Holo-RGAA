@@ -96,6 +96,7 @@ fn exposes_every_registered_agent_tool() {
         "compte_demander_validation",
         "compte.verifier_catalogue",
         "compte.verifier_rapport",
+        "compte.importer_piece",
     ];
     #[cfg(feature = "dev-explore")]
     expected.insert(0, "explore");

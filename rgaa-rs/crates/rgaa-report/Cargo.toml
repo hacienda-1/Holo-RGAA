@@ -12,6 +12,7 @@ pdf-native = ["dep:krilla", "dep:rustybuzz"]
 
 [dependencies]
 rgaa-core = { path = "../rgaa-core" }
+rgaa-linter = { path = "../rgaa-linter" }
 rgaa-analysis = { path = "../rgaa-analysis", default-features = false }
 indexmap = { workspace = true, features = ["serde"] }
 serde = { workspace = true }

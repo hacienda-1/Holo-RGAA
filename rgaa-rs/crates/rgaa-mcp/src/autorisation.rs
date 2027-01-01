@@ -167,6 +167,9 @@ pub fn outil_niveau_agence(tool: &str) -> Option<Action> {
         "creer_compte_client" | "compte_create" | "importer_comptes_clients" | "compte_import" => {
             Some(Action::GererCompte)
         }
+        // #564 : un dossier n'est pas rattaché à un compte client ; l'import d'une pièce
+        // exige donc la gestion d'au moins un compte, jamais un simple droit de lecture.
+        "importer_piece" | "compte.importer_piece" => Some(Action::GererCompte),
         _ => None,
     }
 }
@@ -351,6 +354,13 @@ mod tests {
             "importer_comptes_clients",
             "compte_import",
         ] {
+            assert_eq!(
+                outil_niveau_agence(name),
+                Some(Action::GererCompte),
+                "{name}"
+            );
+        }
+        for name in ["importer_piece", "compte.importer_piece"] {
             assert_eq!(
                 outil_niveau_agence(name),
                 Some(Action::GererCompte),

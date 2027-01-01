@@ -8,6 +8,7 @@ pub mod explore;
 pub mod igt;
 pub mod lint;
 pub(crate) mod path_guard;
+pub mod pieces;
 pub mod remediate;
 pub mod rgesn;
 pub mod seo;
@@ -24,6 +25,7 @@ pub use eaa::*;
 pub use explore::*;
 pub use igt::*;
 pub use lint::*;
+pub use pieces::*;
 pub use remediate::*;
 pub use rgesn::*;
 pub use seo::{

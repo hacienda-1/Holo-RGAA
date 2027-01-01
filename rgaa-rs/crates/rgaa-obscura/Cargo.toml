@@ -36,6 +36,8 @@ gif = "0.14"
 rgaa-test-corpus = { path = "../rgaa-test-corpus" }
 # #418 critère 1 : le plugin `contrast` sur une vraie capture, face à l'oracle axe.
 rgaa-analysis-contrast = { path = "../rgaa-analysis-contrast" }
+# #426 critère 3 : le plugin `images` sur la page de revue rendue.
+rgaa-analysis-images = { path = "../rgaa-analysis-images" }
 # Client modèle réel, face à un serveur factice : la preuve que l'image rendue part bien (#354).
 rgaa-holo = { path = "../rgaa-holo" }
 tokio = { workspace = true, features = ["full"] }
