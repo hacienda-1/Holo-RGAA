@@ -31,6 +31,7 @@ pub struct AuditWizard {
     pub step: AuditStep,
     pub url: String,
     pub domains: Vec<rgaa_core::AuditDomain>,
+    pub audit_type: rgaa_core::AuditType,
     pub table_state: TableState,
     pub pending: Option<PendingAudit>,
 }
@@ -48,6 +49,7 @@ impl Default for AuditWizard {
             step: AuditStep::UrlInput,
             url: String::new(),
             domains: vec![rgaa_core::AuditDomain::A11y],
+            audit_type: rgaa_core::AuditType::default(),
             table_state: TableState::default(),
             pending: None,
         }
@@ -98,8 +100,11 @@ fn audit_loop(terminal: &mut ratatui::DefaultTerminal) -> std::io::Result<()> {
                                 let (tx, rx) = mpsc::channel();
                                 let url = wizard.url.clone();
                                 let domains = wizard.domains.clone();
+                                let audit_type = wizard.audit_type;
                                 let tx_done = tx.clone();
-                                thread::spawn(move || run_audit_thread(url, domains, tx, tx_done));
+                                thread::spawn(move || {
+                                    run_audit_thread(url, domains, audit_type, tx, tx_done)
+                                });
 
                                 wizard.pending = Some(PendingAudit {
                                     rx,
@@ -116,6 +121,7 @@ fn audit_loop(terminal: &mut ratatui::DefaultTerminal) -> std::io::Result<()> {
                             input_buffer.push(c);
                         }
                         KeyCode::Tab => cycle_domains(&mut wizard.domains),
+                        KeyCode::BackTab => wizard.audit_type = next_audit_type(wizard.audit_type),
                         KeyCode::Backspace => {
                             input_buffer.pop();
                         }
@@ -263,6 +269,7 @@ fn visible_criteria(audit: &rgaa_core::AuditResult) -> Vec<&rgaa_core::Criterion
 fn run_audit_thread(
     url: String,
     domains: Vec<rgaa_core::AuditDomain>,
+    audit_type: rgaa_core::AuditType,
     tx: mpsc::Sender<rgaa_orchestrator::AuditEvent>,
     tx_done: mpsc::Sender<rgaa_orchestrator::AuditEvent>,
 ) {
@@ -292,6 +299,7 @@ fn run_audit_thread(
         let orchestrator = rgaa_orchestrator::Orchestrator::new();
         let config = rgaa_core::CrawlConfig {
             domains,
+            audit_type,
             ..rgaa_core::CrawlConfig::default()
         };
         let result = orchestrator
@@ -315,6 +323,24 @@ fn cycle_domains(domains: &mut Vec<rgaa_core::AuditDomain>) {
         [A11y, Seo] => vec![Seo],
         _ => vec![A11y],
     };
+}
+
+/// Rapide -> complémentaire -> complet -> rapide.
+fn next_audit_type(current: rgaa_core::AuditType) -> rgaa_core::AuditType {
+    let all = rgaa_core::AuditType::ALL;
+    let idx = all.iter().position(|t| *t == current).unwrap_or(0);
+    all[(idx + 1) % all.len()]
+}
+
+/// Type line and, for a partial audit, the mandatory notice.
+fn scope_lines(audit_type: rgaa_core::AuditType) -> Vec<String> {
+    let mut lines = vec![format!(
+        "Type: {} ({} critères)",
+        audit_type.label(),
+        audit_type.count()
+    )];
+    lines.extend(audit_type.partial_notice().map(|n| format!("Mention: {n}")));
+    lines
 }
 
 fn domains_label(domains: &[rgaa_core::AuditDomain]) -> &'static str {
@@ -419,13 +445,15 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
         step,
         table_state,
         domains,
+        audit_type,
         ..
     } = wizard;
     let area = frame.area();
     // URL + score + passed/failed, then the domain counts: the summary needs its rows.
     let summary_height = match &*step {
         AuditStep::ResultsSummary { audit } => {
-            3 + domain_count_lines(&audit.domain_observations).len() as u16
+            3 + scope_lines(audit.audit_type).len() as u16
+                + domain_count_lines(&audit.domain_observations).len() as u16
         }
         _ => 0,
     };
@@ -437,7 +465,7 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
             } else {
                 Constraint::Fill(1)
             },
-            Constraint::Length(5),
+            Constraint::Length(6),
             Constraint::Fill(1),
         ])
         .split(area);
@@ -460,6 +488,11 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
                 Line::from("Enter target URL:"),
                 Line::from(format!("> {}", display)),
                 Line::from(format!("Domain: {} (Tab to cycle)", domains_label(domains))),
+                Line::from(format!(
+                    "Type: {} ({} critères) (Shift+Tab to cycle)",
+                    audit_type.label(),
+                    audit_type.count()
+                )),
             ];
             frame.render_widget(
                 Block::default()
@@ -512,8 +545,14 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
                 Color::Red
             };
             let mut lines = vec![Line::from(format!("URL: {}", audit.url))];
+            lines.extend(scope_lines(audit.audit_type).into_iter().map(Line::from));
             if has_rgaa_results {
-                lines.push(Line::from(format!("Score: {:.1}% ({})", taux, label)));
+                // A partial audit never states a conformity level.
+                lines.push(Line::from(if audit.audit_type.partial_notice().is_some() {
+                    format!("Score: {taux:.1}%")
+                } else {
+                    format!("Score: {taux:.1}% ({label})")
+                }));
                 lines.push(Line::from(format!(
                     "Passed: {} | Failed: {} | N/A: {}",
                     audit.passed, audit.failed, audit.na
@@ -692,6 +731,23 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audit_type_cycles_through_the_three_scopes() {
+        use rgaa_core::AuditType::{Complementaire, Complet, Rapide};
+        assert_eq!(next_audit_type(Rapide), Complementaire);
+        assert_eq!(next_audit_type(Complementaire), Complet);
+        assert_eq!(next_audit_type(Complet), Rapide);
+        assert_eq!(AuditWizard::default().audit_type, Complet);
+    }
+
+    #[test]
+    fn scope_lines_flag_partial_audits_only() {
+        let rapide = scope_lines(rgaa_core::AuditType::Rapide);
+        assert!(rapide[0].contains("25 critères"));
+        assert!(rapide[1].contains("audit partiel"));
+        assert_eq!(scope_lines(rgaa_core::AuditType::Complet).len(), 1);
+    }
 
     #[test]
     fn domain_counts_fit_in_80_columns() {
