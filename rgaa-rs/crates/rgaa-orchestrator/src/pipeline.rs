@@ -1415,17 +1415,21 @@ impl Orchestrator {
                     let replayed = stored.is_some();
                     let mut audit_outcome = match stored {
                         Some(audit) => Ok(audit),
-                        None => measured_session(audit_one(
-                            agent,
-                            tool_ctx,
-                            url.clone(),
-                            config,
-                            Arc::new(|_| {}),
-                            collect_full_seo,
-                            excluded,
-                            item_audit_id.clone(),
-                            audit_budget.unwrap_or_default(),
-                        ))
+                        None => with_audit_deadline(
+                            &url,
+                            audit_timeout(),
+                            measured_session(audit_one(
+                                agent,
+                                tool_ctx,
+                                url.clone(),
+                                config,
+                                Arc::new(|_| {}),
+                                collect_full_seo,
+                                excluded,
+                                item_audit_id.clone(),
+                                audit_budget.unwrap_or_default(),
+                            )),
+                        )
                         .await
                         .map(|mut audit| {
                             audit.navigateur_audit = navigateur_audit;
@@ -4071,6 +4075,48 @@ async fn measured_session(
     Ok(audit)
 }
 
+/// Ceiling on one batch audit's wall-clock time (#42, user story 12).
+///
+/// Without it an audit stuck on an unresponsive page or LLM call holds one of
+/// the [`MAX_CONCURRENT_AUDITS`] permits forever, and the batch never settles.
+/// The value is provisional: the timeout contract is still open in #38.
+/// `RGAA_AUDIT_TIMEOUT_SECS` overrides it; `0` disables the ceiling.
+const DEFAULT_AUDIT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+fn audit_timeout() -> Option<Duration> {
+    let secs = std::env::var("RGAA_AUDIT_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    match secs {
+        Some(0) => None,
+        Some(secs) => Some(Duration::from_secs(secs)),
+        None => Some(DEFAULT_AUDIT_TIMEOUT),
+    }
+}
+
+/// Fails `work` with a marked error once `limit` elapses, dropping it so the
+/// audit's concurrency permit is released and the URL settles as failed.
+async fn with_audit_deadline<T>(
+    url: &str,
+    limit: Option<Duration>,
+    work: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let Some(limit) = limit else {
+        return work.await;
+    };
+    tokio::time::timeout(limit, work).await.unwrap_or_else(|_| {
+        tracing::error!(
+            url,
+            timeout_secs = limit.as_secs(),
+            "audit exceeded its deadline"
+        );
+        Err(format!(
+            "audit timeout: {url} exceeded {}s and was abandoned",
+            limit.as_secs()
+        ))
+    })
+}
+
 // Keep per-page audit identifiers explicit so concurrent pages stay isolated.
 #[allow(clippy::too_many_arguments)]
 async fn audit_one(
@@ -4797,6 +4843,27 @@ fn select_holo_candidates(
 #[cfg(test)]
 mod routing_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_hung_audit_is_abandoned_with_a_marked_error() {
+        let result: Result<(), String> = with_audit_deadline(
+            "https://example.test/",
+            Some(Duration::from_millis(20)),
+            std::future::pending(),
+        )
+        .await;
+
+        let error = result.expect_err("a hung audit must fail, not hang");
+        assert!(error.starts_with("audit timeout: https://example.test/"));
+    }
+
+    #[tokio::test]
+    async fn an_audit_within_its_deadline_or_without_one_is_untouched() {
+        for limit in [Some(Duration::from_secs(5)), None] {
+            let result = with_audit_deadline("https://example.test/", limit, async { Ok(7) }).await;
+            assert_eq!(result, Ok(7));
+        }
+    }
 
     #[test]
     fn malformed_page_context_fails_before_llm_evaluation() {
