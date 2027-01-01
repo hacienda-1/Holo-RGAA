@@ -2447,7 +2447,7 @@ macro_rules! tool_router_impl {
 
                 #[tool(
                     name = "a11y.get_audit_result",
-                    description = "Retrieve a previously run audit by the `audit_id` that `audit_url` returned with `stored: true`. Returns null when no audit with that ID is stored."
+                    description = "Retrieve a previously run audit by the `audit_id` that `audit_url` returned with `stored: true`. Returns the status of every criterion (`pages[].criteria`, plus `site_criteria` for the set-of-pages criteria), or null when no audit with that ID is stored. Evidence per criterion stays in `analyze`."
                 )]
                 pub async fn get_audit_result(
                     &self,
