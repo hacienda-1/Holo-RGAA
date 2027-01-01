@@ -48,6 +48,13 @@ pub struct AnalysisPageCapture {
 const FRAME_INTERVAL: Duration = Duration::from_millis(100);
 // shortcut: longer requests are cut to 30 s (300 frames held in memory); stream
 // frames to the plugin if a longer observation is ever needed.
+/// Whole-run ceiling of one batch `obscura scrape` (gap-fix, page context). Kept
+/// under the API request ceiling (`MAX_REQUEST_TIMEOUT_SECS`, 600s) so the batch
+/// fails with its own marked error before the HTTP layer cuts the request (#45).
+pub const BATCH_SCRAPE_TIMEOUT: Duration = Duration::from_secs(300);
+/// Per-page `--timeout` (seconds) of a batch scrape. Kept within the server's
+/// `CDP_COMMAND_TIMEOUT_MS` (60000, `deploy/obscura.service`) and below the whole run.
+pub const BATCH_SCRAPE_PAGE_TIMEOUT_SECS: u64 = 60;
 const MAX_OBSERVATION: Duration = Duration::from_secs(30);
 /// Observation length when the caller gives none (spec P-05 §8.2).
 pub const DEFAULT_OBSERVATION: Duration = Duration::from_secs(10);
@@ -3080,7 +3087,7 @@ impl ObscuraBridge {
             "Running batch gap-fix via CLI"
         );
 
-        let output = timeout(Duration::from_secs(300), async move {
+        let output = timeout(BATCH_SCRAPE_TIMEOUT, async move {
             Command::new(&binary_path)
                 .arg("scrape")
                 .args(urls.iter())
@@ -3091,7 +3098,7 @@ impl ObscuraBridge {
                 .arg("--format")
                 .arg("json")
                 .arg("--timeout")
-                .arg("60")
+                .arg(BATCH_SCRAPE_PAGE_TIMEOUT_SECS.to_string())
                 .arg("--quiet")
                 .kill_on_drop(true)
                 .stdout(Stdio::piped())
@@ -3101,7 +3108,12 @@ impl ObscuraBridge {
                 .map_err(|e| format!("Failed to spawn obscura scrape: {e}"))
         })
         .await
-        .map_err(|_| "obscura scrape timed out after 300s".to_string())??;
+        .map_err(|_| {
+            format!(
+                "obscura scrape timed out after {}s",
+                BATCH_SCRAPE_TIMEOUT.as_secs()
+            )
+        })??;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -3233,7 +3245,7 @@ impl ObscuraBridge {
             concurrency, "Running batch page context extraction via CLI"
         );
 
-        let output = timeout(Duration::from_secs(300), async move {
+        let output = timeout(BATCH_SCRAPE_TIMEOUT, async move {
             Command::new(&binary_path)
                 .arg("scrape")
                 .args(urls.iter())
@@ -3244,7 +3256,7 @@ impl ObscuraBridge {
                 .arg("--format")
                 .arg("json")
                 .arg("--timeout")
-                .arg("60")
+                .arg(BATCH_SCRAPE_PAGE_TIMEOUT_SECS.to_string())
                 .arg("--quiet")
                 .kill_on_drop(true)
                 .stdout(Stdio::piped())
@@ -3254,7 +3266,12 @@ impl ObscuraBridge {
                 .map_err(|e| format!("Failed to spawn obscura scrape: {e}"))
         })
         .await
-        .map_err(|_| "obscura scrape timed out after 300s".to_string())??;
+        .map_err(|_| {
+            format!(
+                "obscura scrape timed out after {}s",
+                BATCH_SCRAPE_TIMEOUT.as_secs()
+            )
+        })??;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -6368,6 +6385,30 @@ mod send_sync_types {
     fn core_types_are_send_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<crate::ObscuraBridge>();
+    }
+}
+
+#[cfg(test)]
+mod batch_timeout_tests {
+    use super::{BATCH_SCRAPE_PAGE_TIMEOUT_SECS, BATCH_SCRAPE_TIMEOUT};
+    use crate::config::AnalyzeConfig;
+
+    /// Value of `Environment=<name>=<ms>` in the shipped systemd unit.
+    fn ceiling_ms(name: &str) -> u64 {
+        include_str!("../../../../deploy/obscura.service")
+            .lines()
+            .find_map(|line| line.trim().strip_prefix(&format!("Environment={name}=")))
+            .unwrap_or_else(|| panic!("{name} missing from deploy/obscura.service"))
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("{name} is not a number"))
+    }
+
+    #[test]
+    fn batch_run_timeouts_stay_under_the_server_ceilings() {
+        assert!(AnalyzeConfig::default().timeout_ms <= ceiling_ms("OBSCURA_NAV_TIMEOUT_MS"));
+        assert!(BATCH_SCRAPE_PAGE_TIMEOUT_SECS * 1000 <= ceiling_ms("CDP_COMMAND_TIMEOUT_MS"));
+        assert!(BATCH_SCRAPE_PAGE_TIMEOUT_SECS < BATCH_SCRAPE_TIMEOUT.as_secs());
     }
 }
 

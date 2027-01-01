@@ -627,6 +627,15 @@ mod cors_tests {
     }
 
     #[test]
+    fn browser_batch_ceiling_fits_under_the_request_timeout() {
+        // Defaults only: an operator lowering RGAA_API_REQUEST_TIMEOUT_SECS below
+        // the batch ceiling is a deployment choice this test cannot see.
+        let batch = rgaa_obscura::BATCH_SCRAPE_TIMEOUT.as_secs();
+        assert!(batch < request_timeout_secs(None));
+        assert!(batch < MAX_REQUEST_TIMEOUT_SECS);
+    }
+
+    #[test]
     fn absent_or_empty_means_no_origins() {
         assert_eq!(parse_cors_origins(None), Ok(Vec::new()));
         assert_eq!(parse_cors_origins(Some("  , ")), Ok(Vec::new()));
