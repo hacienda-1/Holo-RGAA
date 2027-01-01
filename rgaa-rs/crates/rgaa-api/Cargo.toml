@@ -53,6 +53,8 @@ tokio = { version = "1.0", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 schemars = { workspace = true }
+# Même version/features que `rgaa-license` et `rgaa-local-store` : aucune nouvelle crate dans le lockfile.
+rusqlite = { version = "0.41", features = ["bundled"] }
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres"] }
 uuid = { version = "1.0", features = ["v4", "serde"] }
 tower = { version = "0.5", features = ["limit", "load-shed", "util"] }

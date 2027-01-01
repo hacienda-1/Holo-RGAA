@@ -9383,6 +9383,7 @@ dependencies = [
  "rgaa-seo",
  "rgaa-spider",
  "rgaa-storage",
+ "rusqlite",
  "schemars 1.2.3",
  "serde",
  "serde_json",

@@ -380,6 +380,8 @@ Trust the file and any executables it references; a project file can configure
 | `RGAA_BOOTSTRAP_SECRET` | One-time admin API secret; required to issue the first admin key on a fresh installation | Yes for API bootstrap |
 | `RGAA_API_CORS_ORIGINS` | Comma-separated browser origins allowed to call the API | No (none by default) |
 | `RGAA_BATCH_MAX_CONCURRENT_BATCHES` | Maximum batch fan-outs; individual audits also share a process-wide limit of eight | No (default 1) |
+| `RGAA_BATCH_STORE` | Batch store backend: `postgres` or `sqlite` (local file; the API still needs `DATABASE_URL` for everything else). Switching does not migrate existing batches: they expire after 24 h, so let them drain first | No (default `postgres`) |
+| `RGAA_BATCH_SQLITE_PATH` | SQLite file used when `RGAA_BATCH_STORE=sqlite` | No (default `rgaa-batches.db`) |
 | `RGAA_AUDIT_TIMEOUT_SECS` | Wall-clock ceiling per batch audit; an audit over it fails with an `audit timeout` error and frees its slot (`0` disables) | No (default 1800) |
 | `RUST_LOG` | Logging level (`info`, `debug`, `trace`) | No |
 
