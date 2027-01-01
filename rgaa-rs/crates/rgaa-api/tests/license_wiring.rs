@@ -760,6 +760,33 @@ async fn browser_review_rejects_api_keys_even_without_a_page() {
     assert_eq!(response.headers()[header::LOCATION], "/review/login");
 }
 
+/// #1054: no API key, whatever its scope, can confirm or compensate a connector write.
+#[tokio::test]
+async fn no_api_key_can_confirm_or_compensate_a_connector_write() {
+    let app = app(gate(Licence::Tier(Tier::Professional, None)));
+    let confirm = format!(
+        "/review/connectors/github/issues/{}/confirm",
+        uuid::Uuid::nil()
+    );
+    let compensate = "/review/connectors/github/issues/compensate".to_string();
+    for uri in [confirm, compensate] {
+        for key in [KEY, "connector-test-key", "admin-test-key"] {
+            let request = Request::builder()
+                .method(Method::POST)
+                .uri(&uri)
+                .header(header::AUTHORIZATION, format!("Bearer {key}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"idempotency_key":"k"}"#))
+                .unwrap();
+            assert_eq!(
+                app.clone().oneshot(request).await.unwrap().status(),
+                StatusCode::FORBIDDEN,
+                "{uri} with {key}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn connector_dry_run_requires_the_connector_scope() {
     let app = app(gate(Licence::Tier(Tier::Professional, None)));
