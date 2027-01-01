@@ -4029,10 +4029,48 @@
     },
     {
       "name": "depot.source_map",
-      "description": "Relocate browser findings to the template that produced them. Takes a source_root directory and findings carrying a CSS selector and/or the element's outerHTML, and returns a source_location (file, line, column, snippet) per mapped finding. Matching is a best-effort literal search — the browser reports the rendered DOM while the repository holds templates, so there is no exact inverse. Supports React JSX, Vue SFC, Angular and vanilla HTML. Findings that stay ambiguous are returned in `unmappable` with a reason instead of a guessed location; always check `confidence` and `matched_on` before editing.",
+      "description": "Relocate browser findings to the template that produced them. Takes a source_root directory, inline source_files ({path, content, framework?}, e.g. unsaved buffers; either or both) and findings carrying a CSS selector and/or the element's outerHTML, and returns a source_location (file, line, column, snippet) per mapped finding. Matching is a best-effort literal search — the browser reports the rendered DOM while the repository holds templates, so there is no exact inverse. Supports React JSX, Vue SFC, Angular and vanilla HTML. Findings that stay ambiguous are returned in `unmappable` with a reason instead of a guessed location; always check `confidence` and `matched_on` before editing.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$defs": {
+          "InlineSourceFile": {
+            "description": "One source file sent with the request instead of read from `source_root`.",
+            "type": "object",
+            "properties": {
+              "path": {
+                "description": "Relative path with `/` separators (no `..`). Never read from disk; it is\nonly reported back as `source_location.file`.",
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "framework": {
+                "description": "Framework of the file. Guessed from the extension of `path` when absent.",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SourceFlavorDto"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ]
+          },
+          "SourceFlavorDto": {
+            "type": "string",
+            "enum": [
+              "react_jsx",
+              "vue_sfc",
+              "angular",
+              "html"
+            ]
+          },
           "SourceMapFindingInput": {
             "type": "object",
             "properties": {
@@ -4064,8 +4102,20 @@
         "type": "object",
         "properties": {
           "source_root": {
-            "description": "Root directory of the project sources. The scan never leaves it.",
-            "type": "string"
+            "description": "Root directory of the project sources. The scan never leaves it.\nOptional when `source_files` is given.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "source_files": {
+            "description": "Sources supplied inline, e.g. an unsaved editor buffer. Used next to\n`source_root`, where a file with the same `path` replaces the one on disk.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/InlineSourceFile"
+            },
+            "default": []
           },
           "findings": {
             "type": "array",
@@ -4075,7 +4125,6 @@
           }
         },
         "required": [
-          "source_root",
           "findings"
         ]
       },
@@ -7085,6 +7134,44 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$defs": {
+          "InlineSourceFile": {
+            "description": "One source file sent with the request instead of read from `source_root`.",
+            "type": "object",
+            "properties": {
+              "path": {
+                "description": "Relative path with `/` separators (no `..`). Never read from disk; it is\nonly reported back as `source_location.file`.",
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "framework": {
+                "description": "Framework of the file. Guessed from the extension of `path` when absent.",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SourceFlavorDto"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ]
+          },
+          "SourceFlavorDto": {
+            "type": "string",
+            "enum": [
+              "react_jsx",
+              "vue_sfc",
+              "angular",
+              "html"
+            ]
+          },
           "SourceMapFindingInput": {
             "type": "object",
             "properties": {
@@ -7116,8 +7203,20 @@
         "type": "object",
         "properties": {
           "source_root": {
-            "description": "Root directory of the project sources. The scan never leaves it.",
-            "type": "string"
+            "description": "Root directory of the project sources. The scan never leaves it.\nOptional when `source_files` is given.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "source_files": {
+            "description": "Sources supplied inline, e.g. an unsaved editor buffer. Used next to\n`source_root`, where a file with the same `path` replaces the one on disk.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/InlineSourceFile"
+            },
+            "default": []
           },
           "findings": {
             "type": "array",
@@ -7127,7 +7226,6 @@
           }
         },
         "required": [
-          "source_root",
           "findings"
         ]
       },
