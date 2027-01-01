@@ -245,7 +245,16 @@ fn extract_json_array(text: &str) -> Option<&str> {
 /// Number of criteria to evaluate per batch LLM call.
 /// Default: 5 (balances prompt size vs. number of API calls).
 const BATCH_SIZE: usize = 5;
-const MAX_COMPLETIONS_PER_PAGE: usize = 10;
+/// Criteria in the RGAA 4.1.2 catalog; a test pins it to `RgaaCriteria::all()`.
+const CATALOG_CRITERIA: usize = 106;
+/// Model tiers [`batches_by_tier`] chunks apart.
+const MODEL_TIERS: usize = 2;
+/// Completions one page may spend. Each tier chunks on its own, so each adds at
+/// most one partial batch: a page holding the whole catalog needs at most
+/// `sum(ceil(n_tier / BATCH_SIZE)) <= (N + tiers * (BATCH_SIZE - 1)) / BATCH_SIZE`
+/// completions (22 for 106 criteria). The cap stays, at exactly that bound.
+const MAX_COMPLETIONS_PER_PAGE: usize =
+    (CATALOG_CRITERIA + MODEL_TIERS * (BATCH_SIZE - 1)) / BATCH_SIZE;
 const MAX_COMPLETIONS_PER_AUDIT: usize = 70;
 
 /// Shared completion counter for one multi-page audit.
@@ -264,7 +273,17 @@ impl AuditEstimateBudget {
     pub fn page(&self) -> PageEstimateBudget {
         PageEstimateBudget {
             page_calls: Arc::new(Mutex::new(0)),
+            page_cap: MAX_COMPLETIONS_PER_PAGE,
             audit_calls: Arc::clone(&self.0),
+        }
+    }
+
+    /// As [`Self::page`], with a lower per-page cap — to exercise the cap.
+    #[must_use]
+    pub fn page_with_cap(&self, page_cap: usize) -> PageEstimateBudget {
+        PageEstimateBudget {
+            page_cap,
+            ..self.page()
         }
     }
 }
@@ -273,13 +292,14 @@ impl AuditEstimateBudget {
 #[derive(Clone)]
 pub struct PageEstimateBudget {
     page_calls: Arc<Mutex<usize>>,
+    page_cap: usize,
     audit_calls: Arc<Mutex<usize>>,
 }
 
 impl PageEstimateBudget {
     fn try_reserve_completion(&self) -> bool {
         let mut page_calls = self.page_calls.lock().unwrap_or_else(|e| e.into_inner());
-        if *page_calls >= MAX_COMPLETIONS_PER_PAGE {
+        if *page_calls >= self.page_cap {
             return false;
         }
         let mut audit_calls = self.audit_calls.lock().unwrap_or_else(|e| e.into_inner());
@@ -393,7 +413,10 @@ impl RgaaAgent {
                     let prompt = PromptBuilder::build_automatic_from_rendered(&batch, &rendered, &prior_results);
                     self.rate_limiter.acquire(tier).await;
                     if !budget.try_reserve_completion() {
-                        let results = skipped_automatic_results(&batch, "budget exhausted");
+                        // Never a silent drop: each criterion comes back as a
+                        // skipped needs-review result, and the log names them.
+                        tracing::warn!(criteria = %ids, page_cap = budget.page_cap, audit_cap = MAX_COMPLETIONS_PER_AUDIT, "completion cap reached: criteria not sent to the model");
+                        let results = skipped_automatic_results(&batch, "completion cap reached: criterion not sent to the model");
                         return (results, CallMetrics::default(), true);
                     }
                     let (reply, metrics) = self.prompt_automatic_measured(tier, &prompt, &ids).await;
@@ -1117,9 +1140,9 @@ mod batch_tests {
     use super::*;
 
     #[test]
-    fn page_budget_allows_ten_completions_and_rejects_the_eleventh() {
+    fn page_budget_allows_its_cap_and_rejects_the_next_completion() {
         let page = AuditEstimateBudget::new().page();
-        for _ in 0..10 {
+        for _ in 0..MAX_COMPLETIONS_PER_PAGE {
             assert!(page.try_reserve_completion());
         }
         assert!(!page.try_reserve_completion());
@@ -1129,12 +1152,31 @@ mod batch_tests {
     fn audit_budget_allows_seventy_completions_across_pages() {
         let audit = AuditEstimateBudget::new();
         for _ in 0..7 {
-            let page = audit.page();
+            let page = audit.page_with_cap(10);
             for _ in 0..10 {
                 assert!(page.try_reserve_completion());
             }
         }
         assert!(!audit.page().try_reserve_completion());
+    }
+
+    #[test]
+    fn page_cap_covers_a_page_with_every_catalog_criterion() {
+        assert_eq!(CATALOG_CRITERIA, rgaa_core::RgaaCriteria::all().len());
+        let batches = batches_by_tier(rgaa_core::RgaaCriteria::all());
+        assert!(
+            batches.len() <= MAX_COMPLETIONS_PER_PAGE,
+            "{} batches > cap {MAX_COMPLETIONS_PER_PAGE}",
+            batches.len()
+        );
+        let sent: usize = batches.iter().map(|(batch, _)| batch.len()).sum();
+        assert_eq!(sent, CATALOG_CRITERIA);
+        // Worst case for any split between the two tiers.
+        for tactical in 0..=CATALOG_CRITERIA {
+            let needed =
+                tactical.div_ceil(BATCH_SIZE) + (CATALOG_CRITERIA - tactical).div_ceil(BATCH_SIZE);
+            assert!(needed <= MAX_COMPLETIONS_PER_PAGE, "split {tactical}");
+        }
     }
 
     #[test]
