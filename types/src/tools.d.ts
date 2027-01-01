@@ -64,6 +64,7 @@ export type RgaaToolName =
   | "dossier.creer"
   | "dossier.journal"
   | "dossier.lister"
+  | "dossier.lister_pieces"
   | "dossier.rattacher_audit"
   | "eaa.get_profile"
   | "eaa.get_requirement"
@@ -898,6 +899,13 @@ export type Dossier_ListerArguments = {
 };
 
 /**
+ * List the files provided to a dossier, every version, oldest first, with SHA-256, size, type, processing status and reason, provenance, description and the piece replaced, never the file content. A piece not analysed is never counted as verified. An unknown dossier is refused. Local storage only for now.
+ */
+export type Dossier_ListerPiecesArguments = {
+  "dossier_id": string;
+};
+
+/**
  * Attach a stored audit (`audit_id`) to a dossier as a snapshot, so a re-audit is a second snapshot of the same dossier. The audit itself is referenced, never copied or rewritten; attaching it twice changes nothing. An unknown dossier or audit is refused. Returns the dossier's snapshots. Local storage only for now.
  */
 export type Dossier_RattacherAuditArguments = {
@@ -1124,6 +1132,7 @@ export interface RgaaToolArguments {
   "dossier.creer": Dossier_CreerArguments;
   "dossier.journal": Dossier_JournalArguments;
   "dossier.lister": Dossier_ListerArguments;
+  "dossier.lister_pieces": Dossier_ListerPiecesArguments;
   "dossier.rattacher_audit": Dossier_RattacherAuditArguments;
   "eaa.get_profile": Eaa_GetProfileArguments;
   "eaa.get_requirement": Eaa_GetRequirementArguments;
