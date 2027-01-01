@@ -7703,10 +7703,10 @@ mod prescan_fill_tests {
             }],
             ..CrawlConfig::default()
         };
-        let findings = |page: &str, config: CrawlConfig| {
+        let findings = |page: &'static str, config: CrawlConfig| {
             let bridge = Arc::clone(&bridge);
-            let url = format!("http://127.0.0.1:{port}/{page}.html");
             async move {
+                let url = format!("http://127.0.0.1:{port}/{page}.html");
                 let json = run_axe_phase(bridge, &url, &HashMap::new(), &config)
                     .await
                     .unwrap_or_else(|error| panic!("{page} : phase axe en échec : {error}"));
