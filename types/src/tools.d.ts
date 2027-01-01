@@ -181,7 +181,7 @@ export type A11y_AuditUrlArguments = {
 };
 
 /**
- * Retrieve a previously run audit by the `audit_id` that `audit_url` returned with `stored: true`. Returns null when no audit with that ID is stored.
+ * Retrieve a previously run audit by the `audit_id` that `audit_url` returned with `stored: true`. Returns the status of every criterion (`pages[].criteria`, plus `site_criteria` for the set-of-pages criteria), or null when no audit with that ID is stored. Evidence per criterion stays in `analyze`.
  */
 export type A11y_GetAuditResultArguments = {
   "audit_id": string;
