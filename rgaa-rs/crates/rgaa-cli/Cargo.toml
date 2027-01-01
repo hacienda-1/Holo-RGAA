@@ -9,6 +9,7 @@ edition = "2021"
 default = ["plugin-echo", "plugin-contrast", "plugin-colorvision", "plugin-lang", "plugin-layout", "plugin-images", "plugin-text"]
 # Dev-only exploration hints. Not part of the audit path; never enabled by default.
 dev-explore = ["dep:rgaa-explore"]
+pdf-native = ["rgaa-report/pdf-native"]
 plugin-echo = ["rgaa-analysis/plugin-echo", "rgaa-mcp-http/plugin-echo", "rgaa-plugins/plugin-echo"]
 plugin-contrast = ["rgaa-analysis/plugin-contrast", "rgaa-mcp-http/plugin-contrast", "rgaa-plugins/plugin-contrast"]
 plugin-colorvision = ["rgaa-analysis/plugin-colorvision", "rgaa-mcp-http/plugin-colorvision", "rgaa-plugins/plugin-colorvision"]

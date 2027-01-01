@@ -122,7 +122,7 @@ pub fn run_paquet(args: &PaquetArgs) -> Result<i32, CliError> {
         )));
     }
     let genere_le = chrono::Utc::now().to_rfc3339();
-    let paquet = rgaa_report::assembler_paquet(&rgaa_report::EntreePaquet {
+    let entree = rgaa_report::EntreePaquet {
         bundle: &bundle,
         pack: &pack,
         service: &args.service,
@@ -132,13 +132,27 @@ pub fn run_paquet(args: &PaquetArgs) -> Result<i32, CliError> {
         plan_action_url: args.plan_action_url.as_deref(),
         brand: brand.as_ref(),
         genere_le: &genere_le,
-    })
-    .map_err(|error| CliError::execution(error.to_string()))?;
+    };
+    #[cfg(feature = "pdf-native")]
+    let (paquet, rapport_pdf) = {
+        let export = rgaa_report::assembler_paquet_avec_pdf(&entree)
+            .map_err(|error| CliError::execution(error.to_string()))?;
+        (export.paquet, Some(export.rapport_pdf))
+    };
+    #[cfg(not(feature = "pdf-native"))]
+    let (paquet, rapport_pdf): (rgaa_report::Paquet, Option<Vec<u8>>) = (
+        rgaa_report::assembler_paquet(&entree)
+            .map_err(|error| CliError::execution(error.to_string()))?,
+        None,
+    );
     let ecrire =
         |error: std::io::Error| CliError::execution(format!("écriture du paquet : {error}"));
     std::fs::create_dir_all(&args.dossier).map_err(ecrire)?;
     for fichier in &paquet.fichiers {
         std::fs::write(args.dossier.join(&fichier.nom), &fichier.contenu).map_err(ecrire)?;
+    }
+    if let Some(pdf) = rapport_pdf {
+        std::fs::write(args.dossier.join("rapport.pdf"), pdf).map_err(ecrire)?;
     }
     println!(
         "Paquet écrit dans {} (état : à publier ; déclaration : {})",
