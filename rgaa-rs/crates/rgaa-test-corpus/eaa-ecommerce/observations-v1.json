@@ -74,8 +74,8 @@
     {"id": "tagged-invoice", "artifact": "invoice-tagged.pdf", "technical_state": "synthetic_tagged_sample", "byte_length": 969, "fnv1a64": "6ab302d255fb8072", "tagged": true, "searchable_text": true},
     {"id": "untagged-invoice", "artifact": "invoice-untagged.pdf", "technical_state": "synthetic_untagged_sample", "byte_length": 752, "fnv1a64": "1a01ff1427bd573e", "tagged": false, "searchable_text": true},
     {"id": "scanned-invoice", "artifact": "invoice-scanned.pdf", "technical_state": "synthetic_image_only_sample", "byte_length": 990, "fnv1a64": "f2619f6f989f44b5", "tagged": false, "searchable_text": false},
-    {"id": "invalid-invoice", "artifact": "invoice-invalid.pdf", "technical_state": "synthetic_invalid_pdf", "expected_human_review": true},
-    {"id": "unsupported-invoice", "artifact": "invoice-unsupported.html", "technical_state": "synthetic_unsupported_format", "expected_human_review": true}
+    {"id": "invalid-invoice", "artifact": "invoice-invalid.pdf", "technical_state": "synthetic_invalid_pdf", "byte_length": 35, "fnv1a64": "09422e3dd2c71ef4", "expected_human_review": true},
+    {"id": "unsupported-invoice", "artifact": "invoice-unsupported.html", "technical_state": "synthetic_unsupported_format", "byte_length": 70, "fnv1a64": "4f15747c0d917154", "expected_human_review": true}
   ],
   "claims": {
     "legal_applicability": "not_assessed",
