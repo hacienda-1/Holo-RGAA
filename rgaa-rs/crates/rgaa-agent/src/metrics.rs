@@ -225,14 +225,21 @@ pub async fn measured_prompt_with_metrics(
     criteria: &str,
 ) -> (Result<String, Box<PromptError>>, CallMetrics) {
     let started = Instant::now();
-    match agent.prompt(prompt).await {
+    let span = criterion_span(criteria, tier);
+    match agent.prompt(prompt).run().instrument(span.clone()).await {
         Ok(response) => {
             let metrics = CallMetrics::from_response(&response, started.elapsed());
+            metrics.record_on(&span);
             metrics.emit_ok(criteria, tier);
             (Ok(response.output()), metrics)
         }
         Err(e) => {
             let elapsed = started.elapsed();
+            span.record("rgaa.outcome", "error");
+            span.record(
+                "rgaa.latency_ms",
+                u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+            );
             emit_error(criteria, tier, elapsed);
             let metrics = CallMetrics::from_parts(0, 0, 0, 0, 0, elapsed);
             (Err(Box::new(e)), metrics)
@@ -349,6 +356,22 @@ mod tests {
         assert_eq!(get("rgaa.latency_ms"), Some("250"));
         // Only identifiers and counts: no prompt, reply or usage double count.
         assert!(got.iter().all(|(n, _)| n.starts_with("rgaa.")), "{got:?}");
+    }
+
+    #[test]
+    fn criterion_span_records_error_outcome_and_latency() {
+        use tracing_subscriber::layer::SubscriberExt;
+        let fields = Fields::default();
+        let subscriber = tracing_subscriber::registry().with(fields.clone());
+        tracing::subscriber::with_default(subscriber, || {
+            let span = criterion_span("1.1", "tactical");
+            span.record("rgaa.outcome", "error");
+            span.record("rgaa.latency_ms", 250_u64);
+        });
+        let got = fields.0.lock().unwrap().clone();
+        let get = |k: &str| got.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("rgaa.outcome"), Some("\"error\""));
+        assert_eq!(get("rgaa.latency_ms"), Some("250"));
     }
 
     #[test]
