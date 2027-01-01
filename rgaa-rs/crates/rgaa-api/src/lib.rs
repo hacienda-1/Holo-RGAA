@@ -628,10 +628,11 @@ mod cors_tests {
 
     #[test]
     fn browser_batch_ceiling_fits_under_the_request_timeout() {
-        assert!(
-            rgaa_obscura::BATCH_SCRAPE_TIMEOUT.as_secs() < MAX_REQUEST_TIMEOUT_SECS,
-            "a batch scrape must fail on its own before the HTTP request is cut"
-        );
+        // Defaults only: an operator lowering RGAA_API_REQUEST_TIMEOUT_SECS below
+        // the batch ceiling is a deployment choice this test cannot see.
+        let batch = rgaa_obscura::BATCH_SCRAPE_TIMEOUT.as_secs();
+        assert!(batch < request_timeout_secs(None));
+        assert!(batch < MAX_REQUEST_TIMEOUT_SECS);
     }
 
     #[test]
