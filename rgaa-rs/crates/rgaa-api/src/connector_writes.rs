@@ -932,6 +932,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_expired_dry_run_cannot_be_confirmed() {
+        let github = Arc::new(FakeGitHub::default());
+        let service = GitHubIssueWrites::new(Arc::new(FakeJournal::default()), github.clone());
+        let org_id = Uuid::new_v4();
+        let past = Utc::now() - chrono::Duration::minutes(16);
+        let plan = service
+            .dry_run(org_id, vec![issue_write("expired")], past)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            service
+                .confirm(&reviewer(org_id), plan.id, Utc::now())
+                .await,
+            Err(WriteError::InvalidDryRun)
+        );
+        assert!(github.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn compensation_needs_an_applied_write_of_the_same_tenant() {
+        let github = Arc::new(FakeGitHub::default());
+        let service = GitHubIssueWrites::new(Arc::new(FakeJournal::default()), github);
+        let org_id = Uuid::new_v4();
+        let actor = reviewer(org_id);
+        assert_eq!(
+            service.compensate(&actor, "never-written").await,
+            Err(WriteError::InvalidDryRun)
+        );
+
+        confirmed(&service, &actor, "tenant-key").await;
+        assert_eq!(
+            service
+                .compensate(&reviewer(Uuid::new_v4()), "tenant-key")
+                .await,
+            Err(WriteError::InvalidDryRun)
+        );
+    }
+
+    #[tokio::test]
     async fn a_foreign_account_cannot_be_added_to_a_dry_run() {
         let service = GitHubIssueWrites::new(
             Arc::new(FakeJournal::default()),
