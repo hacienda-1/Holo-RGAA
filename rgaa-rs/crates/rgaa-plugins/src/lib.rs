@@ -132,7 +132,7 @@ mod tests {
         let ids: Vec<&str> = registry.iter().map(|plugin| plugin.id()).collect();
         assert!(ids.contains(&"images"), "{ids:?}");
         let images = registry.get("images").expect("images plugin");
-        assert!(images.tests().contains(&"1.3.1"));
+        assert!(images.tests().iter().any(|test| test.id() == "1.3.1"));
         assert_eq!(images.models().len(), 12);
     }
 
@@ -143,8 +143,8 @@ mod tests {
         let ids: Vec<&str> = registry.iter().map(|plugin| plugin.id()).collect();
         assert!(ids.contains(&"media"), "{ids:?}");
         let media = registry.get("media").expect("media plugin");
-        assert!(media.tests().contains(&"4.2"));
-        assert!(media.tests().contains(&"4.10"));
+        assert!(media.tests().iter().any(|test| test.id() == "4.2"));
+        assert!(media.tests().iter().any(|test| test.id() == "4.10"));
         let names: Vec<&str> = media.models().iter().map(|model| model.nom).collect();
         assert_eq!(names, vec!["silero_vad.onnx", "ggml-small.bin"]);
         assert!(media.models().iter().all(|model| model.licence == "MIT"));
@@ -178,7 +178,10 @@ mod tests {
         assert!(ids.contains(&"text"), "{ids:?}");
         let text = registry.get("text").expect("text plugin");
         for test in ["6.1.1", "8.6.1", "11.13.1", "12.3.1", "13.4.1"] {
-            assert!(text.tests().contains(&test), "test manquant : {test}");
+            assert!(
+                text.tests().iter().any(|t| t.id() == test),
+                "test manquant : {test}"
+            );
         }
         let mut sorted = ids.clone();
         sorted.sort_unstable();

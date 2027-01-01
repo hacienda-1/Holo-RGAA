@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 # Plugins sans modèle à télécharger par défaut (P-00 §3).
 [features]
-default = ["plugin-echo", "plugin-contrast", "plugin-colorvision", "plugin-lang", "plugin-layout"]
+default = ["plugin-echo", "plugin-contrast", "plugin-colorvision", "plugin-lang", "plugin-layout", "plugin-images", "plugin-text"]
 plugin-echo = ["rgaa-orchestrator/plugin-echo"]
 plugin-contrast = ["rgaa-orchestrator/plugin-contrast"]
 plugin-colorvision = ["rgaa-orchestrator/plugin-colorvision"]
@@ -39,7 +39,7 @@ indexmap = { workspace = true }
 reqwest-egress = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls"] }
 rgaa-seo = { path = "../rgaa-seo" }
 rgaa-storage = { path = "../rgaa-storage" }
-rgaa-orchestrator = { path = "../rgaa-orchestrator" }
+rgaa-orchestrator = { path = "../rgaa-orchestrator", default-features = false }
 rgaa-audit-lisibilite-ia = { path = "../rgaa-audit-lisibilite-ia" }
 rgaa-license = { path = "../rgaa-license", features = ["axum"] }
 rgaa-remediation = { path = "../rgaa-remediation" }

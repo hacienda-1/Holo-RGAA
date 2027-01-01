@@ -5,7 +5,6 @@ name = "rgaa-orchestrator"
 version = "0.1.0"
 edition = "2021"
 
-# Plugins d'analyse P-00 : aucun par défaut ; le binaire (cli, api) les choisit.
 [features]
 default = []
 plugin-echo = ["rgaa-plugins/plugin-echo"]

@@ -3333,6 +3333,38 @@ impl ObscuraBridge {
         Ok(page)
     }
 
+    /// Captures an observed page and evaluates one read-only evidence script in the same visit.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when navigation, page analysis, or the CDP capture fails.
+    pub async fn capture_observed_page_with_evidence(
+        &self,
+        url: &str,
+        observation: Option<Duration>,
+        script: &str,
+    ) -> Result<(AnalysisPageCapture, Option<serde_json::Value>), ObscuraError> {
+        AnalyzeRequest {
+            url: url.to_owned(),
+            config: AnalyzeConfig::default(),
+        }
+        .validate_supported()?;
+        let mut analysis = Err(ObscuraError::PolicyDenied("analysis host denied".into()));
+        let capture = self
+            .capture_page(
+                url,
+                Some(&public_capture_host),
+                Some(script),
+                true,
+                Some((&mut analysis, observation)),
+            )
+            .await
+            .map_err(ObscuraError::CdpTransport)?;
+        let mut page = analysis?;
+        page.network = capture.avant;
+        Ok((page, capture.resultat))
+    }
+
     async fn observe_frames(
         ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>,
         session_id: &str,
