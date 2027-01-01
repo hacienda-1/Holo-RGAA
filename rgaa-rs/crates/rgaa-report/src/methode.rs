@@ -68,8 +68,9 @@ fn relecture_validee(c: &CriterionResult) -> Option<&rgaa_core::ReviewEvent> {
         .flatten()
 }
 
-/// (relu par au moins deux auteurs distincts, nombre de contestations) pour un résultat : une
-/// contestation est un événement d'un autre auteur que le précédent, avec un autre statut.
+/// (relu par au moins deux auteurs distincts, nombre de changements de statut) pour un résultat :
+/// un changement de statut est un événement d'un autre auteur que le précédent, avec un autre
+/// statut. Ce n'est pas une contestation signée : le bundle ne porte pas ce lien.
 fn seconde_relecture(evenements: &[rgaa_core::ReviewEvent]) -> (bool, usize) {
     let auteur = |e: &rgaa_core::ReviewEvent| e.author.trim().to_lowercase();
     let contestations = evenements
@@ -254,7 +255,7 @@ pub fn lignes_methode(bundle: &AuditBundle) -> Vec<String> {
     }
 
     // Seconde relecture facultative (#447) : mentionnée quand elle a eu lieu, sans rien effacer.
-    let (secondes, contestations) = criteres
+    let (secondes, divergences) = criteres
         .iter()
         .filter(|c| relecture_validee(c).is_some())
         .map(|c| seconde_relecture(&c.review_events))
@@ -264,7 +265,7 @@ pub fn lignes_methode(bundle: &AuditBundle) -> Vec<String> {
     if secondes > 0 {
         lignes.push(format!(
             "Seconde relecture par un autre relecteur sur {secondes} résultat(s), dont \
-             {contestations} contestation(s) d'une décision précédente ; toutes les décisions \
+             {divergences} avec un statut différent de la décision précédente ; toutes les décisions \
              restent consultables dans le détail des critères."
         ));
     }
@@ -488,7 +489,7 @@ mod tests {
     }
 
     #[test]
-    fn une_seconde_relecture_et_sa_contestation_sont_mentionnees() {
+    fn une_seconde_relecture_et_son_changement_de_statut_sont_mentionnes() {
         let mut contestee = critere("axe-core", CriterionStatus::Pass);
         let mut seconde = relecture("Alex");
         seconde.status = CriterionStatus::Fail;
@@ -500,7 +501,7 @@ mod tests {
 
         let texte = rendu(&bundle(vec![contestee, confirmee, seul]));
         assert!(
-            texte.contains("Seconde relecture par un autre relecteur sur 2 résultat(s), dont 1 contestation(s)"),
+            texte.contains("Seconde relecture par un autre relecteur sur 2 résultat(s), dont 1 avec un statut différent"),
             "{texte}"
         );
         let texte = rendu(&bundle(vec![{
