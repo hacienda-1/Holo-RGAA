@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tracing::{error, info, warn};
 
-pub(crate) const MAX_RETRIES: u32 = 3;
+/// Décision du propriétaire sur #38 : 2 essais au plus (1 essai + 1 retry).
+pub(crate) const MAX_ATTEMPTS: u32 = 2;
 const INITIAL_BACKOFF_MS: u64 = 500;
 const CIRCUIT_BREAKER_THRESHOLD: u32 = 5;
 
@@ -244,8 +245,9 @@ impl ChatTransport {
         ])
     }
 
-    /// Sends the messages as a chat completion, retrying with exponential backoff
-    /// on HTTP 429 and network errors, up to [`MAX_RETRIES`].
+    /// Sends the messages as a chat completion, at most [`MAX_ATTEMPTS`] times.
+    /// Network errors, 429 and 5xx are retried with exponential backoff; any
+    /// other 4xx (including 408) is a hard failure and is never retried.
     pub(crate) async fn complete(
         &self,
         messages: Vec<ChatMessage>,
@@ -300,7 +302,7 @@ impl ChatTransport {
         };
         let mut consecutive_failures = 0u32;
 
-        for attempt in 1..=MAX_RETRIES {
+        for attempt in 1..=MAX_ATTEMPTS {
             if consecutive_failures >= CIRCUIT_BREAKER_THRESHOLD {
                 warn!(
                     backend = label,
@@ -314,7 +316,7 @@ impl ChatTransport {
                 });
             }
 
-            info!(backend = label, model = %self.model, attempt, max_retries = MAX_RETRIES, "Calling LLM backend");
+            info!(backend = label, model = %self.model, attempt, max_attempts = MAX_ATTEMPTS, "Calling LLM backend");
 
             let mut req = self
                 .http_client
@@ -375,7 +377,9 @@ impl ChatTransport {
                             retry_after,
                             "Rate limited, backing off"
                         );
-                        tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
+                        if attempt < MAX_ATTEMPTS {
+                            tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
+                        }
                         last_error = RgaaError::RateLimited { retry_after };
                         consecutive_failures += 1;
                     } else {
@@ -385,6 +389,10 @@ impl ChatTransport {
                             message: format!("{label}: API error {}: {body}", status.as_u16()),
                             code: Some(status.as_u16().to_string()),
                         };
+                        // 429 is handled above; every other 4xx is the caller's fault.
+                        if status.is_client_error() {
+                            return Err(last_error);
+                        }
                         consecutive_failures += 1;
                     }
                 }
@@ -395,7 +403,7 @@ impl ChatTransport {
                         code: Some("REQUEST_ERROR".to_string()),
                     };
                     consecutive_failures += 1;
-                    if attempt < MAX_RETRIES {
+                    if attempt < MAX_ATTEMPTS {
                         let backoff = INITIAL_BACKOFF_MS * 2u64.pow(attempt - 1);
                         tokio::time::sleep(Duration::from_millis(backoff + jitter_for(backoff)))
                             .await;
@@ -515,6 +523,34 @@ fn jitter_for(backoff: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::test_util::spawn_mock_server_with_status;
+    use crate::HoloClient;
+
+    async fn hits_for(status: u16) -> usize {
+        let server = spawn_mock_server_with_status(status, "{}");
+        let client = HoloClient::new("k".to_string())
+            .unwrap()
+            .with_base_url(server.url());
+        assert!(crate::LlmBackend::evaluate(&client, "p").await.is_err());
+        server.hits()
+    }
+
+    /// #38 : un 4xx (hors 429) est un échec dur, jamais rejoué.
+    #[tokio::test]
+    async fn client_errors_are_not_retried() {
+        for status in [400, 401, 403, 404, 408] {
+            assert_eq!(hits_for(status).await, 1, "HTTP {status}");
+        }
+    }
+
+    /// #38 : 429 et 5xx restent retentables, mais à 2 essais au plus.
+    #[tokio::test]
+    async fn retryable_statuses_stop_after_two_attempts() {
+        for status in [429, 500, 503] {
+            assert_eq!(hits_for(status).await, 2, "HTTP {status}");
+        }
+    }
 
     #[test]
     fn extract_json_direct() {

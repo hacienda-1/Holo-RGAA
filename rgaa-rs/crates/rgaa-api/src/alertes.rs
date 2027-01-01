@@ -24,7 +24,7 @@ pub const CONTROLE_REGRESSION: &str = "veille.regression";
 /// F-VEI-4 : « certificat < 30 jours ».
 pub const PREAVIS_CERTIFICAT_JOURS: i64 = 30;
 
-const ESSAIS_MAX: u32 = 3;
+const ESSAIS_MAX: u32 = 2;
 const DELAI: Duration = Duration::from_secs(10);
 const ILLISIBLE: &str = "(illisible)";
 
@@ -256,7 +256,7 @@ pub struct LivraisonAlertes;
 
 impl LivraisonAlertes {
     /// Poste `{"alertes": [...]}`, signé comme les webhooks de lot (`docs/batch-webhooks.md`).
-    /// Au plus trois essais ; liste vide : aucun envoi.
+    /// Au plus deux essais (décision #38) ; liste vide : aucun envoi.
     pub async fn envoyer(
         url: &str,
         secret: &[u8],
@@ -623,8 +623,8 @@ mod tests {
     #[tokio::test]
     async fn reessais_bornes() {
         for (statut, attendus) in [
-            (StatusCode::SERVICE_UNAVAILABLE, 3),
-            (StatusCode::TOO_MANY_REQUESTS, 3),
+            (StatusCode::SERVICE_UNAVAILABLE, 2),
+            (StatusCode::TOO_MANY_REQUESTS, 2),
             (StatusCode::BAD_REQUEST, 1),
             (StatusCode::FOUND, 1),
         ] {
