@@ -1038,6 +1038,42 @@
                 "items": {
                   "$ref": "#/$defs/Reference"
                 }
+              },
+              "rule_name": {
+                "description": "Human-readable title of `rule`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "end_line": {
+                "description": "1-based line on which the opening tag ends (`line` when it is on one).",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint",
+                "minimum": 0
+              },
+              "confidence": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Confidence"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "suggested_fix": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SuggestedFix"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -1092,6 +1128,11 @@
                 "const": "warning"
               },
               {
+                "description": "Reported as advice only; counted in `LintReport::info_count`.",
+                "type": "string",
+                "const": "info"
+              },
+              {
                 "description": "Not evaluated at all.",
                 "type": "string",
                 "const": "off"
@@ -1140,6 +1181,49 @@
               "framework",
               "id"
             ]
+          },
+          "Confidence": {
+            "description": "How sure the linter is that a finding is a real defect.",
+            "oneOf": [
+              {
+                "description": "The defect is provable from the text of the file (every rule today:\nthey stand down whenever the scanner cannot decide).",
+                "type": "string",
+                "const": "high"
+              }
+            ]
+          },
+          "SuggestedFix": {
+            "description": "A machine-readable edit, next to the prose in [`FixHint`].",
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/$defs/SuggestedFixKind"
+              },
+              "attribute": {
+                "type": "string"
+              },
+              "value": {
+                "description": "Absent when only the author can supply it: a value chosen for them\n(`alt=\"\"`) would silently declare an informative image decorative.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "attribute"
+            ]
+          },
+          "SuggestedFixKind": {
+            "description": "The kind of edit a [`SuggestedFix`] describes.",
+            "oneOf": [
+              {
+                "description": "Add an attribute to the opening tag.",
+                "type": "string",
+                "const": "insert_attribute"
+              }
+            ]
           }
         },
         "required": [
@@ -1150,6 +1234,7 @@
           "findings",
           "error_count",
           "warning_count",
+          "info_count",
           "duration_us"
         ],
         "type": "object",
@@ -1188,6 +1273,13 @@
             "type": "integer",
             "format": "uint",
             "minimum": 0
+          },
+          "info_count": {
+            "description": "Findings whose severity is `info`.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 0
           },
           "duration_us": {
             "description": "Wall-clock microseconds for the whole run.",
@@ -4029,10 +4121,48 @@
     },
     {
       "name": "depot.source_map",
-      "description": "Relocate browser findings to the template that produced them. Takes a source_root directory and findings carrying a CSS selector and/or the element's outerHTML, and returns a source_location (file, line, column, snippet) per mapped finding. Matching is a best-effort literal search — the browser reports the rendered DOM while the repository holds templates, so there is no exact inverse. Supports React JSX, Vue SFC, Angular and vanilla HTML. Findings that stay ambiguous are returned in `unmappable` with a reason instead of a guessed location; always check `confidence` and `matched_on` before editing.",
+      "description": "Relocate browser findings to the template that produced them. Takes a source_root directory, inline source_files ({path, content, framework?}, e.g. unsaved buffers; either or both) and findings carrying a CSS selector and/or the element's outerHTML, and returns a source_location (file, line, column, snippet) per mapped finding. Matching is a best-effort literal search — the browser reports the rendered DOM while the repository holds templates, so there is no exact inverse. Supports React JSX, Vue SFC, Angular and vanilla HTML. Findings that stay ambiguous are returned in `unmappable` with a reason instead of a guessed location; always check `confidence` and `matched_on` before editing.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$defs": {
+          "InlineSourceFile": {
+            "description": "One source file sent with the request instead of read from `source_root`.",
+            "type": "object",
+            "properties": {
+              "path": {
+                "description": "Relative path with `/` separators (no `..`). Never read from disk; it is\nonly reported back as `source_location.file`.",
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "framework": {
+                "description": "Framework of the file. Guessed from the extension of `path` when absent.",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SourceFlavorDto"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ]
+          },
+          "SourceFlavorDto": {
+            "type": "string",
+            "enum": [
+              "react_jsx",
+              "vue_sfc",
+              "angular",
+              "html"
+            ]
+          },
           "SourceMapFindingInput": {
             "type": "object",
             "properties": {
@@ -4064,8 +4194,20 @@
         "type": "object",
         "properties": {
           "source_root": {
-            "description": "Root directory of the project sources. The scan never leaves it.",
-            "type": "string"
+            "description": "Root directory of the project sources. The scan never leaves it.\nOptional when `source_files` is given.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "source_files": {
+            "description": "Sources supplied inline, e.g. an unsaved editor buffer. Used next to\n`source_root`, where a file with the same `path` replaces the one on disk.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/InlineSourceFile"
+            },
+            "default": []
           },
           "findings": {
             "type": "array",
@@ -4075,7 +4217,6 @@
           }
         },
         "required": [
-          "source_root",
           "findings"
         ]
       },
@@ -6116,6 +6257,42 @@
                 "items": {
                   "$ref": "#/$defs/Reference"
                 }
+              },
+              "rule_name": {
+                "description": "Human-readable title of `rule`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "end_line": {
+                "description": "1-based line on which the opening tag ends (`line` when it is on one).",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint",
+                "minimum": 0
+              },
+              "confidence": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Confidence"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "suggested_fix": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SuggestedFix"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -6170,6 +6347,11 @@
                 "const": "warning"
               },
               {
+                "description": "Reported as advice only; counted in `LintReport::info_count`.",
+                "type": "string",
+                "const": "info"
+              },
+              {
                 "description": "Not evaluated at all.",
                 "type": "string",
                 "const": "off"
@@ -6218,6 +6400,49 @@
               "framework",
               "id"
             ]
+          },
+          "Confidence": {
+            "description": "How sure the linter is that a finding is a real defect.",
+            "oneOf": [
+              {
+                "description": "The defect is provable from the text of the file (every rule today:\nthey stand down whenever the scanner cannot decide).",
+                "type": "string",
+                "const": "high"
+              }
+            ]
+          },
+          "SuggestedFix": {
+            "description": "A machine-readable edit, next to the prose in [`FixHint`].",
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/$defs/SuggestedFixKind"
+              },
+              "attribute": {
+                "type": "string"
+              },
+              "value": {
+                "description": "Absent when only the author can supply it: a value chosen for them\n(`alt=\"\"`) would silently declare an informative image decorative.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "attribute"
+            ]
+          },
+          "SuggestedFixKind": {
+            "description": "The kind of edit a [`SuggestedFix`] describes.",
+            "oneOf": [
+              {
+                "description": "Add an attribute to the opening tag.",
+                "type": "string",
+                "const": "insert_attribute"
+              }
+            ]
           }
         },
         "required": [
@@ -6228,6 +6453,7 @@
           "findings",
           "error_count",
           "warning_count",
+          "info_count",
           "duration_us"
         ],
         "type": "object",
@@ -6266,6 +6492,13 @@
             "type": "integer",
             "format": "uint",
             "minimum": 0
+          },
+          "info_count": {
+            "description": "Findings whose severity is `info`.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 0
           },
           "duration_us": {
             "description": "Wall-clock microseconds for the whole run.",
@@ -7085,6 +7318,44 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$defs": {
+          "InlineSourceFile": {
+            "description": "One source file sent with the request instead of read from `source_root`.",
+            "type": "object",
+            "properties": {
+              "path": {
+                "description": "Relative path with `/` separators (no `..`). Never read from disk; it is\nonly reported back as `source_location.file`.",
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "framework": {
+                "description": "Framework of the file. Guessed from the extension of `path` when absent.",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SourceFlavorDto"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ]
+          },
+          "SourceFlavorDto": {
+            "type": "string",
+            "enum": [
+              "react_jsx",
+              "vue_sfc",
+              "angular",
+              "html"
+            ]
+          },
           "SourceMapFindingInput": {
             "type": "object",
             "properties": {
@@ -7116,8 +7387,20 @@
         "type": "object",
         "properties": {
           "source_root": {
-            "description": "Root directory of the project sources. The scan never leaves it.",
-            "type": "string"
+            "description": "Root directory of the project sources. The scan never leaves it.\nOptional when `source_files` is given.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "source_files": {
+            "description": "Sources supplied inline, e.g. an unsaved editor buffer. Used next to\n`source_root`, where a file with the same `path` replaces the one on disk.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/InlineSourceFile"
+            },
+            "default": []
           },
           "findings": {
             "type": "array",
@@ -7127,7 +7410,6 @@
           }
         },
         "required": [
-          "source_root",
           "findings"
         ]
       },

@@ -292,7 +292,8 @@ async fn source_map_license_refusal_names_the_tool_and_feature() {
     let server = server(free_gate(false));
     let error = server
         .source_map(Parameters(rgaa_mcp::SourceMapRequest {
-            source_root: ".".into(),
+            source_root: Some(".".into()),
+            source_files: vec![],
             findings: vec![],
         }))
         .await
