@@ -42,6 +42,30 @@ fn tier_for(criterion_id: &str) -> ModelTier {
     }
 }
 
+fn batches_by_tier(criteria: &[Criterion]) -> Vec<(Vec<Criterion>, ModelTier)> {
+    let (tactical, reasoning): (Vec<_>, Vec<_>) = criteria
+        .iter()
+        .cloned()
+        .partition(|criterion| tier_for(criterion.id) == ModelTier::Tactical);
+    let mut tactical = tactical.chunks(BATCH_SIZE);
+    let mut reasoning = reasoning.chunks(BATCH_SIZE);
+    let mut batches = Vec::new();
+    loop {
+        match (tactical.next(), reasoning.next()) {
+            (None, None) => break,
+            (tactical, reasoning) => {
+                if let Some(batch) = tactical {
+                    batches.push((batch.to_vec(), ModelTier::Tactical));
+                }
+                if let Some(batch) = reasoning {
+                    batches.push((batch.to_vec(), ModelTier::Reasoning));
+                }
+            }
+        }
+    }
+    batches
+}
+
 fn failed_batch(results: &HashMap<String, CriterionResult>) -> bool {
     results
         .values()
@@ -350,12 +374,9 @@ impl RgaaAgent {
         use futures::stream::{self, StreamExt};
         let rendered = Arc::new(PromptBuilder::render_context(page_context));
         let prior_results = Arc::new(prior_results.to_vec());
-        let batches: Vec<Vec<Criterion>> = criteria
-            .chunks(BATCH_SIZE)
-            .map(<[Criterion]>::to_vec)
-            .collect();
+        let batches = batches_by_tier(criteria);
         let outcome = stream::iter(batches)
-            .map(|batch| {
+            .map(|(batch, tier)| {
                 let rendered = Arc::clone(&rendered);
                 let prior_results = Arc::clone(&prior_results);
                 let budget = budget.clone();
@@ -365,11 +386,6 @@ impl RgaaAgent {
                         .map(|criterion| criterion.id)
                         .collect::<Vec<_>>()
                         .join(",");
-                    let tier = if batch.iter().any(|criterion| matches!(tier_for(criterion.id), ModelTier::Reasoning)) {
-                        ModelTier::Reasoning
-                    } else {
-                        ModelTier::Tactical
-                    };
                     if self.breaker_open() {
                         let results = skipped_automatic_results(&batch, "automatic estimate circuit breaker is open");
                         return (results, CallMetrics::default(), true);
@@ -1243,6 +1259,39 @@ mod batch_tests {
             .collect();
         assert!(by_id.contains_key("1.1"));
         assert!(!by_id.contains_key("3.1"));
+    }
+
+    #[test]
+    fn automatic_batches_separate_tiers_and_keep_all_criteria() {
+        let criteria: Vec<_> = ["1.1", "3.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.8"]
+            .iter()
+            .map(|id| {
+                rgaa_core::RgaaCriteria::find(id)
+                    .expect("catalog criterion")
+                    .clone()
+            })
+            .collect();
+        let batches = batches_by_tier(&criteria);
+        let ids: Vec<_> = batches
+            .iter()
+            .map(|(batch, tier)| {
+                (
+                    *tier,
+                    batch
+                        .iter()
+                        .map(|criterion| criterion.id)
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                (ModelTier::Tactical, vec!["1.1", "1.2", "1.4", "1.5", "1.6"]),
+                (ModelTier::Reasoning, vec!["3.1", "1.3"]),
+                (ModelTier::Tactical, vec!["1.8"]),
+            ]
+        );
     }
 
     #[test]
