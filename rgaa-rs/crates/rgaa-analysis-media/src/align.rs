@@ -147,32 +147,43 @@ pub(super) fn missing_passages_and_segments(
         .iter()
         .flat_map(|cue| normalize(&cue.text))
         .collect();
-    let mut groups: Vec<(f64, f64, String)> = Vec::new();
-    let mut missing_segments = Vec::with_capacity(reference.len());
-    for segment in reference {
+    let mut groups: Vec<(f64, f64, String, Vec<usize>)> = Vec::new();
+    for (index, segment) in reference.iter().enumerate() {
         let words = normalize(&segment.text);
         if coverage(&words, &covered_words) >= 0.5 {
-            missing_segments.push(false);
             continue;
         }
-        missing_segments.push(true);
         if let Some(last) = groups.last_mut() {
             if segment.start_s - last.1 <= min_window_s {
                 last.1 = last.1.max(segment.end_s);
                 last.2.push(' ');
                 last.2.push_str(&segment.text);
+                last.3.push(index);
                 continue;
             }
         }
-        groups.push((segment.start_s, segment.end_s, segment.text.clone()));
+        groups.push((
+            segment.start_s,
+            segment.end_s,
+            segment.text.clone(),
+            vec![index],
+        ));
     }
+    let mut missing_segments = vec![false; reference.len()];
     let passages = groups
         .into_iter()
-        .filter(|(start, end, _)| end - start > min_window_s)
-        .map(|(debut_s, fin_s, extrait)| Passage {
-            debut_s,
-            fin_s,
-            extrait,
+        .filter_map(|(debut_s, fin_s, extrait, indices)| {
+            if fin_s - debut_s <= min_window_s {
+                return None;
+            }
+            for index in indices {
+                missing_segments[index] = true;
+            }
+            Some(Passage {
+                debut_s,
+                fin_s,
+                extrait,
+            })
         })
         .collect();
     (passages, missing_segments)
@@ -347,6 +358,11 @@ mod tests {
                 end_s: 21.0,
                 text: "autre phrase absente cinq".to_owned(),
             },
+            TimedText {
+                start_s: 30.0,
+                end_s: 32.0,
+                text: "phrase brève absente".to_owned(),
+            },
         ];
         let covered = vec![TimedText {
             start_s: 9.0,
@@ -355,7 +371,7 @@ mod tests {
         }];
 
         let (passages, missing) = missing_passages_and_segments(&reference, &covered, 5.0);
-        assert_eq!(missing, [true, false, true]);
+        assert_eq!(missing, [true, false, true, false]);
         assert_eq!(passages.len(), 1);
         assert!(!passages[0].extrait.contains("segment couvert"));
     }

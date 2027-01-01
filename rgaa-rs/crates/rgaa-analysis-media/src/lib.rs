@@ -274,7 +274,7 @@ async fn analyse_media(
         preuves[0]
             .artefacts
             .push(transcription_artefact(&reference));
-        if !fournie.is_empty() {
+        if has_transcript_text(&fournie) {
             preuves[0].artefacts.push(transcription_diff_artefact(
                 &reference,
                 &fournie,
@@ -457,6 +457,12 @@ fn html_escape(text: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
+}
+
+fn has_transcript_text(segments: &[align::TimedText]) -> bool {
+    segments
+        .iter()
+        .any(|segment| !segment.text.trim().is_empty())
 }
 
 fn to_value<T: serde::Serialize>(value: &T) -> Result<Value> {
@@ -799,6 +805,30 @@ mod tests {
         assert!(!html.contains("<mark><script>"));
         assert!(html.contains("Transcription fournie"));
         assert_eq!(artefact.sha256, sha256_hex(html.as_bytes()));
+    }
+
+    #[test]
+    fn empty_transcription_text_does_not_create_a_diff() {
+        let segments = vec![
+            align::TimedText {
+                start_s: 0.0,
+                end_s: 1.0,
+                text: String::new(),
+            },
+            align::TimedText {
+                start_s: 1.0,
+                end_s: 2.0,
+                text: "  \n\t".to_owned(),
+            },
+        ];
+        assert!(!has_transcript_text(&segments));
+
+        let valid = [align::TimedText {
+            start_s: 0.0,
+            end_s: 1.0,
+            text: "texte fourni".to_owned(),
+        }];
+        assert!(has_transcript_text(&valid));
     }
 
     #[tokio::test]
