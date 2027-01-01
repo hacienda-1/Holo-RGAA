@@ -135,6 +135,9 @@ pub struct SourceLocationDto {
     pub line: u32,
     pub column: u32,
     pub snippet: String,
+    /// Fingerprint of the whole source file, the value a `remediate` anchor
+    /// carries as `source_hash`. A different value later means the file changed.
+    pub source_hash: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -240,6 +243,8 @@ fn flavor_for(name: &str) -> Option<SourceFlavor> {
 struct SourceFile {
     relative: String,
     flavor: SourceFlavor,
+    /// `rgaa_remediation::source_hash` of the text as read, before the split.
+    source_hash: String,
     /// Split once, at collection time. `find_candidates` runs per literal per
     /// finding, so re-splitting there made the cost
     /// `files x lines x literals x findings` for no benefit.
@@ -452,6 +457,7 @@ fn collect_sources(root: Dir) -> SourceTree {
                     files.push(SourceFile {
                         relative: shown(&path),
                         flavor,
+                        source_hash: rgaa_remediation::source_hash(&text),
                         lines: text.lines().map(str::to_owned).collect(),
                     });
                 }
@@ -928,6 +934,7 @@ fn map_one(
                         line: candidate.line as u32 + 1,
                         column: text[..candidate.column_byte].chars().count() as u32 + 1,
                         snippet: text.trim().to_string(),
+                        source_hash: file.source_hash.clone(),
                     },
                     confidence: literal.kind.confidence(),
                     matched_on: literal.label.clone(),
@@ -1245,6 +1252,7 @@ mod tests {
             files: vec![SourceFile {
                 relative: "index.html".into(),
                 flavor: SourceFlavor::Html,
+                source_hash: String::new(),
                 lines,
             }],
             skipped: Vec::new(),
