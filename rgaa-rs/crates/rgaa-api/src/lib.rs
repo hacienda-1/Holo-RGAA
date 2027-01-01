@@ -627,6 +627,14 @@ mod cors_tests {
     }
 
     #[test]
+    fn browser_batch_ceiling_fits_under_the_request_timeout() {
+        assert!(
+            rgaa_obscura::BATCH_SCRAPE_TIMEOUT.as_secs() < MAX_REQUEST_TIMEOUT_SECS,
+            "a batch scrape must fail on its own before the HTTP request is cut"
+        );
+    }
+
+    #[test]
     fn absent_or_empty_means_no_origins() {
         assert_eq!(parse_cors_origins(None), Ok(Vec::new()));
         assert_eq!(parse_cors_origins(Some("  , ")), Ok(Vec::new()));
