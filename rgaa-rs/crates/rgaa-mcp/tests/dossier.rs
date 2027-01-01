@@ -179,16 +179,14 @@ async fn a_decision_without_reason_or_with_a_secret_is_refused_and_leaves_no_eve
 
     let no_reason = decider(&storage, decision("  ", None)(&id))
         .await
-        .err()
-        .expect("a decision needs a justification");
+        .expect_err("a decision needs a justification");
     assert!(no_reason.contains("invalid dossier:"), "{no_reason}");
     let secret = decider(
         &storage,
         decision("motif", Some(json!({"session_cookie": "abc"})))(&id),
     )
     .await
-    .err()
-    .expect("a secret never reaches the journal");
+    .expect_err("a secret never reaches the journal");
     assert!(secret.contains("invalid dossier:"), "{secret}");
 
     let events = journal(&server, &id).await["events"]
