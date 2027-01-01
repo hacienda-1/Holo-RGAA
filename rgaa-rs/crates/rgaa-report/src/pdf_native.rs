@@ -97,11 +97,14 @@ impl Block {
         }
     }
 
+    /// U+202F (narrow no-break space, used in RGAA criterion titles) is missing
+    /// from the default font and would draw as .notdef: U+00A0 is covered.
     fn text_to_draw(&self) -> String {
         match self {
             Self::ListItem(t) => format!("– {t}"),
             other => other.text().to_string(),
         }
+        .replace('\u{202f}', "\u{a0}")
     }
 
     fn tag(&self) -> Result<krilla::tagging::TagKind, ReportError> {
@@ -645,6 +648,12 @@ pub(crate) mod tests {
                 "default font not embedded"
             );
         }
+    }
+
+    #[test]
+    fn narrow_no_break_space_is_drawn_as_a_covered_glyph() {
+        let block = Block::Paragraph("Quelle\u{202f}? Oui".into());
+        assert_eq!(block.text_to_draw(), "Quelle\u{a0}? Oui");
     }
 
     /// Regular and Bold must cover the French text, or accents turn into .notdef.
