@@ -1,0 +1,131 @@
+[
+  {
+    "name": "startup",
+    "observation": {
+      "schema_version": 1,
+      "capability": {"platform": "android", "support": "requires_review", "collector": null, "real_device_collection": false, "reason": "fixture requires a real device"},
+      "support": "requires_review",
+      "platform": "android",
+      "app_id": "com.example.shop",
+      "app_version": "1.2.3-test",
+      "os_version": "14",
+      "locale": "fr-FR",
+      "assistive_configuration": ["talkback:enabled"],
+      "journey_id": "native-eaa-fixture",
+      "journey_state": "startup",
+      "screens": [{"id": "home", "title": "Accueil", "accessibility_tree": "present", "elements": [{"id": "catalog", "role": "button", "name": "Catalogue", "states": ["enabled"]}], "focus_order": ["catalog"], "actions": [{"kind": "activate", "target_id": "catalog", "outcome": "screen_change"}], "evidence": [{"kind": "screen", "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "location": "fixtures/native/startup.json"}]}],
+      "events": [],
+      "evidence": [{"kind": "journey", "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "location": "fixtures/native/startup.json"}],
+      "mapping_references": ["eaa:annex-i-iii-c"],
+      "limitations": ["fixture only; no real-device collection"]
+    }
+  },
+  {
+    "name": "navigation",
+    "observation": {
+      "schema_version": 1,
+      "capability": {"platform": "android", "support": "requires_review", "collector": null, "real_device_collection": false, "reason": "fixture requires a real device"},
+      "support": "requires_review",
+      "platform": "android",
+      "app_id": "com.example.shop",
+      "app_version": "1.2.3-test",
+      "os_version": "14",
+      "locale": "fr-FR",
+      "assistive_configuration": ["talkback:enabled"],
+      "journey_id": "native-eaa-fixture",
+      "journey_state": "navigation",
+      "screens": [
+        {"id": "home", "title": "Accueil", "accessibility_tree": "present", "elements": [{"id": "catalog", "role": "button", "name": "Catalogue", "states": ["enabled"]}], "focus_order": ["catalog"], "actions": [], "evidence": []},
+        {"id": "catalog", "title": "Catalogue", "accessibility_tree": "present", "elements": [{"id": "product", "role": "link", "name": "Produit test", "states": ["visible"]}], "focus_order": ["product"], "actions": [], "evidence": []}
+      ],
+      "events": [{"sequence": 1, "kind": "screen_change", "screen_id": "catalog", "action": {"kind": "activate", "target_id": "catalog", "outcome": "changed"}, "evidence": []}],
+      "evidence": [{"kind": "navigation", "hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "location": "fixtures/native/navigation.json"}],
+      "mapping_references": ["eaa:annex-i-iii-c"],
+      "limitations": ["fixture only; no real-device collection"]
+    }
+  },
+  {
+    "name": "forms",
+    "observation": {
+      "schema_version": 1,
+      "capability": {"platform": "android", "support": "requires_review", "collector": null, "real_device_collection": false, "reason": "fixture requires a real device"},
+      "support": "requires_review",
+      "platform": "android",
+      "app_id": "com.example.shop",
+      "app_version": "1.2.3-test",
+      "os_version": "14",
+      "locale": "fr-FR",
+      "assistive_configuration": ["talkback:enabled"],
+      "journey_id": "native-eaa-fixture",
+      "journey_state": "forms",
+      "screens": [{"id": "form", "title": "Coordonnées", "accessibility_tree": "present", "elements": [{"id": "email", "role": "textbox", "name": "Adresse électronique", "states": ["editable"]}, {"id": "submit", "role": "button", "name": "Continuer", "states": ["enabled"]}], "focus_order": ["email", "submit"], "actions": [{"kind": "input", "target_id": "email", "outcome": "accepted"}, {"kind": "activate", "target_id": "submit", "outcome": "submitted"}], "evidence": []}],
+      "events": [],
+      "evidence": [{"kind": "form", "hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "location": "fixtures/native/forms.json"}],
+      "mapping_references": ["eaa:annex-i-iv-g-ii"],
+      "limitations": ["fixture only; no real-device collection"]
+    }
+  },
+  {
+    "name": "authenticated-test",
+    "observation": {
+      "schema_version": 1,
+      "capability": {"platform": "ios", "support": "requires_review", "collector": null, "real_device_collection": false, "reason": "fixture requires a real device"},
+      "support": "requires_review",
+      "platform": "ios",
+      "app_id": "com.example.shop",
+      "app_version": "1.2.3-test",
+      "os_version": "17.2",
+      "locale": "fr-FR",
+      "assistive_configuration": ["voiceover:enabled"],
+      "journey_id": "native-eaa-auth-test",
+      "journey_state": "authenticated_test",
+      "screens": [{"id": "account", "title": "Compte de test", "accessibility_tree": "present", "elements": [{"id": "logout", "role": "button", "name": "Se déconnecter", "states": ["enabled"]}], "focus_order": ["logout"], "actions": [], "evidence": []}],
+      "events": [],
+      "evidence": [{"kind": "auth-test", "hash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "location": "fixtures/native/authenticated-test.json"}],
+      "mapping_references": ["eaa:annex-i-iv-g-iii"],
+      "limitations": ["synthetic account only; explicit mandate required", "fixture only; no real-device collection"]
+    }
+  },
+  {
+    "name": "security",
+    "observation": {
+      "schema_version": 1,
+      "capability": {"platform": "ios", "support": "requires_review", "collector": null, "real_device_collection": false, "reason": "fixture requires a real device"},
+      "support": "requires_review",
+      "platform": "ios",
+      "app_id": "com.example.shop",
+      "app_version": "1.2.3-test",
+      "os_version": "17.2",
+      "locale": "fr-FR",
+      "assistive_configuration": ["voiceover:enabled"],
+      "journey_id": "native-eaa-security",
+      "journey_state": "security",
+      "screens": [{"id": "security", "title": "Vérification", "accessibility_tree": "present", "elements": [{"id": "code", "role": "textbox", "name": "Code à usage unique", "states": ["secure", "editable"]}], "focus_order": ["code"], "actions": [], "evidence": []}],
+      "events": [],
+      "evidence": [{"kind": "security", "hash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "location": "fixtures/native/security.json"}],
+      "mapping_references": ["eaa:annex-i-iv-g-iii"],
+      "limitations": ["fixture only; no real-device collection"]
+    }
+  },
+  {
+    "name": "simulated-payment-and-absent-tree",
+    "observation": {
+      "schema_version": 1,
+      "capability": {"platform": "android", "support": "requires_review", "collector": null, "real_device_collection": false, "reason": "fixture requires a real device"},
+      "support": "requires_review",
+      "platform": "android",
+      "app_id": "com.example.shop",
+      "app_version": "1.2.3-test",
+      "os_version": "14",
+      "locale": "fr-FR",
+      "assistive_configuration": ["talkback:enabled"],
+      "journey_id": "native-eaa-payment-simulation",
+      "journey_state": "simulated_payment",
+      "screens": [{"id": "payment-sdk", "title": "Paiement simulé", "accessibility_tree": "absent", "elements": [], "focus_order": [], "actions": [], "evidence": [{"kind": "screen", "hash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "location": "fixtures/native/simulated-payment.json"}]}],
+      "events": [{"sequence": 1, "kind": "accessibility_tree_absent", "screen_id": "payment-sdk", "action": null, "evidence": []}],
+      "evidence": [{"kind": "payment-simulation", "hash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "location": "fixtures/native/simulated-payment.json"}],
+      "mapping_references": ["eaa:annex-i-iv-g-ii"],
+      "limitations": ["payment is simulated; no transaction or account data egress", "vendor SDK tree unavailable", "fixture only; no real-device collection"]
+    }
+  }
+]

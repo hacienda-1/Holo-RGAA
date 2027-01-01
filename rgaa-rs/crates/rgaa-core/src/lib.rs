@@ -18,6 +18,7 @@ pub mod findings;
 pub mod guided_observation;
 pub mod methodologies;
 pub mod na_detection;
+pub mod native_mobile;
 pub mod non_conformity;
 pub mod parcours;
 pub mod phash;
@@ -67,6 +68,12 @@ pub use findings::*;
 pub use guided_observation::{Answer, ObservationError, ObservationSource, TestObservation};
 pub use methodologies::{
     Methodology, RgaaMethodologies, METHODOLOGIES_COMMIT, METHODOLOGIES_SHA256,
+};
+pub use native_mobile::{
+    NativeAccessibilityTreeStatus, NativeJourneyState, NativeMobileAction, NativeMobileAdapter,
+    NativeMobileCapability, NativeMobileCollectionRequest, NativeMobileElement, NativeMobileEvent,
+    NativeMobileObservation, NativeMobileObservationError, NativeMobilePlatform,
+    NativeMobileScreen, NativeMobileSupport, NATIVE_MOBILE_OBSERVATION_SCHEMA_VERSION,
 };
 pub use non_conformity::{
     compare_non_conformities, impact_rank, propose_impact_for_criterion, propose_impact_for_kind,

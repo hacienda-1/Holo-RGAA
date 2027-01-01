@@ -166,7 +166,10 @@ impl Default for EaaArtifactInventory {
 #[serde(rename_all = "snake_case")]
 pub enum EaaArtifactKind {
     WebPage,
+    Browser,
     WebView,
+    NativeApp,
+    VendorSdk,
     DigitalDocument,
     Software,
     IctProduct,
@@ -1372,7 +1375,10 @@ fn coverage_label(status: EaaCoverageStatus) -> &'static str {
 fn artifact_kind_label(kind: EaaArtifactKind) -> &'static str {
     match kind {
         EaaArtifactKind::WebPage => "page web",
+        EaaArtifactKind::Browser => "navigateur",
         EaaArtifactKind::WebView => "WebView",
+        EaaArtifactKind::NativeApp => "application native",
+        EaaArtifactKind::VendorSdk => "SDK fournisseur",
         EaaArtifactKind::DigitalDocument => "document numérique",
         EaaArtifactKind::Software => "logiciel",
         EaaArtifactKind::IctProduct => "produit TIC",
