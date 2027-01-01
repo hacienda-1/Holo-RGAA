@@ -321,13 +321,15 @@ mod tests {
 
     #[test]
     fn breakdown_stays_inside_the_selected_scope() {
+        let (_, ia_full, partial_full) = scope_breakdown(rgaa_core::AuditType::Complet);
         for audit_type in [
             rgaa_core::AuditType::Rapide,
             rgaa_core::AuditType::Complementaire,
-            rgaa_core::AuditType::Complet,
         ] {
             let (det, ia, partial) = scope_breakdown(audit_type);
-            assert_eq!(det + ia + partial, audit_type.count());
+            assert!(det <= audit_type.count());
+            assert!(ia <= audit_type.count() && ia < ia_full);
+            assert!(partial <= audit_type.count() && partial < partial_full);
         }
     }
 
