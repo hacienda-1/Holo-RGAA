@@ -648,6 +648,7 @@ async fn campaign_results_group_findings_once_per_site_and_keep_seo_out_of_the_s
     );
     assert_eq!(r["campaign_id"], id);
     assert_eq!(r["contract_version"], 2);
+    assert_eq!(r["results_sha256"].as_str().map(str::len), Some(64));
 }
 
 #[tokio::test(flavor = "multi_thread")]

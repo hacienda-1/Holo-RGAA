@@ -24,6 +24,7 @@ use axum::{
 use chrono::{DateTime, Duration as ChronoDuration, NaiveDate, Utc};
 use rgaa_storage::begin_tenant;
 use serde::{Deserialize, Serialize};
+use sha2::Digest;
 use sqlx::PgPool;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
@@ -1399,6 +1400,10 @@ pub struct BatchResultsResponse {
     pub score_executif: ExecutiveScore,
     pub error: Option<String>,
     pub urls: Vec<UrlProgress>,
+    /// SHA-256 (hex) of this result serialized with this field empty (#1059,
+    /// story 11): a later rerun is compared to it, not to memory. Empty only if
+    /// the result could not be serialized, never a hash of nothing.
+    pub results_sha256: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -2329,7 +2334,7 @@ impl BatchRecord {
             self.campaign.contract_version,
         );
         let complete = failed == 0 && pending == 0 && in_scope > 0 && audited == in_scope;
-        BatchResultsResponse {
+        let mut response = BatchResultsResponse {
             execution_mode: "fan_out",
             batch_id: self.batch_id.clone(),
             compte_id: self.compte_id,
@@ -2374,7 +2379,12 @@ impl BatchRecord {
             score_executif,
             error: self.error,
             urls: self.urls,
+            results_sha256: String::new(),
+        };
+        if let Ok(body) = serde_json::to_vec(&response) {
+            response.results_sha256 = format!("{:x}", sha2::Sha256::digest(&body));
         }
+        response
     }
 }
 
@@ -2583,6 +2593,19 @@ mod tests {
             names(new_events(&record, &mut sent, &mut last)),
             ["url_completed", "batch_completed"]
         );
+    }
+
+    #[test]
+    fn the_campaign_result_carries_a_stable_content_hash() {
+        let now = Utc::now();
+        let mut record = record_at(now);
+        record.record_outcome(0, Err("boom"));
+        let first = record.clone().results_response().results_sha256;
+        assert_eq!(first.len(), 64);
+        assert!(first.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(first, record.clone().results_response().results_sha256);
+        record.record_outcome(1, Err("boom"));
+        assert_ne!(first, record.results_response().results_sha256);
     }
 
     #[test]
