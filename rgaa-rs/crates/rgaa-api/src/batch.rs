@@ -2094,17 +2094,10 @@ async fn notify_batch_completed(service: &BatchService, org_id: Uuid, batch_id: 
         }
     };
     // The batch's own webhook wins over the organization's.
+    let mut batch_secret = false;
     let config = match record.webhook.clone() {
         Some(hook) => {
-            // Erased before sending: whatever the outcome, the secret is not
-            // needed again (delivery is best effort, never re-attempted).
-            if let Err(error) = service
-                .store
-                .update(org_id, batch_id, &|r| r.webhook = None)
-                .await
-            {
-                tracing::warn!(batch_id, %error, "batch webhook secret not erased");
-            }
+            batch_secret = true;
             WebhookConfig {
                 url: hook.url,
                 secret: hook.secret.into_bytes(),
@@ -2158,6 +2151,24 @@ async fn notify_batch_completed(service: &BatchService, org_id: Uuid, batch_id: 
     };
     if let Err(error) = sent {
         tracing::warn!(batch_id, %error, "batch completion webhook not delivered");
+    }
+    // Delivery is never re-attempted, so the batch's own secret is no longer
+    // needed, whatever the outcome. Erased after sending, and retried: a
+    // failed erasure must not leave it until the batch expires if avoidable.
+    if batch_secret {
+        for attempt in 0..3u64 {
+            match service
+                .store
+                .update(org_id, batch_id, &|r| r.webhook = None)
+                .await
+            {
+                Ok(()) => return,
+                Err(error) => {
+                    tracing::warn!(batch_id, attempt = attempt + 1, %error, "batch webhook secret not erased");
+                    tokio::time::sleep(std::time::Duration::from_millis(100 * (attempt + 1))).await;
+                }
+            }
+        }
     }
 }
 

@@ -20,7 +20,8 @@ signature is what makes the callback evidence rather than a rumour.
   bytes and signs the delivery as described below.
 - The secret is never returned by any route and never logged. It is stored with
   the batch so it can sign, and erased as soon as the completion delivery has
-  been attempted.
+  been attempted (three tries; if the store stays unavailable it goes with the
+  batch at expiry).
 - Delivery is the same best-effort, three-attempt delivery as the
   organization webhook.
 
