@@ -87,7 +87,6 @@ pub fn write_eaa_dossier_archive<W: Write + Seek>(
             EaaDossierArchiveError::NotReady(format!("native mobile observation invalid: {error}"))
         })?;
     }
-    let artifacts = verified_dossier_evidence(dossier, evidence_store)?;
     EaaReadinessGate::check(profile, dossier).map_err(|issues| {
         EaaDossierArchiveError::NotReady(
             issues
@@ -97,6 +96,7 @@ pub fn write_eaa_dossier_archive<W: Write + Seek>(
                 .join("; "),
         )
     })?;
+    let artifacts = verified_dossier_evidence(dossier, evidence_store)?;
     let html = render_eaa_dossier_html(profile, dossier)?;
     let dossier_json = serde_json::to_vec_pretty(dossier)?;
     let crosswalk_json = serde_json::to_vec_pretty(&profile.technical_crosswalk)?;
@@ -206,8 +206,16 @@ pub fn assemble_eaa_dossier<I>(
 where
     I: IntoIterator<Item = (QualifiedId, EaaRequirementObservation)>,
 {
-    let mut observations: BTreeMap<QualifiedId, EaaRequirementObservation> =
-        observations.into_iter().collect();
+    let mut supplied_observations = BTreeMap::new();
+    for (id, observation) in observations {
+        if supplied_observations
+            .insert(id.clone(), observation)
+            .is_some()
+        {
+            return Err(EaaReviewReadinessError::DuplicateRequirement(id));
+        }
+    }
+    let mut observations = supplied_observations;
     for native in &context.native_mobile_observations {
         native.validate().map_err(|error| {
             EaaReviewReadinessError::InvalidNativeObservation(error.to_string())
