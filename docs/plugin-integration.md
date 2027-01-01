@@ -238,43 +238,100 @@ do not control.
 
 ## 3. MCP tools
 
-22 tools are registered. These names are what the server answers to —
-verify against `#[tool(name = ...)]` in
-`rgaa-rs/crates/rgaa-mcp/src/server.rs`, or just call `tools/list`.
+49 canonical names are published. They are what `tools/list` returns; the
+authoritative catalogue, with every input and output schema, is
+[`types/schemas.json`](../types/schemas.json) (regenerated from the server by CI)
+and the typed view of it is `types/src/tools.d.ts` (§6). Each tool's
+description comes from the server, so this table keeps only the first sentence.
 
-> **Alias dépréciés (#1035).** `tools/list` ne publie plus que les noms namespacés
-> (`a11y.analyze`, `depot.source_map`, `compte.list_comptes_clients`, …) ; la table
-> alias → nom canonique est `groups::LEGACY_ALIASES`. Les noms historiques ci-dessous
-> restent appelables jusqu'au **2027-03-23**, date de leur retrait (90 jours de dépréciation,
-> décision du 2026-12-23). Un appel par alias répond avec `Deprecation: true`,
+> **Alias dépréciés (#1035).** `tools/list` ne publie que les noms namespacés
+> de la première colonne. Les noms historiques de la deuxième colonne restent
+> appelables jusqu'au **2027-03-23**, date de leur retrait (90 jours de dépréciation,
+> décision du 2026-12-23) ; la table alias → nom canonique est `groups::LEGACY_ALIASES`.
+> Un appel par alias répond avec `Deprecation: true`,
 > `Sunset: Tue, 23 Mar 2027 00:00:00 GMT`, `X-Rgaa-Tool-Replacement: <nom canonique>`,
-> `result._meta.deprecation.use` et `result._meta.deprecation.sunset`. `explore` n'est listé qu'avec la feature `dev-explore`.
+> `result._meta.deprecation.use` et `result._meta.deprecation.sunset`.
+> `compte_demander_validation` et `compte_proposer_recherche` n'ont pas de nom
+> namespacé. `explore` n'est listé qu'avec la feature `dev-explore`.
 
-| Tool | Input | Returns |
-|---|---|---|
-| `analyze` | `AnalyzeRequest` | Per-criterion findings for one page: `criterion_id`, `status`, `source`, evidence, justification |
-| `audit_url` | `AuditUrlInput` | **Summary only**: `taux_global`, `etat_conformite`, `sampled_page_urls` |
-| `get_audit_result` | `GetAuditInput` | A previously run audit, by `audit_id` |
-| `list_audits` | `ListAuditsInput` (`limit`, `offset`) | Paginated audit summaries, newest first; `limit` defaults to 50 and is clamped to 1–200 |
-| `get_test_methodology` | `GetTestMethodologyInput` | Official numbered method for one RGAA test key, or `null` outside RGAA 4.1.2 |
-| `lint_static` | `LintStaticRequest` | Static lint of HTML/JSX/TSX/Vue **source**: `rule`, `severity`, line/column, fix hint. No browser, no build — a first pass over source, not a conformance verdict |
-| `list_analysis_plugins` | *(none)* | Compiled analysis plugins, their RGAA tests, required models and sidecar commands |
-| `list_criteria` | *(none)* | The 106 RGAA criteria: id, title, classification |
-| `remediate` | `RemediationRequest` | Approval-gated fix proposals |
-| `run_analysis_plugin` | `RunAnalysisPluginInput` | Proofs emitted by one analysis plugin; never a status or verdict |
-| `source_map` | `SourceMapRequest` | `source_location` (file, line, column, snippet, source_hash) per finding, mapping a browser finding back to the template that produced it; ambiguous ones return in `unmappable` |
-| `verify_fix` | `VerifyFixRequest` | Re-verification against a reference audit: `fixed` / `remaining` / `new`, plus `unverified` for pages that could not be re-analysed |
-| `igt` | `GuidedTestRequest` | Guided keyboard test — **deprecated**, use `analyze` with `config.igt_tools: ["keyboard"]` |
-| `compte_list` | `CompteListInput` (`limit: Option<u32>`, `offset: Option<u32>`) | `Json<Value>`; list agency accounts (`limit`: 1–500, default 100; `offset`: at most 1,000,000, default 0) |
-| `compte_get` | `CompteGetInput` (`id: String`) | `Json<Value>`; read one account, including status and recorded mandate presence |
-| `compte_create` | `CompteCreateInput` (`nom: String`) | `Json<Value>`; create an account as a prospect; conversion to client remains a human action |
-| `compte_add_asset` | `CompteAddAssetInput` (`compte_id: String`, `type_actif: String`, `valeur: String`) | `Json<Value>`; add a URL, domain (`domaine`) or repository (`depot`) asset |
-| `compte_import` | `CompteImportInput` (`urls: Option<Vec<String>>`, `csv: Option<String>`) | `Json<Value>`; import up to 1,000 accounts using exactly one URL list or one-column CSV with a `url` header |
-| `compte_brief` | `CompteBriefInput` (`opportunites: [{regle_id, actif, preuves}]`) | `String`; resolves opportunities from the configured instance catalogue, levers and rules, then calls `evaluate`; caller-supplied offers, prices and validations are rejected |
-| `compte_proposer_levier` | `CompteProposerLevierInput` (`operation`, `levier_id`, `contenu?`, `source_url`, `consulte_le`) | `{proposition_id, statut, diff}`; deposits a pending lever proposal next to `RGAA_COMPTE_LEVIERS`. It never changes the registry: a human publishes it with `rgaa leviers approve` |
-| `compte_proposer_recherche` | `CompteProposerRechercheInput` | `CompteProposerRechercheResponse`; proposes an Auto Research plan with a deterministic cost estimate and finalized 28-day period. The proposal is not persisted until storage support lands and requires human approval outside MCP |
-| `compte_demander_validation` | `CompteDemanderValidationInput` (`compte_id`, `cible`, `empreinte`, `motif`) | Returns `{demande_id, statut}` for a pending human validation request |
-| `compte_proposer_recherche` | `CompteProposerRechercheInput` (`compte_id`, `description`, `marche`, `langue`, `concurrents?`, `seeds?`, `pages`, `requetes`) | `{plan_id, etat, estimation, periode_debut, periode_fin, stored, raison}`; proposes an Auto Research plan with a deterministic cost estimate (cost per page from `RGAA_RESEARCH_COUT_PAR_PAGE`) and the finalized 28-day period (`endDate = J-3`). Unknown fields (price, status, validation) are rejected; the tool never approves a plan — a human approves it outside MCP — and the proposal is not persisted until the storage contract lands (licence `Feature::Research`) |
+| Tool | Purpose |
+|---|---|
+| `a11y.analyze` | Analyze a URL for RGAA accessibility findings. |
+| `a11y.audit_url` | Run an RGAA audit on a URL using the orchestrator pipeline. |
+| `a11y.get_audit_result` | Retrieve a previously run audit by the `audit_id` that `audit_url` returned with `stored: true`. |
+| `a11y.igt` | [DEPRECATED] Use `analyze` with `config.igt_tools: ["keyboard"]` instead. |
+| `a11y.lint_static` | Lint HTML, JSX/TSX or Vue source for accessibility defects without a browser: missing img alt, unlabelled form controls, nameless buttons and links. |
+| `a11y.list_audits` | List audit summaries newest first. |
+| `a11y.reaudit` | Compare a stored audit (`audit_id`) with the previous stored audit of the same URL, or with `reference_audit_id` when given. |
+| `a11y.remediate` | Create approval-gated remediation guidance for accessibility issues. |
+| `a11y.rgesn_audit` | Audit RGESN des 78 critères sur une URL publique ou depuis une capture JSON de fixture, avec rattachement facultatif à un audit_run. |
+| `a11y.run_analysis_plugin` | Run one analysis plugin on a URL and return its Preuve values (measurements, artefacts, hashes). |
+| `a11y.valider_echantillon` | Record the auditor's decision on the page sample proposed for a stored audit (`echantillon_propose` in `get_audit_result`): `decision: accepter` keeps the pr… |
+| `a11y.verify_fix` | Re-verify corrected files against a reference audit bundle. |
+| `a11y.verify_replay` | Verify one fix by replaying the reference state with Obscura: same final URL, viewport and typed actions, then axe-core re-run on the reached state. |
+| `audit.batch_result` | Final aggregated result of a COMPLETED campaign: per-URL results, failures, `untested_urls`, `excluded_pages`, `coverage_percent`, `completion_status`, `decl… |
+| `audit.batch_run` | Start a multi-page audit campaign in ONE call and return its stable `batch_id`; do not call `a11y.audit_url` page by page. |
+| `audit.batch_status` | Progress of a campaign started by `audit.batch_run`: state (running, completed, failed), counts, and for every URL its own state, audit_id and error. |
+| `catalog.search` | Search the versioned RGAA reference catalog. |
+| `compte.ajouter_actif` | Add a URL, domain or repository asset to an account. |
+| `compte.auditer_compte_client` | Auditer les groupes actifs d'un compte client. |
+| `compte.brief_de_compte` | Assemble the deterministic Markdown account brief from the instance account record, structured current and previous observations, and caller references to op… |
+| `compte.cartographier_compte_client` | Cartographier les actifs d'un compte client en lecture seule. |
+| `compte.connecteur_connecter` | Demander le consentement OAuth en lecture seule d'un compte client, puis finaliser avec le state et le code de retour. |
+| `compte.connecteur_importer` | Importer une période datée de Search Console ou GA4 en lecture seule et conserver sa provenance dans le compte. |
+| `compte.connecteur_inspecter` | Inspecter une observation et sa provenance dans le compte propriétaire. |
+| `compte.connecteur_lister` | Lister les connexions actives et les observations importées d'un compte client. |
+| `compte.connecteur_revoquer` | Révoquer la connexion fournisseur d'un compte client. |
+| `compte.creer_compte_client` | Create an account as a prospect. |
+| `compte.get_compte_client` | Read one agency account, including its status and whether a mandate is recorded. |
+| `compte.importer_comptes_clients` | Import up to 1000 accounts from a URL list or one-column CSV. |
+| `compte.importer_piece` | Importer une pièce (PDF, document bureautique, image) du répertoire d'import dans un dossier de mission : type réel vérifié, taille limitée, exécutables et m… |
+| `compte.list_comptes_clients` | List agency accounts with bounded pagination; includes status and follow-up end date. |
+| `compte.opportunites_compte_client` | Lire les opportunités déterministes d'un compte client. |
+| `compte.proposer_levier` | Propose adding, changing or removing a regulatory lever, with the consulted page and its date. |
+| `compte.veille_ecarts` | Lire les écarts de veille d'un compte client. |
+| `compte.verifier_catalogue` | Vérifie un brouillon de catalogue d'agence et sa provenance, passés en texte TOML : offres, prix absents et violations (source manquante, validation écrite). |
+| `compte.verifier_rapport` | Vérifie l’empreinte canonique du rapport, la présence d’empreintes de preuves, le compte lié et la fraîcheur des versions des sources avant la revue humaine. |
+| `compte_demander_validation` | Create a pending human validation request; this tool never decides, approves, signs or receives a token. |
+| `compte_proposer_recherche` | Propose an Auto Research plan from a structured site description, with a deterministic cost estimate and the finalized 28-day period. |
+| `depot.source_map` | Relocate browser findings to the template that produced them. |
+| `dossier.creer` | Create a mission dossier (client, site, authorised scope) at the `cadrage` stage and return it with its `id`: the durable, resumable record that audits and h… |
+| `dossier.journal` | Read a dossier to resume it: the dossier (current stage, versions), its audit snapshots and its full event journal, oldest first (creation, stage changes, sn… |
+| `dossier.lister` | List mission dossiers, most recently updated first (limit clamped to 1..=200), to resume one after a restart. |
+| `dossier.rattacher_audit` | Attach a stored audit (`audit_id`) to a dossier as a snapshot, so a re-audit is a second snapshot of the same dossier. |
+| `eaa.get_profile` | Read the embedded EAA e-commerce profile and its sources. |
+| `eaa.get_requirement` | Read one requirement, its registered review controls and technical crosswalk entry from the embedded EAA draft profile. |
+| `seo.collect_performance` | Collect PageSpeed Insights (mobile and desktop: performance, SEO, accessibility audits) and CrUX field data (URL, then origin) for one public URL with the ag… |
+| `seo.evaluate` | Evaluate every deterministic SEO/AEO/GEO/schema control on a frozen snapshot (captured pages, robots.txt, sitemaps, Search Console, GA4, CrUX, PageSpeed and… |
+| `seo.list_controls` | Read the versioned reference list of deterministic SEO, AEO, GEO, structured-data and RGAA-crosswalk controls: stable ID, family, data source, nature (exigen… |
+| `seo.snapshot_on_audit_run` | Freeze and deterministically evaluate a bounded SEO snapshot inside the shared global audit run. |
+
+The 22 tools below are the older names, still callable until the sunset date above but absent from `tools/list`. Most are the canonical tool under its former name. `list_criteria`, `get_test_methodology` and `list_analysis_plugins` (also as `a11y.*`) are not in the published catalogue: they keep their former response shape, and `catalog.search` is their replacement. `compte_demander_validation` and `compte_proposer_recherche` have no other name.
+
+| Legacy name | Canonical name |
+|---|---|
+| `analyze` | `a11y.analyze` |
+| `audit_url` | `a11y.audit_url` |
+| `compte_add_asset` | `compte.ajouter_actif` |
+| `compte_brief` | `compte.brief_de_compte` |
+| `compte_create` | `compte.creer_compte_client` |
+| `compte_demander_validation` | `compte_demander_validation` |
+| `compte_get` | `compte.get_compte_client` |
+| `compte_import` | `compte.importer_comptes_clients` |
+| `compte_list` | `compte.list_comptes_clients` |
+| `compte_proposer_levier` | `compte.proposer_levier` |
+| `compte_proposer_recherche` | `compte_proposer_recherche` |
+| `get_audit_result` | `a11y.get_audit_result` |
+| `get_test_methodology` | `a11y.get_test_methodology` |
+| `igt` | `a11y.igt` |
+| `lint_static` | `a11y.lint_static` |
+| `list_analysis_plugins` | `a11y.list_analysis_plugins` |
+| `list_audits` | `a11y.list_audits` |
+| `list_criteria` | `a11y.list_criteria` |
+| `remediate` | `a11y.remediate` |
+| `run_analysis_plugin` | `a11y.run_analysis_plugin` |
+| `source_map` | `depot.source_map` |
+| `verify_fix` | `a11y.verify_fix` |
 
 The Compte tools require an instance configured with `RGAA_COMPTE_BASE_URL`
 and `RGAA_COMPTE_API_KEY`. Configure the optional `catalogue`, `leviers` and
@@ -284,22 +341,22 @@ substitution places them in the stdio server's `RGAA_COMPTE_CATALOGUE`,
 `RGAA_COMPTE_LEVIERS` and `RGAA_COMPTE_REGLES` environment variables. Claude
 Code documents this substitution for MCP server configs and environment
 delivery to stdio processes in its [plugin manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference#reference-a-saved-value).
-If none of the three paths is configured, `compte_brief` succeeds without
+If none of the three paths is configured, `compte.brief_de_compte` succeeds without
 opportunities and states that no instance catalogue is configured; a partial
 configuration is an error. Each file is size-bounded and must be a regular
 non-symlink file. There is deliberately no tool to create a mandate
 or end follow-up: these are human actions under R12/F-CPT-2.
 
-`compte_brief` verifies that every referenced asset belongs to the account
+`compte.brief_de_compte` verifies that every referenced asset belongs to the account
 through `GET /v1/comptes/{id}/actifs`. The evidence fingerprints on opportunity
 references are still supplied by the caller and are not verified against an
 audit source; this limitation remains until F-ASN-3 (#622).
 
 Two things clients get wrong:
 
-1. **`audit_url` does not return per-criterion detail.** It returns a
+1. **`a11y.audit_url` does not return per-criterion detail.** It returns a
    site-level summary plus the URLs it sampled. To answer "which criterion
-   failed and why", call `analyze` on each URL in `sampled_page_urls`.
+   failed and why", call `a11y.analyze` on each URL in `sampled_page_urls`.
 2. **`Manuel` and `PartiellementAutomatable` criteria both surface as
    `NeedsReview`.** There is no separate status for "needs a human" —
    `NeedsReview` *is* that queue.
@@ -313,7 +370,7 @@ Two things clients get wrong:
   "jsonrpc": "2.0",
   "id": 1,
   "method": "tools/call",
-  "params": { "name": "list_criteria", "arguments": {} }
+  "params": { "name": "catalog.search", "arguments": { "type_resultat": "criteres", "limit": 500 } }
 }
 ```
 
@@ -325,7 +382,7 @@ Response:
   "id": 1,
   "result": {
     "content": [{ "type": "text", "text": "…" }],
-    "structuredContent": { "criteria": [ … ] },
+    "structuredContent": { "total": 106, "items": [ … ] },
     "isError": false
   }
 }
