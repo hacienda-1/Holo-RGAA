@@ -2151,7 +2151,7 @@ pub async fn deliver_completion_webhook(
 }
 
 /// Posts the signed "batch finished" webhook to the batch owner's registered
-/// URL, if any. Best effort: at most three attempts (see
+/// URL, if any. Best effort: at most two attempts (see
 /// `alertes::livrer_corps`), no persistent queue, and a failure is logged
 /// without the URL, which often carries a token.
 async fn notify_batch_completed(service: &BatchService, org_id: Uuid, batch_id: &str) {
