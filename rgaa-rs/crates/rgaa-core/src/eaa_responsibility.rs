@@ -286,8 +286,11 @@ mod tests {
             attestation.validate_at("2025-12-31"),
             Err(EaaProviderAttestationError::InvalidAtAssessment)
         );
+        assert!(attestation.validate_at("2027-01-01").is_ok());
+        attestation.valid_until = Some("2026-12-31".into());
+        assert!(attestation.validate_at("2027-01-01T00:30:00+01:00").is_ok());
         assert_eq!(
-            attestation.validate_at("2027-01-01"),
+            attestation.validate_at("2027-01-01T01:00:00+01:00"),
             Err(EaaProviderAttestationError::InvalidAtAssessment)
         );
         assert_eq!(
