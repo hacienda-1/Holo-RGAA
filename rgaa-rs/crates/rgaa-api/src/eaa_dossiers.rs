@@ -552,6 +552,7 @@ mod tests {
                     limitations: vec![],
                 }],
             },
+            provider_attestations: Vec::new(),
             retention_policies: vec![],
         };
 

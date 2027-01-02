@@ -7,6 +7,7 @@ use crate::{
     EvidenceArtifact, EvidenceStore, GuidedExecutor, GuidedRunResult, GuidedStep, GuidedTest,
     ObscuraBridge, ObscuraError,
 };
+use rgaa_core::EaaResponsibilityEvidence;
 
 pub const EAA_III_B: &str = "eaa:annex-i-iii-b";
 pub const EAA_III_C: &str = "eaa:annex-i-iii-c";
@@ -25,6 +26,7 @@ pub struct EaaJourneyPlan {
     expected_stages: Vec<String>,
     configured_stages: Vec<String>,
     journey_documents: Vec<EaaJourneyDocument>,
+    responsibilities: Vec<EaaResponsibilityEvidence>,
 }
 
 /// A document supplied as local evidence by a journey caller.
@@ -50,6 +52,17 @@ pub struct EaaCheckoutJourneyUrls {
     pub security: Option<String>,
     pub signature: Option<String>,
     pub payment: Option<String>,
+}
+
+/// Optional checkout observations that keep redirects, embedded providers and retry paths explicit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EaaCheckoutJourneyOptions {
+    pub windows: Vec<String>,
+    pub redirects: usize,
+    pub embedded: Vec<String>,
+    pub otp_reference: Option<String>,
+    pub synthetic_otp: Option<String>,
+    pub retry_after_error: bool,
 }
 
 /// Build an observation-only checkout plan for the stages present in a flow.
@@ -88,15 +101,27 @@ pub fn ecommerce_checkout_journey(urls: &EaaCheckoutJourneyUrls) -> EaaJourneyPl
     let authenticated = stages.iter().any(|(_, _, authenticated)| *authenticated);
     let mut steps = Vec::with_capacity(stages.len() * 3);
     let mut preconditions = Vec::with_capacity(stages.len());
-    for (stage, url, _) in stages {
+    let mut responsibilities = Vec::with_capacity(expected_stages.len());
+    for (stage, url, _) in &stages {
         preconditions.push(format!("authorized {stage} stage; observe only"));
+        responsibilities.push(EaaResponsibilityEvidence::unknown(*stage, *url));
         steps.extend([
             GuidedStep::Navigate {
-                url: url.to_owned(),
+                url: (*url).to_owned(),
             },
             GuidedStep::AccessibilityTree,
             GuidedStep::Screenshot,
         ]);
+    }
+    for stage in expected_stages.iter().filter(|stage| {
+        !configured_stages
+            .iter()
+            .any(|configured| configured == **stage)
+    }) {
+        responsibilities.push(EaaResponsibilityEvidence::unknown(
+            *stage,
+            "stage-not-configured",
+        ));
     }
 
     EaaJourneyPlan {
@@ -125,6 +150,88 @@ pub fn ecommerce_checkout_journey(urls: &EaaCheckoutJourneyUrls) -> EaaJourneyPl
             .collect(),
         configured_stages,
         journey_documents: Vec::new(),
+        responsibilities,
+    }
+}
+
+impl EaaJourneyPlan {
+    /// Add bounded, observation-only checkout paths for synthetic fixtures.
+    #[must_use]
+    pub fn with_checkout_options(mut self, options: &EaaCheckoutJourneyOptions) -> Self {
+        for url in &options.windows {
+            self.responsibilities
+                .push(EaaResponsibilityEvidence::unknown("window", url));
+            self.test.steps.extend([
+                GuidedStep::OpenWindow { url: url.clone() },
+                GuidedStep::AccessibilityTree,
+                GuidedStep::Screenshot,
+            ]);
+        }
+        for _ in 0..options.redirects {
+            self.responsibilities
+                .push(EaaResponsibilityEvidence::unknown(
+                    "redirect",
+                    "not-observed",
+                ));
+            self.test.steps.extend([
+                GuidedStep::ObserveRedirect,
+                GuidedStep::AccessibilityTree,
+                GuidedStep::Screenshot,
+            ]);
+        }
+        for kind in &options.embedded {
+            self.responsibilities
+                .push(EaaResponsibilityEvidence::unknown("embedded", kind));
+            self.test.steps.extend([
+                GuidedStep::ObserveEmbedded {
+                    embedded_kind: kind.clone(),
+                },
+                GuidedStep::AccessibilityTree,
+                GuidedStep::Screenshot,
+            ]);
+        }
+        if let (Some(reference), Some(value)) = (&options.otp_reference, &options.synthetic_otp) {
+            self.responsibilities
+                .push(EaaResponsibilityEvidence::unknown("otp", reference));
+            self.test.steps.extend([
+                GuidedStep::SyntheticOtp {
+                    reference: reference.clone(),
+                    value: value.clone(),
+                },
+                GuidedStep::AccessibilityTree,
+                GuidedStep::Screenshot,
+            ]);
+            self.authenticated = true;
+            self.test
+                .preconditions
+                .push("synthetic OTP only; written mandate required; never use a real code".into());
+        }
+        if options.retry_after_error {
+            self.responsibilities
+                .push(EaaResponsibilityEvidence::unknown(
+                    "retry",
+                    "synthetic-fixture",
+                ));
+            self.test.steps.extend([
+                GuidedStep::RetryAfterError,
+                GuidedStep::AccessibilityTree,
+                GuidedStep::Screenshot,
+            ]);
+            self.test
+                .preconditions
+                .push("retry path is synthetic and observation-only".into());
+        }
+        self
+    }
+
+    /// Replace the default unknown boundaries with operator-provided records.
+    #[must_use]
+    pub fn with_responsibilities(
+        mut self,
+        responsibilities: Vec<EaaResponsibilityEvidence>,
+    ) -> Self {
+        self.responsibilities = responsibilities;
+        self
     }
 }
 
@@ -152,6 +259,10 @@ impl EaaJourneyPlan {
     /// Return documents supplied by the caller for local, observation-only inspection.
     pub fn journey_documents(&self) -> &[EaaJourneyDocument] {
         &self.journey_documents
+    }
+
+    pub fn responsibilities(&self) -> &[EaaResponsibilityEvidence] {
+        &self.responsibilities
     }
 
     /// Attach local document evidence to this journey plan.
@@ -295,7 +406,7 @@ fn plan(id: &str, base_url: &str, requirements: &[&str], preconditions: &[&str])
             version: 1,
             preconditions: preconditions.iter().map(|value| (*value).into()).collect(),
             steps: vec![
-                GuidedStep::Navigate { url },
+                GuidedStep::Navigate { url: url.clone() },
                 GuidedStep::AccessibilityTree,
                 GuidedStep::Screenshot,
             ],
@@ -306,6 +417,7 @@ fn plan(id: &str, base_url: &str, requirements: &[&str], preconditions: &[&str])
         expected_stages: Vec::new(),
         configured_stages: vec!["page".into()],
         journey_documents: Vec::new(),
+        responsibilities: vec![EaaResponsibilityEvidence::unknown("page", &url)],
     }
 }
 
@@ -313,6 +425,7 @@ fn plan(id: &str, base_url: &str, requirements: &[&str], preconditions: &[&str])
 mod tests {
     use super::*;
     use crate::{EvidenceArtifact, GuidedAction, GuidedObservation};
+    use serde_json::Value;
     use std::cell::Cell;
 
     struct MockExecutor {
@@ -445,6 +558,45 @@ mod tests {
             .steps
             .iter()
             .all(|step| !matches!(step, GuidedStep::FillRef { .. })));
+    }
+
+    #[test]
+    fn checkout_provider_fixture_covers_synthetic_paths_and_unknown_review() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../rgaa-test-corpus/eaa-ecommerce/checkout-third-party-providers-v1.json"
+        ))
+        .expect("provider fixture is valid JSON");
+        assert_eq!(fixture["synthetic_only"], true);
+        assert_eq!(fixture["transactions_submitted"], false);
+        assert_eq!(fixture["scenarios"].as_array().map(Vec::len), Some(6));
+        assert_eq!(fixture["scenarios"][5]["boundary"], "unknown");
+    }
+
+    #[test]
+    fn checkout_options_keep_redirect_embedded_otp_and_retry_steps_observable() {
+        let plan = ecommerce_checkout_journey(&EaaCheckoutJourneyUrls {
+            product: "https://shop.test/product".into(),
+            ..Default::default()
+        })
+        .with_checkout_options(&EaaCheckoutJourneyOptions {
+            windows: vec!["https://psp.test/window".into()],
+            redirects: 1,
+            embedded: vec!["iframe-sdk".into()],
+            otp_reference: Some("ax-role=textbox;name=OTP".into()),
+            synthetic_otp: Some("synthetic-000000".into()),
+            retry_after_error: true,
+        });
+        let serialized = serde_json::to_string(&plan.guided_test().steps).expect("steps serialize");
+        for marker in [
+            "open_window",
+            "observe_redirect",
+            "observe_embedded",
+            "synthetic_otp",
+            "retry_after_error",
+        ] {
+            assert!(serialized.contains(marker), "missing step marker {marker}");
+        }
+        assert!(plan.requires_written_mandate());
     }
 
     #[test]

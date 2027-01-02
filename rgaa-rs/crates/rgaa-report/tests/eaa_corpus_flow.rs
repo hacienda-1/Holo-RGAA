@@ -93,6 +93,7 @@ fn dossier_from_corpus(profile: &EaaProfile, corpus: &Value) -> EaaDossier {
                         .into(),
                     evidence,
                     limitations: vec!["corpus fictif, aucune conclusion juridique".into()],
+                    responsibility_evidence: Vec::new(),
                 }),
                 exception: None,
             }
@@ -115,6 +116,7 @@ fn dossier_from_corpus(profile: &EaaProfile, corpus: &Value) -> EaaDossier {
             .unwrap_or("2026-12-10")
             .into(),
         limitations: vec!["fictional corpus; technical observations only".into()],
+        provider_attestations: Vec::new(),
         applicability_review: Some(EaaApplicabilityDecision {
             status: EaaApplicabilityStatus::Applicable,
             rationale: "fictional sample profile".into(),

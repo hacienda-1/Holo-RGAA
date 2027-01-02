@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::io::{Seek, SeekFrom, Write};
 
+use rgaa_core::EaaProviderAttestation;
 use rgaa_core::{EaaProfile, QualifiedId};
 use rgaa_obscura::{EvidenceStore, ObscuraError};
 use rgaa_report::eaa::{
@@ -38,6 +39,7 @@ pub struct EaaDossierContext {
     pub public_information: Vec<EaaPublicInformation>,
     pub document_observations: Vec<EaaDocumentObservation>,
     pub artifact_inventory: EaaArtifactInventory,
+    pub provider_attestations: Vec<EaaProviderAttestation>,
     pub sampled_pages: Vec<PageSummary>,
     pub retention_policies: Vec<EaaRetentionPolicy>,
 }
@@ -169,6 +171,15 @@ fn dossier_evidence(dossier: &EaaDossier) -> Vec<&str> {
         }
         if let Some(ref measurement) = record.measurement {
             out.extend(measurement.evidence.iter().map(String::as_str));
+            for responsibility in &measurement.responsibility_evidence {
+                out.extend(
+                    responsibility
+                        .evidence
+                        .iter()
+                        .filter(|reference| reference.starts_with("sha256:"))
+                        .map(String::as_str),
+                );
+            }
         }
         if let Some(ref exception) = record.exception {
             out.extend(exception.evidence.iter().map(String::as_str));
@@ -176,6 +187,15 @@ fn dossier_evidence(dossier: &EaaDossier) -> Vec<&str> {
     }
     for artifact in &dossier.artifact_inventory.artifacts {
         out.extend(artifact.evidence.iter().map(String::as_str));
+    }
+    for attestation in &dossier.provider_attestations {
+        out.extend(
+            attestation
+                .evidence
+                .iter()
+                .filter(|reference| reference.starts_with("sha256:"))
+                .map(String::as_str),
+        );
     }
     out
 }
@@ -238,6 +258,7 @@ where
                     measured_at: context.assessed_at.clone(),
                     evidence: value.evidence.clone(),
                     limitations: requirement.limitations.clone(),
+                    responsibility_evidence: value.responsibility_evidence.clone(),
                 });
 
             EaaRequirementRecord {
@@ -268,6 +289,7 @@ where
         public_information: context.public_information,
         document_observations: context.document_observations,
         artifact_inventory: context.artifact_inventory,
+        provider_attestations: context.provider_attestations,
         retention_policies: context.retention_policies,
     };
 
@@ -327,6 +349,7 @@ mod tests {
             public_information: vec![],
             document_observations: vec![],
             artifact_inventory: EaaArtifactInventory::default(),
+            provider_attestations: Vec::new(),
             sampled_pages: vec![],
             retention_policies: vec![],
         }
@@ -402,6 +425,7 @@ mod tests {
             ],
             document_observations: vec![],
             artifact_inventory: EaaArtifactInventory::default(),
+            provider_attestations: Vec::new(),
             retention_policies: [
                 (
                     EaaRetentionCategory::PublicServiceInformation,
@@ -479,8 +503,26 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&root);
         let store = EvidenceStore::new(root.join("evidence"));
-        let missing_reference = format!("sha256:{}:{}.bin", "0".repeat(64), "0".repeat(64));
-        let dossier = archive_test_dossier(&profile, &missing_reference, &missing_reference);
+        let digest = "0".repeat(64);
+        let missing_reference = format!("sha256:{digest}:{digest}.bin");
+        let mut dossier = archive_test_dossier(&profile, "review:evidence", "public:evidence");
+        dossier.applicability_review = None;
+        dossier.public_information.clear();
+        for requirement in &mut dossier.requirements {
+            requirement.applicability = None;
+        }
+        dossier.provider_attestations.push(EaaProviderAttestation {
+            provider: "synthetic-psp".into(),
+            version: "2026.1".into(),
+            report_reference: "https://psp.test/accessibility-report".into(),
+            provenance: "operator upload".into(),
+            valid_from: "2026-01-01".into(),
+            valid_until: None,
+            reviewed_by: "reviewer".into(),
+            reviewed_at: "2026-12-10".into(),
+            evidence: vec![missing_reference],
+            limitations: vec!["synthetic fixture".into()],
+        });
 
         let result = verified_dossier_evidence(&dossier, &store);
         assert!(matches!(result, Err(EaaDossierArchiveError::Evidence(_))));
@@ -540,6 +582,7 @@ mod tests {
                     mapping_references: vec!["control:fixture".into()],
                     evidence: vec!["sha256:fixture:artifact".into()],
                     technical_details: vec!["détail observé en fixture".into()],
+                    responsibility_evidence: Vec::new(),
                 },
             )],
         )
