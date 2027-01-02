@@ -233,6 +233,11 @@ pub enum EaaArtifactInventoryError {
         artifact_id: String,
         field: &'static str,
     },
+    #[error("EAA artifact {artifact_id} exposes a local filesystem path in {field}")]
+    LocalPath {
+        artifact_id: String,
+        field: &'static str,
+    },
     #[error("EAA artifact {artifact_id} references unknown requirement {requirement_id}")]
     UnknownRequirement {
         artifact_id: String,
@@ -272,6 +277,12 @@ impl EaaArtifactInventory {
             if !nonempty(&artifact.id) || !ids.insert(artifact.id.as_str()) {
                 return Err(EaaArtifactInventoryError::InvalidId(artifact.id.clone()));
             }
+            if contains_local_filesystem_path(&artifact.id) {
+                return Err(EaaArtifactInventoryError::LocalPath {
+                    artifact_id: artifact.id.clone(),
+                    field: "id",
+                });
+            }
             if artifact.kind == EaaArtifactKind::Unknown
                 && artifact.status != EaaArtifactStatus::RequiresReview
             {
@@ -289,6 +300,34 @@ impl EaaArtifactInventory {
                         field,
                     });
                 }
+                if contains_local_filesystem_path(value) {
+                    return Err(EaaArtifactInventoryError::LocalPath {
+                        artifact_id: artifact.id.clone(),
+                        field,
+                    });
+                }
+            }
+            for (field, value) in [
+                ("owner", artifact.owner.as_deref()),
+                ("version", artifact.version.as_deref()),
+                ("observed_at", artifact.observed_at.as_deref()),
+            ] {
+                if value.is_some_and(contains_local_filesystem_path) {
+                    return Err(EaaArtifactInventoryError::LocalPath {
+                        artifact_id: artifact.id.clone(),
+                        field,
+                    });
+                }
+            }
+            if artifact
+                .limitations
+                .iter()
+                .any(|value| contains_local_filesystem_path(value))
+            {
+                return Err(EaaArtifactInventoryError::LocalPath {
+                    artifact_id: artifact.id.clone(),
+                    field: "limitations",
+                });
             }
             for requirement_id in &artifact.requirement_ids {
                 if !requirements.contains(requirement_id) {
@@ -840,8 +879,12 @@ fn eaa_dossier_html(profile: &EaaProfile, dossier: &EaaDossier) -> String {
         }
         html.push_str("; exigences : ");
         render_values_html(&mut html, &artifact.requirement_ids);
+        html.push_str("; contrôles : ");
+        render_values_html(&mut html, &artifact.control_ids);
         html.push_str("; preuves : ");
         render_values_html(&mut html, &artifact.evidence);
+        html.push_str("; limites : ");
+        render_values_html(&mut html, &artifact.limitations);
         html.push_str(".</li>");
     }
     html.push_str("</ul></section><section aria-labelledby=\"public-documents\"><h2 id=\"public-documents\">Documents PDF publics observés</h2>");
@@ -1409,7 +1452,31 @@ fn has_hashed_evidence(values: &[String]) -> bool {
             prefix.len() == 64
                 && prefix.bytes().all(|byte| byte.is_ascii_hexdigit())
                 && nonempty(artifact_id)
+                && !contains_local_filesystem_path(artifact_id)
         })
+}
+
+fn is_local_filesystem_path(value: &str) -> bool {
+    let value = value
+        .trim()
+        .trim_matches(|character| matches!(character, '"' | '\'' | '(' | '[' | '{'));
+    let bytes = value.as_bytes();
+    value.starts_with('/')
+        || value.starts_with('\\')
+        || value.starts_with("~/")
+        || value.starts_with("./")
+        || value.starts_with("../")
+        || value
+            .get(..7)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://"))
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\'))
+}
+
+fn contains_local_filesystem_path(value: &str) -> bool {
+    value.split_whitespace().any(is_local_filesystem_path)
 }
 
 #[cfg(test)]
@@ -1556,6 +1623,66 @@ mod tests {
         };
 
         assert_eq!(inventory.validate(&profile), Ok(()));
+        for source in [
+            "/home/operator/private-inventory.pdf",
+            "inventory located at /home/operator/private-inventory.pdf",
+            "C:\\Users\\operator\\private-inventory.pdf",
+            "file:///tmp/private-inventory.pdf",
+        ] {
+            assert!(matches!(
+                EaaArtifactInventory {
+                    artifacts: vec![EaaArtifact {
+                        source: source.into(),
+                        ..inventory.artifacts[0].clone()
+                    }],
+                    ..inventory.clone()
+                }
+                .validate(&profile),
+                Err(EaaArtifactInventoryError::LocalPath {
+                    field: "source",
+                    ..
+                })
+            ));
+        }
+        for source in [
+            "https://example.test/catalogue.pdf",
+            "operator-inventory:contract-42",
+        ] {
+            assert!(EaaArtifactInventory {
+                artifacts: vec![EaaArtifact {
+                    source: source.into(),
+                    ..inventory.artifacts[0].clone()
+                }],
+                ..inventory.clone()
+            }
+            .validate(&profile)
+            .is_ok());
+        }
+        assert!(matches!(
+            EaaArtifactInventory {
+                artifacts: vec![EaaArtifact {
+                    evidence: vec![hashed_evidence_reference(
+                        "/home/operator/private-evidence.pdf",
+                        b"private evidence"
+                    )],
+                    ..inventory.artifacts[0].clone()
+                }],
+                ..inventory.clone()
+            }
+            .validate(&profile),
+            Err(EaaArtifactInventoryError::InvalidEvidence { .. })
+        ));
+        let profile = profile_with_complete_mapping_fields();
+        let mut dossier = dossier(&profile);
+        dossier.artifact_inventory.artifacts.push(EaaArtifact {
+            source: "/home/operator/private-inventory.pdf".into(),
+            ..inventory.artifacts[0].clone()
+        });
+        let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(issues
+            .iter()
+            .any(|issue| issue.0.contains("local filesystem path in source")));
+        assert!(render_eaa_dossier_html(&profile, &dossier).is_err());
         assert!(matches!(
             EaaArtifactInventory {
                 artifacts: vec![
@@ -1629,6 +1756,12 @@ mod tests {
     #[test]
     fn artifact_traceability_is_rendered_in_html_and_pdf_blocks() {
         let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let control_id = profile
+            .business_controls
+            .first()
+            .expect("profile has business controls")
+            .id
+            .clone();
         let mut dossier = dossier(&profile);
         dossier.artifact_inventory.artifacts.push(EaaArtifact {
             id: "product-1".into(),
@@ -1641,9 +1774,9 @@ mod tests {
             version: Some("2.4".into()),
             observed_at: Some("2026-12-31".into()),
             requirement_ids: vec![],
-            control_ids: vec![],
+            control_ids: vec![control_id.clone()],
             evidence: vec![],
-            limitations: vec![],
+            limitations: vec!["Vendor <SDK> not inspected".into()],
         });
 
         let html = eaa_dossier_html(&profile, &dossier);
@@ -1651,6 +1784,8 @@ mod tests {
         assert!(html.contains("propriétaire : Acme &amp; Co"));
         assert!(html.contains("version : 2.4"));
         assert!(html.contains("observé le : 2026-12-31"));
+        assert!(html.contains(&format!("contrôles : {control_id}")));
+        assert!(html.contains("limites : Vendor &lt;SDK&gt; not inspected"));
         #[cfg(feature = "pdf-native")]
         assert!(eaa_dossier_blocks(&profile, &dossier)
             .iter()
@@ -1661,6 +1796,8 @@ mod tests {
                         && text.contains("Acme & Co")
                         && text.contains("2.4")
                         && text.contains("2026-12-31")
+                        && text.contains(&control_id)
+                        && text.contains("Vendor <SDK> not inspected")
             )));
     }
 
