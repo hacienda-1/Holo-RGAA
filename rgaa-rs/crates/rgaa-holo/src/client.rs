@@ -55,7 +55,6 @@ impl HoloClient {
 
     /// Sends a text-only evaluation prompt to the configured MyIA endpoint, retrying on
     /// transient failures (HTTP 429, network errors).
-    #[must_use]
     pub async fn evaluate(&self, prompt: &str) -> Result<HoloResponse, RgaaError> {
         self.transport
             .complete(ChatTransport::text_messages(prompt))
@@ -68,7 +67,6 @@ impl HoloClient {
     ///
     /// Returns an error if `image_base64` is not valid base64, or if all retry
     /// attempts fail.
-    #[must_use]
     pub async fn evaluate_multimodal(
         &self,
         prompt: &str,

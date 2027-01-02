@@ -85,7 +85,6 @@ impl EaaResponsibilityEvidence {
     /// Returns `EaaResponsibilityError::IncompleteMetadata` if any required field is empty.
     /// Returns `EaaResponsibilityError::MissingReviewDetails` if the evidence requires review
     /// but lacks evidence or limitations.
-    #[must_use]
     pub fn validate(&self) -> Result<(), EaaResponsibilityError> {
         for (field, value) in [
             ("step", self.step.as_str()),
@@ -138,7 +137,6 @@ pub enum EaaProviderAttestationError {
 
 impl EaaProviderAttestation {
     /// Validate provenance and human review; a URL or logo by itself is not evidence.
-    #[must_use]
     pub fn validate(&self) -> Result<(), EaaProviderAttestationError> {
         for (field, value) in [
             ("provider", self.provider.as_str()),
