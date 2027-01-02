@@ -22,8 +22,8 @@ pub use batch::{BatchRefInput, BatchRunInput};
 pub use compte::*;
 pub use connector_context::*;
 pub use dossier::{
-    DossierCreerInput, DossierDecisionInput, DossierListerInput, DossierRattacherInput,
-    DossierRefInput,
+    DossierCreerInput, DossierDecisionInput, DossierEtapeInput, DossierListerInput,
+    DossierRattacherInput, DossierRefInput,
 };
 pub use eaa::*;
 #[cfg(feature = "dev-explore")]
