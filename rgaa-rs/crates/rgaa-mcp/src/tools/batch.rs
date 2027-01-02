@@ -12,13 +12,18 @@
 //! Une campagne est un appel (`batch_run`) puis des lectures par identifiant :
 //! l'agent n'orchestre jamais URL par URL.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
+#[cfg(not(test))]
+use rgaa_api::batch::deliver_completion_webhook;
+// Les tests livrent à un faux récepteur local : la garde de production (HTTPS public) le refuserait.
+#[cfg(test)]
+use rgaa_api::batch::deliver_completion_webhook_to_local_receiver as deliver_completion_webhook;
 use rgaa_api::batch::{
-    all_urls_allowed, deliver_completion_webhook, is_public_webhook_url, BatchRecord, BatchState,
-    BatchWebhook, CreateBatchRequest, CreateBatchResponse, UrlState, BATCH_RUNNER_LEASE,
+    all_urls_allowed, is_public_webhook_url, BatchRecord, BatchState, BatchWebhook,
+    CreateBatchRequest, CreateBatchResponse, UrlState, BATCH_RUNNER_LEASE,
 };
 use rgaa_api::campaign::{
     CampaignConfig, ExcludedPage, SamplingDeclaration, CAMPAIGN_CONTRACT_VERSION,
@@ -264,20 +269,60 @@ async fn run(
     }
 }
 
-/// Envoie le webhook du lot réglé, s'il en a un, puis efface son secret du stockage :
-/// une seule tentative de livraison (3 essais), le secret n'a plus d'usage ensuite.
+/// Lots dont une livraison est en cours dans ce processus : un lecteur qui reprend
+/// un lot n'en double pas la livraison pendant que son coureur l'envoie.
+static DELIVERING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+struct Delivering(String);
+
+impl Delivering {
+    fn claim(batch_id: &str) -> Option<Self> {
+        let mut set = DELIVERING.lock().unwrap_or_else(|e| e.into_inner());
+        set.insert(batch_id.to_owned())
+            .then(|| Self(batch_id.to_owned()))
+    }
+}
+
+impl Drop for Delivering {
+    fn drop(&mut self) {
+        DELIVERING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+/// Envoie le webhook du lot réglé, s'il en a un (voir [`deliver_once`]).
 async fn notify_completed(storage: &dyn AuditStorageService, mut record: BatchRecord) {
-    let Some(hook) = record.webhook.take() else {
+    if let Some(hook) = record.webhook.take() {
+        deliver_once(storage, record, hook).await;
+    }
+}
+
+/// Livre le webhook d'un lot réglé (2 essais au plus, même identifiant à chacun), enregistre
+/// « livré » après un succès, puis efface le secret du stockage. Un webhook déjà livré n'est
+/// jamais renvoyé : seul le secret restant est effacé. `record` ne porte plus le secret.
+async fn deliver_once(
+    storage: &dyn AuditStorageService,
+    mut record: BatchRecord,
+    hook: BatchWebhook,
+) {
+    let Some(_claim) = Delivering::claim(&record.batch_id) else {
         return;
     };
-    if let Err(error) = deliver_completion_webhook(&record, &hook).await {
-        tracing::warn!(batch_id = %record.batch_id, %error, "batch completion webhook not delivered");
+    if record.webhook_delivered_at.is_none() {
+        match deliver_completion_webhook(&record, &hook).await {
+            Ok(()) => record.webhook_delivered_at = Some(Utc::now()),
+            Err(error) => {
+                tracing::warn!(batch_id = %record.batch_id, %error, "batch completion webhook not delivered");
+            }
+        }
     }
     for attempt in 1..=3u64 {
         match persist(storage, &record).await {
             Ok(()) => return,
             Err(e) => {
-                tracing::warn!(batch_id = %record.batch_id, attempt, error = %e, "batch webhook secret not erased");
+                tracing::warn!(batch_id = %record.batch_id, attempt, error = %e, "batch webhook state not stored");
                 tokio::time::sleep(std::time::Duration::from_millis(100 * attempt)).await;
             }
         }
@@ -290,10 +335,14 @@ async fn notify_completed(storage: &dyn AuditStorageService, mut record: BatchRe
 /// transport HTTP décide sur l'argument `compte_id`, donc l'omettre ne doit
 /// pas contourner la portée. Un lot « en cours » dont le coureur a disparu
 /// (redémarrage) est réglé en échec explicite, jamais laissé « en cours ».
+///
+/// Ce lot orphelin, comme un lot réglé dont le coureur est mort avant d'avoir livré, reprend ici
+/// son webhook s'il en porte encore le secret : livraison détachée, sans « livré » enregistré.
 pub(crate) async fn load(
-    storage: &dyn AuditStorageService,
+    shared: &Arc<dyn AuditStorageService>,
     input: &BatchRefInput,
 ) -> Result<BatchRecord, McpFailure> {
+    let storage = shared.as_ref();
     let scope = parse_compte(input.compte_id.as_deref())?;
     // Expired and purged rows look the same to the caller: both are gone.
     let unknown = || McpFailure::empty(format!("unknown or expired batch {}", input.batch_id));
@@ -320,6 +369,8 @@ pub(crate) async fn load(
             .ok_or_else(unknown)?;
         let fresh = parse_record(&fresh)?;
         if !is_orphaned(&fresh, now) {
+            let mut fresh = fresh;
+            resume_webhook(shared, &mut fresh);
             return Ok(fresh);
         }
         record = fresh;
@@ -329,13 +380,35 @@ pub(crate) async fn load(
             BatchState::Failed,
         );
         record.runner_lease_until = None;
-        // Aucun coureur ne livrera ce webhook : ne jamais le rendre au stockage.
-        record.webhook = None;
+        // Le secret ne retourne jamais au stockage : la reprise le garde en mémoire le temps d'envoyer.
+        let hook = record.webhook.take();
         if let Err(e) = persist(storage, &record).await {
             tracing::warn!(batch_id = %record.batch_id, error = %e, "could not persist the interrupted batch");
         }
+        if let Some(hook) = hook {
+            spawn_delivery(shared, &record, hook);
+        }
+    } else {
+        resume_webhook(shared, &mut record);
     }
     Ok(record)
+}
+
+/// Un lot réglé qui porte encore son secret n'a pas fini sa livraison (coureur mort avant
+/// l'envoi ou avant l'effacement) : elle reprend. Un lot encore en cours n'est pas concerné.
+fn resume_webhook(shared: &Arc<dyn AuditStorageService>, record: &mut BatchRecord) {
+    if record.state == BatchState::Running {
+        return;
+    }
+    if let Some(hook) = record.webhook.take() {
+        spawn_delivery(shared, record, hook);
+    }
+}
+
+/// Livraison détachée : une lecture de statut n'attend pas le récepteur.
+fn spawn_delivery(shared: &Arc<dyn AuditStorageService>, record: &BatchRecord, hook: BatchWebhook) {
+    let (storage, record) = (Arc::clone(shared), record.clone());
+    tokio::spawn(async move { deliver_once(storage.as_ref(), record, hook).await });
 }
 
 fn parse_record(json: &str) -> Result<BatchRecord, McpFailure> {
@@ -389,10 +462,10 @@ mod tests {
         }
     }
 
-    fn record(state: BatchState, lease: Option<chrono::Duration>) -> String {
+    fn record(id: &str, state: BatchState, lease: Option<chrono::Duration>, url: &str) -> String {
         let now = Utc::now();
         let mut record = BatchRecord::new(
-            "b".into(),
+            id.into(),
             vec!["https://93.184.216.34/a".into()],
             CrawlConfig::default(),
             now,
@@ -400,27 +473,143 @@ mod tests {
         record.state = state;
         record.runner_lease_until = lease.map(|l| now + l);
         record.webhook = Some(BatchWebhook {
-            url: "https://93.184.216.34/h".into(),
+            url: url.into(),
             secret: "s3cr3t".into(),
         });
         serde_json::to_string(&record).expect("json")
     }
 
-    fn input() -> BatchRefInput {
+    fn input(id: &str) -> BatchRefInput {
         BatchRefInput {
-            batch_id: "b".into(),
+            batch_id: id.into(),
             compte_id: None,
         }
     }
 
+    /// Ce qu'un faux récepteur a reçu : en-têtes (noms en minuscules) et corps.
+    type Seen = Arc<Mutex<Vec<(HashMap<String, String>, String)>>>;
+
+    /// Récepteur local, sans réseau réel : répond `statuses[n]` à la n-ième livraison
+    /// (la dernière valeur se répète).
+    async fn receiver(statuses: Vec<u16>) -> (String, Seen) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let seen: Seen = Arc::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let url = format!("http://{}/hook", listener.local_addr().expect("addr"));
+        let log = Arc::clone(&seen);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut raw = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let (head, mut body) = loop {
+                    let n = socket.read(&mut chunk).await.unwrap_or(0);
+                    raw.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&raw).into_owned();
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        break (head.to_owned(), body.to_owned());
+                    }
+                    if n == 0 {
+                        return;
+                    }
+                };
+                let headers: HashMap<String, String> = head
+                    .lines()
+                    .skip(1)
+                    .filter_map(|l| l.split_once(':'))
+                    .map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_owned()))
+                    .collect();
+                let length: usize = headers
+                    .get("content-length")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                while body.len() < length {
+                    let n = socket.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    body.push_str(&String::from_utf8_lossy(&chunk[..n]));
+                }
+                let status = {
+                    let mut log = log.lock().expect("log");
+                    log.push((headers, body));
+                    statuses[(log.len() - 1).min(statuses.len() - 1)]
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        (url, seen)
+    }
+
+    /// Stockage d'un lot qui garde la dernière écriture, comme le vrai.
+    #[derive(Default)]
+    struct Mem(Mutex<Option<String>>);
+
+    impl AuditStorageService for Mem {
+        fn save_audit<'a>(&'a self, _: &'a AuditResult) -> Fut<'a, ()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn get_audit(&self, _: &str) -> Fut<'_, Option<AuditResult>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn list_audits(&self, _: usize, _: usize) -> Fut<'_, Vec<rgaa_local_store::AuditSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn save_batch<'a>(&'a self, _: &'a str, record: String, _: i64) -> Fut<'a, ()> {
+            *self.0.lock().expect("batch") = Some(record);
+            Box::pin(async { Ok(()) })
+        }
+        fn get_batch<'a>(&'a self, _: &'a str) -> Fut<'a, Option<String>> {
+            let stored = self.0.lock().expect("batch").clone();
+            Box::pin(async { Ok(stored) })
+        }
+    }
+
+    impl Mem {
+        fn with(json: String) -> Arc<Self> {
+            Arc::new(Self(Mutex::new(Some(json))))
+        }
+        fn stored(&self) -> BatchRecord {
+            let json = self.0.lock().expect("batch").clone().expect("stored");
+            serde_json::from_str(&json).expect("parse")
+        }
+    }
+
+    /// Attend (5 s au plus) qu'une condition sur l'état du faux récepteur et du stockage soit vraie.
+    async fn eventually(mut condition: impl FnMut() -> bool) {
+        for _ in 0..100 {
+            if condition() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("condition never met");
+    }
+
     #[tokio::test]
     async fn an_interrupted_snapshot_never_stores_the_webhook_secret() {
-        let stale = record(BatchState::Running, Some(chrono::Duration::seconds(-1)));
-        let storage = Scripted {
+        let (url, _seen) = receiver(vec![200]).await;
+        let stale = record(
+            "secret-never-stored",
+            BatchState::Running,
+            Some(chrono::Duration::seconds(-1)),
+            &url,
+        );
+        let storage = Arc::new(Scripted {
             reads: Mutex::new(vec![stale]),
             writes: Mutex::default(),
-        };
-        let loaded = load(&storage, &input()).await.expect("load");
+        });
+        let shared: Arc<dyn AuditStorageService> = storage.clone();
+        let loaded = load(&shared, &input("secret-never-stored"))
+            .await
+            .expect("load");
         assert_eq!(loaded.state, BatchState::Failed);
         let writes = storage.writes.lock().expect("writes");
         assert_eq!(writes.len(), 1);
@@ -433,17 +622,138 @@ mod tests {
 
     #[tokio::test]
     async fn a_batch_settled_during_the_read_is_not_overwritten_as_interrupted() {
-        let stale = record(BatchState::Running, Some(chrono::Duration::seconds(-1)));
+        let stale = record(
+            "settled-during-read",
+            BatchState::Running,
+            Some(chrono::Duration::seconds(-1)),
+            "https://93.184.216.34/h",
+        );
         let mut settled: BatchRecord = serde_json::from_str(&stale).expect("parse");
         settled.state = BatchState::Completed;
         settled.runner_lease_until = None;
         settled.webhook = None;
-        let storage = Scripted {
+        let storage = Arc::new(Scripted {
             reads: Mutex::new(vec![stale, serde_json::to_string(&settled).expect("json")]),
             writes: Mutex::default(),
-        };
-        let loaded = load(&storage, &input()).await.expect("load");
+        });
+        let shared: Arc<dyn AuditStorageService> = storage.clone();
+        let loaded = load(&shared, &input("settled-during-read"))
+            .await
+            .expect("load");
         assert_eq!(loaded.state, BatchState::Completed);
         assert!(storage.writes.lock().expect("writes").is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_orphaned_batch_delivers_its_webhook_once_on_resume() {
+        let (url, seen) = receiver(vec![200]).await;
+        let storage = Mem::with(record(
+            "orphan-resume",
+            BatchState::Running,
+            Some(chrono::Duration::seconds(-1)),
+            &url,
+        ));
+        let shared: Arc<dyn AuditStorageService> = storage.clone();
+
+        let loaded = load(&shared, &input("orphan-resume")).await.expect("load");
+        assert_eq!(loaded.state, BatchState::Failed);
+        eventually(|| storage.stored().webhook_delivered_at.is_some()).await;
+
+        let stored = storage.stored();
+        assert!(stored.webhook.is_none(), "secret must be erased");
+        {
+            let seen = seen.lock().expect("seen");
+            assert_eq!(seen.len(), 1);
+            assert_eq!(
+                seen[0].0["x-rgaa-delivery-id"],
+                "batch.completed:orphan-resume"
+            );
+            assert!(seen[0]
+                .1
+                .contains("\"delivery_id\":\"batch.completed:orphan-resume\""));
+            assert!(seen[0].1.contains("\"state\":\"failed\""));
+            assert!(seen[0].0.contains_key("x-rgaa-signature"));
+        }
+        // Lecture suivante, ou redémarrage : rien ne repart.
+        load(&shared, &input("orphan-resume"))
+            .await
+            .expect("reload");
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(seen.lock().expect("seen").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_delivered_webhook_is_never_sent_again_after_a_restart() {
+        let (url, seen) = receiver(vec![200]).await;
+        // Livré, mais le coureur est mort avant d'effacer le secret.
+        let mut settled: BatchRecord = serde_json::from_str(&record(
+            "already-delivered",
+            BatchState::Completed,
+            None,
+            &url,
+        ))
+        .expect("parse");
+        settled.webhook_delivered_at = Some(Utc::now());
+        let storage = Mem::with(serde_json::to_string(&settled).expect("json"));
+        let shared: Arc<dyn AuditStorageService> = storage.clone();
+
+        load(&shared, &input("already-delivered"))
+            .await
+            .expect("load");
+        eventually(|| storage.stored().webhook.is_none()).await;
+
+        assert!(seen.lock().expect("seen").is_empty());
+        assert!(storage.stored().webhook_delivered_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_settled_batch_whose_runner_died_before_sending_is_delivered_on_resume() {
+        let (url, seen) = receiver(vec![200]).await;
+        let storage = Mem::with(record(
+            "died-before-send",
+            BatchState::Completed,
+            None,
+            &url,
+        ));
+        let shared: Arc<dyn AuditStorageService> = storage.clone();
+
+        load(&shared, &input("died-before-send"))
+            .await
+            .expect("load");
+        eventually(|| storage.stored().webhook_delivered_at.is_some()).await;
+
+        let seen = seen.lock().expect("seen");
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].1.contains("\"state\":\"completed\""));
+    }
+
+    #[tokio::test]
+    async fn every_attempt_carries_the_same_delivery_id() {
+        let (url, seen) = receiver(vec![503, 200]).await;
+        let storage = Mem::with(record("same-id", BatchState::Completed, None, &url));
+        let shared: Arc<dyn AuditStorageService> = storage.clone();
+
+        load(&shared, &input("same-id")).await.expect("load");
+        eventually(|| storage.stored().webhook_delivered_at.is_some()).await;
+
+        let seen = seen.lock().expect("seen");
+        assert_eq!(seen.len(), 2, "un échec passager, puis le succès");
+        for (headers, body) in seen.iter() {
+            assert_eq!(headers["x-rgaa-delivery-id"], "batch.completed:same-id");
+            assert!(body.contains("\"delivery_id\":\"batch.completed:same-id\""));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_client_error_is_not_retried_and_the_secret_is_still_erased() {
+        let (url, seen) = receiver(vec![404]).await;
+        let storage = Mem::with(record("no-replay", BatchState::Completed, None, &url));
+        let shared: Arc<dyn AuditStorageService> = storage.clone();
+
+        load(&shared, &input("no-replay")).await.expect("load");
+        eventually(|| storage.stored().webhook.is_none()).await;
+
+        assert_eq!(seen.lock().expect("seen").len(), 1);
+        assert!(storage.stored().webhook_delivered_at.is_none());
     }
 }

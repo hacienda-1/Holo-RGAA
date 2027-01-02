@@ -2677,7 +2677,7 @@ macro_rules! tool_router_impl {
                     request: rmcp::handler::server::wrapper::Parameters<BatchRefInput>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("audit.batch_status")?;
-                    let record = crate::tools::batch::load(self.storage_service.as_ref(), &request.0)
+                    let record = crate::tools::batch::load(&self.storage_service, &request.0)
                         .await
                         .map_err(McpFailure::into_error_data)?;
                     to_json_value(&record.status_response())
@@ -2692,7 +2692,7 @@ macro_rules! tool_router_impl {
                     request: rmcp::handler::server::wrapper::Parameters<BatchRefInput>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("audit.batch_result")?;
-                    let record = crate::tools::batch::load(self.storage_service.as_ref(), &request.0)
+                    let record = crate::tools::batch::load(&self.storage_service, &request.0)
                         .await
                         .map_err(McpFailure::into_error_data)?;
                     if record.state != rgaa_api::batch::BatchState::Completed {

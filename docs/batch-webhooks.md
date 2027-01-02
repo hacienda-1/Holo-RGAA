@@ -20,14 +20,19 @@ signature is what makes the callback evidence rather than a rumour.
   bytes and signs the delivery as described below.
 - The secret is never returned by any route and never logged. It is stored with
   the batch so it can sign, and erased as soon as the completion delivery has
-  been attempted (three tries; if the store stays unavailable it goes with the
-  batch at expiry).
-- Delivery is the same best-effort, three-attempt delivery as the
+  been attempted (if the store stays unavailable it goes with the batch at
+  expiry).
+- Delivery is the same best-effort, two-attempt delivery as the
   organization webhook.
 - The MCP tool `audit.batch_run` takes the same optional `webhook` (`url` + `secret`),
   with the same checks and the same delivery; its status and result never carry it.
+  A campaign interrupted by a restart still gets its webhook, see
+  [Deduplication and restarts](#deduplication-and-restarts).
 
-## The header
+## The headers
+
+Each completion delivery also carries a stable identifier, see
+[Deduplication and restarts](#deduplication-and-restarts).
 
 ```
 x-rgaa-signature: t=1700000000,v1=3f9a…c2
@@ -146,8 +151,8 @@ and `webhook_secret`, set by an operator). When a batch of that organization
 settles, the server POSTs, signed as above:
 
 ```json
-{"event": "batch.completed", "org_id": "…", "batch_id": "…",
- "state": "completed", "total": 3, "completed": 2, "failed": 1,
+{"event": "batch.completed", "delivery_id": "batch.completed:<batch_id>",
+ "org_id": "…", "batch_id": "…", "state": "completed", "total": 3, "completed": 2, "failed": 1,
  "pending": 0, "excluded": 0, "error": null}
 ```
 
@@ -158,6 +163,37 @@ two attempts (network error, 429 or 5xx), each signed with a fresh
 timestamp. Delivery is best effort with no persistent queue: if both
 attempts fail the event is not resent, so confirm a missed one with
 `GET /v1/batches/{id}`.
+
+## Deduplication and restarts
+
+Every completion delivery carries one identifier per batch,
+`batch.completed:<batch_id>` (bytes of the batch id outside `A-Za-z0-9._-` are
+percent-encoded, e.g. a space becomes `%20`), in the `x-rgaa-delivery-id` header and as
+`delivery_id` in the signed body. It is the same on both attempts and on any
+later delivery of that batch, so a receiver deduplicates on it: **store the ids
+you have processed and ignore a repeat.** Delivery is at least once, never
+exactly once: a process that dies after the receiver answered `2xx` but before
+"delivered" was stored sends it again, with the same id.
+
+- The server records "delivered" after a `2xx` and never sends that webhook
+  again, including after a restart.
+- `audit.batch_run` (MCP): when a restart interrupts a campaign, the next
+  `audit.batch_status` or `audit.batch_result` read of it settles it as
+  `failed` and delivers its webhook then (`"state": "failed"`), from the same
+  code as a normal completion. The same read also delivers the webhook of a
+  campaign that settled but whose server stopped before sending it.
+- The secret is not kept for this: the server only resumes a delivery if the
+  campaign record still holds the secret, which is erased once a delivery has
+  been attempted. A webhook whose attempts all failed is therefore not
+  retried at the next restart, and nothing is delivered when the secret is
+  gone. Confirm a missed one with `audit.batch_status`.
+- Two attempts at most, each signed with a fresh timestamp; only a network
+  error, `429` or `5xx` is retried. Any other `4xx` is final.
+- The resumed delivery runs in the background of the read that triggers it; the
+  read itself does not wait for the receiver.
+- Scope: "delivered" is recorded for `audit.batch_run`. Webhooks of
+  `POST /v1/batches` carry the same id and headers but are not resumed after a
+  restart.
 
 The same facts stream live from `GET /v1/batches/{id}/events` (server-sent
 events: `progress`, `url_completed`, `batch_completed`).

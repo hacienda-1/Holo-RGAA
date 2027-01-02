@@ -160,6 +160,10 @@ pub struct BatchRecord {
     /// has been attempted: the secret only has to outlive the batch's run.
     #[serde(default)]
     pub webhook: Option<BatchWebhook>,
+    /// Set once the completion webhook has been accepted by the receiver
+    /// (2xx). A delivered webhook is never sent again, whatever restarts.
+    #[serde(default)]
+    pub webhook_delivered_at: Option<DateTime<Utc>>,
 }
 
 /// Where and how to sign the completion webhook of one batch. The secret must
@@ -254,7 +258,27 @@ impl BatchRecord {
             digests: Vec::new(),
             runner_generation: 0,
             webhook: None,
+            webhook_delivered_at: None,
         }
+    }
+
+    /// Identifier of this batch's completion delivery, sent in the
+    /// `x-rgaa-delivery-id` header and in the signed body. Derived from the
+    /// batch id only, so every attempt and every restart carries the same one:
+    /// the receiver deduplicates on it. A client-supplied batch id may hold
+    /// bytes a header refuses, so everything outside `[A-Za-z0-9._-]` is
+    /// percent-encoded (injective, so two batches never share an id).
+    #[must_use]
+    pub fn webhook_delivery_id(&self) -> String {
+        let mut id = String::from("batch.completed:");
+        for byte in self.batch_id.bytes() {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.') {
+                id.push(char::from(byte));
+            } else {
+                id.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        id
     }
 
     /// Appends pages declared out of scope. They get item ids after the run
@@ -2088,6 +2112,7 @@ impl BatchRecord {
 #[derive(Serialize)]
 struct BatchWebhookBody<'a> {
     event: &'static str,
+    delivery_id: &'a str,
     org_id: Uuid,
     #[serde(flatten)]
     batch: &'a BatchSummary,
@@ -2099,6 +2124,7 @@ async fn post_completion(
     transport: Option<&WebhookTransport>,
     config: &WebhookConfig,
     body: &[u8],
+    delivery_id: &str,
 ) -> Result<(), crate::alertes::LivraisonError> {
     match transport {
         Some(transport) => {
@@ -2107,6 +2133,7 @@ async fn post_completion(
                 &config.url,
                 &config.secret,
                 body,
+                Some(delivery_id),
                 transport.pause,
             )
             .await
@@ -2118,6 +2145,7 @@ async fn post_completion(
                     &config.url,
                     &config.secret,
                     body,
+                    Some(delivery_id),
                     std::time::Duration::from_secs(1),
                 )
                 .await
@@ -2129,14 +2157,38 @@ async fn post_completion(
 
 /// Delivers `record`'s own completion webhook (`hook`) for a batch that does
 /// not run behind [`BatchService`] (the local MCP runner). Same body, signature
-/// and three-attempt rule as the REST path; the error never echoes the URL.
+/// and attempt rule as the REST path; the error never echoes the URL.
 pub async fn deliver_completion_webhook(
     record: &BatchRecord,
     hook: &BatchWebhook,
 ) -> Result<(), String> {
+    deliver_with(None, record, hook).await
+}
+
+/// Tests only: [`deliver_completion_webhook`] through a plain client, so a
+/// local fake receiver can stand in for the public HTTPS target.
+#[doc(hidden)]
+pub async fn deliver_completion_webhook_to_local_receiver(
+    record: &BatchRecord,
+    hook: &BatchWebhook,
+) -> Result<(), String> {
+    let transport = WebhookTransport {
+        client: reqwest_egress::Client::new(),
+        pause: std::time::Duration::from_millis(10),
+    };
+    deliver_with(Some(&transport), record, hook).await
+}
+
+async fn deliver_with(
+    transport: Option<&WebhookTransport>,
+    record: &BatchRecord,
+    hook: &BatchWebhook,
+) -> Result<(), String> {
     let summary = record.summary();
+    let delivery_id = record.webhook_delivery_id();
     let body = serde_json::to_vec(&BatchWebhookBody {
         event: "batch.completed",
+        delivery_id: &delivery_id,
         org_id: record.org_id,
         batch: &summary,
     })
@@ -2145,7 +2197,7 @@ pub async fn deliver_completion_webhook(
         url: hook.url.clone(),
         secret: hook.secret.clone().into_bytes(),
     };
-    post_completion(None, &config, &body)
+    post_completion(transport, &config, &body, &delivery_id)
         .await
         .map_err(|e| e.to_string())
 }
@@ -2182,8 +2234,10 @@ async fn notify_batch_completed(service: &BatchService, org_id: Uuid, batch_id: 
         },
     };
     let summary = record.summary();
+    let delivery_id = record.webhook_delivery_id();
     let body = match serde_json::to_vec(&BatchWebhookBody {
         event: "batch.completed",
+        delivery_id: &delivery_id,
         org_id,
         batch: &summary,
     }) {
@@ -2193,7 +2247,13 @@ async fn notify_batch_completed(service: &BatchService, org_id: Uuid, batch_id: 
             return;
         }
     };
-    let sent = post_completion(service.webhook_transport.as_ref(), &config, &body).await;
+    let sent = post_completion(
+        service.webhook_transport.as_ref(),
+        &config,
+        &body,
+        &delivery_id,
+    )
+    .await;
     if let Err(error) = sent {
         tracing::warn!(batch_id, %error, "batch completion webhook not delivered");
     }
@@ -2731,6 +2791,29 @@ mod tests {
             CrawlConfig::default(),
             now,
         )
+    }
+
+    #[test]
+    fn the_delivery_id_is_stable_and_always_a_valid_header_value() {
+        let record = |id: &str| {
+            BatchRecord::new(
+                id.to_string(),
+                Vec::new(),
+                CrawlConfig::default(),
+                Utc::now(),
+            )
+        };
+        assert_eq!(
+            record("b-1.x_y").webhook_delivery_id(),
+            "batch.completed:b-1.x_y"
+        );
+        let odd = record("a\r\nb é:%").webhook_delivery_id();
+        assert_eq!(odd, "batch.completed:a%0D%0Ab%20%C3%A9%3A%25");
+        assert!(reqwest_egress::header::HeaderValue::from_str(&odd).is_ok());
+        assert_ne!(
+            record("a b").webhook_delivery_id(),
+            record("a%20b").webhook_delivery_id()
+        );
     }
 
     #[test]
