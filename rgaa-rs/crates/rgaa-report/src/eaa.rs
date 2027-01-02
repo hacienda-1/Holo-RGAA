@@ -859,7 +859,7 @@ impl EaaReadinessGate {
                                 chrono::NaiveDate::parse_from_str(&review.reviewed_at, "%Y-%m-%d")
                                     .ok(),
                             )
-                            .map_or(true, |(observed, reviewed)| reviewed < observed)
+                            .is_none_or(|(observed, reviewed)| reviewed < observed)
                             {
                                 issues.push(EaaReadinessIssue(format!(
                                     "product inventory item {index} version observation requires a valid date and a review on or after it"
