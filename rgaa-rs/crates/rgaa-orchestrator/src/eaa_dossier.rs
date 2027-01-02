@@ -301,10 +301,12 @@ fn technical_outcome_label(outcome: rgaa_core::EaaTechnicalOutcome) -> &'static 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rgaa_core::{EaaApplicabilityStatus, EaaTechnicalOutcome};
+    use rgaa_core::{EaaApplicabilityStatus, EaaRequirementClassification, EaaTechnicalOutcome};
+    use rgaa_obscura::EvidenceArtifact;
     use rgaa_report::eaa::{
         EaaPublicInformationFormat, EaaRetentionCategory, EaaRetentionPolicy, EaaRetentionRule,
     };
+    use std::io::Read;
 
     fn review(status: EaaApplicabilityStatus) -> EaaApplicabilityReview {
         EaaApplicabilityReview {
@@ -432,6 +434,101 @@ mod tests {
         }
     }
 
+    fn complete_archive_profile() -> EaaProfile {
+        let mut profile = EaaProfile::embedded().expect("embedded EAA profile is valid");
+        for id in ["synthetic-vii-reference", "synthetic-technical-reference"] {
+            let mut source = profile.sources[0].clone();
+            source.id = id.into();
+            profile.sources.push(source);
+        }
+        profile.profile.dossier_output_allowed = true;
+        profile
+            .profile
+            .conditional_mechanism
+            .technical_mapping_status = "complete".into();
+        profile
+            .profile
+            .conditional_mechanism
+            .technical_mapping_references = vec!["synthetic-vii-reference".into()];
+        for requirement in &mut profile.requirement {
+            requirement.technical_mapping_status = "complete".into();
+            requirement.technical_mapping_references = vec!["synthetic-technical-reference".into()];
+            if requirement.classification == EaaRequirementClassification::Unclassified {
+                requirement.classification = EaaRequirementClassification::ManualReview;
+            }
+            if requirement.id.to_string() == "eaa:annex-i-iii-a" {
+                requirement.classification = EaaRequirementClassification::OutOfEngine;
+            }
+        }
+        let crosswalk = profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("profile has crosswalk");
+        crosswalk.crosswalk.status = "complete".into();
+        for mapping in &mut crosswalk.requirement {
+            mapping.mapping_status = "complete".into();
+            if mapping.id.to_string() == "eaa:annex-i-iii-a" {
+                mapping.rgaa_mapping_status = "not_applicable".into();
+                mapping.rgaa_links.clear();
+            } else {
+                mapping.rgaa_mapping_status = "proven".into();
+                mapping.rgaa_links = vec!["synthetic-rgaa-link".into()];
+            }
+        }
+        profile
+    }
+
+    fn ready_archive_test_dossier(
+        profile: &EaaProfile,
+        review_evidence: &str,
+        public_evidence: &str,
+        page: &str,
+        probe: &str,
+        inventory: &str,
+    ) -> EaaDossier {
+        let mut dossier = archive_test_dossier(profile, review_evidence, public_evidence);
+        dossier
+            .applicability_review
+            .as_mut()
+            .expect("fixture applicability review")
+            .status = EaaApplicabilityStatus::Applicable;
+        dossier.annex_v_information[0].source = format!("source-url; page={page}; probe={probe}");
+        for (requirement, record) in profile.requirement.iter().zip(&mut dossier.requirements) {
+            record
+                .applicability
+                .as_mut()
+                .expect("fixture requirement review")
+                .status = EaaApplicabilityStatus::Applicable;
+            record.mapping_status = "complete".into();
+            record.mapping_references = requirement.technical_mapping_references.clone();
+            record.measurement = Some(EaaMeasurement {
+                outcome: EaaTechnicalOutcome::NoFindingObserved,
+                finding: "fixture finding".into(),
+                method: "fixture method".into(),
+                measured_at: "2026-12-10".into(),
+                evidence: vec![review_evidence.into()],
+                limitations: vec![],
+            });
+            if requirement.classification == EaaRequirementClassification::OutOfEngine {
+                record.outside_engine_evidence = vec![inventory.into()];
+            }
+        }
+        dossier.conclusion =
+            conclusion_du_dossier(profile, &dossier.assessed_at, &dossier.requirements);
+        dossier
+    }
+
+    fn write_fixture_evidence(store: &EvidenceStore, bytes: &[u8]) -> String {
+        let reference = store
+            .write(EvidenceArtifact::new("fixture", bytes.to_vec()))
+            .expect("fixture evidence is written");
+        let artifact_id = std::path::Path::new(&reference.path)
+            .file_name()
+            .expect("fixture artifact has a file name")
+            .to_string_lossy();
+        format!("{}:{artifact_id}", reference.sha256)
+    }
+
     #[test]
     fn dossier_archive_rejects_the_embedded_draft_profile() {
         let profile = EaaProfile::embedded().expect("profil embarqué valide");
@@ -494,20 +591,63 @@ mod tests {
 
     #[test]
     fn archive_includes_service_information_evidence_references() {
-        let profile = EaaProfile::embedded().expect("embedded profile loads");
-        let mut dossier = archive_test_dossier(&profile, "review:evidence", "public:evidence");
-        let page = format!("sha256:{}:page.bin", "a".repeat(64));
-        let probe = format!("sha256:{}:probe.bin", "b".repeat(64));
-        let inventory = format!("sha256:{}:inventory.bin", "c".repeat(64));
-        dossier.annex_v_information[0].source = format!("source-url; page={page}; probe={probe}");
-        dossier.requirements[0]
-            .outside_engine_evidence
-            .push(inventory.clone());
+        let profile = complete_archive_profile();
+        let root = std::env::temp_dir().join(format!(
+            "eaa-archive-service-information-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = EvidenceStore::new(root.join("evidence"));
+        let review = write_fixture_evidence(&store, b"review evidence");
+        let public = write_fixture_evidence(&store, b"public evidence");
+        let page = write_fixture_evidence(&store, b"service information page");
+        let probe = write_fixture_evidence(&store, b"service information probe");
+        let inventory = write_fixture_evidence(&store, b"outside-engine inventory");
+        let dossier =
+            ready_archive_test_dossier(&profile, &review, &public, &page, &probe, &inventory);
 
-        let references: Vec<_> = dossier_evidence(&dossier).into_iter().collect();
-        assert!(references.contains(&page.as_str()));
-        assert!(references.contains(&probe.as_str()));
-        assert!(references.contains(&inventory.as_str()));
+        let archive =
+            write_eaa_dossier_archive(&profile, &dossier, &store, std::io::Cursor::new(Vec::new()))
+                .expect("ready dossier is archived");
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive.into_inner()))
+            .expect("archive is readable");
+        let inventory_id = inventory
+            .splitn(3, ':')
+            .nth(2)
+            .expect("inventory reference has an artifact id");
+        let mut packaged = Vec::new();
+        zip.by_name(&format!("evidence/{inventory_id}"))
+            .expect("outside-engine evidence is packaged")
+            .read_to_end(&mut packaged)
+            .expect("packaged evidence is readable");
+        assert_eq!(packaged, b"outside-engine inventory");
+        assert!(zip.by_name("dossier.json").is_ok());
+        assert!(zip.by_name("dossier.html").is_ok());
+        assert!(zip.by_name("crosswalk.json").is_ok());
+        std::fs::remove_dir_all(root).expect("temporary evidence is removed");
+    }
+
+    #[test]
+    fn archive_rejects_a_missing_outside_engine_artifact() {
+        let profile = complete_archive_profile();
+        let root = std::env::temp_dir().join(format!(
+            "eaa-archive-missing-outside-engine-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = EvidenceStore::new(root.join("evidence"));
+        let review = write_fixture_evidence(&store, b"review evidence");
+        let public = write_fixture_evidence(&store, b"public evidence");
+        let page = write_fixture_evidence(&store, b"service information page");
+        let probe = write_fixture_evidence(&store, b"service information probe");
+        let missing = format!("sha256:{}:missing.bin", "f".repeat(64));
+        let dossier =
+            ready_archive_test_dossier(&profile, &review, &public, &page, &probe, &missing);
+
+        let result =
+            write_eaa_dossier_archive(&profile, &dossier, &store, std::io::Cursor::new(Vec::new()));
+        assert!(matches!(result, Err(EaaDossierArchiveError::Evidence(_))));
+        std::fs::remove_dir_all(root).expect("temporary evidence is removed");
     }
 
     #[test]
