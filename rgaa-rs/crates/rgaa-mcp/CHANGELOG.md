@@ -11,6 +11,7 @@
 ### Added
 
 - `compte.importer_piece` imports a file from the import directory into a dossier de mission (#564): real type check, 25 MiB limit, executables and macros refused, SHA-256, duplicate detection, new version instead of overwrite. The piece stays an unanalysed reference. Developer profile only; `ToolServer::tool_names()` now returns one more name.
+- `dossier.lister_pieces` lists the files provided to a dossier with SHA-256, status, provenance and version history, never the content; read-only, `a11y` profile, refused under per-account access control like the other `dossier.*` tools (#564).
 - Mission dossier tools (#562): `dossier.creer`, `dossier.lister`, `dossier.rattacher_audit`, `dossier.journal`, in the `a11y` group and profile (not `minimal`, which stays at 8 tools). Local storage only; no MCP tool records a dossier decision (owner decision): it stays a CLI command, `rgaa audit dossier decider`. Refused over HTTP under per-account access control. `ToolServer::tool_names()` now returns four more names; `AuditStorageService::local_store` is a new defaulted method.
 - `compte.verifier_catalogue` checks an agency catalogue draft and its provenance (read-only, licence-exempt). `ToolServer::tool_names()` now returns one more name. A blank `RGAA_COMPTE_BASE_URL` or `RGAA_COMPTE_API_KEY` now counts as unset ([#1256](https://github.com/hacienda-1/Holo-RGAA/issues/1256)).
 

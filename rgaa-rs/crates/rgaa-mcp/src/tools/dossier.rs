@@ -139,6 +139,26 @@ pub fn journal(input: DossierRefInput) -> LocalStoreOp {
     Box::new(move |store| journal_de(store, &input.dossier_id))
 }
 
+/// Les pièces fournies au dossier (toutes les versions, sans leur contenu). Aucune n'est comptée
+/// comme vérifiée sans analyse : `nombre_verifiees` le rend lisible.
+pub fn lister_pieces(input: DossierRefInput) -> LocalStoreOp {
+    Box::new(move |store| {
+        if store.get_dossier(&input.dossier_id)?.is_none() {
+            return Err(StorageError::NotFound(input.dossier_id));
+        }
+        let pieces = store.list_pieces(&input.dossier_id)?;
+        let verifiees = pieces
+            .iter()
+            .filter(|piece| piece.statut.compte_comme_verifiee())
+            .count();
+        Ok(json!({
+            "dossier_id": input.dossier_id,
+            "nombre_verifiees": verifiees,
+            "pieces": pieces,
+        }))
+    })
+}
+
 /// Le dossier, ses snapshots et son journal complet : de quoi le reprendre.
 pub fn journal_de(store: &Storage, dossier_id: &str) -> Result<Value, StorageError> {
     let dossier = store
