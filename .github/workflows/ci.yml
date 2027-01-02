@@ -37,9 +37,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y shellcheck
-      - run: shellcheck -S warning install.sh scripts/tests/install-ps1-version.test.sh scripts/diag-disque-basemind.sh scripts/tests/diag-disque-basemind.test.sh
-      - run: bash -n install.sh
+      - run: shellcheck -S warning install.sh scripts/tests/install-ps1-version.test.sh scripts/diag-disque-basemind.sh scripts/tests/diag-disque-basemind.test.sh scripts/agency/acceptance.sh scripts/tests/agency-acceptance.test.sh
+      - run: bash -n install.sh && bash -n scripts/agency/acceptance.sh && bash -n scripts/tests/agency-acceptance.test.sh
       - run: bash scripts/tests/install-plugin-sources.test.sh
+      - run: bash scripts/tests/agency-acceptance.test.sh
+      - run: bash scripts/agency/acceptance.sh agency-acceptance-record.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agency-acceptance-record
+          path: agency-acceptance-record.json
+          if-no-files-found: error
       # pwsh ships on ubuntu-latest runners.
       - run: bash scripts/tests/install-ps1-version.test.sh
       - run: python3 scripts/check-tracked-api-keys.py
