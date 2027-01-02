@@ -18,7 +18,7 @@ Les états ci-dessous sont un suivi GitHub, pas une preuve que l’exigence enti
 
 | Issue | État GitHub / livraison | Porte restante |
 |---|---|---|
-| [#1274 complétude du profil](https://github.com/hacienda-1/Holo-RGAA/issues/1274) | ouverte; carte parente des tranches | réconcilier toutes les issues filles, le crosswalk, le dossier exportable et les dépendances juridiques |
+| [#1274 complétude du profil](https://github.com/hacienda-1/Holo-RGAA/issues/1274) | ouverte; la carte est proposée dans [#1346](https://github.com/hacienda-1/Holo-RGAA/pull/1346) | réconcilier toutes les issues filles, le crosswalk, le dossier exportable et les dépendances juridiques |
 | [#815 agrégation](https://github.com/hacienda-1/Holo-RGAA/issues/815) | ouverte; #1250 ajoute agrégation déterministe et gate de mapping | états documentés du service et libellés d’applicabilité restent liés à la revue juridique |
 | [#817 dossier/gate](https://github.com/hacienda-1/Holo-RGAA/issues/817) | ouverte; #1250 ajoute gate et paquet de preuves; checks visibles au vert | export reste bloqué avec mapping incomplet; revue juridique requise, et le fil CodeRabbit exige un test de hash + inclusion ZIP de la preuve hors moteur |
 | [#818 corpus](https://github.com/hacienda-1/Holo-RGAA/issues/818) | ouverte; #1250 ajoute des fixtures synthétiques et un rejeu limité | corpus complet, seuils F-EAA-10 et attentes juridiques non validés |
