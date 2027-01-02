@@ -311,16 +311,18 @@ async fn livrer(
         return Ok(());
     }
     let corps = serde_json::to_vec(&serde_json::json!({ "alertes": alertes }))?;
-    livrer_corps(client, url, secret, &corps, pause).await
+    livrer_corps(client, url, secret, &corps, None, pause).await
 }
 
 /// POST signé d'un corps déjà sérialisé (octets signés = octets envoyés), au plus
-/// `ESSAIS_MAX` essais. Partagé avec les webhooks de fin de lot.
+/// `ESSAIS_MAX` essais. Partagé avec les webhooks de fin de lot. `livraison_id`,
+/// s'il y en a un, part à l'identique à chaque essai dans `x-rgaa-delivery-id`.
 pub(crate) async fn livrer_corps(
     client: &reqwest_egress::Client,
     url: &str,
     secret: &[u8],
     corps: &[u8],
+    livraison_id: Option<&str>,
     pause: Duration,
 ) -> Result<(), LivraisonError> {
     if secret.is_empty() {
@@ -330,13 +332,14 @@ pub(crate) async fn livrer_corps(
     loop {
         // Resigné à chaque essai : l'horodatage doit rester dans la fenêtre anti-rejeu.
         let signature = webhook::sign(secret, Utc::now().timestamp().unsigned_abs(), corps);
-        let envoi = client
+        let mut requete = client
             .post(url)
             .header("content-type", "application/json")
-            .header(webhook::SIGNATURE_HEADER, signature)
-            .body(corps.to_vec())
-            .send()
-            .await;
+            .header(webhook::SIGNATURE_HEADER, signature);
+        if let Some(id) = livraison_id {
+            requete = requete.header(webhook::DELIVERY_ID_HEADER, id);
+        }
+        let envoi = requete.body(corps.to_vec()).send().await;
         let (raison, passager) = match envoi {
             Ok(reponse) if reponse.status().is_success() => return Ok(()),
             Ok(reponse) => {

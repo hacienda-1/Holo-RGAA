@@ -14,6 +14,11 @@ type HmacSha256 = Hmac<Sha256>;
 /// Header carrying the signature, as `t=<unix_seconds>,v1=<hex>`.
 pub const SIGNATURE_HEADER: &str = "x-rgaa-signature";
 
+/// Header carrying the stable delivery id of a batch completion (also in the
+/// signed body as `delivery_id`): identical on every attempt and after a
+/// restart, so a receiver can deduplicate.
+pub const DELIVERY_ID_HEADER: &str = "x-rgaa-delivery-id";
+
 /// How far a timestamp may be from the receiver's clock before the delivery
 /// is refused as a replay.
 ///
