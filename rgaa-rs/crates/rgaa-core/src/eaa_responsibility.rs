@@ -1,6 +1,6 @@
 //! Typed responsibility and provider evidence records for EAA journeys.
 
-use chrono::{DateTime, NaiveDate};
+use chrono::{DateTime, NaiveDate, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -219,7 +219,9 @@ fn parse_attestation_date(
     field: &'static str,
 ) -> Result<NaiveDate, EaaProviderAttestationError> {
     NaiveDate::parse_from_str(value, "%Y-%m-%d")
-        .or_else(|_| DateTime::parse_from_rfc3339(value).map(|date| date.date_naive()))
+        .or_else(|_| {
+            DateTime::parse_from_rfc3339(value).map(|date| date.with_timezone(&Utc).date_naive())
+        })
         .map_err(|_| EaaProviderAttestationError::InvalidDate(field))
 }
 
@@ -275,6 +277,11 @@ mod tests {
         attestation.evidence = vec![format!("sha256:{}:{}.bin", "a".repeat(64), "a".repeat(64))];
         assert!(attestation.validate().is_ok());
         assert!(attestation.validate_at("2026-12-10T12:00:00Z").is_ok());
+        assert_eq!(
+            attestation.validate_at("2026-01-01T00:30:00+01:00"),
+            Err(EaaProviderAttestationError::InvalidAtAssessment)
+        );
+        assert!(attestation.validate_at("2026-01-01T01:00:00+01:00").is_ok());
         assert_eq!(
             attestation.validate_at("2025-12-31"),
             Err(EaaProviderAttestationError::InvalidAtAssessment)
