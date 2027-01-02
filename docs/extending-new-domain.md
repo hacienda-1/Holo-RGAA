@@ -90,7 +90,7 @@ Le plugin agent du domaine (skills, commandes, activation du groupe) ne contient
 | `rgaa-audit-delivrabilite` | `rgaa-collecteur-domaine` (SPF, DMARC, MX) | aucune surface produit encore |
 | `rgaa-audit-obsolescence` | collecteurs domaine et dépôt | aucune surface produit encore |
 | `rgaa-audit-traceurs` | capture réseau Obscura | aucune surface produit encore |
-| `rgaa-audit-assistants-ia`, `rgaa-audit-design-system` | — | aucune surface produit encore |
+| `rgaa-audit-assistants-ia` | — | aucune surface produit encore |
 
 Tous ont un `controles.toml`, mais seuls `rgaa-audit-securite`, `rgaa-audit-obsolescence` et
 `rgaa-audit-assistants-ia` exposent `Referentiel::charger` pour des seuils d'agence : pour un nouveau domaine,

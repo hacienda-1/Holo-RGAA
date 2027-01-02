@@ -24,8 +24,6 @@ pub fn gabarits() -> Result<Catalogue, CatalogueError> {
         "\n",
         include_str!("../gabarits/sous-titrage.toml"),
         "\n",
-        include_str!("../gabarits/design-system.toml"),
-        "\n",
         include_str!("../gabarits/dossier-marches-publics.toml"),
     ))
 }
@@ -383,7 +381,6 @@ mod tests {
             "assistants-ia",
             "lisibilite-moteurs-ia",
             "sous-titrage",
-            "design-system",
             "dossier-marches-publics",
         ];
 
