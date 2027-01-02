@@ -11,10 +11,11 @@ use axum::{
 use chrono::Utc;
 use rgaa_core::provider::ModeStatus;
 use rgaa_core::{
-    AuditBundle, BusinessImpact, CriterionStatus, ReviewDecision, ReviewEvent, ReviewSigningKey,
-    ReviewTarget,
+    AuditBundle, BusinessImpact, Classification, CriterionStatus, EvidenceRef, ReviewDecision,
+    ReviewEvent, ReviewSigningKey, ReviewTarget, RgaaCriteria, HUMAN_EVIDENCE_CRITERIA,
 };
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::reviewer::Reviewer;
@@ -35,6 +36,83 @@ pub struct ReviewSubmission {
     pub page: Option<String>,
     /// Signature of the decision this one contests (#447): a second reviewer's challenge.
     pub contests: Option<String>,
+    /// Human proof (#799): the page script sends the chosen file as base64 in these three fields.
+    pub attachment_name: Option<String>,
+    pub attachment_type: Option<String>,
+    pub attachment_base64: Option<String>,
+}
+
+/// Largest attachment accepted, in bytes once decoded.
+const ATTACHMENT_MAX_BYTES: usize = 2 * 1024 * 1024;
+/// Body limit of `POST /review/decisions`: the attachment travels as base64 (4/3 of its size).
+pub(crate) const MAX_BODY_BYTES: usize = ATTACHMENT_MAX_BYTES * 2;
+
+/// Types accepted as human proof, each recognised by its magic bytes: the declared type alone proves nothing.
+fn attachment_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && bytes[8..].starts_with(b"WEBP") {
+        Some("image/webp")
+    } else if bytes.starts_with(b"%PDF-") {
+        Some("application/pdf")
+    } else {
+        None
+    }
+}
+
+/// The reviewer's attachment as a human `EvidenceRef` (#799), or `None` when nothing was attached.
+/// 413 when too large, 415 when the type is not allowed or does not match the content, 400 when malformed.
+fn attachment_evidence(input: &ReviewSubmission) -> Result<Option<EvidenceRef>, StatusCode> {
+    use base64::Engine;
+    let Some(data) = input
+        .attachment_base64
+        .as_deref()
+        .filter(|data| !data.is_empty())
+    else {
+        return Ok(None);
+    };
+    if data.len() / 4 * 3 > ATTACHMENT_MAX_BYTES + 3 {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    if bytes.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if bytes.len() > ATTACHMENT_MAX_BYTES {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let declared = input.attachment_type.as_deref().unwrap_or_default().trim();
+    if attachment_mime(&bytes).is_none_or(|mime| !mime.eq_ignore_ascii_case(declared)) {
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    let mut evidence = EvidenceRef::human(
+        "piece_jointe",
+        format!("sha256:{:x}", Sha256::digest(&bytes)),
+    );
+    evidence.location = input
+        .attachment_name
+        .as_deref()
+        .map(|name| {
+            name.chars()
+                .filter(|c| !c.is_control())
+                .take(120)
+                .collect::<String>()
+        })
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty());
+    Ok(Some(evidence))
+}
+
+/// Same rule as `rgaa review` (`MissingHumanEvidence`): manual criteria and partial-probe criteria
+/// are closed by the reviewer's own proof, never by a machine snapshot.
+fn needs_human_evidence(target: &ReviewTarget) -> bool {
+    matches!(target, ReviewTarget::RgaaTest { criterion_id, .. }
+        if RgaaCriteria::classification_for(criterion_id.trim()) == Some(Classification::Manuel)
+            || HUMAN_EVIDENCE_CRITERIA.contains(&criterion_id.trim()))
 }
 
 fn default_target_kind() -> String {
@@ -63,12 +141,13 @@ pub(crate) async fn submit(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let attachment = attachment_evidence(&input)?;
     let event = ReviewEvent {
         status: decision_status,
         author: auth.email.clone(),
         reviewed_at: Utc::now().to_rfc3339(),
         reason: input.reason,
-        evidence: Vec::new(),
+        evidence: attachment.into_iter().collect(),
         qualification: None,
     };
     if let Some(signature) = input.contests.as_deref().filter(|v| !v.trim().is_empty()) {
@@ -78,6 +157,9 @@ pub(crate) async fn submit(
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
             .ok_or(StatusCode::NOT_FOUND)?;
+        if needs_human_evidence(&contested.target) && event.evidence.is_empty() {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        }
         let contesting = contester(&contested, &auth.email, event)?;
         let key = review_key(auth.id).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
         let decision = contesting.sign(&key);
@@ -99,6 +181,9 @@ pub(crate) async fn submit(
     };
     if input.target_id.trim().is_empty() {
         return Err(StatusCode::BAD_REQUEST);
+    }
+    if needs_human_evidence(&target) && event.evidence.is_empty() {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
     let evidence_digest = input.fingerprint.filter(|v| !v.trim().is_empty());
     // An approval binds one fingerprint (see `carry_forward`): without it the signature vouches for nothing.
@@ -286,15 +371,18 @@ pub(crate) async fn page(Extension(_auth): Extension<Reviewer>) -> Html<String> 
     <label for="reason">Motif <span class="hint">(obligatoire pour un refus ou une non-conformité)</span></label><textarea id="reason" name="reason" aria-describedby="reason-error"></textarea><p id="reason-error" role="alert" aria-live="assertive"></p>
     <label for="fingerprint">Empreinte de la preuve ou du livrable</label><input id="fingerprint" name="fingerprint">
     <label for="control-version">Version du contrôle (facultatif)</label><input id="control-version" name="control_version">
+    <label for="attachment">Pièce jointe : preuve du relecteur</label><input type="file" id="attachment" accept="image/png,image/jpeg,image/webp,application/pdf" aria-describedby="attachment-hint"><p id="attachment-hint" class="hint">Capture d’écran (PNG, JPEG, WebP) ou document PDF, 2 Mio maximum. Obligatoire pour un critère manuel ou à sonde partielle : un instantané machine ne suffit pas.</p>
     <button type="submit">Enregistrer la revue</button><p aria-live="polite" id="saved"></p>
   </form>
   <p class="hint">La signature HMAC est produite par l'API avec la clé personnelle du relecteur. Elle n'est jamais exposée à l'agent ni aux outils MCP.</p>
 </main>
 <script>
+const attachment=document.getElementById('attachment'),MAX_ATTACHMENT=2*1024*1024,ATTACHMENT_ERRORS={413:'Pièce jointe trop volumineuse (2 Mio maximum).',415:'Type de pièce jointe refusé : PNG, JPEG, WebP ou PDF uniquement.',422:'Ce critère exige une pièce jointe : la preuve du relecteur.'};
+function readBase64(file){return new Promise((done,fail)=>{const reader=new FileReader();reader.onload=()=>done(String(reader.result).split(',')[1]||'');reader.onerror=fail;reader.readAsDataURL(file);});}
 const form=document.getElementById('review-form'),kind=document.getElementById('target-kind'),decision=document.getElementById('decision'),fingerprint=document.getElementById('fingerprint'),reason=document.getElementById('reason');
 function updateRequirements(){fingerprint.required=true;reason.required=['refuse','non_conforme'].includes(decision.value);}
 kind.addEventListener('change',updateRequirements);decision.addEventListener('change',updateRequirements);updateRequirements();
-form.addEventListener('submit',async event=>{event.preventDefault();const saved=document.getElementById('saved'),error=document.getElementById('reason-error');saved.textContent='';error.textContent='';try{const response=await fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(new FormData(form))});if(!response.ok){saved.textContent=`Échec de l'enregistrement (${response.status}).`;return;}const result=await response.json();saved.textContent=`Décision enregistrée : ${result.id}`;}catch{saved.textContent='Échec de connexion. La décision n’a pas été confirmée.';}});
+form.addEventListener('submit',async event=>{event.preventDefault();const saved=document.getElementById('saved'),error=document.getElementById('reason-error');saved.textContent='';error.textContent='';try{const body=new URLSearchParams(new FormData(form)),file=attachment.files[0];if(file){if(file.size>MAX_ATTACHMENT){saved.textContent=ATTACHMENT_ERRORS[413];return;}body.set('attachment_name',file.name);body.set('attachment_type',file.type);body.set('attachment_base64',await readBase64(file));}const response=await fetch(form.action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!response.ok){saved.textContent=ATTACHMENT_ERRORS[response.status]||`Échec de l'enregistrement (${response.status}).`;return;}const result=await response.json();saved.textContent=`Décision enregistrée : ${result.id}`;}catch{saved.textContent='Échec de connexion. La décision n’a pas été confirmée.';}});
 </script></body></html>"##
             .replace("<!--MODE-->", &mode_line())
             .replace("</body>",concat!("<script>",include_str!("review_seo.js"),include_str!("review_reouverture.js"),include_str!("review_preuves.js"),"</script></body>")),
@@ -390,6 +478,111 @@ mod tests {
         assert_eq!(contesting.contests, first.signature);
         assert_eq!(contesting.account.as_deref(), Some("seconde@agence.test"));
         assert_eq!(first.event.author, "premiere@agence.test");
+    }
+
+    fn submission(name: &str, mime: &str, bytes: &[u8]) -> ReviewSubmission {
+        use base64::Engine;
+        ReviewSubmission {
+            target_kind: "rgaa_test".into(),
+            target_id: "1.6".into(),
+            decision: "conforme".into(),
+            impact: None,
+            reason: "vu".into(),
+            fingerprint: Some("sha256:abc".into()),
+            control_version: None,
+            test_key: None,
+            page: None,
+            contests: None,
+            attachment_name: Some(name.into()),
+            attachment_type: Some(mime.into()),
+            attachment_base64: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
+        }
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nreste";
+
+    #[test]
+    fn a_screenshot_becomes_human_evidence_bound_to_its_digest() {
+        let evidence = attachment_evidence(&submission("capture.png", "image/png", PNG))
+            .expect("accepted")
+            .expect("evidence");
+        assert!(evidence.is_human());
+        assert_eq!(evidence.kind, "piece_jointe");
+        assert_eq!(evidence.hash, format!("sha256:{:x}", Sha256::digest(PNG)));
+        assert_eq!(evidence.location.as_deref(), Some("capture.png"));
+        let mut none = submission("x", "image/png", PNG);
+        none.attachment_base64 = None;
+        assert_eq!(attachment_evidence(&none), Ok(None));
+    }
+
+    #[test]
+    fn an_attachment_of_another_type_or_not_matching_its_content_is_refused() {
+        for (mime, bytes) in [
+            ("text/html", &b"<script>1</script>"[..]),
+            ("image/png", &b"%PDF-1.7"[..]),
+            ("application/pdf", PNG),
+            ("image/svg+xml", &b"<svg/>"[..]),
+            ("", PNG),
+        ] {
+            assert_eq!(
+                attachment_evidence(&submission("a", mime, bytes)),
+                Err(StatusCode::UNSUPPORTED_MEDIA_TYPE),
+                "{mime}"
+            );
+        }
+        assert_eq!(
+            attachment_evidence(&submission("a", "image/png", b"")),
+            Err(StatusCode::BAD_REQUEST)
+        );
+        let mut broken = submission("a", "image/png", PNG);
+        broken.attachment_base64 = Some("***".into());
+        assert_eq!(attachment_evidence(&broken), Err(StatusCode::BAD_REQUEST));
+    }
+
+    #[test]
+    fn an_oversized_attachment_is_refused() {
+        let mut big = PNG.to_vec();
+        big.resize(ATTACHMENT_MAX_BYTES + 1, 0);
+        assert_eq!(
+            attachment_evidence(&submission("a.png", "image/png", &big)),
+            Err(StatusCode::PAYLOAD_TOO_LARGE)
+        );
+        big.truncate(ATTACHMENT_MAX_BYTES);
+        assert!(attachment_evidence(&submission("a.png", "image/png", &big)).is_ok());
+    }
+
+    #[test]
+    fn manual_and_partial_probe_criteria_need_the_reviewers_own_proof() {
+        let test = |id: &str| ReviewTarget::RgaaTest {
+            criterion_id: id.to_owned(),
+            test_key: None,
+        };
+        // 1.6 has a partial probe, 7.5 is manual, 1.1 is deterministic.
+        assert!(needs_human_evidence(&test("1.6")));
+        assert!(needs_human_evidence(&test("7.5")));
+        assert!(!needs_human_evidence(&test("1.1")));
+        assert!(!needs_human_evidence(&ReviewTarget::Deliverable {
+            deliverable_id: "1.6".into()
+        }));
+    }
+
+    #[tokio::test]
+    async fn the_attachment_field_is_labelled_and_sent_as_base64() {
+        let html = page(Extension(Reviewer {
+            org_id: Uuid::nil(),
+            id: Uuid::nil(),
+            email: "reviewer@example.test".into(),
+        }))
+        .await
+        .0;
+        for marker in [
+            "<label for=\"attachment\">",
+            "type=\"file\" id=\"attachment\"",
+            "aria-describedby=\"attachment-hint\"",
+            "attachment_base64",
+        ] {
+            assert!(html.contains(marker), "missing {marker}");
+        }
     }
 
     #[test]

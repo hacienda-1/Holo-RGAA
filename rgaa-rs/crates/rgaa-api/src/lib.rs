@@ -362,7 +362,11 @@ pub fn build_app_with_api_keys(
         .route("/review/seo/:audit/pdf", post(review_seo::pdf::preview))
         .route("/review/seo/:audit/approve", post(review_seo::pdf::approve))
         .layer(axum::Extension(review_seo::pdf::Previews::default()))
-        .route("/review/decisions", post(review::submit))
+        .route(
+            "/review/decisions",
+            post(review::submit)
+                .layer(axum::extract::DefaultBodyLimit::max(review::MAX_BODY_BYTES)),
+        )
         .route("/review/reouverture", get(review::reouverture))
         .route("/review/preuves/:audit", get(review::preuves))
         .route("/review/declarations", post(declarations::signer))
