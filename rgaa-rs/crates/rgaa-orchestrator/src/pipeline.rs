@@ -4115,6 +4115,28 @@ async fn with_audit_deadline<T>(
     })
 }
 
+/// Axe phase of one page: the `config.pre_scan_actions` (filling a field, say)
+/// run first, so axe judges the page as the user leaves it. Returns axe's raw
+/// violations JSON. Needs no agent, so it is testable without an API key.
+async fn run_axe_phase(
+    bridge: Arc<ObscuraBridge>,
+    url: &str,
+    exclusions: &HashMap<String, Vec<String>>,
+    config: &CrawlConfig,
+) -> Result<String, String> {
+    let mut axe_by_url = bridge
+        .run_axe_batch_with_pre_scan(
+            vec![url.to_owned()],
+            1,
+            exclusions,
+            &config.pre_scan_actions,
+        )
+        .await?;
+    axe_by_url
+        .remove(url)
+        .ok_or_else(|| format!("axe-core produced no result for {url}"))
+}
+
 // Keep per-page audit identifiers explicit so concurrent pages stay isolated.
 #[allow(clippy::too_many_arguments)]
 async fn audit_one(
@@ -4223,13 +4245,7 @@ async fn audit_one(
     } else {
         HashMap::from([(url.clone(), transverse_exclusions.clone())])
     };
-    let mut axe_by_url = bridge
-        .clone()
-        .run_axe_batch_excluding(urls.clone(), 1, &exclusions)
-        .await?;
-    let axe_violations = axe_by_url
-        .remove(url.as_str())
-        .ok_or_else(|| format!("axe-core produced no result for {url}"))?;
+    let axe_violations = run_axe_phase(bridge.clone(), &url, &exclusions, &config).await?;
     let axe_results = AxeMapper::map(&axe_violations).map_err(|e| e.to_string())?;
     let mut axe_results: HashMap<_, _> = admit_routed_results(axe_results, "axe")
         .into_iter()
@@ -7605,5 +7621,118 @@ mod routing_tests {
             rgaa_core::DomainObservationState::NeedsReview
         );
         assert!(!tronque.complete);
+    }
+}
+
+/// #31 — le remplissage de pré-scan de `CrawlConfig` atteint la phase axe de l'orchestrateur.
+/// Sans clé ni réseau : fixtures en loopback, Obscura et axe embarqué, aucun agent.
+#[cfg(test)]
+mod prescan_fill_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    const PAGES: &[(&str, &str)] = &[
+        (
+            "/for-id.html",
+            r#"<label for="nom">Nom</label><input id="nom" type="text">"#,
+        ),
+        ("/unlabeled.html", r#"<input id="nom" type="text">"#),
+    ];
+
+    fn serve() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]);
+                let path = request.split_whitespace().nth(1).unwrap_or("/");
+                let response = match PAGES.iter().find(|(p, _)| *p == path) {
+                    Some((_, body)) => {
+                        let html = format!(
+                            "<!doctype html><html lang=\"fr\"><head><title>t</title></head>\
+                             <body><main>{body}</main></body></html>"
+                        );
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
+                             Content-Length: {}\r\nConnection: close\r\n\r\n{html}",
+                            html.len()
+                        )
+                    }
+                    None => {
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_string()
+                    }
+                };
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        port
+    }
+
+    fn label_findings(axe_json: &str) -> usize {
+        let value: serde_json::Value = serde_json::from_str(axe_json).expect("axe JSON");
+        let violations = value.get("violations").unwrap_or(&value);
+        violations
+            .as_array()
+            .expect("violations array")
+            .iter()
+            .filter(|violation| violation["id"] == "label")
+            .count()
+    }
+
+    #[tokio::test]
+    async fn crawl_config_pre_scan_fill_reaches_the_axe_phase_and_keeps_label_findings() {
+        if !rgaa_test_corpus::e2e::enabled("prescan_fill_tests") {
+            return;
+        }
+        rgaa_test_corpus::e2e::allow_private_network();
+        let port = serve();
+        let mut bridge = ObscuraBridge::from_env()
+            .with_ephemeral_port()
+            .expect("port CDP libre");
+        bridge.start_server().await.expect("serveur Obscura");
+        let bridge = Arc::new(bridge);
+
+        let fill = |selector: &str| CrawlConfig {
+            pre_scan_actions: vec![rgaa_obscura::PreScanAction::Fill {
+                selector: selector.into(),
+                value: "Ada \"Lovelace\"".into(),
+            }],
+            ..CrawlConfig::default()
+        };
+        let findings = |page: &'static str, config: CrawlConfig| {
+            let bridge = Arc::clone(&bridge);
+            async move {
+                let url = format!("http://127.0.0.1:{port}/{page}.html");
+                let json = run_axe_phase(bridge, &url, &HashMap::new(), &config)
+                    .await
+                    .unwrap_or_else(|error| panic!("{page} : phase axe en échec : {error}"));
+                label_findings(&json)
+            }
+        };
+
+        assert_eq!(
+            findings("for-id", fill("#nom")).await,
+            0,
+            "for/id + fill ne doit pas lever de finding label"
+        );
+        // Témoin négatif : le même remplissage sur un champ sans étiquette lève `label`.
+        assert!(
+            findings("unlabeled", fill("#nom")).await > 0,
+            "le témoin sans étiquette doit lever un finding label"
+        );
+        // Preuve que l'action est bien exécutée : un sélecteur absent fait échouer la page,
+        // il n'est pas ignoré en silence.
+        let missing = run_axe_phase(
+            Arc::clone(&bridge),
+            &format!("http://127.0.0.1:{port}/for-id.html"),
+            &HashMap::new(),
+            &fill("#absent"),
+        )
+        .await;
+        assert!(missing.is_err(), "un remplissage sans cible doit échouer");
     }
 }

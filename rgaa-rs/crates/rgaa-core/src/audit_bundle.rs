@@ -1237,6 +1237,7 @@ mod tests {
             audit_type: AuditType::Rapide,
             domains: vec![crate::AuditDomain::A11y],
             plugins: Vec::new(),
+            pre_scan_actions: Vec::new(),
         };
         let config = AuditConfig::from(&crawl);
         assert_eq!(config.max_pages, 25);

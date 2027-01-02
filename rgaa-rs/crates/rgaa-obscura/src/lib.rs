@@ -620,6 +620,76 @@ impl From<String> for StartFailure {
     }
 }
 
+/// One pre-scan action, ready to evaluate in the page.
+struct PreScanStep {
+    expression: String,
+    /// `WaitFor` polls in a promise: evaluate with `awaitPromise`.
+    awaits_promise: bool,
+    /// Clicks can trigger navigations (submits, links): settle the page before
+    /// the next action runs, or axe would race the navigation. Fill mutates in
+    /// place and `WaitFor` already polls.
+    settles_navigation: bool,
+}
+
+impl PreScanStep {
+    fn new(action: &PreScanAction) -> Result<Self, String> {
+        let expression = match action {
+            PreScanAction::Click { selector } => {
+                let selector = serde_json::to_string(selector).map_err(|e| e.to_string())?;
+                format!(
+                    "(() => {{ const el = document.querySelector({selector}); if (!el) throw new Error('pre-scan selector not found'); el.click(); return true; }})()"
+                )
+            }
+            PreScanAction::Fill { selector, value } => {
+                ObscuraBridge::fill_expression(selector, value)
+            }
+            PreScanAction::WaitFor { selector, state } => {
+                let selector = serde_json::to_string(selector).map_err(|e| e.to_string())?;
+                let check = match state {
+                    WaitForState::Visible => {
+                        "el => el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden'"
+                    }
+                    WaitForState::Attached => "el => document.body.contains(el)",
+                    WaitForState::Hidden => {
+                        "el => !el.offsetParent && getComputedStyle(el).visibility === 'hidden'"
+                    }
+                    WaitForState::Detached => "el => !document.body.contains(el)",
+                };
+                let allow_missing = matches!(state, WaitForState::Detached);
+                format!(
+                    "(async () => {{ const selector = {selector}; const checkFn = {check}; const deadline = Date.now() + {MAX_WAITFOR_TIMEOUT_MS}; while (Date.now() < deadline) {{ const el = document.querySelector(selector); if (el && checkFn(el)) return true; if ({allow_missing} && !el) return true; await new Promise(r => setTimeout(r, 50)); }} throw new Error('waitFor timed out'); }})()"
+                )
+            }
+        };
+        Ok(Self {
+            expression,
+            awaits_promise: matches!(action, PreScanAction::WaitFor { .. }),
+            settles_navigation: matches!(action, PreScanAction::Click { .. }),
+        })
+    }
+
+    fn evaluate_params(&self) -> serde_json::Value {
+        if self.awaits_promise {
+            serde_json::json!({"expression": self.expression, "returnByValue": true, "awaitPromise": true})
+        } else {
+            serde_json::json!({"expression": self.expression, "returnByValue": true})
+        }
+    }
+
+    /// Fails on a page exception or on a fill refused because the target is a file input.
+    fn check(&self, action: &PreScanAction, result: &serde_json::Value) -> Result<(), String> {
+        if result.get("exceptionDetails").is_some() {
+            return Err("pre-scan action evaluation failed".into());
+        }
+        if let PreScanAction::Fill { selector, .. } = action {
+            if is_file_upload_refused(result) {
+                return Err(file_upload_refused(&format!("pre-scan fill '{selector}'")));
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct ObscuraBridge {
     binary_path: String,
     verified_version: Option<String>,
@@ -1816,58 +1886,30 @@ impl ObscuraBridge {
         request: &AnalyzeRequest,
     ) -> Result<(), String> {
         for action in &request.config.pre_scan_actions {
-            let expression = match action {
-                PreScanAction::Click { selector } => {
-                    let selector = serde_json::to_string(selector).map_err(|e| e.to_string())?;
-                    format!(
-                        "(() => {{ const el = document.querySelector({selector}); if (!el) throw new Error('pre-scan selector not found'); el.click(); return true; }})()"
-                    )
-                }
-                PreScanAction::Fill { selector, value } => Self::fill_expression(selector, value),
-                PreScanAction::WaitFor { selector, state } => {
-                    let selector = serde_json::to_string(selector).map_err(|e| e.to_string())?;
-                    let check = match state {
-                        WaitForState::Visible => {
-                            "el => el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden'"
-                        }
-                        WaitForState::Attached => "el => document.body.contains(el)",
-                        WaitForState::Hidden => {
-                            "el => !el.offsetParent && getComputedStyle(el).visibility === 'hidden'"
-                        }
-                        WaitForState::Detached => "el => !document.body.contains(el)",
-                    };
-                    let allow_missing = matches!(state, WaitForState::Detached);
-                    format!(
-                        "(async () => {{ const selector = {selector}; const checkFn = {check}; const deadline = Date.now() + {MAX_WAITFOR_TIMEOUT_MS}; while (Date.now() < deadline) {{ const el = document.querySelector(selector); if (el && checkFn(el)) return true; if ({allow_missing} && !el) return true; await new Promise(r => setTimeout(r, 50)); }} throw new Error('waitFor timed out'); }})()"
-                    )
-                }
-            };
-            let is_async = matches!(action, PreScanAction::WaitFor { .. });
-            // Clicks can trigger navigations (submits, links): settle the page
-            // before the next action runs, or axe would race the navigation.
-            // Fill mutates in place and WaitFor already polls.
-            let settles_navigation = matches!(action, PreScanAction::Click { .. });
-            let result = Self::cdp_send_session(
-                ws,
-                session_id,
-                "Runtime.evaluate",
-                if is_async {
-                    serde_json::json!({"expression": expression, "returnByValue": true, "awaitPromise": true})
-                } else {
-                    serde_json::json!({"expression": expression, "returnByValue": true})
-                },
-            )
-            .await?;
-            if result.get("exceptionDetails").is_some() {
-                return Err("pre-scan action evaluation failed".into());
-            }
-            if let PreScanAction::Fill { selector, .. } = action {
-                if is_file_upload_refused(&result) {
-                    return Err(file_upload_refused(&format!("pre-scan fill '{selector}'")));
-                }
-            }
-            if settles_navigation {
+            let step = PreScanStep::new(action)?;
+            let result =
+                Self::cdp_send_session(ws, session_id, "Runtime.evaluate", step.evaluate_params())
+                    .await?;
+            step.check(action, &result)?;
+            if step.settles_navigation {
                 Self::wait_for_load(ws, session_id, Duration::from_secs(15)).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Self::apply_pre_scan_actions`] on a pooled session: the batch axe path
+    /// (`run_batch`) navigates there, not through [`Self::analyze`].
+    async fn apply_pre_scan_actions_pooled(
+        guard: &mut crate::cdp_pool::CdpSessionGuard,
+        actions: &[PreScanAction],
+    ) -> Result<(), String> {
+        for action in actions {
+            let step = PreScanStep::new(action)?;
+            let result = guard.evaluate(step.evaluate_params()).await?;
+            step.check(action, &result)?;
+            if step.settles_navigation {
+                guard.wait_for_load(Duration::from_secs(15)).await?;
             }
         }
         Ok(())
@@ -2332,7 +2374,9 @@ impl ObscuraBridge {
         url: &str,
         axe_source: &str,
         excluded: &[String],
+        pre_scan_actions: &[PreScanAction],
     ) -> Result<String, String> {
+        crate::config::validate_pre_scan_actions(pre_scan_actions).map_err(|e| e.to_string())?;
         let run_expression = axe_run_expression(excluded);
         // Use CDP session pool if available, otherwise fall back to direct connection
         if let Some(pool) = &self.cdp_pool {
@@ -2341,6 +2385,7 @@ impl ObscuraBridge {
             // Use pooled session methods
             guard.navigate(url).await?;
             guard.wait_for_load(Duration::from_secs(30)).await?;
+            Self::apply_pre_scan_actions_pooled(&mut guard, pre_scan_actions).await?;
             let outcome = guard.run_axe_core(axe_source, &run_expression).await?;
 
             // Note: We don't clean up the target here - the session is returned to pool
@@ -2348,6 +2393,11 @@ impl ObscuraBridge {
             Ok(outcome)
         } else {
             // Fallback: direct connection (original behavior)
+            if !pre_scan_actions.is_empty() {
+                return Err(
+                    "pre-scan actions need the pooled CDP sessions of a started server".into(),
+                );
+            }
             // 1. Connect to browser-level WebSocket
             let ws_url = self.get_browser_ws_url().await?;
             let (mut ws, _) = connect_async(&ws_url)
@@ -3011,6 +3061,20 @@ impl ObscuraBridge {
         concurrency: usize,
         exclusions: &HashMap<String, Vec<String>>,
     ) -> Result<HashMap<String, String>, String> {
+        self.run_axe_batch_with_pre_scan(urls, concurrency, exclusions, &[])
+            .await
+    }
+
+    /// [`Self::run_axe_batch_excluding`] that first runs `pre_scan_actions` on
+    /// every page (fill a field, click, wait), so axe judges the page as the
+    /// user leaves it. An action that fails fails that page, like any axe error.
+    pub async fn run_axe_batch_with_pre_scan(
+        self: std::sync::Arc<Self>,
+        urls: Vec<String>,
+        concurrency: usize,
+        exclusions: &HashMap<String, Vec<String>>,
+        pre_scan_actions: &[PreScanAction],
+    ) -> Result<HashMap<String, String>, String> {
         if urls.is_empty() {
             return Ok(HashMap::new());
         }
@@ -3030,7 +3094,9 @@ impl ObscuraBridge {
             let this = self.clone();
             let excluded = exclusions.get(&url).cloned().unwrap_or_default();
             async move {
-                let result = this.run_axe_with_script(&url, &axe, &excluded).await;
+                let result = this
+                    .run_axe_with_script(&url, &axe, &excluded, pre_scan_actions)
+                    .await;
                 (url, result)
             }
         }))
@@ -5923,7 +5989,7 @@ mod tests {
         // rather than being silently treated as a clean (empty) result.
         let broken = "throw new Error('boom')";
         let result = bridge
-            .run_axe_with_script("https://example.com", broken, &[])
+            .run_axe_with_script("https://example.com", broken, &[], &[])
             .await;
 
         bridge.stop_server().await;
@@ -6454,7 +6520,7 @@ mod batch_regression_tests {
         let url = format!("http://127.0.0.1:{port}/batch-regression.html");
         let axe_source = bridge.fetch_axe_source();
         let direct = bridge
-            .run_axe_with_script(&url, &axe_source, &[])
+            .run_axe_with_script(&url, &axe_source, &[], &[])
             .await
             .expect("direct axe audit succeeds");
         let mut batch = Arc::new(bridge.clone())

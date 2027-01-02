@@ -109,6 +109,17 @@ impl CdpSessionGuard {
         .await
     }
 
+    /// `Runtime.evaluate` with caller-built params, returning the raw CDP result
+    /// (`exceptionDetails` included).
+    pub(crate) async fn evaluate(
+        &mut self,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let session_id = self.session_id().to_string();
+        let mut ws = self.session.ws.lock().await;
+        cdp_send_session(&mut ws, &session_id, "Runtime.evaluate", params).await
+    }
+
     /// Evaluate JavaScript expression
     pub async fn eval_js(&mut self, expression: &str) -> Result<serde_json::Value, String> {
         let session_id = self.session_id().to_string();

@@ -9,6 +9,7 @@ Ce qui tourne, où, et ce que chaque couche prouve — ou ne prouve pas.
 | E2E navigateur | `E2E (navigateur)` | binaire Obscura 0.2.4 | oui |
 | E2E du crawler | `E2E (spider, serveur local)` | — (serveur HTTP local) | oui |
 | Contrôle des comptes dorés | `rgaa-orchestrator/tests/fixture_classification.rs` | Obscura 0.2.4 + CDN axe-core, cassette, sans clé LLM | oui |
+| Fill de pré-scan + label à la couture orchestrateur (#31) | `rgaa-orchestrator` (`prescan_fill_tests`, dans `pipeline.rs`), étape « registry fixture classification » | Obscura 0.2.4, loopback, sans clé LLM | oui |
 | E2E pipeline complet | `E2E (agent + orchestrator…)` | Obscura **+ clé LLM** | **non** |
 
 Les quatre premières sont inconditionnelles : aucune variable de dépôt, aucun
