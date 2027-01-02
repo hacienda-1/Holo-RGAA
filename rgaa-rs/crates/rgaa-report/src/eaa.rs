@@ -376,6 +376,27 @@ impl EaaReadinessGate {
         if let Err(error) = dossier.artifact_inventory.validate(profile) {
             issues.push(EaaReadinessIssue(error.to_string()));
         }
+        for artifact in &dossier.artifact_inventory.artifacts {
+            if !has_nonblank(&artifact.requirement_ids) || !has_nonblank(&artifact.control_ids) {
+                issues.push(EaaReadinessIssue(format!(
+                    "artifact {} mapping incomplete",
+                    artifact.id
+                )));
+            }
+            if matches!(
+                artifact.status,
+                EaaArtifactStatus::Declared
+                    | EaaArtifactStatus::Observed
+                    | EaaArtifactStatus::Unsupported
+                    | EaaArtifactStatus::InspectionFailed
+                    | EaaArtifactStatus::RequiresReview
+            ) {
+                issues.push(EaaReadinessIssue(format!(
+                    "artifact {} is not ready: {:?}",
+                    artifact.id, artifact.status
+                )));
+            }
+        }
         for (field, value) in [
             ("service_id", dossier.service_id.as_str()),
             ("profile_id", dossier.profile_id.as_str()),
@@ -1535,10 +1556,11 @@ mod tests {
     fn artifact_inventory_validates_ids_links_and_hashed_evidence() {
         let profile = EaaProfile::embedded().expect("embedded profile loads");
         let requirement_id = profile.requirement[0].id.to_string();
+        let control_id = profile.business_controls[0].id.clone();
         let artifact = EaaArtifact {
             id: "storefront".into(),
             kind: EaaArtifactKind::Software,
-            status: EaaArtifactStatus::Observed,
+            status: EaaArtifactStatus::Inspected,
             applicability: EaaApplicabilityStatus::Applicable,
             source: "operator-inventory".into(),
             context: "checkout flow".into(),
@@ -1546,7 +1568,7 @@ mod tests {
             version: None,
             observed_at: None,
             requirement_ids: vec![requirement_id],
-            control_ids: vec![],
+            control_ids: vec![control_id],
             evidence: vec![hashed_evidence_reference("storefront", b"fixture")],
             limitations: vec![],
         };
@@ -1578,6 +1600,15 @@ mod tests {
             .validate(&profile),
             Err(EaaArtifactInventoryError::InvalidEvidence { .. })
         ));
+        assert!(EaaArtifactInventory {
+            artifacts: vec![EaaArtifact {
+                status: EaaArtifactStatus::Unsupported,
+                ..inventory.artifacts[0].clone()
+            }],
+            ..inventory.clone()
+        }
+        .validate(&profile)
+        .is_ok());
         assert!(matches!(
             EaaArtifactInventory {
                 artifacts: vec![EaaArtifact {
@@ -1822,6 +1853,37 @@ mod tests {
         assert!(errors
             .iter()
             .any(|issue| issue.0.contains("limitations missing")));
+    }
+
+    #[test]
+    fn readiness_gate_rejects_unresolved_artifacts() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let mut dossier = dossier(&profile);
+        dossier.artifact_inventory.artifacts.push(EaaArtifact {
+            id: "public-pdf".into(),
+            kind: EaaArtifactKind::DigitalDocument,
+            status: EaaArtifactStatus::Unsupported,
+            applicability: EaaApplicabilityStatus::ToEstablish,
+            source: "public-page".into(),
+            context: "linked document".into(),
+            owner: None,
+            version: None,
+            observed_at: None,
+            requirement_ids: vec![profile.requirement[0].id.to_string()],
+            control_ids: vec![profile.business_controls[0].id.clone()],
+            evidence: vec![],
+            limitations: vec!["format not supported".into()],
+        });
+
+        let errors = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(errors.iter().any(|issue| issue.0.contains("not ready")));
+
+        dossier.artifact_inventory.artifacts[0].status = EaaArtifactStatus::Inspected;
+        dossier.artifact_inventory.artifacts[0].control_ids.clear();
+        let errors = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|issue| issue.0.contains("artifact public-pdf mapping incomplete")));
     }
 
     #[test]
