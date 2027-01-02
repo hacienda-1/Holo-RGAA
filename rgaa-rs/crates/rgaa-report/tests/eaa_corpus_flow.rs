@@ -627,6 +627,7 @@ fn product_inventory_incomplete_fields_block_readiness() {
         category: EaaProductCategory::Product,
         supplier: String::new(), // missing
         model_version: "v1.0".into(),
+        version_observed_at: "2026-12-10".into(),
         role_functions: "storefront".into(),
         owner: "team".into(),
         provenance: "contract".into(),
@@ -748,9 +749,7 @@ fn product_inventory_incomplete_fields_block_readiness() {
 }
 
 /// Test 3: Changed version — product version change requires fresh human review.
-/// The readiness gate validates that model_version is present; a change in the
-/// version field requires the human to re-review (the gate enforces the field
-/// is non-empty, and the model_version is part of the hashed evidence).
+/// The review must match the version and postdate the operator's observation.
 #[test]
 fn product_inventory_version_change_requires_fresh_review() {
     let profile = complete_test_profile();
@@ -761,6 +760,7 @@ fn product_inventory_version_change_requires_fresh_review() {
         category: EaaProductCategory::Product,
         supplier: "Acme Corp".into(),
         model_version: "v1.0".into(),
+        version_observed_at: "2026-12-10".into(),
         role_functions: "storefront".into(),
         owner: "team-a".into(),
         provenance: "contract-123".into(),
@@ -779,8 +779,9 @@ fn product_inventory_version_change_requires_fresh_review() {
     // First check passes
     EaaReadinessGate::check(&profile, &dossier).expect("complete inventory passes");
 
-    // A version change blocks until the human review snapshot is updated.
+    // Changing only the version blocks.
     dossier.product_inventory[0].model_version = "v2.0".into();
+    dossier.product_inventory[0].version_observed_at = "2026-12-11".into();
     let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
     assert!(issues
         .iter()
@@ -790,6 +791,15 @@ fn product_inventory_version_change_requires_fresh_review() {
         .as_mut()
         .expect("review snapshot")
         .model_version = "v2.0".into();
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(issues
+        .iter()
+        .any(|issue| issue.0.contains("review on or after it")));
+    dossier.product_inventory[0]
+        .review
+        .as_mut()
+        .expect("review snapshot")
+        .reviewed_at = "2026-12-11".into();
     EaaReadinessGate::check(&profile, &dossier).expect("re-reviewed version passes");
 
     // Verify the model_version is tracked and any change is visible
@@ -809,6 +819,7 @@ fn product_inventory_unobservable_items_remain_visible() {
         category: EaaProductCategory::Unknown,
         supplier: "Unknown Vendor".into(),
         model_version: "unknown".into(),
+        version_observed_at: "2026-12-10".into(),
         role_functions: "third-party widget".into(),
         owner: "team-b".into(),
         provenance: "procurement-record-456".into(),

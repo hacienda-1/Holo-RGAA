@@ -589,6 +589,7 @@ mod tests {
                 category: EaaProductCategory::Product,
                 supplier: "supplier".into(),
                 model_version: "v1".into(),
+                version_observed_at: "2026-12-10".into(),
                 role_functions: "checkout".into(),
                 owner: "team".into(),
                 provenance: "contract".into(),

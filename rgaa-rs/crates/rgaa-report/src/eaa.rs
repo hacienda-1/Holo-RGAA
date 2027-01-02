@@ -410,6 +410,9 @@ pub struct EaaProductInventoryItem {
     /// Model and/or version identifier. A change in this field requires
     /// fresh human review for the associated requirement.
     pub model_version: String,
+    /// Date on which this version was recorded by the operator (YYYY-MM-DD).
+    #[serde(default)]
+    pub version_observed_at: String,
     /// Role or functions this item fulfills in delivering the service.
     pub role_functions: String,
     /// Person or team responsible for this inventory entry.
@@ -846,6 +849,20 @@ impl EaaReadinessGate {
                             } else if review.model_version != item.model_version {
                                 issues.push(EaaReadinessIssue(format!(
                                     "product inventory item {index} model_version changed; fresh human review required"
+                                )));
+                            } else if chrono::NaiveDate::parse_from_str(
+                                &item.version_observed_at,
+                                "%Y-%m-%d",
+                            )
+                            .ok()
+                            .zip(
+                                chrono::NaiveDate::parse_from_str(&review.reviewed_at, "%Y-%m-%d")
+                                    .ok(),
+                            )
+                            .map_or(true, |(observed, reviewed)| reviewed < observed)
+                            {
+                                issues.push(EaaReadinessIssue(format!(
+                                    "product inventory item {index} version observation requires a valid date and a review on or after it"
                                 )));
                             }
                         } else {
@@ -2133,6 +2150,7 @@ mod tests {
             category: EaaProductCategory::Unknown,
             supplier: String::new(),
             model_version: String::new(),
+            version_observed_at: String::new(),
             role_functions: String::new(),
             owner: String::new(),
             provenance: String::new(),
@@ -2174,6 +2192,7 @@ mod tests {
             category: EaaProductCategory::Product,
             supplier: "Acme".into(),
             model_version: "v2".into(),
+            version_observed_at: "2026-12-10".into(),
             role_functions: "checkout".into(),
             owner: "team".into(),
             provenance: "contract".into(),
