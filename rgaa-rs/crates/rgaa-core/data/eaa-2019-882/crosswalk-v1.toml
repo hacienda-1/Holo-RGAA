@@ -35,9 +35,9 @@ legal_effect = "not_assessed"
 id = "eaa:annex-i-iii-a"
 legal_source = "eu-eaa-2019-882"
 legal_pinpoint = "Annex I, Section III(a)"
-legal_pdf_pages = "OJ L 151, pp. 100-101"
+legal_pdf_pages = "OJ L 151, p. 102"
 annex_zb_table = "ZB.4"
-annex_zb_row = "1"
+annex_zb_row = "1 (a)"
 annex_zb_pdf_page = 267
 en_clauses = []
 en_clause_scope = "All clauses referenced in Tables ZB.1, ZB.2 and ZB.3 that apply to inventoried products and their information; Table ZB.4 row 1 does not enumerate a fixed clause list."
@@ -56,7 +56,7 @@ rgaa_mapping_limit = "No RGAA criterion is asserted to cover product accessibili
 id = "eaa:annex-i-iii-b"
 legal_source = "eu-eaa-2019-882"
 legal_pinpoint = "Annex I, Section III(b), points (i)-(vii)"
-legal_pdf_pages = "OJ L 151, pp. 101-102"
+legal_pdf_pages = "OJ L 151, pp. 102-103"
 annex_zb_table = "ZB.4"
 annex_zb_rows = ["2 (b)(i)", "3 (b)(ii)", "4 (b)(iii)", "5 (b)(iv)", "6 (b)(v)", "7 (b)(vi)", "8 (b)(vii)"]
 annex_zb_pdf_pages = "267-268"
@@ -70,6 +70,12 @@ en_clauses_by_row = [
   { row = "8 (b)(vii)", clauses = ["4.2", "12.2"] }
 ]
 en_clause_scope_by_row = [
+  { row = "2 (b)(i)", additional_scope = "Multi-sensory information duty: clauses 5.1-5.6 depend on closed functionality, documented accessibility features, biometrics, conversion, tactile operation and controls; clauses 9/10/11 apply according to the artefact; 12.3 requires existing accessibility documentation; 13.1 concerns relay services." },
+  { row = "3 (b)(ii)", additional_scope = "Understandable presentation: clause 4.2.10 applies where ICT provides information or requires interaction; clauses 9.3/10.3/11.3 apply by web, document or software artefact; 12.3 applies where accessibility documentation exists." },
+  { row = "4 (b)(iii)", additional_scope = "Perceivable presentation: 4.2.1-4.2.3 depend on visual modes and 4.2.4-4.2.5 on auditory modes; clauses 5.x require their stated product conditions; clauses 9/10/11 apply by artefact type; 12.3 and 13.1 retain their own preconditions." },
+  { row = "5 (b)(iv)", additional_scope = "Text-format duty: 4.2 clauses are mode-conditioned; 5.4 requires conversion and 5.10 authoring functionality; 9.1.1/11.1.1 apply by artefact type. The printed token `10.1,1.` remains ambiguous and unnormalized." },
+  { row = "6 (b)(v)", additional_scope = "Font, contrast and spacing: clauses 9/10/11 apply by web/document/software artefact; 9.7/10.7/11.7 concern user preference settings; 11.5.2.10 applies to screen-rendering non-web software; 4.2.2 requires visual operation." },
+  { row = "7 (b)(vi)", additional_scope = "Non-text alternatives: 4.2 clauses depend on provided modes; 5.1.3/5.1.5 require closed functionality and 5.4 conversion; clauses 9/10/11 and their referenced criteria apply by artefact type." },
   { row = "8 (b)(vii)", additional_scope = "Clause 12.2 links the applicability of clause 9 for web information, clause 10 for non-web documents, and clause 11 for software to information within this requirement's scope; those clauses are conditional on the information and ICT type." }
 ]
 mapping_status = "incomplete"
@@ -97,7 +103,7 @@ rgaa_mapping_limit = "The Annex ZB rows link broad service-information duties to
 id = "eaa:annex-i-iii-c"
 legal_source = "eu-eaa-2019-882"
 legal_pinpoint = "Annex I, Section III(c)"
-legal_pdf_pages = "OJ L 151, p. 102"
+legal_pdf_pages = "OJ L 151, p. 103"
 annex_zb_table = "ZB.4"
 annex_zb_row = "9 (c)"
 annex_zb_pdf_page = 269
@@ -117,7 +123,7 @@ rgaa_mapping_limit = "No complete RGAA control set has been verified for the ful
 id = "eaa:annex-i-iii-d"
 legal_source = "eu-eaa-2019-882"
 legal_pinpoint = "Annex I, Section III(d)"
-legal_pdf_pages = "OJ L 151, p. 102"
+legal_pdf_pages = "OJ L 151, p. 103"
 annex_zb_table = "ZB.4"
 annex_zb_row = "10 (d)"
 annex_zb_pdf_page = 269
@@ -136,7 +142,7 @@ rgaa_mapping_limit = "No direct RGAA criterion set is established for support-ch
 id = "eaa:annex-i-iv-g-i"
 legal_source = "eu-eaa-2019-882"
 legal_pinpoint = "Annex I, Section IV(g)(i)"
-legal_pdf_pages = "OJ L 151, p. 103"
+legal_pdf_pages = "OJ L 151, p. 104"
 annex_zb_table = "ZB.5"
 annex_zb_row = "10 (g)(i)"
 annex_zb_pdf_page = 273
@@ -156,7 +162,7 @@ rgaa_mapping_limit = "The clauses concern information delivery and documentation
 id = "eaa:annex-i-iv-g-ii"
 legal_source = "eu-eaa-2019-882"
 legal_pinpoint = "Annex I, Section IV(g)(ii)"
-legal_pdf_pages = "OJ L 151, p. 103"
+legal_pdf_pages = "OJ L 151, p. 104"
 annex_zb_table = "ZB.5"
 annex_zb_row = "11 (g)(ii)"
 annex_zb_pdf_page = 273
@@ -177,7 +183,7 @@ rgaa_mapping_limit = "No full RGAA linkage has been demonstrated for identificat
 id = "eaa:annex-i-iv-g-iii"
 legal_source = "eu-eaa-2019-882"
 legal_pinpoint = "Annex I, Section IV(g)(iii)"
-legal_pdf_pages = "OJ L 151, p. 103"
+legal_pdf_pages = "OJ L 151, p. 104"
 annex_zb_table = "ZB.5"
 annex_zb_row = "12 (g)(iii)"
 annex_zb_pdf_page = 273
