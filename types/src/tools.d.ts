@@ -61,6 +61,7 @@ export type RgaaToolName =
   | "compte_proposer_levier"
   | "compte_proposer_recherche"
   | "depot.source_map"
+  | "dossier.changer_etape"
   | "dossier.creer"
   | "dossier.journal"
   | "dossier.lister"
@@ -876,6 +877,15 @@ export type Depot_SourceMapArguments = {
 };
 
 /**
+ * Set the dossier's current workflow stage explicitly and append the before/after event to its journal. This records the chosen stage; it does not check or assert that the stage's work is complete. `etape` uses one of the snake_case EtapeDossier values. Local storage only for now.
+ */
+export type Dossier_ChangerEtapeArguments = {
+  "dossier_id": string;
+  /** Une valeur de l’énumération `EtapeDossier` en snake_case : cadrage, pieces_et_perimetre, echantillon, collecte_automatique, tests_guides, revue_humaine, remediation, re_audit, revue_finale, export, publication. */
+  "etape": string;
+};
+
+/**
  * Create a mission dossier (client, site, authorised scope) at the `cadrage` stage and return it with its `id`: the durable, resumable record that audits and human decisions are attached to. `referentiel_version` defaults to RGAA 4.1.2; `declared_actor` is free text declared by the caller, never an authenticated identity. Local storage only for now.
  */
 export type Dossier_CreerArguments = {
@@ -1139,6 +1149,7 @@ export interface RgaaToolArguments {
   "compte_proposer_levier": CompteProposerLevierArguments;
   "compte_proposer_recherche": CompteProposerRechercheArguments;
   "depot.source_map": Depot_SourceMapArguments;
+  "dossier.changer_etape": Dossier_ChangerEtapeArguments;
   "dossier.creer": Dossier_CreerArguments;
   "dossier.journal": Dossier_JournalArguments;
   "dossier.lister": Dossier_ListerArguments;
