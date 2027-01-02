@@ -725,6 +725,26 @@ fn product_inventory_incomplete_fields_block_readiness() {
     assert!(issues
         .iter()
         .any(|issue| issue.0.contains("invalid linked III(a) mapping")));
+
+    dossier.product_inventory[0]
+        .linked_service_functions
+        .clear();
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(issues
+        .iter()
+        .any(|issue| issue.0.contains("missing linked service function")));
+    dossier.product_inventory[0].linked_service_functions = vec!["storefront".into()];
+
+    dossier.product_inventory[0].linked_artifacts.clear();
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(issues
+        .iter()
+        .any(|issue| issue.0.contains("missing linked artifact")));
+    dossier.product_inventory[0].linked_artifacts = vec!["missing-artifact".into()];
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(issues
+        .iter()
+        .any(|issue| issue.0.contains("links unknown artifact missing-artifact")));
 }
 
 /// Test 3: Changed version — product version change requires fresh human review.
