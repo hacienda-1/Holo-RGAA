@@ -501,16 +501,17 @@ mod tests {
                 .status = EaaApplicabilityStatus::Applicable;
             record.mapping_status = "complete".into();
             record.mapping_references = requirement.technical_mapping_references.clone();
-            record.measurement = Some(EaaMeasurement {
-                outcome: EaaTechnicalOutcome::NoFindingObserved,
-                finding: "fixture finding".into(),
-                method: "fixture method".into(),
-                measured_at: "2026-12-10".into(),
-                evidence: vec![review_evidence.into()],
-                limitations: vec![],
-            });
             if requirement.classification == EaaRequirementClassification::OutOfEngine {
                 record.outside_engine_evidence = vec![inventory.into()];
+            } else {
+                record.measurement = Some(EaaMeasurement {
+                    outcome: EaaTechnicalOutcome::NoFindingObserved,
+                    finding: "fixture finding".into(),
+                    method: "fixture method".into(),
+                    measured_at: "2026-12-10".into(),
+                    evidence: vec![review_evidence.into()],
+                    limitations: vec![],
+                });
             }
         }
         dossier.conclusion =
@@ -605,6 +606,11 @@ mod tests {
         let inventory = write_fixture_evidence(&store, b"outside-engine inventory");
         let dossier =
             ready_archive_test_dossier(&profile, &review, &public, &page, &probe, &inventory);
+        assert!(dossier
+            .requirements
+            .iter()
+            .filter(|record| !record.outside_engine_evidence.is_empty())
+            .all(|record| record.measurement.is_none()));
 
         let archive =
             write_eaa_dossier_archive(&profile, &dossier, &store, std::io::Cursor::new(Vec::new()))
