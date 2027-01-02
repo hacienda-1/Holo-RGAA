@@ -1231,6 +1231,28 @@ mod tests {
     }
 
     #[test]
+    fn la_declaration_marquee_garde_la_methode() {
+        let (metrics, contact) = (metrics_80(), contact_test());
+        let lignes = vec!["Modèles d'IA invoqués : aucun.".to_owned()];
+        let mut saisie = input_avec_environnements(&metrics, &[], &contact, None, &[]);
+        saisie.methode = &lignes;
+        let brand =
+            crate::CabinetBrand::new("Agence", None, "#123456", "#234567").expect("marque valide");
+        let html = render_declaration_fr_with_brand(&saisie, Some(&brand)).expect("déclaration");
+        assert!(html.contains("Méthode et usage de l'IA"), "{html}");
+        assert!(html.contains("Modèles d'IA invoqués : aucun."), "{html}");
+        let html = render_declaration_fr_with_brand(
+            &input_avec_environnements(&metrics, &[], &contact, None, &[]),
+            Some(&brand),
+        )
+        .expect("déclaration");
+        assert!(
+            html.contains("Méthode et usage de l'IA : non renseigné."),
+            "{html}"
+        );
+    }
+
+    #[test]
     fn le_navigateur_d_audit_est_ajoute_automatiquement() {
         let envs = super::environnements_utilises(Some("Obscura"), &[]);
         assert_eq!(
