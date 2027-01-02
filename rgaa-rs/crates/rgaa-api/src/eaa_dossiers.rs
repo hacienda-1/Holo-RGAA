@@ -511,8 +511,9 @@ fn map_storage_error(error: StorageError) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::{
-        dossier_evidence, validate_archive, validate_archive_entry_count_from_eocd,
-        MAX_EAA_DOSSIER_ARCHIVE_ENTRIES, ZIP_EOCD_FIXED_BYTES,
+        dossier_evidence, matches_canonical_dossier_json, validate_archive,
+        validate_archive_entry_count_from_eocd, MAX_EAA_DOSSIER_ARCHIVE_ENTRIES,
+        ZIP_EOCD_FIXED_BYTES,
     };
     use rgaa_core::{EaaApplicabilityStatus, EaaProfile};
     use rgaa_report::eaa::{
