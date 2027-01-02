@@ -1476,7 +1476,21 @@ fn is_local_filesystem_path(value: &str) -> bool {
 }
 
 fn contains_local_filesystem_path(value: &str) -> bool {
-    value.split_whitespace().any(is_local_filesystem_path)
+    value.split_whitespace().any(|token| {
+        let candidate = token.rsplit_once('=').map_or(token, |(_, value)| value);
+        is_local_filesystem_path(candidate)
+            || candidate.split_once(':').is_some_and(|(prefix, path)| {
+                let is_uri_authority = path.starts_with("//")
+                    && prefix
+                        .as_bytes()
+                        .first()
+                        .is_some_and(u8::is_ascii_alphabetic)
+                    && prefix.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-')
+                    });
+                !is_uri_authority && is_local_filesystem_path(path)
+            })
+    })
 }
 
 #[cfg(test)]
@@ -1626,7 +1640,10 @@ mod tests {
         for source in [
             "/home/operator/private-inventory.pdf",
             "inventory located at /home/operator/private-inventory.pdf",
+            "source=/home/operator/private-inventory.pdf",
             "C:\\Users\\operator\\private-inventory.pdf",
+            "source=C:\\Users\\operator\\private-inventory.pdf",
+            "source:/home/operator/private-inventory.pdf",
             "file:///tmp/private-inventory.pdf",
         ] {
             assert!(matches!(
@@ -1646,6 +1663,7 @@ mod tests {
         }
         for source in [
             "https://example.test/catalogue.pdf",
+            "source=https://example.test/catalogue.pdf",
             "operator-inventory:contract-42",
         ] {
             assert!(EaaArtifactInventory {
