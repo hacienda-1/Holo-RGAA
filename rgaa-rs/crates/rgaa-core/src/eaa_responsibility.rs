@@ -1,5 +1,6 @@
 //! Typed responsibility and provider evidence records for EAA journeys.
 
+use chrono::NaiveDate;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -133,10 +134,20 @@ pub enum EaaProviderAttestationError {
     MissingField(&'static str),
     #[error("provider attestation needs a hashed report or evidence artifact")]
     MissingEvidence,
+    #[error("provider attestation evidence reference is malformed")]
+    InvalidEvidence,
+    #[error("provider attestation date is invalid: {0}")]
+    InvalidDate(&'static str),
+    #[error("provider attestation validity period is inverted")]
+    InvalidValidityPeriod,
 }
 
 impl EaaProviderAttestation {
     /// Validate provenance and human review; a URL or logo by itself is not evidence.
+    ///
+    /// # Errors
+    /// Returns an error for incomplete metadata, malformed evidence references, invalid dates,
+    /// inverted validity periods, or when no hashed report evidence is present.
     pub fn validate(&self) -> Result<(), EaaProviderAttestationError> {
         for (field, value) in [
             ("provider", self.provider.as_str()),
@@ -151,13 +162,53 @@ impl EaaProviderAttestation {
                 return Err(EaaProviderAttestationError::MissingField(field));
             }
         }
-        if !self.evidence.iter().any(|value| {
-            value.starts_with("sha256:") && !value.to_ascii_lowercase().contains("logo")
-        }) {
+        let valid_from = NaiveDate::parse_from_str(&self.valid_from, "%Y-%m-%d")
+            .map_err(|_| EaaProviderAttestationError::InvalidDate("valid_from"))?;
+        NaiveDate::parse_from_str(&self.reviewed_at, "%Y-%m-%d")
+            .map_err(|_| EaaProviderAttestationError::InvalidDate("reviewed_at"))?;
+        if let Some(valid_until) = &self.valid_until {
+            let valid_until = NaiveDate::parse_from_str(valid_until, "%Y-%m-%d")
+                .map_err(|_| EaaProviderAttestationError::InvalidDate("valid_until"))?;
+            if valid_until < valid_from {
+                return Err(EaaProviderAttestationError::InvalidValidityPeriod);
+            }
+        }
+
+        let mut has_report_evidence = false;
+        for reference in self
+            .evidence
+            .iter()
+            .filter(|value| value.starts_with("sha256:"))
+        {
+            if !is_hashed_evidence_reference(reference) {
+                return Err(EaaProviderAttestationError::InvalidEvidence);
+            }
+            has_report_evidence |= !reference.to_ascii_lowercase().contains("logo");
+        }
+        if !has_report_evidence {
             return Err(EaaProviderAttestationError::MissingEvidence);
         }
         Ok(())
     }
+}
+
+fn is_hashed_evidence_reference(reference: &str) -> bool {
+    let Some((digest, artifact_id)) = reference
+        .strip_prefix("sha256:")
+        .and_then(|value| value.split_once(':'))
+    else {
+        return false;
+    };
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        && !artifact_id.contains('/')
+        && !artifact_id.contains('\\')
+        && artifact_id
+            .strip_prefix(digest)
+            .and_then(|suffix| suffix.strip_prefix('.'))
+            .is_some_and(|extension| matches!(extension, "png" | "json" | "bin"))
 }
 
 #[cfg(test)]
@@ -190,7 +241,52 @@ mod tests {
             attestation.validate(),
             Err(EaaProviderAttestationError::MissingEvidence)
         );
-        attestation.evidence = vec![format!("sha256:{}:report.pdf", "a".repeat(64))];
+        attestation.evidence = vec![format!("sha256:{}:{}.bin", "a".repeat(64), "a".repeat(64))];
         assert!(attestation.validate().is_ok());
+        attestation.evidence = vec!["sha256:x:report.bin".into()];
+        assert_eq!(
+            attestation.validate(),
+            Err(EaaProviderAttestationError::InvalidEvidence)
+        );
+    }
+
+    #[test]
+    fn provider_attestation_rejects_invalid_or_inverted_dates() {
+        let mut attestation = EaaProviderAttestation {
+            provider: "synthetic-psp".into(),
+            version: "2026.1".into(),
+            report_reference: "https://psp.test/accessibility-report".into(),
+            provenance: "operator upload".into(),
+            valid_from: "2026-01-01".into(),
+            valid_until: Some("2026-12-31".into()),
+            reviewed_by: "reviewer".into(),
+            reviewed_at: "2026-12-10".into(),
+            evidence: vec![format!("sha256:{}:{}.bin", "a".repeat(64), "a".repeat(64))],
+            limitations: vec!["synthetic fixture".into()],
+        };
+        assert!(attestation.validate().is_ok());
+
+        attestation.valid_from = "2026-02-30".into();
+        assert_eq!(
+            attestation.validate(),
+            Err(EaaProviderAttestationError::InvalidDate("valid_from"))
+        );
+        attestation.valid_from = "2026-01-01".into();
+        attestation.valid_until = Some("2025-12-31".into());
+        assert_eq!(
+            attestation.validate(),
+            Err(EaaProviderAttestationError::InvalidValidityPeriod)
+        );
+        attestation.valid_until = Some("not-a-date".into());
+        assert_eq!(
+            attestation.validate(),
+            Err(EaaProviderAttestationError::InvalidDate("valid_until"))
+        );
+        attestation.valid_until = Some("2026-12-31".into());
+        attestation.reviewed_at = "not-a-date".into();
+        assert_eq!(
+            attestation.validate(),
+            Err(EaaProviderAttestationError::InvalidDate("reviewed_at"))
+        );
     }
 }

@@ -503,8 +503,21 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&root);
         let store = EvidenceStore::new(root.join("evidence"));
-        let missing_reference = format!("sha256:{}:{}.bin", "0".repeat(64), "0".repeat(64));
-        let dossier = archive_test_dossier(&profile, &missing_reference, &missing_reference);
+        let digest = "0".repeat(64);
+        let missing_reference = format!("sha256:{digest}:{digest}.bin");
+        let mut dossier = archive_test_dossier(&profile, "review:evidence", "public:evidence");
+        dossier.provider_attestations.push(EaaProviderAttestation {
+            provider: "synthetic-psp".into(),
+            version: "2026.1".into(),
+            report_reference: "https://psp.test/accessibility-report".into(),
+            provenance: "operator upload".into(),
+            valid_from: "2026-01-01".into(),
+            valid_until: None,
+            reviewed_by: "reviewer".into(),
+            reviewed_at: "2026-12-10".into(),
+            evidence: vec![missing_reference],
+            limitations: vec!["synthetic fixture".into()],
+        });
 
         let result = verified_dossier_evidence(&dossier, &store);
         assert!(matches!(result, Err(EaaDossierArchiveError::Evidence(_))));
