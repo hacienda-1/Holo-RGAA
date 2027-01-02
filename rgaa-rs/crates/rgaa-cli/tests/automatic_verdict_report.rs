@@ -633,6 +633,83 @@ async fn criteria_left_by_a_reached_page_cap_are_listed_not_dropped() {
 }
 
 #[tokio::test]
+async fn a_multi_page_audit_is_fully_covered_beyond_the_former_audit_cap() {
+    let provider = MockProvider::start(provider_response(), 200);
+    let agent = RgaaAgent::new(&test_agent(provider.base_url.clone()))
+        .await
+        .expect("agent should use the local mock endpoint");
+    let pages = 4;
+    let audit = AuditEstimateBudget::for_pages(pages);
+
+    for page in 0..pages {
+        let estimates = agent
+            .run_automatic_estimates_with_budget(
+                RgaaCriteria::all(),
+                &page_context(&format!("https://example.test/{page}")),
+                &[],
+                audit.page(),
+            )
+            .await;
+        assert_eq!(estimates.len(), 106, "page {page}");
+        assert!(
+            estimates
+                .values()
+                .all(|estimate| estimate.source != "agent-estimate-skipped"),
+            "page {page}: no criterion may be left by a cap"
+        );
+    }
+    // Four full pages need at least 4 * 22 completions: more than the former 70.
+    assert!(
+        provider.request_count() > 70,
+        "{}",
+        provider.request_count()
+    );
+}
+
+#[tokio::test]
+async fn criteria_left_by_a_reached_audit_cap_are_listed_not_dropped() {
+    let provider = MockProvider::start(provider_response(), 200);
+    let agent = RgaaAgent::new(&test_agent(provider.base_url.clone()))
+        .await
+        .expect("agent should use the local mock endpoint");
+    let audit = AuditEstimateBudget::with_audit_cap(5);
+    let mut skipped_total = 0;
+
+    for page in 0..2 {
+        let estimates = agent
+            .run_automatic_estimates_with_budget(
+                RgaaCriteria::all(),
+                &page_context(&format!("https://example.test/{page}")),
+                &[],
+                audit.page(),
+            )
+            .await;
+        assert_eq!(estimates.len(), 106, "no criterion may disappear");
+        for estimate in estimates
+            .values()
+            .filter(|estimate| estimate.source == "agent-estimate-skipped")
+        {
+            skipped_total += 1;
+            assert_eq!(estimate.status, CriterionStatus::NeedsReview);
+            assert!(estimate.automated_verdict.is_none());
+            assert!(estimate.review_required);
+            let reason = estimate.justification.as_deref().unwrap_or_default();
+            assert!(reason.contains("completion cap reached"), "{reason}");
+            assert!(reason.contains("audit cap 5"), "{reason}");
+        }
+    }
+    assert_eq!(
+        provider.request_count(),
+        5,
+        "the audit cap bounds completions"
+    );
+    assert!(
+        skipped_total > 106,
+        "page 2 is skipped entirely: {skipped_total}"
+    );
+}
+
+#[tokio::test]
 async fn one_required_provider_failure_remains_incomplete_in_metrics_and_cli_report() {
     let healthy = MockProvider::start(provider_response(), 200);
     let agent = RgaaAgent::new(&test_agent(healthy.base_url.clone()))
