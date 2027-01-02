@@ -1207,7 +1207,9 @@ fn eaa_dossier_html_with_preview(
             render_values_html(&mut html, &item.evidence);
             html.push_str("</p><p>Statut d'observation : ");
             html.push_str(&escape_html(&format!("{:?}", item.outcome)));
-            html.push_str("</p>");
+            html.push_str("</p><p>Version observée le : ");
+            html.push_str(&escape_html(&item.version_observed_at));
+            html.push_str(".</p>");
             if let Some(review) = &item.review {
                 html.push_str("<p>Revue humaine : version ");
                 html.push_str(&escape_html(&review.model_version));
@@ -1532,6 +1534,10 @@ fn eaa_dossier_blocks_with_preview(
             blocks.push(Block::Paragraph(format!(
                 "Statut d'observation : {:?}",
                 item.outcome
+            )));
+            blocks.push(Block::Paragraph(format!(
+                "Version observée le : {}.",
+                item.version_observed_at
             )));
             if let Some(review) = &item.review {
                 blocks.push(Block::Paragraph(format!(
@@ -2212,6 +2218,7 @@ mod tests {
         assert!(preview.contains("version v2"));
         assert!(preview.contains("reviewer-1"));
         assert!(preview.contains("2027-01-02"));
+        assert!(preview.contains("Version observée le : 2026-12-10."));
 
         #[cfg(feature = "pdf-native")]
         assert!(
@@ -2222,6 +2229,7 @@ mod tests {
                     crate::pdf_native::Block::Paragraph(text)
                         if text.contains("reviewer-1")
                             && text.contains("2027-01-02")
+                            && text.contains("Version observée le : 2026-12-10.")
                             && text.contains("version v2")
                 ))
         );
