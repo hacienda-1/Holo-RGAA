@@ -945,12 +945,44 @@ pub fn render_eaa_dossier_html(
     Ok(eaa_dossier_html(profile, dossier))
 }
 
+/// Render an explicitly labelled, non-opposable preview of an EAA dossier.
+///
+/// Unlike [`render_eaa_dossier_html`], this preview remains available while the dossier is
+/// incomplete. It lists the readiness actions and never changes the final export gate.
+pub fn render_eaa_dossier_html_preview(profile: &EaaProfile, dossier: &EaaDossier) -> String {
+    let issues = EaaReadinessGate::check(profile, dossier)
+        .err()
+        .unwrap_or_default();
+    eaa_dossier_html_with_preview(profile, dossier, &issues, true)
+}
+
 fn eaa_dossier_html(profile: &EaaProfile, dossier: &EaaDossier) -> String {
+    eaa_dossier_html_with_preview(profile, dossier, &[], false)
+}
+
+fn eaa_dossier_html_with_preview(
+    profile: &EaaProfile,
+    dossier: &EaaDossier,
+    preview_issues: &[EaaReadinessIssue],
+    is_preview: bool,
+) -> String {
     // The `@page` margin box repeats the mark on every printed page.
     let mut html = format!(
         "<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Dossier technique EAA</title><style>@page{{@bottom-center{{content:\"{MENTION_NON_OPPOSABLE}\"}}}}</style></head><body><main><h1>Dossier technique EAA</h1><section aria-labelledby=\"conclusion\"><h2 id=\"conclusion\">{MENTION_NON_OPPOSABLE}</h2><p>{}</p></section>",
         escape_html(&dossier.conclusion.resume())
     );
+    if is_preview {
+        html.push_str("<section aria-labelledby=\"draft-preview\"><h2 id=\"draft-preview\">Aperçu de travail non opposable</h2><p>Ce rendu est un aperçu de travail; il ne peut pas remplacer le dossier final ni être exporté comme tel.</p><ul>");
+        for issue in preview_issues {
+            html.push_str("<li>Action à traiter : ");
+            html.push_str(&escape_html(&issue.0));
+            html.push_str("</li>");
+        }
+        if preview_issues.is_empty() {
+            html.push_str("<li>Aucune action de readiness en attente.</li>");
+        }
+        html.push_str("</ul></section>");
+    }
     html.push_str("<p>Service : ");
     html.push_str(&escape_html(&dossier.service_id));
     html.push_str("</p><p>Profil : ");
@@ -1159,6 +1191,17 @@ fn eaa_dossier_html(profile: &EaaProfile, dossier: &EaaDossier) -> String {
             html.push_str("</p><p>Statut d'observation : ");
             html.push_str(&escape_html(&format!("{:?}", item.outcome)));
             html.push_str("</p>");
+            if let Some(review) = &item.review {
+                html.push_str("<p>Revue humaine : version ");
+                html.push_str(&escape_html(&review.model_version));
+                html.push_str(" — par ");
+                html.push_str(&escape_html(&review.reviewed_by));
+                html.push_str(" le ");
+                html.push_str(&escape_html(&review.reviewed_at));
+                html.push_str(".</p>");
+            } else {
+                html.push_str("<p>Revue humaine : non renseignée.</p>");
+            }
             if !item.linked_service_functions.is_empty() {
                 render_list_html(
                     &mut html,
@@ -1211,8 +1254,41 @@ pub fn render_eaa_dossier_pdf(
     )
 }
 
+/// Render an explicitly labelled, non-opposable PDF preview of an EAA dossier.
+///
+/// The preview includes readiness actions for incomplete items and does not bypass the final
+/// archive/export gate.
+#[cfg(feature = "pdf-native")]
+pub fn render_eaa_dossier_pdf_preview(
+    profile: &EaaProfile,
+    dossier: &EaaDossier,
+    font: &[u8],
+) -> Result<Vec<u8>, crate::ReportError> {
+    let issues = EaaReadinessGate::check(profile, dossier)
+        .err()
+        .unwrap_or_default();
+    let blocks = eaa_dossier_blocks_with_preview(profile, dossier, &issues, true);
+    crate::pdf_native::render_pdf_marque(
+        "Aperçu de travail du dossier EAA — non opposable",
+        "fr",
+        &blocks,
+        font,
+        Some(MENTION_NON_OPPOSABLE),
+    )
+}
+
 #[cfg(feature = "pdf-native")]
 fn eaa_dossier_blocks(profile: &EaaProfile, dossier: &EaaDossier) -> Vec<crate::pdf_native::Block> {
+    eaa_dossier_blocks_with_preview(profile, dossier, &[], false)
+}
+
+#[cfg(feature = "pdf-native")]
+fn eaa_dossier_blocks_with_preview(
+    profile: &EaaProfile,
+    dossier: &EaaDossier,
+    preview_issues: &[EaaReadinessIssue],
+    is_preview: bool,
+) -> Vec<crate::pdf_native::Block> {
     use crate::pdf_native::Block;
 
     let mut blocks = vec![
@@ -1232,6 +1308,32 @@ fn eaa_dossier_blocks(profile: &EaaProfile, dossier: &EaaDossier) -> Vec<crate::
         )),
         Block::Heading(2, "Revue d’applicabilité".into()),
     ];
+    if is_preview {
+        blocks.insert(
+            1,
+            Block::Heading(2, "Aperçu de travail non opposable".into()),
+        );
+        blocks.insert(
+            2,
+            Block::Paragraph(
+                "Ce rendu est un aperçu de travail; il ne peut pas remplacer le dossier final ni être exporté comme tel."
+                    .into(),
+            ),
+        );
+        if preview_issues.is_empty() {
+            blocks.insert(
+                3,
+                Block::Paragraph("Aucune action de readiness en attente.".into()),
+            );
+        } else {
+            for (index, issue) in preview_issues.iter().enumerate() {
+                blocks.insert(
+                    3 + index,
+                    Block::Paragraph(format!("Action à traiter : {}", issue.0)),
+                );
+            }
+        }
+    }
     push_applicability_blocks(&mut blocks, dossier.applicability_review.as_ref());
     blocks.push(Block::Heading(2, "Exigences et mesures techniques".into()));
     for record in &dossier.requirements {
@@ -1414,6 +1516,14 @@ fn eaa_dossier_blocks(profile: &EaaProfile, dossier: &EaaDossier) -> Vec<crate::
                 "Statut d'observation : {:?}",
                 item.outcome
             )));
+            if let Some(review) = &item.review {
+                blocks.push(Block::Paragraph(format!(
+                    "Revue humaine : version {} — par {} le {}.",
+                    review.model_version, review.reviewed_by, review.reviewed_at
+                )));
+            } else {
+                blocks.push(Block::Paragraph("Revue humaine : non renseignée.".into()));
+            }
             if !item.linked_service_functions.is_empty() {
                 push_list_blocks(
                     &mut blocks,
@@ -2012,6 +2122,90 @@ mod tests {
                         && text.contains("2.4")
                         && text.contains("2026-12-31")
             )));
+    }
+
+    #[test]
+    fn draft_preview_shows_incomplete_inventory_actions_while_final_gate_rejects() {
+        let mut profile = EaaProfile::embedded().expect("embedded profile loads");
+        profile.profile.dossier_output_allowed = true;
+        let mut dossier = dossier(&profile);
+        dossier.product_inventory.push(EaaProductInventoryItem {
+            category: EaaProductCategory::Unknown,
+            supplier: String::new(),
+            model_version: String::new(),
+            role_functions: String::new(),
+            owner: String::new(),
+            provenance: String::new(),
+            outcome: EaaTechnicalOutcome::RequiresReview,
+            review: None,
+            evidence: vec![],
+            linked_service_functions: vec![],
+            linked_artifacts: vec![],
+            linked_iiia_mappings: vec![],
+        });
+
+        assert!(EaaReadinessGate::check(&profile, &dossier).is_err());
+        assert!(render_eaa_dossier_html(&profile, &dossier).is_err());
+        let preview = render_eaa_dossier_html_preview(&profile, &dossier);
+        assert!(preview.contains("Aperçu de travail non opposable"));
+        assert!(preview.contains("Action à traiter"));
+        assert!(preview.contains("product inventory item 0 missing supplier"));
+
+        #[cfg(feature = "pdf-native")]
+        {
+            let issues = EaaReadinessGate::check(&profile, &dossier).expect_err("preview issues");
+            assert!(
+                eaa_dossier_blocks_with_preview(&profile, &dossier, &issues, true)
+                    .iter()
+                    .any(|block| matches!(
+                        block,
+                        crate::pdf_native::Block::Paragraph(text)
+                            if text.contains("product inventory item 0 missing supplier")
+                    ))
+            );
+        }
+    }
+
+    #[test]
+    fn product_review_snapshot_is_visible_in_html_and_pdf_preview() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let mut dossier = dossier(&profile);
+        dossier.product_inventory.push(EaaProductInventoryItem {
+            category: EaaProductCategory::Product,
+            supplier: "Acme".into(),
+            model_version: "v2".into(),
+            role_functions: "checkout".into(),
+            owner: "team".into(),
+            provenance: "contract".into(),
+            outcome: EaaTechnicalOutcome::NoFindingObserved,
+            review: Some(EaaProductReview {
+                model_version: "v2".into(),
+                reviewed_by: "reviewer-1".into(),
+                reviewed_at: "2027-01-02".into(),
+            }),
+            evidence: vec![hashed_evidence_reference("review", b"review")],
+            linked_service_functions: vec!["checkout".into()],
+            linked_artifacts: vec![],
+            linked_iiia_mappings: vec![],
+        });
+
+        let preview = render_eaa_dossier_html_preview(&profile, &dossier);
+        assert!(preview.contains("version v2"));
+        assert!(preview.contains("reviewer-1"));
+        assert!(preview.contains("2027-01-02"));
+
+        #[cfg(feature = "pdf-native")]
+        assert!(
+            eaa_dossier_blocks_with_preview(&profile, &dossier, &[], true)
+                .iter()
+                .any(|block| matches!(
+                    block,
+                    crate::pdf_native::Block::Paragraph(text)
+                        if text.contains("reviewer-1")
+                            && text.contains("2027-01-02")
+                            && text.contains("version v2")
+                ))
+        );
     }
 
     // Completes only the requirement fields used by these focused gate tests;

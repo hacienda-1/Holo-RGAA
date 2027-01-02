@@ -48,16 +48,17 @@ pub use declaration::{
 };
 pub use declaration_rgesn::{pages_rgesn, render_declaration_rgesn_fr, EtatRgesn, PageRgesn};
 pub use depot::url_canonique;
-#[cfg(feature = "pdf-native")]
-pub use eaa::render_eaa_dossier_pdf;
 pub use eaa::{
-    hashed_evidence_reference, render_eaa_dossier_html, AnnexVInformation,
-    EaaApplicabilityDecision, EaaArtifact, EaaArtifactInventory, EaaArtifactInventoryError,
-    EaaArtifactKind, EaaArtifactStatus, EaaDocumentObservation, EaaDossier, EaaException,
-    EaaMeasurement, EaaProductCategory, EaaProductInventoryItem, EaaProductReview,
-    EaaPublicInformation, EaaPublicInformationFormat, EaaReadinessGate, EaaReadinessIssue,
-    EaaRequirementRecord, EaaRetentionCategory, EaaRetentionPolicy, EaaRetentionRule,
+    hashed_evidence_reference, render_eaa_dossier_html, render_eaa_dossier_html_preview,
+    AnnexVInformation, EaaApplicabilityDecision, EaaArtifact, EaaArtifactInventory,
+    EaaArtifactInventoryError, EaaArtifactKind, EaaArtifactStatus, EaaDocumentObservation,
+    EaaDossier, EaaException, EaaMeasurement, EaaProductCategory, EaaProductInventoryItem,
+    EaaProductReview, EaaPublicInformation, EaaPublicInformationFormat, EaaReadinessGate,
+    EaaReadinessIssue, EaaRequirementRecord, EaaRetentionCategory, EaaRetentionPolicy,
+    EaaRetentionRule,
 };
+#[cfg(feature = "pdf-native")]
+pub use eaa::{render_eaa_dossier_pdf, render_eaa_dossier_pdf_preview};
 pub use environnements::environnements_du_bundle;
 pub use format::ReportFormat;
 pub use gouvernance::{autoriser_generation, OverrideGouvernance, PackVersion, PEREMPTION_JOURS};

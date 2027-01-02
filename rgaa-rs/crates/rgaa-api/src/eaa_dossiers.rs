@@ -327,9 +327,8 @@ fn validate_archive(bytes: &[u8]) -> Result<EaaDossier, ()> {
 
     let dossier_bytes = entries.get("dossier.json").ok_or(())?;
     let dossier: EaaDossier = serde_json::from_slice(dossier_bytes).map_err(|_| ())?;
-    if serde_json::from_slice::<serde_json::Value>(dossier_bytes).map_err(|_| ())?
-        != serde_json::to_value(&dossier).map_err(|_| ())?
-    {
+    let raw_dossier = serde_json::from_slice::<serde_json::Value>(dossier_bytes).map_err(|_| ())?;
+    if !matches_canonical_dossier_json(&raw_dossier, &dossier)? {
         return Err(());
     }
     let profile = EaaProfile::embedded().map_err(|_| ())?;
@@ -378,6 +377,30 @@ fn validate_archive(bytes: &[u8]) -> Result<EaaDossier, ()> {
         return Err(());
     }
     Ok(dossier)
+}
+
+fn matches_canonical_dossier_json(
+    raw_dossier: &serde_json::Value,
+    dossier: &EaaDossier,
+) -> Result<bool, ()> {
+    let canonical = serde_json::to_value(dossier).map_err(|_| ())?;
+    let mut normalized = raw_dossier.clone();
+    let normalized_object = normalized.as_object_mut().ok_or(())?;
+    let canonical_object = canonical.as_object().ok_or(())?;
+    for field in [
+        "public_information",
+        "document_observations",
+        "artifact_inventory",
+        "product_inventory",
+    ] {
+        if !normalized_object.contains_key(field) {
+            normalized_object.insert(
+                field.to_owned(),
+                canonical_object.get(field).cloned().ok_or(())?,
+            );
+        }
+    }
+    Ok(normalized == canonical)
 }
 
 fn validate_archive_entry_count(count: usize) -> Result<(), ()> {
@@ -584,6 +607,34 @@ mod tests {
 
         assert!(dossier_evidence(&dossier).any(|reference| reference == evidence));
         assert!(dossier_evidence(&dossier).any(|reference| reference == product_evidence));
+    }
+
+    #[test]
+    fn legacy_dossier_json_allows_omitted_default_fields_but_rejects_unknown_fields() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let dossier = conclusion_du_dossier(&profile, "2026-12-31", &[]);
+        let mut json = serde_json::json!({
+            "service_id": "service-1",
+            "profile_id": profile.profile.id.to_string(),
+            "profile_version": profile.profile.version,
+            "reference_version": "draft",
+            "lever_reference": "eaa-2019-882",
+            "lever_version": "synthetic-1",
+            "lever_reviewed_at": "2026-12-31",
+            "assessed_at": "2026-12-31",
+            "limitations": ["technical draft"],
+            "applicability_review": null,
+            "requirements": [],
+            "annex_v_information": [],
+            "retention_policies": [],
+            "conclusion": dossier,
+        });
+        let restored: EaaDossier =
+            serde_json::from_value(json.clone()).expect("legacy dossier loads");
+        assert!(matches_canonical_dossier_json(&json, &restored).expect("canonical comparison"));
+
+        json["unexpected"] = serde_json::Value::Bool(true);
+        assert!(!matches_canonical_dossier_json(&json, &restored).expect("canonical comparison"));
     }
 
     #[test]
