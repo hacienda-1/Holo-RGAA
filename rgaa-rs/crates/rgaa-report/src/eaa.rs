@@ -1459,7 +1459,7 @@ fn has_hashed_evidence(values: &[String]) -> bool {
 fn is_local_filesystem_path(value: &str) -> bool {
     let value = value
         .trim()
-        .trim_matches(|character| matches!(character, '"' | '\'' | '(' | '[' | '{'));
+        .trim_matches(|character| matches!(character, '"' | '\'' | '`' | '(' | '[' | '{' | '<'));
     let bytes = value.as_bytes();
     value.starts_with('/')
         || value.starts_with('\\')
@@ -1641,6 +1641,7 @@ mod tests {
             "/home/operator/private-inventory.pdf",
             "inventory located at /home/operator/private-inventory.pdf",
             "source=/home/operator/private-inventory.pdf",
+            "source=`/home/operator/private-inventory.pdf`",
             "C:\\Users\\operator\\private-inventory.pdf",
             "source=C:\\Users\\operator\\private-inventory.pdf",
             "source:/home/operator/private-inventory.pdf",
