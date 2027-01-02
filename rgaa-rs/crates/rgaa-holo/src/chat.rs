@@ -98,6 +98,7 @@ impl ChatBackend {
     /// # Errors
     /// Returns [`RgaaError`] when model calls are disabled or the transport
     /// cannot complete or parse the response.
+    #[must_use]
     pub async fn evaluate_with_diagnostics(
         &self,
         prompt: &str,
@@ -113,6 +114,7 @@ impl ChatBackend {
     ///
     /// # Errors
     /// See [`Self::evaluate_with_diagnostics`].
+    #[must_use]
     pub async fn evaluate_traced(&self, prompt: &str) -> Result<TracedCompletion, RgaaError> {
         self.guard()?;
         self.transport

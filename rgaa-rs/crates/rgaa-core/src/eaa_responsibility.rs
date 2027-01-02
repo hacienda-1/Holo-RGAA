@@ -78,23 +78,39 @@ impl EaaResponsibilityEvidence {
             || self.boundary == EaaResponsibilityBoundary::Unknown
     }
 
-    pub fn validate(&self) -> Result<(), &'static str> {
-        for value in [
-            self.step.as_str(),
-            self.owner.as_str(),
-            self.source.as_str(),
-            self.date.as_str(),
-            self.version.as_str(),
+    /// Validate that all required metadata fields are present and review-required
+    /// evidence includes evidence and limitations.
+    ///
+    /// # Errors
+    /// Returns `EaaResponsibilityError::IncompleteMetadata` if any required field is empty.
+    /// Returns `EaaResponsibilityError::MissingReviewDetails` if the evidence requires review
+    /// but lacks evidence or limitations.
+    #[must_use]
+    pub fn validate(&self) -> Result<(), EaaResponsibilityError> {
+        for (field, value) in [
+            ("step", self.step.as_str()),
+            ("owner", self.owner.as_str()),
+            ("source", self.source.as_str()),
+            ("date", self.date.as_str()),
+            ("version", self.version.as_str()),
         ] {
             if value.trim().is_empty() {
-                return Err("responsibility evidence metadata is incomplete");
+                return Err(EaaResponsibilityError::IncompleteMetadata { field });
             }
         }
         if self.requires_review() && (self.evidence.is_empty() || self.limitations.is_empty()) {
-            return Err("review-required responsibility evidence needs evidence and limitations");
+            return Err(EaaResponsibilityError::MissingReviewDetails);
         }
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EaaResponsibilityError {
+    #[error("responsibility evidence metadata is incomplete: {field}")]
+    IncompleteMetadata { field: &'static str },
+    #[error("review-required responsibility evidence needs evidence and limitations")]
+    MissingReviewDetails,
 }
 
 /// Manually imported provider attestation or versioned accessibility report.
@@ -122,6 +138,7 @@ pub enum EaaProviderAttestationError {
 
 impl EaaProviderAttestation {
     /// Validate provenance and human review; a URL or logo by itself is not evidence.
+    #[must_use]
     pub fn validate(&self) -> Result<(), EaaProviderAttestationError> {
         for (field, value) in [
             ("provider", self.provider.as_str()),

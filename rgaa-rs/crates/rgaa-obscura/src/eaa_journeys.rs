@@ -406,7 +406,7 @@ fn plan(id: &str, base_url: &str, requirements: &[&str], preconditions: &[&str])
             version: 1,
             preconditions: preconditions.iter().map(|value| (*value).into()).collect(),
             steps: vec![
-                GuidedStep::Navigate { url },
+                GuidedStep::Navigate { url: url.clone() },
                 GuidedStep::AccessibilityTree,
                 GuidedStep::Screenshot,
             ],
@@ -417,7 +417,7 @@ fn plan(id: &str, base_url: &str, requirements: &[&str], preconditions: &[&str])
         expected_stages: Vec::new(),
         configured_stages: vec!["page".into()],
         journey_documents: Vec::new(),
-        responsibilities: vec![EaaResponsibilityEvidence::unknown("page", base_url)],
+        responsibilities: vec![EaaResponsibilityEvidence::unknown("page", &url)],
     }
 }
 

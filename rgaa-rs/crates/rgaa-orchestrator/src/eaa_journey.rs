@@ -301,11 +301,11 @@ fn merge_observation(
         unique.extend(values);
         *target = unique.into_iter().collect();
     }
-    let mut responsibilities = existing.responsibility_evidence.clone();
-    responsibilities.extend(incoming.responsibility_evidence);
-    responsibilities.sort();
-    responsibilities.dedup();
-    existing.responsibility_evidence = responsibilities;
+    existing
+        .responsibility_evidence
+        .extend(incoming.responsibility_evidence);
+    existing.responsibility_evidence.sort();
+    existing.responsibility_evidence.dedup();
     Ok(())
 }
 
@@ -510,7 +510,7 @@ fn evidence_reference(reference: &EvidenceRef) -> Result<String, EaaJourneyObser
     let digest = reference
         .sha256
         .strip_prefix("sha256:")
-        .unwrap_or(&reference.sha256);
+        .ok_or(EaaJourneyObservationError::InvalidEvidenceReference)?;
     if digest.len() != 64
         || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
         || reference.kind.trim().is_empty()
