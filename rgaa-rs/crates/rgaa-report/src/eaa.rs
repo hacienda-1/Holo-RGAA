@@ -1642,6 +1642,7 @@ mod tests {
             "inventory located at /home/operator/private-inventory.pdf",
             "source=/home/operator/private-inventory.pdf",
             "source=`/home/operator/private-inventory.pdf`",
+            "source=</home/operator/private-inventory.pdf>",
             "C:\\Users\\operator\\private-inventory.pdf",
             "source=C:\\Users\\operator\\private-inventory.pdf",
             "source:/home/operator/private-inventory.pdf",
