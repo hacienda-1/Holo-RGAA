@@ -87,6 +87,9 @@ pub struct EaaRequirementRecord {
     pub mapping_status: String,
     pub mapping_references: Vec<String>,
     pub applicability: Option<EaaApplicabilityDecision>,
+    /// Inventory or scope evidence retained when the engine cannot assess this requirement.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outside_engine_evidence: Vec<String>,
     pub measurement: Option<EaaMeasurement>,
     pub exception: Option<EaaException>,
 }
@@ -316,6 +319,14 @@ impl EaaReadinessGate {
             {
                 issues.push(EaaReadinessIssue(format!(
                     "requirement {id} includes an incomplete measurement"
+                )));
+            }
+            if applicability.status == EaaApplicabilityStatus::Applicable
+                && requirement.classification == EaaRequirementClassification::OutOfEngine
+                && !has_hashed_evidence(&record.outside_engine_evidence)
+            {
+                issues.push(EaaReadinessIssue(format!(
+                    "out-of-engine requirement {id} lacks inventory or scope evidence"
                 )));
             }
             if applicability.status == EaaApplicabilityStatus::Applicable
@@ -576,6 +587,11 @@ fn eaa_dossier_html(profile: &EaaProfile, dossier: &EaaDossier) -> String {
             record,
         )));
         html.push_str(".</p>");
+        if !record.outside_engine_evidence.is_empty() {
+            html.push_str("<p>Preuves d’inventaire ou de périmètre hors moteur : ");
+            render_values_html(&mut html, &record.outside_engine_evidence);
+            html.push_str(".</p>");
+        }
         if let Some(measurement) = &record.measurement {
             html.push_str("<h4>Observation technique</h4><p>");
             html.push_str(&escape_html(&measurement.finding));
@@ -756,6 +772,12 @@ fn eaa_dossier_blocks(profile: &EaaProfile, dossier: &EaaDossier) -> Vec<crate::
         if let Some(references) = crosswalk_reference_text(profile, &record.requirement_id) {
             blocks.push(Block::Paragraph(format!(
                 "Références normatives détaillées : {references}"
+            )));
+        }
+        if !record.outside_engine_evidence.is_empty() {
+            blocks.push(Block::Paragraph(format!(
+                "Preuves d’inventaire ou de périmètre hors moteur : {}.",
+                record.outside_engine_evidence.join(", ")
             )));
         }
         if let Some(measurement) = &record.measurement {
@@ -1199,6 +1221,13 @@ mod tests {
                     mapping_status: "complete".into(),
                     mapping_references: requirement.technical_mapping_references.clone(),
                     applicability: Some(review(true)),
+                    outside_engine_evidence: if requirement.classification
+                        == EaaRequirementClassification::OutOfEngine
+                    {
+                        vec![hashed_evidence_reference("product-inventory", b"inventory")]
+                    } else {
+                        Vec::new()
+                    },
                     measurement: Some(EaaMeasurement {
                         outcome: EaaTechnicalOutcome::FindingObserved,
                         finding: "observed".into(),
@@ -1353,6 +1382,26 @@ mod tests {
     }
 
     #[test]
+    fn gate_requires_inventory_evidence_for_out_of_engine_requirement() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let mut dossier = dossier(&profile);
+        let index = profile
+            .requirement
+            .iter()
+            .position(|item| item.classification == EaaRequirementClassification::OutOfEngine)
+            .expect("profile has an out-of-engine requirement");
+        dossier.requirements[index].outside_engine_evidence.clear();
+
+        let issues = EaaReadinessGate::check(&profile, &dossier).expect_err("evidence is missing");
+        assert!(issues.iter().any(|issue| {
+            issue.0.contains("lacks inventory or scope evidence")
+                && issue
+                    .0
+                    .contains(&dossier.requirements[index].requirement_id)
+        }));
+    }
+
+    #[test]
     fn gate_rejects_pending_applicability_reviews_at_both_levels() {
         let profile = profile_with_complete_mapping_fields();
         let mut dossier = dossier(&profile);
@@ -1416,6 +1465,7 @@ mod tests {
             mapping_status: "complete".into(),
             mapping_references: vec!["control".into()],
             applicability: Some(review(true)),
+            outside_engine_evidence: Vec::new(),
             measurement: None,
             exception: None,
         });

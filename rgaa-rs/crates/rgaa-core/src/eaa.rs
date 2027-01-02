@@ -482,11 +482,21 @@ impl EaaProfile {
                     source.id
                 )));
             }
+            if source.kind == "technical_reference"
+                && source.legal_effect.as_deref() != Some("not_assessed")
+            {
+                return Err(invalid(format!(
+                    "technical crosswalk source {} does not declare an unassessed legal effect",
+                    source.id
+                )));
+            }
         }
-        if !crosswalk_source_ids.contains("en-301-549-v4-1-1") {
-            return Err(invalid(
-                "technical crosswalk does not pin EN 301 549 V4.1.1".into(),
-            ));
+        for required_source in ["eu-eaa-2019-882", "en-301-549-v4-1-1"] {
+            if !crosswalk_source_ids.contains(required_source) {
+                return Err(invalid(format!(
+                    "technical crosswalk does not pin required source {required_source}"
+                )));
+            }
         }
 
         let mut crosswalk_requirement_ids = BTreeSet::new();
@@ -558,6 +568,90 @@ impl EaaProfile {
                     "technical crosswalk entry {id} is missing traceability or limits"
                 )));
             }
+            let table_matches_pinpoint = match mapping.annex_zb_table.as_str() {
+                "ZB.4" => mapping.legal_pinpoint.contains("Section III"),
+                "ZB.5" => mapping.legal_pinpoint.contains("Section IV(g)"),
+                _ => false,
+            };
+            if !table_matches_pinpoint || !mapping.legal_pdf_pages.starts_with("OJ L 151") {
+                return Err(invalid(format!(
+                    "technical crosswalk entry {id} has an inconsistent legal pinpoint or OJ pages"
+                )));
+            }
+            let expected_legal_pages = match id.as_str() {
+                "eaa:annex-i-iii-a" => "OJ L 151, p. 102",
+                "eaa:annex-i-iii-b" => "OJ L 151, pp. 102-103",
+                "eaa:annex-i-iii-c" | "eaa:annex-i-iii-d" => "OJ L 151, p. 103",
+                "eaa:annex-i-iv-g-i" | "eaa:annex-i-iv-g-ii" | "eaa:annex-i-iv-g-iii" => {
+                    "OJ L 151, p. 104"
+                }
+                _ => {
+                    return Err(invalid(format!(
+                        "technical crosswalk entry {id} has no verified legal OJ page pinpoint"
+                    )))
+                }
+            };
+            if mapping.legal_pdf_pages != expected_legal_pages {
+                return Err(invalid(format!(
+                    "technical crosswalk entry {id} has an inconsistent legal OJ page pinpoint"
+                )));
+            }
+            let page_in_table = |table: &str, page: u16| match table {
+                "ZB.4" => (267..=269).contains(&page),
+                "ZB.5" => (270..=273).contains(&page),
+                _ => false,
+            };
+            let page_range_in_table = |table: &str, pages: &str| -> bool {
+                let mut parts = pages.split('-');
+                match (parts.next(), parts.next(), parts.next()) {
+                    (Some(first), Some(last), None) => first
+                        .parse::<u16>()
+                        .ok()
+                        .zip(last.parse::<u16>().ok())
+                        .is_some_and(|(start, end)| {
+                            start <= end && (start..=end).all(|page| page_in_table(table, page))
+                        }),
+                    (Some(single), None, None) => single
+                        .parse::<u16>()
+                        .ok()
+                        .is_some_and(|page| page_in_table(table, page)),
+                    _ => false,
+                }
+            };
+            let page_within_pages = |page: u16, pages: &str| -> bool {
+                match pages.split_once('-') {
+                    Some((first, last)) => first
+                        .parse::<u16>()
+                        .ok()
+                        .zip(last.parse::<u16>().ok())
+                        .is_some_and(|(start, end)| start <= page && page <= end),
+                    None => pages.parse::<u16>().ok() == Some(page),
+                }
+            };
+            if mapping.annex_zb_pdf_page.is_some_and(|page| {
+                !page_in_table(mapping.annex_zb_table.as_str(), page)
+                    || mapping
+                        .annex_zb_pdf_pages
+                        .as_deref()
+                        .is_some_and(|pages| !page_within_pages(page, pages))
+            }) || mapping
+                .annex_zb_pdf_pages
+                .as_deref()
+                .is_some_and(|pages| !page_range_in_table(mapping.annex_zb_table.as_str(), pages))
+            {
+                return Err(invalid(format!(
+                    "technical crosswalk entry {id} has Annex ZB pages outside its pinned standard"
+                )));
+            }
+            let single_row = mapping.annex_zb_row.is_some() && mapping.annex_zb_rows.is_empty();
+            let multi_row = mapping.annex_zb_row.is_none() && !mapping.annex_zb_rows.is_empty();
+            if single_row == multi_row
+                || (mapping.en_clause_scope.is_none() && mapping.en_clause_scope_by_row.is_empty())
+            {
+                return Err(invalid(format!(
+                    "technical crosswalk entry {id} has ambiguous Annex ZB rows or no conditional EN clause scope"
+                )));
+            }
             if !crosswalk_source_ids.contains(mapping.legal_source.as_str()) {
                 return Err(invalid(format!(
                     "technical crosswalk entry {id} references an undeclared legal source"
@@ -589,9 +683,15 @@ impl EaaProfile {
                 !annex_rows.contains(scope.row.as_str())
                     || !clause_rows.contains(scope.row.as_str())
                     || !scoped_rows.insert(scope.row.as_str())
-            }) {
+            }) || (!mapping.en_clause_scope_by_row.is_empty() && scoped_rows != clause_rows)
+            {
                 return Err(invalid(format!(
                     "technical crosswalk entry {id} has scope rows without one matching clause row"
+                )));
+            }
+            if annex_rows.len() > 1 && clause_rows.iter().any(|row| !scoped_rows.contains(row)) {
+                return Err(invalid(format!(
+                    "technical crosswalk entry {id} is missing conditional scope for an Annex ZB row"
                 )));
             }
             let clause_is_referenced = |emphasis: &str| {
@@ -620,6 +720,16 @@ impl EaaProfile {
                     "technical crosswalk emphasis {clause} for {id} is not covered by a referenced EN clause"
                 )));
             }
+            let mut emphasis = BTreeSet::new();
+            if mapping
+                .en_clause_emphasis
+                .iter()
+                .any(|clause| !emphasis.insert(clause.as_str()))
+            {
+                return Err(invalid(format!(
+                    "technical crosswalk entry {id} repeats an emphasized EN clause"
+                )));
+            }
             if mapping.mapping_status != requirement.technical_mapping_status {
                 return Err(invalid(format!(
                     "technical crosswalk status for {id} does not match the profile"
@@ -635,6 +745,13 @@ impl EaaProfile {
                 "unproved" | "proven" | "not_applicable"
             ) {
                 return Err(invalid(format!("unknown RGAA mapping status for {id}")));
+            }
+            if (mapping.rgaa_mapping_status != "proven" && !mapping.rgaa_links.is_empty())
+                || (mapping.rgaa_mapping_status == "proven" && mapping.rgaa_links.is_empty())
+            {
+                return Err(invalid(format!(
+                    "technical crosswalk entry {id} has RGAA links inconsistent with its RGAA mapping status"
+                )));
             }
             let justified_engine_exclusion = mapping.rgaa_mapping_status == "not_applicable"
                 && requirement.classification == EaaRequirementClassification::OutOfEngine;
@@ -1000,11 +1117,25 @@ fn invalid(message: String) -> RgaaError {
 mod tests {
     use std::str::FromStr;
 
-    use super::{EaaProfile, EaaRequirementClassification};
+    use super::{EaaProfile, EaaRequirementClassification, EaaTechnicalCrosswalk};
     use crate::QualifiedId;
 
     fn eaa_id(value: &str) -> QualifiedId {
         QualifiedId::from_str(value).expect("test ID is valid")
+    }
+
+    fn crosswalk_mapping<'a>(
+        profile: &'a EaaProfile,
+        id: &str,
+    ) -> &'a super::EaaCrosswalkRequirement {
+        profile
+            .technical_crosswalk
+            .as_ref()
+            .expect("crosswalk exists")
+            .requirement
+            .iter()
+            .find(|mapping| mapping.id.to_string() == id)
+            .unwrap_or_else(|| panic!("missing crosswalk row for {id}"))
     }
 
     fn complete_profile() -> EaaProfile {
@@ -1163,11 +1294,44 @@ mod tests {
         mapping
             .en_clauses_by_row
             .retain(|row| row.row != "3 (b)(ii)");
+        mapping
+            .en_clause_scope_by_row
+            .retain(|scope| scope.row != "3 (b)(ii)");
         assert!(profile
             .validate()
             .expect_err("all declared Annex ZB rows need clause coverage")
             .to_string()
             .contains("omits an Annex ZB row"));
+    }
+
+    #[test]
+    fn validation_rejects_unverified_legal_pages_and_missing_per_row_scope() {
+        let mut profile = EaaProfile::embedded().expect("embedded EAA profile is valid");
+        profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement[0]
+            .legal_pdf_pages = "OJ L 151, p. 999".into();
+        assert!(profile
+            .validate()
+            .expect_err("an invented OJ page must fail")
+            .to_string()
+            .contains("inconsistent legal OJ page pinpoint"));
+
+        let mut profile = EaaProfile::embedded().expect("embedded EAA profile is valid");
+        let mapping = &mut profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement[1];
+        mapping.en_clause_scope_by_row.clear();
+        mapping.en_clause_scope = Some("Global scope alone cannot replace row scopes.".into());
+        assert!(profile
+            .validate()
+            .expect_err("each multi-row clause mapping needs its own scope")
+            .to_string()
+            .contains("missing conditional scope for an Annex ZB row"));
     }
 
     #[test]
@@ -1245,5 +1409,497 @@ mod tests {
         profile.requirement[0].legal_source = "unknown-source".to_owned();
 
         assert!(profile.validate().is_err());
+    }
+
+    #[test]
+    fn embedded_crosswalk_matches_verified_annex_zb_clause_lists_and_pinpoints() {
+        let profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+        let crosswalk = profile
+            .technical_crosswalk
+            .as_ref()
+            .expect("crosswalk exists");
+        assert_eq!(crosswalk.requirement.len(), 7);
+        assert_eq!(crosswalk.crosswalk.version, "1.0.0");
+
+        let expected_pages = [
+            (
+                "eaa:annex-i-iii-a",
+                "OJ L 151, p. 102",
+                Some(267),
+                None::<&str>,
+            ),
+            (
+                "eaa:annex-i-iii-b",
+                "OJ L 151, pp. 102-103",
+                None,
+                Some("267-268"),
+            ),
+            ("eaa:annex-i-iii-c", "OJ L 151, p. 103", Some(269), None),
+            ("eaa:annex-i-iii-d", "OJ L 151, p. 103", Some(269), None),
+            ("eaa:annex-i-iv-g-i", "OJ L 151, p. 104", Some(273), None),
+            ("eaa:annex-i-iv-g-ii", "OJ L 151, p. 104", Some(273), None),
+            ("eaa:annex-i-iv-g-iii", "OJ L 151, p. 104", Some(273), None),
+        ];
+        for (id, legal_pages, single_page, page_span) in expected_pages {
+            let mapping = crosswalk_mapping(&profile, id);
+            assert_eq!(mapping.legal_pdf_pages, legal_pages, "{id} OJ pages");
+            assert_eq!(mapping.annex_zb_pdf_page, single_page, "{id} printed page");
+            assert_eq!(
+                mapping.annex_zb_pdf_pages.as_deref(),
+                page_span,
+                "{id} printed page span"
+            );
+            assert_eq!(mapping.legal_source, "eu-eaa-2019-882", "{id} legal source");
+        }
+
+        let iii_a = crosswalk_mapping(&profile, "eaa:annex-i-iii-a");
+        assert_eq!(iii_a.annex_zb_table, "ZB.4");
+        assert_eq!(iii_a.annex_zb_row.as_deref(), Some("1 (a)"));
+        assert!(iii_a.en_clauses.is_empty());
+
+        let iii_b = crosswalk_mapping(&profile, "eaa:annex-i-iii-b");
+        assert_eq!(iii_b.annex_zb_table, "ZB.4");
+        assert_eq!(iii_b.annex_zb_rows.len(), 7);
+        let expected_b_clauses = [
+            (
+                "2 (b)(i)",
+                vec![
+                    "4.2", "5.1", "5.2", "5.3", "5.4", "5.5", "5.6", "6", "7", "9.1", "10.1",
+                    "11.1", "12.3", "13.1",
+                ],
+            ),
+            ("3 (b)(ii)", vec!["4.2.10", "9.3", "10.3", "11.3", "12.3"]),
+            (
+                "4 (b)(iii)",
+                vec![
+                    "4.2.1", "4.2.2", "4.2.3", "4.2.4", "4.2.5", "5.1.3", "5.1.4", "5.1.5", "5.4",
+                    "6", "7", "9.1", "10.1", "11.1", "12.3", "13.1",
+                ],
+            ),
+            (
+                "5 (b)(iv)",
+                vec![
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "4.2.5",
+                    "5.4",
+                    "5.10",
+                    "9.1.1",
+                    "10.1,1. (as printed; ambiguous)",
+                    "11.1.1",
+                    "11.5.2.10",
+                ],
+            ),
+            (
+                "6 (b)(v)",
+                vec![
+                    "4.2.2",
+                    "9.1.4.3",
+                    "10.1.4.3",
+                    "11.1.4.3",
+                    "9.1.4.4",
+                    "10.1.4.4",
+                    "11.1.4.4",
+                    "9.1.4.12",
+                    "10.1.4.12",
+                    "11.1.4.12",
+                    "11.5.2.10",
+                    "9.7",
+                    "10.7",
+                    "11.7",
+                ],
+            ),
+            (
+                "7 (b)(vi)",
+                vec![
+                    "4.2.1", "4.2.2", "4.2.3", "4.2.4", "4.2.5", "5.1.3", "5.1.5", "5.10", "9.1",
+                    "10.1", "11.1", "9.2", "10.2", "11.2", "9.1.4.1", "10.1.4.1", "11.1.4.1",
+                    "9.1.4.3", "10.1.4.3", "11.1.4.3", "9.1.4.5", "10.1.4.5", "11.1.4.5",
+                ],
+            ),
+            ("8 (b)(vii)", vec!["4.2", "12.2"]),
+        ];
+        for (row, expected) in expected_b_clauses {
+            let actual = iii_b
+                .en_clauses_by_row
+                .iter()
+                .find(|entry| entry.row == row)
+                .unwrap_or_else(|| panic!("missing ZB.4 row {row}"));
+            assert_eq!(actual.clauses, expected, "ZB.4 row {row}");
+        }
+
+        let expected_single_clauses = [
+            ("eaa:annex-i-iii-c", "ZB.4", "9 (c)", vec!["4.2", "9", "11"]),
+            (
+                "eaa:annex-i-iii-d",
+                "ZB.4",
+                "10 (d)",
+                vec!["4.2", "11.5.2", "12.3", "13.1"],
+            ),
+            (
+                "eaa:annex-i-iv-g-i",
+                "ZB.5",
+                "10 (g)(i)",
+                vec!["4.2", "5.4", "12.1", "12.2", "12.3"],
+            ),
+            (
+                "eaa:annex-i-iv-g-ii",
+                "ZB.5",
+                "11 (g)(ii)",
+                vec!["4.2", "5", "9", "10", "11"],
+            ),
+            (
+                "eaa:annex-i-iv-g-iii",
+                "ZB.5",
+                "12 (g)(iii)",
+                vec!["4.2", "5", "5.2", "9", "10", "11"],
+            ),
+        ];
+        for (id, table, row, clauses) in expected_single_clauses {
+            let mapping = crosswalk_mapping(&profile, id);
+            assert_eq!(mapping.annex_zb_table, table, "{id} ZB table");
+            assert_eq!(mapping.annex_zb_row.as_deref(), Some(row), "{id} ZB row");
+            assert_eq!(mapping.en_clauses, clauses, "{id} EN clauses");
+            assert!(
+                mapping.en_clauses_by_row.is_empty(),
+                "{id} single-row layout"
+            );
+        }
+        assert_eq!(
+            crosswalk_mapping(&profile, "eaa:annex-i-iv-g-ii").en_clause_emphasis,
+            vec!["5.1"]
+        );
+        assert_eq!(
+            crosswalk_mapping(&profile, "eaa:annex-i-iv-g-iii").en_clause_emphasis,
+            vec!["4.2.12", "5.1"]
+        );
+    }
+
+    #[test]
+    fn embedded_crosswalk_keeps_all_seven_gates_blocked_and_rgaa_unproved() {
+        let profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+        let crosswalk = profile
+            .technical_crosswalk
+            .as_ref()
+            .expect("crosswalk exists");
+        assert_eq!(crosswalk.crosswalk.status, "draft_incomplete");
+        assert_eq!(crosswalk.crosswalk.legal_effect, "not_assessed");
+        assert!(!crosswalk.crosswalk.conformity_or_presumption_claimed);
+        assert_eq!(crosswalk.source.len(), 2);
+        assert_eq!(
+            profile.profile.readiness,
+            "blocked_incomplete_technical_mapping"
+        );
+        assert!(!profile.profile.dossier_output_allowed);
+        assert_eq!(
+            profile.profile.conformity_or_presumption_status,
+            "not_assessed"
+        );
+        assert!(profile
+            .validate_for_technical_dossier()
+            .expect_err("draft must stay blocked")
+            .to_string()
+            .contains("does not allow technical dossier output"));
+
+        for requirement in &profile.requirement {
+            let id = requirement.id.to_string();
+            let mapping = crosswalk_mapping(&profile, &id);
+            assert_eq!(mapping.mapping_status, "incomplete", "{id} mapping status");
+            assert_eq!(mapping.rgaa_mapping_status, "unproved", "{id} RGAA status");
+            assert!(mapping.rgaa_links.is_empty(), "{id} has no RGAA links");
+            assert!(!mapping.mapping_limits.is_empty(), "{id} mapping limits");
+            assert!(
+                !mapping.rgaa_mapping_limit.trim().is_empty(),
+                "{id} RGAA mapping limit"
+            );
+        }
+        let en_source = profile
+            .sources
+            .iter()
+            .find(|source| source.id == "en-301-549-v4-1-1")
+            .expect("EN V4.1.1 is catalogued");
+        assert_eq!(en_source.presumption_claimed, Some(false));
+        assert_eq!(
+            en_source.mapping_status.as_deref(),
+            Some("reference_for_manual_or_assisted_review")
+        );
+    }
+
+    #[test]
+    fn embedded_crosswalk_records_conditional_scope_and_standard_anomalies() {
+        let profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+
+        let iii_a = crosswalk_mapping(&profile, "eaa:annex-i-iii-a");
+        let scope = iii_a.en_clause_scope.as_deref().expect("III(a) scope");
+        assert!(scope.contains("Tables ZB.1, ZB.2 and ZB.3"));
+        assert!(scope.contains("other standards harmonised"));
+
+        let iii_b = crosswalk_mapping(&profile, "eaa:annex-i-iii-b");
+        assert!(iii_b.en_clause_scope.is_some());
+        assert_eq!(iii_b.en_clause_scope_by_row.len(), 7);
+        assert!(iii_b
+            .mapping_limits
+            .iter()
+            .any(|limit| limit.contains("10.1,1.")));
+
+        let iii_c = crosswalk_mapping(&profile, "eaa:annex-i-iii-c");
+        let scope = iii_c.en_clause_scope.as_deref().expect("III(c) scope");
+        assert!(scope.contains("WCAG 2.2"));
+        assert!(scope.contains("mobile applications"));
+        assert!(scope.contains("does not cite clause 10"));
+
+        let iii_d = crosswalk_mapping(&profile, "eaa:annex-i-iii-d");
+        assert!(iii_d
+            .en_clause_scope
+            .as_deref()
+            .expect("III(d) scope")
+            .contains("only where support services"));
+
+        let g_i = crosswalk_mapping(&profile, "eaa:annex-i-iv-g-i");
+        assert!(g_i
+            .en_clause_scope
+            .as_deref()
+            .expect("IV(g)(i) scope")
+            .contains("responsible economic operator"));
+
+        let g_ii = crosswalk_mapping(&profile, "eaa:annex-i-iv-g-ii");
+        assert!(g_ii
+            .en_clause_scope
+            .as_deref()
+            .expect("IV(g)(ii) scope")
+            .contains("closed functionality"));
+        assert!(g_ii
+            .mapping_limits
+            .iter()
+            .any(|limit| limit.contains("instead of as a product")));
+
+        let g_iii = crosswalk_mapping(&profile, "eaa:annex-i-iv-g-iii");
+        assert!(g_iii
+            .mapping_limits
+            .iter()
+            .any(|limit| limit.contains("4.2.12") && limit.contains("4.2.11")));
+        assert!(g_iii
+            .en_clause_scope
+            .as_deref()
+            .expect("IV(g)(iii) scope")
+            .contains("4.2.12"));
+    }
+
+    #[test]
+    fn embedded_crosswalk_links_registered_business_controls_to_each_requirement() {
+        let profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+        let controls: std::collections::BTreeMap<_, _> = profile
+            .business_controls
+            .iter()
+            .map(|control| (control.id.as_str(), control))
+            .collect();
+        assert_eq!(profile.business_controls.len(), 16);
+
+        for requirement in &profile.requirement {
+            let id = requirement.id.to_string();
+            let mapping = crosswalk_mapping(&profile, &id);
+            assert_eq!(
+                mapping.eaa_control_ids, requirement.existing_controls,
+                "{id}"
+            );
+            assert!(!mapping.eaa_control_ids.is_empty(), "{id} has controls");
+            for control_id in &mapping.eaa_control_ids {
+                let control = controls
+                    .get(control_id.as_str())
+                    .unwrap_or_else(|| panic!("{control_id} is not registered"));
+                assert_eq!(control.requirement_id, id, "{control_id} assignment");
+                assert!(
+                    !control.evidence_expected.is_empty(),
+                    "{control_id} evidence"
+                );
+            }
+        }
+        assert_eq!(
+            crosswalk_mapping(&profile, "eaa:annex-i-iii-b")
+                .eaa_control_ids
+                .len(),
+            8
+        );
+    }
+
+    #[test]
+    fn validation_rejects_unproved_rgaa_mapping_with_links_or_proven_mapping_without_links() {
+        let mut profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+        profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement[0]
+            .rgaa_links
+            .push("rgaa:unvalidated".into());
+        assert!(profile
+            .validate()
+            .expect_err("unproved links must fail")
+            .to_string()
+            .contains("inconsistent with its RGAA mapping status"));
+
+        let mut profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+        profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement[0]
+            .rgaa_mapping_status = "proven".into();
+        assert!(profile
+            .validate()
+            .expect_err("proven without links must fail")
+            .to_string()
+            .contains("inconsistent with its RGAA mapping status"));
+    }
+
+    #[test]
+    fn validation_rejects_missing_conditional_scope_and_ambiguous_row_layout() {
+        let mut profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+        profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement[0]
+            .en_clause_scope = None;
+        assert!(profile
+            .validate()
+            .expect_err("conditional scope is mandatory")
+            .to_string()
+            .contains("no conditional EN clause scope"));
+
+        let mut profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+        profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement[0]
+            .annex_zb_rows
+            .push("2 (b)(i)".into());
+        assert!(profile
+            .validate()
+            .expect_err("single and multi-row layout cannot be mixed")
+            .to_string()
+            .contains("ambiguous Annex ZB rows"));
+    }
+
+    #[test]
+    fn validation_rejects_scope_row_without_matching_clause_row() {
+        let mut profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+        profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement[1]
+            .en_clauses_by_row
+            .retain(|row| row.row != "3 (b)(ii)");
+        assert!(profile
+            .validate()
+            .expect_err("a conditional scope cannot reference a row without EN clauses")
+            .to_string()
+            .contains("scope rows without one matching clause row"));
+    }
+
+    #[test]
+    fn validation_rejects_mismatched_zb_table_or_out_of_range_printed_page() {
+        let mut profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+        profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement[2]
+            .annex_zb_table = "ZB.5".into();
+        assert!(profile
+            .validate()
+            .expect_err("Section III(c) must map to ZB.4")
+            .to_string()
+            .contains("inconsistent legal pinpoint or OJ pages"));
+
+        let mut profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+        profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement[0]
+            .annex_zb_pdf_page = Some(273);
+        assert!(profile
+            .validate()
+            .expect_err("ZB.4 row 1 is printed on page 267")
+            .to_string()
+            .contains("Annex ZB pages outside its pinned standard"));
+    }
+
+    #[test]
+    fn validation_rejects_duplicate_emphasis_and_unknown_crosswalk_keys() {
+        let mut profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+        profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement[5]
+            .en_clause_emphasis
+            .push("5.1".into());
+        assert!(profile
+            .validate()
+            .expect_err("duplicate emphasis must fail")
+            .to_string()
+            .contains("repeats an emphasized EN clause"));
+
+        let mut tampered = String::new();
+        let original = include_str!("../data/eaa-2019-882/crosswalk-v1.toml");
+        let mut found_header = false;
+        for line in original.lines() {
+            if line.starts_with("[crosswalk]") && !found_header {
+                tampered.push_str("[crosswalk]\nunknown_field = \"x\"\n");
+                found_header = true;
+            } else {
+                tampered.push_str(line);
+                tampered.push('\n');
+            }
+        }
+        assert!(toml::from_str::<EaaTechnicalCrosswalk>(&tampered).is_err());
+    }
+
+    #[test]
+    fn complete_mapping_gate_cannot_be_bypassed_by_status_change_alone() {
+        let mut profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+        profile.requirement[0].technical_mapping_status = "complete".into();
+        profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement[0]
+            .mapping_status = "complete".into();
+        assert!(profile
+            .validate()
+            .expect_err("unproved RGAA blocks completion")
+            .to_string()
+            .contains("claims completion without proven RGAA links"));
+
+        let mut profile = complete_profile();
+        for mapping in &mut profile
+            .technical_crosswalk
+            .as_mut()
+            .expect("crosswalk exists")
+            .requirement
+        {
+            if mapping.id.to_string() != "eaa:annex-i-iii-a" {
+                mapping.rgaa_links.clear();
+            }
+        }
+        assert!(profile
+            .validate()
+            .expect_err("proven status with empty links blocks completion")
+            .to_string()
+            .contains("inconsistent with its RGAA mapping status"));
+
+        let mut profile = EaaProfile::embedded().expect("embedded EAA TOML is valid");
+        profile.profile.dossier_output_allowed = true;
+        assert!(profile
+            .validate()
+            .expect_err("dossier export cannot be enabled on an incomplete crosswalk")
+            .to_string()
+            .contains("profile allows dossier output while the technical crosswalk is incomplete"));
     }
 }

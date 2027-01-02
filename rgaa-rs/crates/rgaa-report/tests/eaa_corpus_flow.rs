@@ -72,6 +72,11 @@ fn dossier_from_corpus(profile: &EaaProfile, corpus: &Value) -> EaaDossier {
                         evidence.clone()
                     },
                 }),
+                outside_engine_evidence: if expected_outcome == "out_of_engine" {
+                    evidence.clone()
+                } else {
+                    Vec::new()
+                },
                 measurement: (expected_outcome != "out_of_engine").then(|| EaaMeasurement {
                     outcome: match expected_outcome {
                         "finding_observed" => EaaTechnicalOutcome::FindingObserved,

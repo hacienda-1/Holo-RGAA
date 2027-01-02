@@ -1,5 +1,7 @@
 # Source-grounded technical crosswalk for the consumer e-commerce profile.
 # This is a technical reference only; it is not a legal opinion or a conformity result.
+# Clause lists reproduce the clause column of ETSI EN 301 549 V4.1.1 Annex ZB,
+# without asserting that every listed clause applies to a given implementation.
 [crosswalk]
 id = "eaa:ecommerce-consumer-v1-crosswalk"
 version = "1.0.0"
@@ -17,6 +19,7 @@ kind = "legal"
 version = "OJ L 151, 7 June 2019, pp. 70–115; CELEX 32019L0882"
 url = "https://eur-lex.europa.eu/eli/dir/2019/882/oj"
 role = "requirement_text_and_service_scope"
+legal_effect = "not_assessed"
 
 [[source]]
 id = "en-301-549-v4-1-1"
@@ -28,6 +31,7 @@ pdf_pages = "ZB.4: 267-269; ZB.5: 270-273"
 legal_effect = "not_assessed"
 
 # Page numbers below are the printed page numbers in the ETSI PDF.
+# OJ pages are the printed page numbers of Official Journal L 151, 7.6.2019.
 # EN clauses are the clause references printed in the relevant Annex ZB row.
 # A clause reference does not imply that the clause applies in every instance;
 # use each requirement's self-scoping condition and the ICT facts.
@@ -35,12 +39,12 @@ legal_effect = "not_assessed"
 id = "eaa:annex-i-iii-a"
 legal_source = "eu-eaa-2019-882"
 legal_pinpoint = "Annex I, Section III(a)"
-legal_pdf_pages = "OJ L 151, pp. 100-101"
+legal_pdf_pages = "OJ L 151, p. 102"
 annex_zb_table = "ZB.4"
-annex_zb_row = "1"
+annex_zb_row = "1 (a)"
 annex_zb_pdf_page = 267
 en_clauses = []
-en_clause_scope = "All clauses referenced in Tables ZB.1, ZB.2 and ZB.3 that apply to inventoried products and their information; Table ZB.4 row 1 does not enumerate a fixed clause list."
+en_clause_scope = "Row 1 cites dynamically all clauses referenced in Tables ZB.1, ZB.2 and ZB.3 for products, services, and information that falls under the definition of ICT, which includes electronic media and documents; it does not enumerate a fixed clause set for this service profile. EN 301 549 requirements address the accessible presentation of information available in digital forms; other standards harmonised with Directive (EU) 2019/882 may include additional accessibility requirements for specific categories of product and service information identified in Annex I."
 mapping_status = "incomplete"
 mapping_limits = [
   "The EAA requirement concerns products used to provide the service; their identity, product category, and applicable Sections I/II requirements must be established first.",
@@ -56,7 +60,7 @@ rgaa_mapping_limit = "No RGAA criterion is asserted to cover product accessibili
 id = "eaa:annex-i-iii-b"
 legal_source = "eu-eaa-2019-882"
 legal_pinpoint = "Annex I, Section III(b), points (i)-(vii)"
-legal_pdf_pages = "OJ L 151, pp. 101-102"
+legal_pdf_pages = "OJ L 151, pp. 102-103"
 annex_zb_table = "ZB.4"
 annex_zb_rows = ["2 (b)(i)", "3 (b)(ii)", "4 (b)(iii)", "5 (b)(iv)", "6 (b)(v)", "7 (b)(vi)", "8 (b)(vii)"]
 annex_zb_pdf_pages = "267-268"
@@ -69,8 +73,15 @@ en_clauses_by_row = [
   { row = "7 (b)(vi)", clauses = ["4.2.1", "4.2.2", "4.2.3", "4.2.4", "4.2.5", "5.1.3", "5.1.5", "5.10", "9.1", "10.1", "11.1", "9.2", "10.2", "11.2", "9.1.4.1", "10.1.4.1", "11.1.4.1", "9.1.4.3", "10.1.4.3", "11.1.4.3", "9.1.4.5", "10.1.4.5", "11.1.4.5"] },
   { row = "8 (b)(vii)", clauses = ["4.2", "12.2"] }
 ]
+en_clause_scope = "Every cited clause is self-scoping in EN 301 549 V4.1.1: clause 4.2 criteria depend on the modes of operation and information actually provided; clauses 5.1-5.10 depend on closed functionality, documented accessibility features, biometrics, conversion, manual operation, or authoring tool functionality; clauses 6-8 concern defined ICT categories; clauses 9/10/11 apply to web pages, non-web documents, or non-web software respectively; clause 12.3 requires accessibility documentation where such documentation exists; clause 13.1 concerns relay services."
 en_clause_scope_by_row = [
-  { row = "8 (b)(vii)", additional_scope = "Clause 12.2 links the applicability of clause 9 for web information, clause 10 for non-web documents, and clause 11 for software to information within this requirement's scope; those clauses are conditional on the information and ICT type." }
+  { row = "2 (b)(i)", additional_scope = "Multi-sensory information duty: clause 5.1 applies only to closed functionality, 5.2 to documented accessibility features, 5.3 to biometrics, 5.4 to information conversion, 5.5 to tactilely discernible manual operation and 5.6 to locking or toggle controls; 9.1/10.1/11.1 are conditioned on the artefact delivering the information; 12.3 requires official accessibility documentation to exist; 13.1 applies where relay services are used." },
+  { row = "3 (b)(ii)", additional_scope = "Understandable presentation: 4.2.10 applies where ICT provides information or requires user interaction; 9.3/10.3/11.3 are the WCAG 2.2 understandability clauses scoped by artefact type; 12.3 applies where accessibility documentation exists." },
+  { row = "4 (b)(iii)", additional_scope = "Perceivable presentation: 4.2.1-4.2.3 are conditioned on visual modes of operation and 4.2.4-4.2.5 on auditory modes; 5.1.3-5.1.5 require closed functionality; 5.4 requires conversion; 9.1/10.1/11.1 are WCAG 2.2 perceivability clauses scoped by artefact type; 12.3 and 13.1 apply only under their own preconditions." },
+  { row = "5 (b)(iv)", additional_scope = "Text-format duty: 4.2.1-4.2.5 are mode-conditioned; 5.4 requires conversion; 5.10 applies where ICT includes authoring tool functionality; 9.1.1/11.1.1 are scoped to web/non-web software; the printed token `10.1,1.` is ambiguous and is not normalized; 11.5.2.10 applies to non-web software with a user interface rendering text to a screen." },
+  { row = "6 (b)(v)", additional_scope = "Font, contrast and spacing duty: 9.1.4.3/9.1.4.4/9.1.4.12 and the 10.x/11.x counterparts are scoped by web/document/software artefact type; 9.7/10.7/11.7 concern user preference settings; 11.5.2.10 requires non-web software rendering text to a screen; 4.2.2 requires visual modes of operation." },
+  { row = "7 (b)(vi)", additional_scope = "Non-text alternative duty: 4.2.1-4.2.5 are mode-conditioned; 5.1.3/5.1.5 require closed functionality; 5.10 applies where the ICT includes authoring tool functionality; 9.1/9.2/9.1.4.1/9.1.4.3/9.1.4.5 and the 10.x/11.x counterparts are WCAG 2.2 clauses scoped by artefact type." },
+  { row = "8 (b)(vii)", additional_scope = "Clause 12.2 links the applicability of clause 9 for web, clause 10 for non-web documents, and clause 11 for non-web software to information within the scope of III(b)(vii); those chapters remain conditional on the artefact actually used and on their own preconditions." }
 ]
 mapping_status = "incomplete"
 mapping_limits = [
@@ -97,11 +108,12 @@ rgaa_mapping_limit = "The Annex ZB rows link broad service-information duties to
 id = "eaa:annex-i-iii-c"
 legal_source = "eu-eaa-2019-882"
 legal_pinpoint = "Annex I, Section III(c)"
-legal_pdf_pages = "OJ L 151, p. 102"
+legal_pdf_pages = "OJ L 151, p. 103"
 annex_zb_table = "ZB.4"
 annex_zb_row = "9 (c)"
 annex_zb_pdf_page = 269
 en_clauses = ["4.2", "9", "11"]
+en_clause_scope = "Clause 9 applies to web pages (including web applications, with WCAG 2.2 Level AA alignment in clause 9.0) and clause 11 to non-web software including mobile applications and web views inside apps; clause 9 and clause 11 do not both apply to the same functionality and clause 11 takes precedence where there is doubt. Clause 4.2 criteria depend on the modes of operation actually provided. Row 9 does not cite clause 10 for non-web documents."
 mapping_status = "incomplete"
 mapping_limits = [
   "The row cites clauses 9 and 11; it does not cite clause 10, so the table does not by itself establish coverage of non-web documents.",
@@ -117,11 +129,12 @@ rgaa_mapping_limit = "No complete RGAA control set has been verified for the ful
 id = "eaa:annex-i-iii-d"
 legal_source = "eu-eaa-2019-882"
 legal_pinpoint = "Annex I, Section III(d)"
-legal_pdf_pages = "OJ L 151, p. 102"
+legal_pdf_pages = "OJ L 151, p. 103"
 annex_zb_table = "ZB.4"
 annex_zb_row = "10 (d)"
 annex_zb_pdf_page = 269
 en_clauses = ["4.2", "11.5.2", "12.3", "13.1"]
+en_clause_scope = "The legal duty applies only where support services (help desks, call centres, technical support, relay services and training services) are available. Clause 11.5.2 specifies accessibility services for non-web software (platform interoperability and programmatic access), 12.3 requires documentation about the use of ICT or an official webpage, and 13.1 concerns relay service access and requirements; clause 4.2 criteria are mode-conditioned. The row does not enumerate every support channel or operational procedure."
 mapping_status = "incomplete"
 mapping_limits = [
   "The legal duty is conditional on support services being available; availability and channels require service-specific review.",
@@ -136,11 +149,12 @@ rgaa_mapping_limit = "No direct RGAA criterion set is established for support-ch
 id = "eaa:annex-i-iv-g-i"
 legal_source = "eu-eaa-2019-882"
 legal_pinpoint = "Annex I, Section IV(g)(i)"
-legal_pdf_pages = "OJ L 151, p. 103"
+legal_pdf_pages = "OJ L 151, p. 104"
 annex_zb_table = "ZB.5"
 annex_zb_row = "10 (g)(i)"
 annex_zb_pdf_page = 273
 en_clauses = ["4.2", "5.4", "12.1", "12.2", "12.3"]
+en_clause_scope = "The legal condition limits the duty to accessibility information about products and services being sold when provided by the responsible economic operator. Clause 12.1/12.2 cover the presentation of product/service information in digital form via clause 9 (web), clause 10 (non-web documents) or clause 11 (non-web software); clause 5.4 applies where information is converted and preserves documented non-proprietary accessibility information; clause 12.3 applies where accessibility documentation exists. Other harmonised standards may add requirements for specific product/service information categories."
 mapping_status = "incomplete"
 mapping_limits = [
   "The legal condition is limited to accessibility information supplied by the responsible economic operator; responsibility and availability must be traced per offer.",
@@ -156,12 +170,13 @@ rgaa_mapping_limit = "The clauses concern information delivery and documentation
 id = "eaa:annex-i-iv-g-ii"
 legal_source = "eu-eaa-2019-882"
 legal_pinpoint = "Annex I, Section IV(g)(ii)"
-legal_pdf_pages = "OJ L 151, p. 103"
+legal_pdf_pages = "OJ L 151, p. 104"
 annex_zb_table = "ZB.5"
 annex_zb_row = "11 (g)(ii)"
 annex_zb_pdf_page = 273
 en_clauses = ["4.2", "5", "9", "10", "11"]
 en_clause_emphasis = ["5.1"]
+en_clause_scope = "The legal duty is conditional on identification, security and payment functionality being delivered as part of a service instead of as a product. Clause 5.1 (emphasised in the printed row) applies to closed functionality under 5.1.2.1; clauses 9/10/11 are scoped by web page, non-web document or non-web software, including mobile applications, and clause 4.2 criteria are mode-conditioned."
 mapping_status = "incomplete"
 mapping_limits = [
   "The EAA requirement applies when identification, security, and payment functionality is delivered as part of the service instead of as a product; the service/product boundary must be established for each function.",
@@ -177,16 +192,18 @@ rgaa_mapping_limit = "No full RGAA linkage has been demonstrated for identificat
 id = "eaa:annex-i-iv-g-iii"
 legal_source = "eu-eaa-2019-882"
 legal_pinpoint = "Annex I, Section IV(g)(iii)"
-legal_pdf_pages = "OJ L 151, p. 103"
+legal_pdf_pages = "OJ L 151, p. 104"
 annex_zb_table = "ZB.5"
 annex_zb_row = "12 (g)(iii)"
 annex_zb_pdf_page = 273
 en_clauses = ["4.2", "5", "5.2", "9", "10", "11"]
 en_clause_emphasis = ["4.2.12", "5.1"]
+en_clause_scope = "The row concerns identification methods, electronic signatures and payment services offered by the service, and their interoperability with assistive technologies; the offered methods and providers must be inventoried. Clause 5.1 (emphasised) applies to closed functionality and 5.2 to activation of documented accessibility features; clauses 9/10/11 are scoped by artefact type; clause 4.2 criteria are mode-conditioned. The printed emphasis `4.2.12` has no corresponding normative clause in EN 301 549 V4.1.1, whose clause 4.2 ends at 4.2.11 (Privacy), and is retained without normalization pending authoritative confirmation."
 mapping_status = "incomplete"
 mapping_limits = [
   "The legal requirement concerns the accessibility of identification methods, electronic signatures, and payment services; the offered methods and providers must be inventoried.",
   "The row's broad clauses and emphasized clauses do not provide a complete, service-specific assessment plan; applicable requirements remain subject to EN self-scoping conditions.",
+  "The printed emphasis `4.2.12` does not correspond to a normative clause in EN 301 549 V4.1.1 (clause 4.2 ends at 4.2.11); no substitute clause is presumed.",
   "Supplier-level evidence and interoperability with assistive technology are not established by identifying a method or provider."
 ]
 eaa_control_ids = ["EAA-C-IV-G-III-METHOD-INVENTORY"]
