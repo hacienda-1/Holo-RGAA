@@ -26,7 +26,8 @@ const MAX_PDF_CANDIDATES: usize = 100;
 const MAX_PDF_CANDIDATE_SENTINEL: usize = MAX_PDF_CANDIDATES + 1;
 const MAX_PDF_DOWNLOADS: usize = 10;
 const MAX_TOTAL_PDF_BYTES: usize = 64 * 1024 * 1024;
-const MAX_JOURNEY_DOCUMENTS: usize = 100;
+pub(super) const MAX_JOURNEY_DOCUMENTS: usize = 100;
+pub(super) const MAX_TOTAL_JOURNEY_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
 const PDF_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 const PDF_PROBE_SCRIPT: &str = include_str!("../../../tools/eaa_pdf_probe.py");
 

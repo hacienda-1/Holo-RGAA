@@ -56,6 +56,13 @@ pub enum EaaServiceDossierError {
     ConflictingApplicabilityReview(QualifiedId),
 }
 
+#[derive(Default)]
+struct JourneyDocumentBudget {
+    count: usize,
+    bytes: usize,
+    limit_recorded: bool,
+}
+
 /// Run the journey through its mandate gate and return one technical observation per mapped ID.
 ///
 /// A successful run records navigation and evidence only; it is still `RequiresReview` until an
@@ -106,12 +113,13 @@ pub async fn execute_eaa_service_dossier<E: GuidedExecutor>(
     }
     capture_sampled_page_documents(&mut context, evidence_store).await?;
 
+    let mut document_budget = journey_document_budget(&context);
     let mut observations: BTreeMap<QualifiedId, EaaRequirementObservation> = BTreeMap::new();
     for (plan, mandate) in journeys {
         let incoming =
             execute_eaa_journey_for_profile(profile, plan, *mandate, executor, evidence_store)
                 .await?;
-        append_journey_documents(&mut context, plan, evidence_store).await?;
+        append_journey_documents(&mut context, plan, evidence_store, &mut document_budget).await?;
         merge_journey_observations(&mut observations, incoming)?;
     }
     if let Some(evidence_store) = evidence_store {
@@ -144,13 +152,20 @@ pub async fn execute_eaa_service_dossier_with_bridge(
     }
     capture_sampled_page_documents(&mut context, Some(evidence_store)).await?;
 
+    let mut document_budget = journey_document_budget(&context);
     let mut observations: BTreeMap<QualifiedId, EaaRequirementObservation> = BTreeMap::new();
     for (plan, mandate) in journeys {
         let run = plan
             .run_with_bridge(bridge, *mandate, evidence_store)
             .await
             .map_err(EaaJourneyObservationError::from)?;
-        append_journey_documents(&mut context, plan, Some(evidence_store)).await?;
+        append_journey_documents(
+            &mut context,
+            plan,
+            Some(evidence_store),
+            &mut document_budget,
+        )
+        .await?;
         merge_journey_observations(
             &mut observations,
             observations_from_run(profile, plan, &run, Some(evidence_store))?,
@@ -171,12 +186,40 @@ async fn append_journey_documents(
     context: &mut EaaDossierContext,
     plan: &EaaJourneyPlan,
     evidence_store: Option<&EvidenceStore>,
+    budget: &mut JourneyDocumentBudget,
 ) -> Result<(), EaaServiceDossierError> {
     if plan.journey_documents().is_empty() {
         return Ok(());
     }
     let evidence_store = evidence_store.ok_or(EaaServiceDossierError::EvidenceStoreRequired)?;
     for document in plan.journey_documents() {
+        let document_bytes = document.evidence.iter().fold(0usize, |total, artifact| {
+            total.saturating_add(artifact.bytes.len())
+        });
+        if budget.count >= crate::eaa_pdf::MAX_JOURNEY_DOCUMENTS
+            || document_bytes
+                > crate::eaa_pdf::MAX_TOTAL_JOURNEY_DOCUMENT_BYTES.saturating_sub(budget.bytes)
+        {
+            if !budget.limit_recorded {
+                context.artifact_inventory.artifacts.push(EaaArtifact {
+                    id: "journey-document-ingestion-limit".into(),
+                    kind: EaaArtifactKind::Unknown,
+                    status: EaaArtifactStatus::RequiresReview,
+                    applicability: rgaa_core::EaaApplicabilityStatus::ToEstablish,
+                    source: "local journey document ingestion".into(),
+                    context: "one or more journey documents were not persisted because the document count or aggregate byte limit was reached".into(),
+                    owner: None,
+                    version: None,
+                    observed_at: None,
+                    requirement_ids: Vec::new(),
+                    control_ids: Vec::new(),
+                    evidence: Vec::new(),
+                    limitations: vec!["journey document ingestion limit reached; omitted documents require human review".into()],
+                });
+                budget.limit_recorded = true;
+            }
+            break;
+        }
         let mut evidence = Vec::with_capacity(document.evidence.len());
         for artifact in &document.evidence {
             evidence.push(write_journey_evidence(evidence_store, artifact.clone()).await?);
@@ -204,8 +247,22 @@ async fn append_journey_documents(
                 Vec::new()
             },
         });
+        budget.count += 1;
+        budget.bytes += document_bytes;
     }
     Ok(())
+}
+
+fn journey_document_budget(context: &EaaDossierContext) -> JourneyDocumentBudget {
+    JourneyDocumentBudget {
+        count: context
+            .artifact_inventory
+            .artifacts
+            .iter()
+            .filter(|artifact| artifact.kind == EaaArtifactKind::DigitalDocument)
+            .count(),
+        ..JourneyDocumentBudget::default()
+    }
 }
 
 async fn write_journey_evidence(
@@ -526,7 +583,7 @@ mod tests {
         eaa_journeys::{
             authenticated_identification_journey, ecommerce_checkout_journey,
             information_product_journey, public_support_journey, EaaCheckoutJourneyUrls,
-            EaaJourneyPlan,
+            EaaJourneyDocument, EaaJourneyPlan,
         },
         EvidenceArtifact, GuidedAction, GuidedObservation, ObscuraError,
     };
@@ -614,6 +671,76 @@ mod tests {
             sampled_pages: vec![],
             retention_policies: vec![],
         }
+    }
+
+    #[tokio::test]
+    async fn journey_document_ingestion_stops_at_count_and_byte_limits() {
+        let plan = public_support_journey("https://shop.test/support").with_documents(
+            (0..=crate::eaa_pdf::MAX_JOURNEY_DOCUMENTS).map(|index| EaaJourneyDocument {
+                id: format!("document-{index}"),
+                source: "local fixture".into(),
+                context: "journey document".into(),
+                evidence: vec![EvidenceArtifact::new(
+                    "journey_document",
+                    format!("document bytes {index}").into_bytes(),
+                )],
+            }),
+        );
+        let (store, root) = evidence_store();
+        let mut context = dossier_context();
+        let mut budget = JourneyDocumentBudget::default();
+
+        append_journey_documents(&mut context, &plan, Some(&store), &mut budget)
+            .await
+            .expect("documents within the limit are persisted");
+
+        assert_eq!(budget.count, crate::eaa_pdf::MAX_JOURNEY_DOCUMENTS);
+        assert_eq!(
+            context
+                .artifact_inventory
+                .artifacts
+                .iter()
+                .filter(|artifact| artifact.kind == EaaArtifactKind::DigitalDocument)
+                .count(),
+            crate::eaa_pdf::MAX_JOURNEY_DOCUMENTS
+        );
+        assert!(context.artifact_inventory.artifacts.iter().any(|artifact| {
+            artifact.id == "journey-document-ingestion-limit"
+                && artifact.status == EaaArtifactStatus::RequiresReview
+        }));
+        assert_eq!(
+            std::fs::read_dir(&root)
+                .expect("evidence directory")
+                .count(),
+            crate::eaa_pdf::MAX_JOURNEY_DOCUMENTS
+        );
+        std::fs::remove_dir_all(root).expect("temporary evidence removed");
+
+        let plan = public_support_journey("https://shop.test/support").with_documents([
+            EaaJourneyDocument {
+                id: "oversized-batch".into(),
+                source: "local fixture".into(),
+                context: "journey document".into(),
+                evidence: vec![EvidenceArtifact::new("journey_document", b"xx".to_vec())],
+            },
+        ]);
+        let (store, root) = evidence_store();
+        let mut context = dossier_context();
+        let mut budget = JourneyDocumentBudget {
+            bytes: crate::eaa_pdf::MAX_TOTAL_JOURNEY_DOCUMENT_BYTES - 1,
+            ..JourneyDocumentBudget::default()
+        };
+
+        append_journey_documents(&mut context, &plan, Some(&store), &mut budget)
+            .await
+            .expect("over-budget documents remain a review item");
+
+        assert_eq!(budget.count, 0);
+        assert!(!root.exists(), "over-budget evidence is never persisted");
+        assert!(context.artifact_inventory.artifacts.iter().any(|artifact| {
+            artifact.id == "journey-document-ingestion-limit"
+                && artifact.status == EaaArtifactStatus::RequiresReview
+        }));
     }
 
     #[tokio::test]
