@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use chrono::{DateTime, SecondsFormat, Utc};
 use clap::ValueEnum;
 use rgaa_core::{
-    AuditResult, CriterionResult, CriterionStatus, EvidenceRef, ReviewEvent, ReviewQualification,
-    RgaaCriteria, UserImpact, TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE,
+    AuditResult, Classification, CriterionResult, CriterionStatus, EvidenceRef, ReviewEvent,
+    ReviewQualification, RgaaCriteria, UserImpact, HUMAN_EVIDENCE_CRITERIA, TRANSVERSE_PAGE_URL,
+    TRANSVERSE_REFERENCE_SOURCE,
 };
 
 use crate::commands::CommonArgs;
@@ -100,6 +101,8 @@ pub enum ReviewError {
     EmptyReason,
     #[error("review evidence must include a kind and hash")]
     EmptyEvidence,
+    #[error("this criterion needs evidence attached by the reviewer (--evidence KIND:HASH): a machine snapshot is not enough")]
+    MissingHumanEvidence,
     #[error("only pass, fail, and not_applicable can be reviewed")]
     UnsupportedStatus,
 }
@@ -132,6 +135,19 @@ pub fn apply_review(
         .any(|evidence| !evidence.kind.trim().is_empty() && !evidence.hash.trim().is_empty())
     {
         return Err(ReviewError::EmptyEvidence);
+    }
+    // #799: manual and partial-probe criteria are closed by the reviewer's own proof.
+    if (result.classification == Classification::Manuel
+        || HUMAN_EVIDENCE_CRITERIA.contains(&result.criterion_id.as_str()))
+        && !result.evidence.iter().any(|evidence| {
+            evidence.is_human()
+                && !evidence.kind.trim().is_empty()
+                && !evidence.hash.trim().is_empty()
+                // Proof already cited by an earlier decision does not support a new one.
+                && !result.review_events.iter().any(|event| event.evidence.contains(evidence))
+        })
+    {
+        return Err(ReviewError::MissingHumanEvidence);
     }
 
     result.verified_status = Some(status.clone());
@@ -209,7 +225,7 @@ pub fn run(args: ReviewArgs) -> Result<i32, CliError> {
                     "evidence must be KIND:HASH".to_string(),
                 ));
             }
-            Ok(EvidenceRef::new(kind.trim(), hash.trim()))
+            Ok(EvidenceRef::human(kind.trim(), hash.trim()))
         })
         .transpose()?;
 

@@ -203,6 +203,7 @@ mod tests {
                 kind: "dom_snapshot".into(),
                 hash: hash.into(),
                 location: Some(format!("{hash}.json")),
+                provenance: None,
             }];
             if with_screenshot {
                 evidence.push(rgaa_core::EvidenceRef::new("screenshot", "sha256:shot"));

@@ -449,7 +449,7 @@ async fn four_page_mock_audit_keeps_predictions_evidence_and_human_review_separa
             let original_calibrated_confidence = human_review.confidence;
             human_review
                 .evidence
-                .push(rgaa_core::EvidenceRef::new("dom", "sha256:manual-review"));
+                .push(rgaa_core::EvidenceRef::human("dom", "sha256:manual-review"));
             apply_review(
                 human_review,
                 CriterionStatus::Fail,

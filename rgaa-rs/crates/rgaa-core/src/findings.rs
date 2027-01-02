@@ -232,6 +232,7 @@ mod tests {
             kind: "dom_snapshot".into(),
             hash: "sha256:before".into(),
             location: Some("before.json".into()),
+            provenance: None,
         }];
         let before = FindingFingerprint::from_finding(&finding);
 
@@ -243,6 +244,7 @@ mod tests {
                 kind: "dom_snapshot".into(),
                 hash: "sha256:after".into(),
                 location: Some("after.json".into()),
+                provenance: None,
             },
             EvidenceRef::new("screenshot", "sha256:shot"),
         ];
