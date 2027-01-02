@@ -10,8 +10,9 @@ use rgaa_core::{EaaProfile, QualifiedId};
 use rgaa_obscura::{EvidenceStore, ObscuraError};
 use rgaa_report::eaa::{
     conclusion_du_dossier, render_eaa_dossier_html, AnnexVInformation, EaaApplicabilityDecision,
-    EaaArtifactInventory, EaaDocumentObservation, EaaDossier, EaaMeasurement, EaaPublicInformation,
-    EaaReadinessGate, EaaRequirementRecord, EaaRetentionPolicy,
+    EaaArtifactInventory, EaaDocumentObservation, EaaDossier, EaaMeasurement,
+    EaaProductInventoryItem, EaaPublicInformation, EaaReadinessGate, EaaRequirementRecord,
+    EaaRetentionPolicy,
 };
 use rgaa_spider::PageSummary;
 use thiserror::Error;
@@ -38,6 +39,7 @@ pub struct EaaDossierContext {
     pub public_information: Vec<EaaPublicInformation>,
     pub document_observations: Vec<EaaDocumentObservation>,
     pub artifact_inventory: EaaArtifactInventory,
+    pub product_inventory: Vec<EaaProductInventoryItem>,
     pub sampled_pages: Vec<PageSummary>,
     pub retention_policies: Vec<EaaRetentionPolicy>,
 }
@@ -177,6 +179,9 @@ fn dossier_evidence(dossier: &EaaDossier) -> Vec<&str> {
     for artifact in &dossier.artifact_inventory.artifacts {
         out.extend(artifact.evidence.iter().map(String::as_str));
     }
+    for item in &dossier.product_inventory {
+        out.extend(item.evidence.iter().map(String::as_str));
+    }
     out
 }
 
@@ -268,6 +273,7 @@ where
         public_information: context.public_information,
         document_observations: context.document_observations,
         artifact_inventory: context.artifact_inventory,
+        product_inventory: context.product_inventory,
         retention_policies: context.retention_policies,
     };
 
@@ -299,8 +305,10 @@ fn technical_outcome_label(outcome: rgaa_core::EaaTechnicalOutcome) -> &'static 
 mod tests {
     use super::*;
     use rgaa_core::{EaaApplicabilityStatus, EaaTechnicalOutcome};
+    use rgaa_obscura::EvidenceArtifact;
     use rgaa_report::eaa::{
-        EaaPublicInformationFormat, EaaRetentionCategory, EaaRetentionPolicy, EaaRetentionRule,
+        EaaProductCategory, EaaProductInventoryItem, EaaProductReview, EaaPublicInformationFormat,
+        EaaRetentionCategory, EaaRetentionPolicy, EaaRetentionRule,
     };
 
     fn review(status: EaaApplicabilityStatus) -> EaaApplicabilityReview {
@@ -327,6 +335,7 @@ mod tests {
             public_information: vec![],
             document_observations: vec![],
             artifact_inventory: EaaArtifactInventory::default(),
+            product_inventory: vec![],
             sampled_pages: vec![],
             retention_policies: vec![],
         }
@@ -402,6 +411,7 @@ mod tests {
             ],
             document_observations: vec![],
             artifact_inventory: EaaArtifactInventory::default(),
+            product_inventory: vec![],
             retention_policies: [
                 (
                     EaaRetentionCategory::PublicServiceInformation,
@@ -480,7 +490,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let store = EvidenceStore::new(root.join("evidence"));
         let missing_reference = format!("sha256:{}:{}.bin", "0".repeat(64), "0".repeat(64));
-        let dossier = archive_test_dossier(&profile, &missing_reference, &missing_reference);
+        // Use valid sha256 references for the initial dossier
+        let valid_review_evidence = format!("sha256:{}:review.bin", "a".repeat(64));
+        let valid_public_evidence = format!("sha256:{}:public.bin", "b".repeat(64));
+        let mut dossier =
+            archive_test_dossier(&profile, &valid_review_evidence, &valid_public_evidence);
+        dossier.applicability_review = None;
+        dossier.public_information.clear();
+        // Clear requirement applicability evidence
+        for req in &mut dossier.requirements {
+            req.applicability = None;
+        }
+        dossier.product_inventory.push(EaaProductInventoryItem {
+            category: EaaProductCategory::Product,
+            supplier: "supplier".into(),
+            model_version: "v1".into(),
+            version_observed_at: "2026-12-10".into(),
+            role_functions: "checkout".into(),
+            owner: "team".into(),
+            provenance: "contract".into(),
+            outcome: EaaTechnicalOutcome::NoFindingObserved,
+            review: Some(EaaProductReview {
+                model_version: "v1".into(),
+                reviewed_by: "reviewer".into(),
+                reviewed_at: "2026-12-10".into(),
+            }),
+            evidence: vec![missing_reference],
+            linked_service_functions: vec!["checkout".into()],
+            linked_artifacts: vec![],
+            linked_iiia_mappings: vec![],
+        });
 
         let result = verified_dossier_evidence(&dossier, &store);
         assert!(matches!(result, Err(EaaDossierArchiveError::Evidence(_))));
@@ -488,6 +527,61 @@ mod tests {
             !root.exists(),
             "unresolved evidence does not create an archive"
         );
+    }
+
+    #[test]
+    fn dossier_archive_refuses_tampered_product_inventory_evidence() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let root = std::env::temp_dir().join(format!(
+            "eaa-archive-tampered-product-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = EvidenceStore::new(root.join("evidence"));
+        let written = store
+            .write(EvidenceArtifact::new("product", b"original".to_vec()))
+            .expect("write product evidence");
+        std::fs::write(&written.path, b"tampered").expect("tamper fixture evidence");
+        let artifact_id = std::path::Path::new(&written.path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("evidence filename");
+        let reference = format!("{}:{artifact_id}", written.sha256);
+        // Use valid sha256 references for the initial dossier
+        let valid_review_evidence = format!("sha256:{}:review.bin", "a".repeat(64));
+        let valid_public_evidence = format!("sha256:{}:public.bin", "b".repeat(64));
+        let mut dossier =
+            archive_test_dossier(&profile, &valid_review_evidence, &valid_public_evidence);
+        // Clear requirement applicability evidence
+        for req in &mut dossier.requirements {
+            req.applicability = None;
+        }
+        dossier.applicability_review = None;
+        dossier.public_information.clear();
+        dossier.product_inventory.push(EaaProductInventoryItem {
+            category: EaaProductCategory::Product,
+            supplier: "supplier".into(),
+            model_version: "v1".into(),
+            version_observed_at: "2026-12-10".into(),
+            role_functions: "checkout".into(),
+            owner: "team".into(),
+            provenance: "contract".into(),
+            outcome: EaaTechnicalOutcome::NoFindingObserved,
+            review: Some(EaaProductReview {
+                model_version: "v1".into(),
+                reviewed_by: "reviewer".into(),
+                reviewed_at: "2026-12-10".into(),
+            }),
+            evidence: vec![reference],
+            linked_service_functions: vec!["checkout".into()],
+            linked_artifacts: vec![],
+            linked_iiia_mappings: vec![],
+        });
+
+        assert!(matches!(
+            verified_dossier_evidence(&dossier, &store),
+            Err(EaaDossierArchiveError::Evidence(_))
+        ));
     }
 
     #[test]
@@ -516,11 +610,32 @@ mod tests {
                 evidence: vec![artifact_evidence.clone()],
                 limitations: vec![],
             });
+        let product_evidence = format!("sha256:{}:product.bin", "d".repeat(64));
+        dossier.product_inventory.push(EaaProductInventoryItem {
+            category: EaaProductCategory::Product,
+            supplier: "fixture-supplier".into(),
+            model_version: "v1".into(),
+            version_observed_at: "2026-12-10".into(),
+            role_functions: "checkout".into(),
+            owner: "fixture-team".into(),
+            provenance: "fixture-contract".into(),
+            outcome: EaaTechnicalOutcome::NoFindingObserved,
+            review: Some(EaaProductReview {
+                model_version: "v1".into(),
+                reviewed_by: "fixture-reviewer".into(),
+                reviewed_at: "2026-12-10".into(),
+            }),
+            evidence: vec![product_evidence.clone()],
+            linked_service_functions: vec!["checkout".into()],
+            linked_artifacts: vec!["artifact-1".into()],
+            linked_iiia_mappings: vec!["eaa:annex-i-iii-a".into()],
+        });
 
         let references: Vec<_> = dossier_evidence(&dossier).into_iter().collect();
         assert!(references.contains(&page.as_str()));
         assert!(references.contains(&probe.as_str()));
         assert!(references.contains(&artifact_evidence.as_str()));
+        assert!(references.contains(&product_evidence.as_str()));
     }
 
     #[test]

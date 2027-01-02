@@ -327,9 +327,8 @@ fn validate_archive(bytes: &[u8]) -> Result<EaaDossier, ()> {
 
     let dossier_bytes = entries.get("dossier.json").ok_or(())?;
     let dossier: EaaDossier = serde_json::from_slice(dossier_bytes).map_err(|_| ())?;
-    if serde_json::from_slice::<serde_json::Value>(dossier_bytes).map_err(|_| ())?
-        != serde_json::to_value(&dossier).map_err(|_| ())?
-    {
+    let raw_dossier = serde_json::from_slice::<serde_json::Value>(dossier_bytes).map_err(|_| ())?;
+    if !matches_canonical_dossier_json(&raw_dossier, &dossier)? {
         return Err(());
     }
     let profile = EaaProfile::embedded().map_err(|_| ())?;
@@ -378,6 +377,30 @@ fn validate_archive(bytes: &[u8]) -> Result<EaaDossier, ()> {
         return Err(());
     }
     Ok(dossier)
+}
+
+fn matches_canonical_dossier_json(
+    raw_dossier: &serde_json::Value,
+    dossier: &EaaDossier,
+) -> Result<bool, ()> {
+    let canonical = serde_json::to_value(dossier).map_err(|_| ())?;
+    let mut normalized = raw_dossier.clone();
+    let normalized_object = normalized.as_object_mut().ok_or(())?;
+    let canonical_object = canonical.as_object().ok_or(())?;
+    for field in [
+        "public_information",
+        "document_observations",
+        "artifact_inventory",
+        "product_inventory",
+    ] {
+        if !normalized_object.contains_key(field) {
+            normalized_object.insert(
+                field.to_owned(),
+                canonical_object.get(field).cloned().ok_or(())?,
+            );
+        }
+    }
+    Ok(normalized == canonical)
 }
 
 fn validate_archive_entry_count(count: usize) -> Result<(), ()> {
@@ -469,6 +492,13 @@ fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
                 .flat_map(|artifact| artifact.evidence.iter())
                 .map(String::as_str),
         )
+        .chain(
+            dossier
+                .product_inventory
+                .iter()
+                .flat_map(|item| item.evidence.iter())
+                .map(String::as_str),
+        )
 }
 
 fn map_storage_error(error: StorageError) -> StatusCode {
@@ -481,13 +511,15 @@ fn map_storage_error(error: StorageError) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::{
-        dossier_evidence, validate_archive, validate_archive_entry_count_from_eocd,
-        MAX_EAA_DOSSIER_ARCHIVE_ENTRIES, ZIP_EOCD_FIXED_BYTES,
+        dossier_evidence, matches_canonical_dossier_json, validate_archive,
+        validate_archive_entry_count_from_eocd, MAX_EAA_DOSSIER_ARCHIVE_ENTRIES,
+        ZIP_EOCD_FIXED_BYTES,
     };
     use rgaa_core::{EaaApplicabilityStatus, EaaProfile};
     use rgaa_report::eaa::{
         conclusion_du_dossier, EaaArtifact, EaaArtifactInventory, EaaArtifactKind,
-        EaaArtifactStatus, EaaDossier,
+        EaaArtifactStatus, EaaDossier, EaaProductCategory, EaaProductInventoryItem,
+        EaaProductReview,
     };
     use std::io::{Cursor, Write};
     use zip::{write::SimpleFileOptions, ZipWriter};
@@ -518,6 +550,7 @@ mod tests {
     fn dossier_archive_manifest_includes_artifact_inventory_evidence() {
         let profile = EaaProfile::embedded().expect("embedded profile loads");
         let evidence = format!("sha256:{}:artifact.bin", "a".repeat(64));
+        let product_evidence = format!("sha256:{}:product.bin", "b".repeat(64));
         let dossier = EaaDossier {
             conclusion: conclusion_du_dossier(&profile, "2026-12-31", &[]),
             service_id: "service-1".into(),
@@ -552,10 +585,58 @@ mod tests {
                     limitations: vec![],
                 }],
             },
+            product_inventory: vec![EaaProductInventoryItem {
+                category: EaaProductCategory::Product,
+                supplier: "supplier".into(),
+                model_version: "v1".into(),
+                version_observed_at: "2026-12-10".into(),
+                role_functions: "checkout".into(),
+                owner: "team".into(),
+                provenance: "contract".into(),
+                outcome: rgaa_core::EaaTechnicalOutcome::NoFindingObserved,
+                review: Some(EaaProductReview {
+                    model_version: "v1".into(),
+                    reviewed_by: "reviewer".into(),
+                    reviewed_at: "2026-12-31".into(),
+                }),
+                evidence: vec![product_evidence.clone()],
+                linked_service_functions: vec!["checkout".into()],
+                linked_artifacts: vec!["artifact-1".into()],
+                linked_iiia_mappings: vec!["eaa:annex-i-iii-a".into()],
+            }],
             retention_policies: vec![],
         };
 
         assert!(dossier_evidence(&dossier).any(|reference| reference == evidence));
+        assert!(dossier_evidence(&dossier).any(|reference| reference == product_evidence));
+    }
+
+    #[test]
+    fn legacy_dossier_json_allows_omitted_default_fields_but_rejects_unknown_fields() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let dossier = conclusion_du_dossier(&profile, "2026-12-31", &[]);
+        let mut json = serde_json::json!({
+            "service_id": "service-1",
+            "profile_id": profile.profile.id.to_string(),
+            "profile_version": profile.profile.version,
+            "reference_version": "draft",
+            "lever_reference": "eaa-2019-882",
+            "lever_version": "synthetic-1",
+            "lever_reviewed_at": "2026-12-31",
+            "assessed_at": "2026-12-31",
+            "limitations": ["technical draft"],
+            "applicability_review": null,
+            "requirements": [],
+            "annex_v_information": [],
+            "retention_policies": [],
+            "conclusion": dossier,
+        });
+        let restored: EaaDossier =
+            serde_json::from_value(json.clone()).expect("legacy dossier loads");
+        assert!(matches_canonical_dossier_json(&json, &restored).expect("canonical comparison"));
+
+        json["unexpected"] = serde_json::Value::Bool(true);
+        assert!(!matches_canonical_dossier_json(&json, &restored).expect("canonical comparison"));
     }
 
     #[test]

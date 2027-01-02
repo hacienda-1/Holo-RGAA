@@ -1,8 +1,12 @@
-use rgaa_core::{EaaApplicabilityStatus, EaaProfile, EaaTechnicalOutcome};
+use rgaa_core::{
+    EaaApplicabilityStatus, EaaProfile, EaaRequirementClassification, EaaTechnicalOutcome,
+};
 use rgaa_report::eaa::{
-    hashed_evidence_reference, AnnexVInformation, EaaApplicabilityDecision, EaaArtifactInventory,
-    EaaDossier, EaaMeasurement, EaaPublicInformation, EaaPublicInformationFormat, EaaReadinessGate,
-    EaaRequirementRecord, EaaRetentionCategory, EaaRetentionPolicy, EaaRetentionRule,
+    hashed_evidence_reference, AnnexVInformation, EaaApplicabilityDecision, EaaArtifact,
+    EaaArtifactInventory, EaaArtifactKind, EaaArtifactStatus, EaaDossier, EaaMeasurement,
+    EaaProductCategory, EaaProductInventoryItem, EaaProductReview, EaaPublicInformation,
+    EaaPublicInformationFormat, EaaReadinessGate, EaaRequirementRecord, EaaRetentionCategory,
+    EaaRetentionPolicy, EaaRetentionRule,
 };
 use serde_json::Value;
 
@@ -195,6 +199,7 @@ fn dossier_from_corpus(profile: &EaaProfile, corpus: &Value) -> EaaDossier {
                 reviewed_at: "2026-12-10".into(),
             },
         ],
+        product_inventory: vec![],
     }
 }
 
@@ -395,6 +400,462 @@ fn seeded_html_defects_are_present_in_their_declared_fixtures() {
     assert!(checkout.contains("<input id=\"email\" type=\"email\" aria-label=\"Contact address\">"));
     assert!(support.contains("<img src=\"support-hours.svg\" alt=\"\">"));
     assert!(!support.contains("Monday") && !support.contains("hours:"));
+}
+
+// ===== Product Inventory Tests =====
+
+fn complete_test_profile() -> EaaProfile {
+    // Create a complete profile that passes the readiness gate for testing inventory validation.
+    let mut profile = EaaProfile::embedded().expect("embedded EAA profile");
+
+    // Complete all requirement mappings
+    for requirement in &mut profile.requirement {
+        requirement.technical_mapping_status = "complete".into();
+        requirement.technical_mapping_references = vec!["eu-eaa-2019-882".into()];
+        if requirement.classification == EaaRequirementClassification::Unclassified {
+            requirement.classification = EaaRequirementClassification::ManualReview;
+        }
+    }
+
+    // Complete conditional mechanism
+    profile
+        .profile
+        .conditional_mechanism
+        .technical_mapping_status = "complete".into();
+    profile
+        .profile
+        .conditional_mechanism
+        .technical_mapping_references = vec!["eu-eaa-2019-882".into()];
+
+    // Complete the crosswalk - must properly fill all fields for each requirement
+    if let Some(crosswalk) = profile.technical_crosswalk.as_mut() {
+        crosswalk.crosswalk.status = "complete".into();
+        crosswalk.crosswalk.version = "1.0.0".into();
+        crosswalk.crosswalk.legal_effect = "not_assessed".into();
+        crosswalk.crosswalk.conformity_or_presumption_claimed = false;
+        crosswalk.crosswalk.completion_policy = "all_requirements_mapped".into();
+
+        for mapping in &mut crosswalk.requirement {
+            mapping.mapping_status = "complete".into();
+            if mapping.id.to_string() == "eaa:annex-i-iii-a" {
+                // III(a) is OutOfEngine, so rgaa_mapping_status should be "not_applicable"
+                mapping.rgaa_mapping_status = "not_applicable".into();
+                mapping.rgaa_links = vec![];
+            } else {
+                mapping.rgaa_mapping_status = "proven".into();
+                mapping.rgaa_links = vec!["synthetic-rgaa-link".into()];
+            }
+        }
+    }
+
+    // Enable dossier output for testing
+    profile.profile.dossier_output_allowed = true;
+    profile.profile.readiness = "ready".into();
+
+    profile
+}
+
+fn complete_dossier(profile: &EaaProfile) -> EaaDossier {
+    let review = EaaApplicabilityDecision {
+        status: EaaApplicabilityStatus::Applicable,
+        rationale: "test review".into(),
+        method: "human review".into(),
+        reviewed_by: "tester".into(),
+        reviewed_at: "2026-12-10".into(),
+        evidence: vec![hashed_evidence_reference("test", b"test")],
+    };
+    let evidence = vec![hashed_evidence_reference("evidence-1", b"evidence")];
+    let requirements: Vec<EaaRequirementRecord> = profile
+        .requirement
+        .iter()
+        .map(|requirement| {
+            let measurement =
+                if requirement.classification != EaaRequirementClassification::OutOfEngine {
+                    Some(EaaMeasurement {
+                        outcome: EaaTechnicalOutcome::NoFindingObserved,
+                        finding: "no finding".into(),
+                        method: "manual".into(),
+                        measured_at: "2026-12-10".into(),
+                        evidence: evidence.clone(),
+                        limitations: vec![],
+                    })
+                } else {
+                    None
+                };
+            EaaRequirementRecord {
+                requirement_id: requirement.id.to_string(),
+                mapping_status: "complete".into(),
+                mapping_references: requirement.technical_mapping_references.clone(),
+                applicability: Some(review.clone()),
+                measurement: measurement.clone(),
+                exception: None,
+            }
+        })
+        .collect();
+    // Generate conclusion based on the actual requirement outcomes
+    let conclusion = profile.conclusion_proposee(
+        "FR",
+        "2026-12-10",
+        requirements
+            .iter()
+            .map(|r| r.measurement.as_ref().map(|m| m.outcome)),
+    );
+    EaaDossier {
+        conclusion,
+        service_id: "test-service".into(),
+        profile_id: profile.profile.id.to_string(),
+        profile_version: profile.profile.version.clone(),
+        reference_version: "test-1.0.0".into(),
+        lever_reference: "eaa-2019-882".into(),
+        lever_version: "test-1.0.0".into(),
+        lever_reviewed_at: "2026-12-10".into(),
+        assessed_at: "2026-12-10".into(),
+        limitations: vec!["test limitations".into()],
+        applicability_review: Some(review.clone()),
+        requirements,
+        annex_v_information: profile
+            .profile
+            .dossier_information
+            .annex_v
+            .required_content
+            .iter()
+            .map(|topic| AnnexVInformation {
+                topic: topic.clone(),
+                content: "info".into(),
+                source: "operator-record".into(),
+                recorded_at: "2026-12-10".into(),
+            })
+            .collect(),
+        public_information: vec![
+            EaaPublicInformation {
+                format: EaaPublicInformationFormat::Written,
+                content: "Written info".into(),
+                accessibility: "accessible".into(),
+                source: "operator-record".into(),
+                recorded_at: "2026-12-10".into(),
+                evidence: vec![hashed_evidence_reference("public-info", b"public-info")],
+            },
+            EaaPublicInformation {
+                format: EaaPublicInformationFormat::Oral,
+                content: "Oral info".into(),
+                accessibility: "accessible".into(),
+                source: "operator-record".into(),
+                recorded_at: "2026-12-10".into(),
+                evidence: vec![hashed_evidence_reference("public-info", b"public-info")],
+            },
+        ],
+        document_observations: vec![],
+        retention_policies: vec![
+            EaaRetentionPolicy {
+                category: EaaRetentionCategory::PublicServiceInformation,
+                rule: EaaRetentionRule::WhileServiceAvailable,
+                details: "Keep public info".into(),
+                trigger: "Service available".into(),
+                source: "EAA Art 13(2)".into(),
+                reviewed_by: "fixture".into(),
+                reviewed_at: "2026-12-10".into(),
+            },
+            EaaRetentionPolicy {
+                category: EaaRetentionCategory::FundamentalAlterationAssessment,
+                rule: EaaRetentionRule::FiveYearsAfterLastServiceProvision,
+                details: "Keep assessment".into(),
+                trigger: "Last provision".into(),
+                source: "EAA Art 14(3)".into(),
+                reviewed_by: "fixture".into(),
+                reviewed_at: "2026-12-10".into(),
+            },
+            EaaRetentionPolicy {
+                category: EaaRetentionCategory::TechnicalEvidence,
+                rule: EaaRetentionRule::ToBeDefinedByOperator,
+                details: "Define per operator".into(),
+                trigger: "Operator policy".into(),
+                source: "Operator".into(),
+                reviewed_by: "fixture".into(),
+                reviewed_at: "2026-12-10".into(),
+            },
+        ],
+        artifact_inventory: EaaArtifactInventory {
+            schema_version: "1".into(),
+            artifacts: vec![EaaArtifact {
+                id: "product-record".into(),
+                kind: EaaArtifactKind::IctProduct,
+                status: EaaArtifactStatus::Inspected,
+                applicability: EaaApplicabilityStatus::Applicable,
+                source: "operator-inventory".into(),
+                context: "service delivery".into(),
+                owner: Some("team".into()),
+                version: Some("v1.0".into()),
+                observed_at: Some("2026-12-10".into()),
+                requirement_ids: vec!["eaa:annex-i-iii-a".into()],
+                control_ids: vec!["EAA-C-III-A-PRODUCT-INVENTORY".into()],
+                evidence: vec![hashed_evidence_reference("evidence-1", b"evidence")],
+                limitations: vec!["fixture".into()],
+            }],
+        },
+        product_inventory: vec![],
+    }
+}
+
+/// Test 1: Absent item — product inventory missing for eaa:annex-i-iii-a blocks readiness.
+#[test]
+fn product_inventory_absent_blocks_readiness() {
+    let profile = complete_test_profile();
+    let mut dossier = complete_dossier(&profile);
+    // The III(a) requirement is OutOfEngine; inventory is required.
+    dossier.product_inventory.clear();
+
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    // The product inventory validation should produce this error alongside other profile validation errors.
+    // Note: the actual error message includes "requirement"
+    assert!(
+        issues.iter().any(|issue| issue
+            .0
+            .contains("product inventory missing for requirement eaa:annex-i-iii-a")),
+        "expected missing inventory error among issues, got: {:?}",
+        issues
+    );
+}
+
+/// Test 2: Incomplete fields — missing supplier, model_version, role_functions, owner, provenance, or evidence blocks readiness.
+#[test]
+fn product_inventory_incomplete_fields_block_readiness() {
+    let profile = complete_test_profile();
+    let mut dossier = complete_dossier(&profile);
+
+    // Add an item with missing supplier
+    dossier.product_inventory.push(EaaProductInventoryItem {
+        category: EaaProductCategory::Product,
+        supplier: String::new(), // missing
+        model_version: "v1.0".into(),
+        version_observed_at: "2026-12-10".into(),
+        role_functions: "storefront".into(),
+        owner: "team".into(),
+        provenance: "contract".into(),
+        outcome: rgaa_core::EaaTechnicalOutcome::NoFindingObserved,
+        review: Some(EaaProductReview {
+            model_version: "v1.0".into(),
+            reviewed_by: "reviewer".into(),
+            reviewed_at: "2026-12-10".into(),
+        }),
+        evidence: vec![hashed_evidence_reference("evidence-1", b"evidence")],
+        linked_service_functions: vec!["storefront".into()],
+        linked_artifacts: vec!["product-record".into()],
+        linked_iiia_mappings: vec!["eaa:annex-i-iii-a".into()],
+    });
+
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    // Error message is "product inventory item 0 missing supplier"
+    assert!(
+        issues
+            .iter()
+            .any(|issue| issue.0.contains("missing supplier")),
+        "expected supplier missing error, got: {:?}",
+        issues
+    );
+
+    // Test missing model_version
+    dossier.product_inventory[0].supplier = "Acme".into();
+    dossier.product_inventory[0].model_version = String::new();
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(
+        issues
+            .iter()
+            .any(|issue| issue.0.contains("missing model_version")),
+        "expected model_version missing error, got: {:?}",
+        issues
+    );
+
+    // Test missing role_functions
+    dossier.product_inventory[0].model_version = "v1.0".into();
+    dossier.product_inventory[0].role_functions = String::new();
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(
+        issues
+            .iter()
+            .any(|issue| issue.0.contains("missing role_functions")),
+        "expected role_functions missing error, got: {:?}",
+        issues
+    );
+
+    // Test missing owner
+    dossier.product_inventory[0].role_functions = "storefront".into();
+    dossier.product_inventory[0].owner = String::new();
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(
+        issues.iter().any(|issue| issue.0.contains("missing owner")),
+        "expected owner missing error, got: {:?}",
+        issues
+    );
+
+    // Test missing provenance
+    dossier.product_inventory[0].owner = "team".into();
+    dossier.product_inventory[0].provenance = String::new();
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(
+        issues
+            .iter()
+            .any(|issue| issue.0.contains("missing provenance")),
+        "expected provenance missing error, got: {:?}",
+        issues
+    );
+
+    // Test missing/invalid evidence
+    dossier.product_inventory[0].provenance = "contract".into();
+    dossier.product_inventory[0].evidence = vec!["not-a-hash".into()];
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(
+        issues
+            .iter()
+            .any(|issue| issue.0.contains("missing or invalid hashed evidence")),
+        "expected evidence format error, got: {:?}",
+        issues
+    );
+
+    // Unknown is not itself a review state; the explicit outcome must be RequiresReview.
+    dossier.product_inventory[0].evidence =
+        vec![hashed_evidence_reference("evidence-1", b"evidence")];
+    dossier.product_inventory[0].category = EaaProductCategory::Unknown;
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(issues
+        .iter()
+        .any(|issue| issue.0.contains("must remain RequiresReview")));
+
+    dossier.product_inventory[0].category = EaaProductCategory::Product;
+    dossier.product_inventory[0].linked_iiia_mappings = vec!["arbitrary-mapping".into()];
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(issues
+        .iter()
+        .any(|issue| issue.0.contains("invalid linked III(a) mapping")));
+
+    dossier.product_inventory[0]
+        .linked_service_functions
+        .clear();
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(issues
+        .iter()
+        .any(|issue| issue.0.contains("missing linked service function")));
+    dossier.product_inventory[0].linked_service_functions = vec!["storefront".into()];
+
+    dossier.product_inventory[0].linked_artifacts.clear();
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(issues
+        .iter()
+        .any(|issue| issue.0.contains("missing linked artifact")));
+    dossier.product_inventory[0].linked_artifacts = vec!["missing-artifact".into()];
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(issues
+        .iter()
+        .any(|issue| issue.0.contains("links unknown artifact missing-artifact")));
+}
+
+/// Test 3: Changed version — product version change requires fresh human review.
+/// The review must match the version and postdate the operator's observation.
+#[test]
+fn product_inventory_version_change_requires_fresh_review() {
+    let profile = complete_test_profile();
+    let mut dossier = complete_dossier(&profile);
+
+    // Add a complete item
+    dossier.product_inventory.push(EaaProductInventoryItem {
+        category: EaaProductCategory::Product,
+        supplier: "Acme Corp".into(),
+        model_version: "v1.0".into(),
+        version_observed_at: "2026-12-10".into(),
+        role_functions: "storefront".into(),
+        owner: "team-a".into(),
+        provenance: "contract-123".into(),
+        outcome: rgaa_core::EaaTechnicalOutcome::NoFindingObserved,
+        review: Some(EaaProductReview {
+            model_version: "v1.0".into(),
+            reviewed_by: "reviewer".into(),
+            reviewed_at: "2026-12-10".into(),
+        }),
+        evidence: vec![hashed_evidence_reference("evidence-1", b"evidence")],
+        linked_service_functions: vec!["checkout".into()],
+        linked_artifacts: vec!["product-record".into()],
+        linked_iiia_mappings: vec!["eaa:annex-i-iii-a".into()],
+    });
+
+    // First check passes
+    EaaReadinessGate::check(&profile, &dossier).expect("complete inventory passes");
+
+    // Changing only the version blocks.
+    dossier.product_inventory[0].model_version = "v2.0".into();
+    dossier.product_inventory[0].version_observed_at = "2026-12-11".into();
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(issues
+        .iter()
+        .any(|issue| issue.0.contains("fresh human review required")));
+    dossier.product_inventory[0]
+        .review
+        .as_mut()
+        .expect("review snapshot")
+        .model_version = "v2.0".into();
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(issues
+        .iter()
+        .any(|issue| issue.0.contains("review on or after it")));
+    dossier.product_inventory[0]
+        .review
+        .as_mut()
+        .expect("review snapshot")
+        .reviewed_at = "2026-12-11".into();
+    EaaReadinessGate::check(&profile, &dossier).expect("re-reviewed version passes");
+
+    // Verify the model_version is tracked and any change is visible
+    assert_eq!(dossier.product_inventory[0].model_version, "v2.0");
+}
+
+/// Test 4: Unobservable product — non-observable items remain visible with outcome RequiresReview.
+/// The product inventory distinguishes category Unknown for items that cannot
+/// be observed; these remain in the inventory with RequiresReview semantics.
+#[test]
+fn product_inventory_unobservable_items_remain_visible() {
+    let profile = complete_test_profile();
+    let mut dossier = complete_dossier(&profile);
+
+    // Add an item with category Unknown (non-observable)
+    dossier.product_inventory.push(EaaProductInventoryItem {
+        category: EaaProductCategory::Unknown,
+        supplier: "Unknown Vendor".into(),
+        model_version: "unknown".into(),
+        version_observed_at: "2026-12-10".into(),
+        role_functions: "third-party widget".into(),
+        owner: "team-b".into(),
+        provenance: "procurement-record-456".into(),
+        outcome: rgaa_core::EaaTechnicalOutcome::RequiresReview,
+        review: Some(EaaProductReview {
+            model_version: "unknown".into(),
+            reviewed_by: "reviewer".into(),
+            reviewed_at: "2026-12-10".into(),
+        }),
+        evidence: vec![hashed_evidence_reference("evidence-unknown", b"evidence")],
+        linked_service_functions: vec!["support-chat".into()],
+        linked_artifacts: vec!["product-record".into()],
+        linked_iiia_mappings: vec!["eaa:annex-i-iii-a".into()],
+    });
+
+    // The item remains visible but cannot silently count as complete.
+    let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+    assert!(issues
+        .iter()
+        .any(|issue| issue.0.contains("requires human review")));
+    let json =
+        serde_json::to_string(&dossier.product_inventory[0]).expect("serialize review state");
+    assert!(json.contains("requires_review"));
+
+    // Verify the item is present and its category is preserved
+    assert_eq!(dossier.product_inventory.len(), 1);
+    assert_eq!(
+        dossier.product_inventory[0].category,
+        EaaProductCategory::Unknown
+    );
+    assert_eq!(dossier.product_inventory[0].supplier, "Unknown Vendor");
+
+    // Verify it serializes correctly (round-trip)
+    let json = serde_json::to_string(&dossier.product_inventory[0]).expect("serialize");
+    let deserialized: EaaProductInventoryItem = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(deserialized.category, EaaProductCategory::Unknown);
 }
 
 fn fnv1a64(bytes: &[u8]) -> String {
