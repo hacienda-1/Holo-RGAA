@@ -12,8 +12,9 @@ use rgaa_mcp::server::{
     RemediationServiceImpl,
 };
 use rgaa_mcp::{
-    DossierCreerInput, DossierDecisionInput, DossierListerInput, DossierRattacherInput,
-    DossierRefInput, LazyObscuraBridge, ObscuraAnalyzeService, ObscuraGuidedService, ToolServer,
+    DossierCreerInput, DossierDecisionInput, DossierEtapeInput, DossierListerInput,
+    DossierRattacherInput, DossierRefInput, LazyObscuraBridge, ObscuraAnalyzeService,
+    ObscuraGuidedService, ToolServer,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{json, Value};
@@ -301,6 +302,10 @@ fn the_dossier_tool_schemas_are_pinned() {
         (set(&["dossier_id"]), set(&["dossier_id"]))
     );
     assert_eq!(
+        shape("dossier.changer_etape"),
+        (set(&["dossier_id", "etape"]), set(&["dossier_id", "etape"]))
+    );
+    assert_eq!(
         shape("dossier.lister_pieces"),
         (set(&["dossier_id"]), set(&["dossier_id"]))
     );
@@ -359,6 +364,61 @@ async fn the_journal_replays_into_the_versioned_store_types() {
     assert!(dossier.moteur_version.starts_with("rgaa-mcp "));
 }
 
+#[tokio::test]
+async fn changing_a_stage_records_the_manual_choice_in_the_journal() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let server = server(Arc::new(LocalAuditStorage::new(
+        directory.path().join("audits.db"),
+    )));
+    let id = server.dossier_creer(Parameters(creer())).await.unwrap().0["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let changed = server
+        .dossier_changer_etape(Parameters(DossierEtapeInput {
+            dossier_id: id.clone(),
+            etape: "tests_guides".into(),
+        }))
+        .await
+        .expect("change stage")
+        .0;
+    assert_eq!(changed["etape"], "tests_guides");
+    let events = journal(&server, &id).await["events"].clone();
+    assert_eq!(
+        events[1]["detail"],
+        json!({"avant": "cadrage", "apres": "tests_guides"})
+    );
+    assert!(events[1]["reason"].is_null());
+}
+
+#[tokio::test]
+async fn an_unknown_stage_is_refused_and_names_every_accepted_value() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let server = server(Arc::new(LocalAuditStorage::new(
+        directory.path().join("audits.db"),
+    )));
+    let id = server.dossier_creer(Parameters(creer())).await.unwrap().0["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let error = server
+        .dossier_changer_etape(Parameters(DossierEtapeInput {
+            dossier_id: id,
+            etape: "inconnue".into(),
+        }))
+        .await
+        .expect_err("unknown stage");
+    for etape in rgaa_local_store::EtapeDossier::ALL {
+        assert!(
+            error.message.contains(etape.as_str()),
+            "{etape:?} missing from: {}",
+            error.message
+        );
+    }
+}
+
 /// `minimal` stays at its 8-tool target, like `a11y.valider_echantillon`.
 #[test]
 fn the_dossier_tools_are_in_the_a11y_profile_and_not_in_minimal() {
@@ -367,6 +427,7 @@ fn the_dossier_tools_are_in_the_a11y_profile_and_not_in_minimal() {
         "dossier.lister",
         "dossier.rattacher_audit",
         "dossier.journal",
+        "dossier.changer_etape",
         "dossier.lister_pieces",
     ] {
         let entry = registry::entry(name).expect("registered");

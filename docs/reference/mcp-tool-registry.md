@@ -23,6 +23,7 @@
 | `dossier.lister` | `a11y` | `a11y` | `access:full_audit` | `dossier.lister` |
 | `dossier.rattacher_audit` | `a11y` | `a11y` | `access:full_audit` | `dossier.rattacher_audit` |
 | `dossier.journal` | `a11y` | `a11y` | `access:full_audit` | `dossier.journal` |
+| `dossier.changer_etape` | `a11y` | `a11y` | `access:full_audit` | `dossier.changer_etape` |
 | `dossier.lister_pieces` | `a11y` | `a11y` | `access:full_audit` | `dossier.lister_pieces` |
 | `a11y.reaudit` | `a11y` | `a11y` | `metered:full_audit:1` | `a11y.reaudit` |
 | `catalog.search` | `a11y` | `minimal` | `exempt` | `catalog.search` |

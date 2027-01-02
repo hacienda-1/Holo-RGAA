@@ -295,6 +295,7 @@ description comes from the server, so this table keeps only the first sentence.
 | `compte_demander_validation` | Create a pending human validation request; this tool never decides, approves, signs or receives a token. |
 | `compte_proposer_recherche` | Propose an Auto Research plan from a structured site description, with a deterministic cost estimate and the finalized 28-day period. |
 | `depot.source_map` | Relocate browser findings to the template that produced them. |
+| `dossier.changer_etape` | Set the dossier's current stage explicitly and append the before/after event; this does not assert that stage work is complete. |
 | `dossier.creer` | Create a mission dossier (client, site, authorised scope) at the `cadrage` stage and return it with its `id`: the durable, resumable record that audits and h… |
 | `dossier.journal` | Read a dossier to resume it: the dossier (current stage, versions), its audit snapshots and its full event journal, oldest first (creation, stage changes, sn… |
 | `dossier.lister` | List mission dossiers, most recently updated first (limit clamped to 1..=200), to resume one after a restart. |
