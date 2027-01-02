@@ -2571,6 +2571,18 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
+                    name = "dossier.changer_etape",
+                    description = "Set the dossier's current workflow stage explicitly and append the before/after event to its journal. This records the chosen stage; it does not check or assert that the stage's work is complete. `etape` uses one of the snake_case EtapeDossier values. Local storage only for now."
+                )]
+                pub async fn dossier_changer_etape(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<DossierEtapeInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("dossier.changer_etape")?;
+                    dossier_op(self.storage_service.as_ref(), crate::tools::dossier::changer_etape(request.0)).await
+                }
+
+                #[tool(
                     name = "dossier.lister_pieces",
                     description = "List the files provided to a dossier, every version, oldest first, with SHA-256, size, type, processing status and reason, provenance, description and the piece replaced, never the file content. A piece not analysed is never counted as verified. An unknown dossier is refused. Local storage only for now."
                 )]
