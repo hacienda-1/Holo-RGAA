@@ -4,8 +4,8 @@
 //! enter payment credentials, or infer that a partial journey is complete.
 
 use crate::{
-    EvidenceStore, GuidedExecutor, GuidedRunResult, GuidedStep, GuidedTest, ObscuraBridge,
-    ObscuraError,
+    EvidenceArtifact, EvidenceStore, GuidedExecutor, GuidedRunResult, GuidedStep, GuidedTest,
+    ObscuraBridge, ObscuraError,
 };
 
 pub const EAA_III_B: &str = "eaa:annex-i-iii-b";
@@ -24,6 +24,16 @@ pub struct EaaJourneyPlan {
     authenticated: bool,
     expected_stages: Vec<String>,
     configured_stages: Vec<String>,
+    journey_documents: Vec<EaaJourneyDocument>,
+}
+
+/// A document supplied as local evidence by a journey caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EaaJourneyDocument {
+    pub id: String,
+    pub source: String,
+    pub context: String,
+    pub evidence: Vec<EvidenceArtifact>,
 }
 
 /// URLs for the stages that exist in a merchant's checkout.
@@ -114,6 +124,7 @@ pub fn ecommerce_checkout_journey(urls: &EaaCheckoutJourneyUrls) -> EaaJourneyPl
             .map(|stage| (*stage).into())
             .collect(),
         configured_stages,
+        journey_documents: Vec::new(),
     }
 }
 
@@ -136,6 +147,20 @@ impl EaaJourneyPlan {
     /// Stages configured for observation by this plan.
     pub fn configured_stages(&self) -> &[String] {
         &self.configured_stages
+    }
+
+    /// Return documents supplied by the caller for local, observation-only inspection.
+    pub fn journey_documents(&self) -> &[EaaJourneyDocument] {
+        &self.journey_documents
+    }
+
+    /// Attach local document evidence to this journey plan.
+    pub fn with_documents(
+        mut self,
+        documents: impl IntoIterator<Item = EaaJourneyDocument>,
+    ) -> Self {
+        self.journey_documents = documents.into_iter().collect();
+        self
     }
 
     /// Execute a public journey through the existing guided executor and evidence store.
@@ -280,6 +305,7 @@ fn plan(id: &str, base_url: &str, requirements: &[&str], preconditions: &[&str])
         authenticated: false,
         expected_stages: Vec::new(),
         configured_stages: vec!["page".into()],
+        journey_documents: Vec::new(),
     }
 }
 
@@ -472,6 +498,19 @@ mod tests {
             ..Default::default()
         });
         assert!(!plan.requires_written_mandate());
+    }
+
+    #[test]
+    fn journey_plan_keeps_typed_local_documents() {
+        let plan =
+            public_support_journey("https://shop.test").with_documents([EaaJourneyDocument {
+                id: "terms".into(),
+                source: "journey-input".into(),
+                context: "terms supplied by operator".into(),
+                evidence: vec![EvidenceArtifact::new("journey_document", b"%PDF-".to_vec())],
+            }]);
+        assert_eq!(plan.journey_documents().len(), 1);
+        assert_eq!(plan.journey_documents()[0].id, "terms");
     }
 
     #[test]

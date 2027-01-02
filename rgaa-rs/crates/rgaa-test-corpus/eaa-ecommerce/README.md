@@ -20,6 +20,10 @@ not automated findings or conformity evidence.
 the declared synthetic storefront to the relevant profile requirement while
 leaving applicability to be established through human review.
 
+The local document fixtures cover tagged, untagged, scanned/image-only, invalid,
+and unsupported-format inputs. PDF probing records observations and hashed
+evidence only; invalid or unsupported inputs remain for human review.
+
 The observations describe deliberately seeded defects and evidence inventory
 states. They do not represent a real operator, product, transaction, or legal
 assessment.

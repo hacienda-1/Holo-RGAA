@@ -80,6 +80,14 @@ class EaaPdfProbeLimits(unittest.TestCase):
         with self.assertRaisesRegex(probe.ProbeError, "unavailable"):
             probe.inspect_pdf(CORPUS / "invoice-tagged.pdf", pdfinfo="no-such-pdfinfo-tool")
 
+    def test_invalid_pdf_fails_closed_without_a_verdict(self):
+        with self.assertRaises(probe.ProbeError):
+            probe.inspect_pdf(CORPUS / "invoice-invalid.pdf")
+
+    def test_unsupported_format_fails_closed_without_a_verdict(self):
+        with self.assertRaises(probe.ProbeError):
+            probe.inspect_pdf(CORPUS / "invoice-unsupported.html")
+
     def test_local_crawler_manifest_links_downloaded_bytes_to_page_evidence_without_fetching(self):
         manifest = {
             "version": 1,
