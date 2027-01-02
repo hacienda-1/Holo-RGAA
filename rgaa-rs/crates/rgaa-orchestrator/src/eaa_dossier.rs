@@ -506,6 +506,11 @@ mod tests {
         let digest = "0".repeat(64);
         let missing_reference = format!("sha256:{digest}:{digest}.bin");
         let mut dossier = archive_test_dossier(&profile, "review:evidence", "public:evidence");
+        dossier.applicability_review = None;
+        dossier.public_information.clear();
+        for requirement in &mut dossier.requirements {
+            requirement.applicability = None;
+        }
         dossier.provider_attestations.push(EaaProviderAttestation {
             provider: "synthetic-psp".into(),
             version: "2026.1".into(),
