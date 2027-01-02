@@ -377,6 +377,12 @@ impl EaaReadinessGate {
             issues.push(EaaReadinessIssue(error.to_string()));
         }
         for artifact in &dossier.artifact_inventory.artifacts {
+            if artifact.applicability == EaaApplicabilityStatus::ToEstablish {
+                issues.push(EaaReadinessIssue(format!(
+                    "artifact {} applicability unreviewed",
+                    artifact.id
+                )));
+            }
             if !has_nonblank(&artifact.requirement_ids) || !has_nonblank(&artifact.control_ids) {
                 issues.push(EaaReadinessIssue(format!(
                     "artifact {} mapping incomplete",
@@ -1877,6 +1883,9 @@ mod tests {
 
         let errors = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
         assert!(errors.iter().any(|issue| issue.0.contains("not ready")));
+        assert!(errors.iter().any(|issue| issue
+            .0
+            .contains("artifact public-pdf applicability unreviewed")));
 
         dossier.artifact_inventory.artifacts[0].status = EaaArtifactStatus::Inspected;
         dossier.artifact_inventory.artifacts[0].control_ids.clear();
@@ -1884,6 +1893,11 @@ mod tests {
         assert!(errors
             .iter()
             .any(|issue| issue.0.contains("artifact public-pdf mapping incomplete")));
+        dossier.artifact_inventory.artifacts[0].applicability = EaaApplicabilityStatus::Applicable;
+        let errors = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(!errors.iter().any(|issue| issue
+            .0
+            .contains("artifact public-pdf applicability unreviewed")));
     }
 
     #[test]
