@@ -461,6 +461,14 @@ fn dossier_evidence(dossier: &EaaDossier) -> impl Iterator<Item = &str> {
                 )
                 .map(String::as_str)
         }))
+        .chain(
+            dossier
+                .artifact_inventory
+                .artifacts
+                .iter()
+                .flat_map(|artifact| artifact.evidence.iter())
+                .map(String::as_str),
+        )
 }
 
 fn map_storage_error(error: StorageError) -> StatusCode {
@@ -473,8 +481,13 @@ fn map_storage_error(error: StorageError) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::{
-        validate_archive, validate_archive_entry_count_from_eocd, MAX_EAA_DOSSIER_ARCHIVE_ENTRIES,
-        ZIP_EOCD_FIXED_BYTES,
+        dossier_evidence, validate_archive, validate_archive_entry_count_from_eocd,
+        MAX_EAA_DOSSIER_ARCHIVE_ENTRIES, ZIP_EOCD_FIXED_BYTES,
+    };
+    use rgaa_core::{EaaApplicabilityStatus, EaaProfile};
+    use rgaa_report::eaa::{
+        conclusion_du_dossier, EaaArtifact, EaaArtifactInventory, EaaArtifactKind,
+        EaaArtifactStatus, EaaDossier,
     };
     use std::io::{Cursor, Write};
     use zip::{write::SimpleFileOptions, ZipWriter};
@@ -499,6 +512,50 @@ mod tests {
                 .expect("start archive entry");
         }
         writer.finish().expect("finish archive").into_inner()
+    }
+
+    #[test]
+    fn dossier_archive_manifest_includes_artifact_inventory_evidence() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let evidence = format!("sha256:{}:artifact.bin", "a".repeat(64));
+        let dossier = EaaDossier {
+            conclusion: conclusion_du_dossier(&profile, "2026-12-31", &[]),
+            service_id: "service-1".into(),
+            profile_id: profile.profile.id.to_string(),
+            profile_version: profile.profile.version.clone(),
+            reference_version: "draft".into(),
+            lever_reference: "eaa-2019-882".into(),
+            lever_version: "synthetic-1".into(),
+            lever_reviewed_at: "2026-12-31".into(),
+            assessed_at: "2026-12-31".into(),
+            limitations: vec!["technical draft".into()],
+            applicability_review: None,
+            requirements: vec![],
+            annex_v_information: vec![],
+            public_information: vec![],
+            document_observations: vec![],
+            artifact_inventory: EaaArtifactInventory {
+                schema_version: "1".into(),
+                artifacts: vec![EaaArtifact {
+                    id: "artifact-1".into(),
+                    kind: EaaArtifactKind::DigitalDocument,
+                    status: EaaArtifactStatus::Observed,
+                    applicability: EaaApplicabilityStatus::ToEstablish,
+                    source: "operator-inventory".into(),
+                    context: "public terms".into(),
+                    owner: None,
+                    version: None,
+                    observed_at: None,
+                    requirement_ids: vec![],
+                    control_ids: vec![],
+                    evidence: vec![evidence.clone()],
+                    limitations: vec![],
+                }],
+            },
+            retention_policies: vec![],
+        };
+
+        assert!(dossier_evidence(&dossier).any(|reference| reference == evidence));
     }
 
     #[test]

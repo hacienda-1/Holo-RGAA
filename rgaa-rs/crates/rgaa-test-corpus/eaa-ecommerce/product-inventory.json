@@ -1,13 +1,19 @@
 {
-  "sample": "fictional-atelier-boreal-ecommerce",
-  "products_used_to_provide_service": [
+  "schema_version": "1",
+  "artifacts": [
     {
-      "name": "Synthetic storefront frontend",
-      "supplier": "Atelier Boréal fixture",
-      "accessibility_assessment": "not_assessed"
+      "id": "synthetic-storefront-frontend",
+      "kind": "software",
+      "status": "declared",
+      "applicability": "to_establish",
+      "source": "operator-inventory",
+      "context": "Frontend used to provide the fictional e-commerce service.",
+      "owner": "Atelier Boréal fixture supplier",
+      "version": "fixture-v1",
+      "requirement_ids": ["eaa:annex-i-iii-a"],
+      "limitations": [
+        "Inventory presence does not establish legal applicability or product conformity."
+      ]
     }
-  ],
-  "limitations": [
-    "Inventory presence does not establish applicability or product conformity."
   ]
 }

@@ -38,6 +38,9 @@ pub struct EaaDossier {
     /// Local technical observations for public documents linked from sampled pages.
     #[serde(default)]
     pub document_observations: Vec<EaaDocumentObservation>,
+    /// Versioned inventory of documents, products and other service artifacts.
+    #[serde(default)]
+    pub artifact_inventory: EaaArtifactInventory,
     /// Retention rules by information type, separate from measurement outcomes.
     pub retention_policies: Vec<EaaRetentionPolicy>,
     /// Generated proposal, never opposable; the gate rejects a hand-edited one.
@@ -141,6 +144,217 @@ pub struct EaaDocumentObservation {
     pub inspection_error: Option<String>,
 }
 
+/// Versioned inventory carried with an EAA dossier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EaaArtifactInventory {
+    pub schema_version: String,
+    pub artifacts: Vec<EaaArtifact>,
+}
+
+impl Default for EaaArtifactInventory {
+    fn default() -> Self {
+        Self {
+            schema_version: "1".into(),
+            artifacts: Vec::new(),
+        }
+    }
+}
+
+/// Kind of service artifact recorded in an EAA dossier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EaaArtifactKind {
+    WebPage,
+    WebView,
+    DigitalDocument,
+    Software,
+    IctProduct,
+    ProductInformation,
+    Unknown,
+}
+
+/// Collection state of an artifact; it is independent of legal applicability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EaaArtifactStatus {
+    Declared,
+    Observed,
+    Inspected,
+    Unsupported,
+    InspectionFailed,
+    OutsideEngine,
+    RequiresReview,
+}
+
+/// Inventory record for one artifact related to the service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EaaArtifact {
+    /// Stable within this inventory; not an external or filesystem identifier.
+    pub id: String,
+    pub kind: EaaArtifactKind,
+    pub status: EaaArtifactStatus,
+    /// Separately documented applicability; old inventory records remain unassessed.
+    #[serde(default = "default_artifact_applicability")]
+    pub applicability: EaaApplicabilityStatus,
+    /// Human-readable source such as `operator-inventory` or a public URL.
+    pub source: String,
+    pub context: String,
+    #[serde(default)]
+    pub owner: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub observed_at: Option<String>,
+    #[serde(default)]
+    pub requirement_ids: Vec<String>,
+    #[serde(default)]
+    pub control_ids: Vec<String>,
+    #[serde(default)]
+    pub evidence: Vec<String>,
+    #[serde(default)]
+    pub limitations: Vec<String>,
+}
+
+fn default_artifact_applicability() -> EaaApplicabilityStatus {
+    EaaApplicabilityStatus::ToEstablish
+}
+
+/// Invalid inventory structure or links to undeclared profile items.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EaaArtifactInventoryError {
+    #[error("unsupported EAA artifact inventory schema version {0}")]
+    UnsupportedVersion(String),
+    #[error("EAA artifact inventory has an empty or duplicate artifact ID: {0}")]
+    InvalidId(String),
+    #[error("EAA artifact {artifact_id} has an empty {field}")]
+    MissingField {
+        artifact_id: String,
+        field: &'static str,
+    },
+    #[error("EAA artifact {artifact_id} exposes a local filesystem path in {field}")]
+    LocalPath {
+        artifact_id: String,
+        field: &'static str,
+    },
+    #[error("EAA artifact {artifact_id} references unknown requirement {requirement_id}")]
+    UnknownRequirement {
+        artifact_id: String,
+        requirement_id: String,
+    },
+    #[error("EAA artifact {artifact_id} references unknown control {control_id}")]
+    UnknownControl {
+        artifact_id: String,
+        control_id: String,
+    },
+    #[error("EAA artifact {artifact_id} has an invalid evidence reference")]
+    InvalidEvidence { artifact_id: String },
+    #[error("unknown EAA artifact {artifact_id} must remain in review")]
+    UnknownArtifactNotUnderReview { artifact_id: String },
+}
+
+impl EaaArtifactInventory {
+    /// Validate stable IDs, provenance, profile links, and evidence references.
+    pub fn validate(&self, profile: &EaaProfile) -> Result<(), EaaArtifactInventoryError> {
+        if self.schema_version != "1" {
+            return Err(EaaArtifactInventoryError::UnsupportedVersion(
+                self.schema_version.clone(),
+            ));
+        }
+        let requirements: BTreeSet<_> = profile
+            .requirement
+            .iter()
+            .map(|requirement| requirement.id.to_string())
+            .collect();
+        let controls: BTreeSet<_> = profile
+            .business_controls
+            .iter()
+            .map(|control| control.id.as_str())
+            .collect();
+        let mut ids = BTreeSet::new();
+        for artifact in &self.artifacts {
+            if !nonempty(&artifact.id) || !ids.insert(artifact.id.as_str()) {
+                return Err(EaaArtifactInventoryError::InvalidId(artifact.id.clone()));
+            }
+            if contains_local_filesystem_path(&artifact.id) {
+                return Err(EaaArtifactInventoryError::LocalPath {
+                    artifact_id: artifact.id.clone(),
+                    field: "id",
+                });
+            }
+            if artifact.kind == EaaArtifactKind::Unknown
+                && artifact.status != EaaArtifactStatus::RequiresReview
+            {
+                return Err(EaaArtifactInventoryError::UnknownArtifactNotUnderReview {
+                    artifact_id: artifact.id.clone(),
+                });
+            }
+            for (field, value) in [
+                ("source", artifact.source.as_str()),
+                ("context", artifact.context.as_str()),
+            ] {
+                if !nonempty(value) {
+                    return Err(EaaArtifactInventoryError::MissingField {
+                        artifact_id: artifact.id.clone(),
+                        field,
+                    });
+                }
+                if contains_local_filesystem_path(value) {
+                    return Err(EaaArtifactInventoryError::LocalPath {
+                        artifact_id: artifact.id.clone(),
+                        field,
+                    });
+                }
+            }
+            for (field, value) in [
+                ("owner", artifact.owner.as_deref()),
+                ("version", artifact.version.as_deref()),
+                ("observed_at", artifact.observed_at.as_deref()),
+            ] {
+                if value.is_some_and(contains_local_filesystem_path) {
+                    return Err(EaaArtifactInventoryError::LocalPath {
+                        artifact_id: artifact.id.clone(),
+                        field,
+                    });
+                }
+            }
+            if artifact
+                .limitations
+                .iter()
+                .any(|value| contains_local_filesystem_path(value))
+            {
+                return Err(EaaArtifactInventoryError::LocalPath {
+                    artifact_id: artifact.id.clone(),
+                    field: "limitations",
+                });
+            }
+            for requirement_id in &artifact.requirement_ids {
+                if !requirements.contains(requirement_id) {
+                    return Err(EaaArtifactInventoryError::UnknownRequirement {
+                        artifact_id: artifact.id.clone(),
+                        requirement_id: requirement_id.clone(),
+                    });
+                }
+            }
+            for control_id in &artifact.control_ids {
+                if !controls.contains(control_id.as_str()) {
+                    return Err(EaaArtifactInventoryError::UnknownControl {
+                        artifact_id: artifact.id.clone(),
+                        control_id: control_id.clone(),
+                    });
+                }
+            }
+            if !artifact.evidence.is_empty() && !has_hashed_evidence(&artifact.evidence) {
+                return Err(EaaArtifactInventoryError::InvalidEvidence {
+                    artifact_id: artifact.id.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EaaPublicInformationFormat {
@@ -196,6 +410,9 @@ impl EaaReadinessGate {
     pub fn check(profile: &EaaProfile, dossier: &EaaDossier) -> Result<(), Vec<EaaReadinessIssue>> {
         let mut issues = Vec::new();
         if let Err(error) = profile.validate_for_technical_dossier() {
+            issues.push(EaaReadinessIssue(error.to_string()));
+        }
+        if let Err(error) = dossier.artifact_inventory.validate(profile) {
             issues.push(EaaReadinessIssue(error.to_string()));
         }
         for (field, value) in [
@@ -634,7 +851,43 @@ fn eaa_dossier_html(profile: &EaaProfile, dossier: &EaaDossier) -> String {
         render_values_html(&mut html, &item.evidence);
         html.push_str(".</p></section>");
     }
-    html.push_str("</section><section aria-labelledby=\"public-documents\"><h2 id=\"public-documents\">Documents PDF publics observés</h2>");
+    html.push_str("</section><section aria-labelledby=\"artifact-inventory\"><h2 id=\"artifact-inventory\">Inventaire des artefacts</h2><ul>");
+    for artifact in &dossier.artifact_inventory.artifacts {
+        html.push_str("<li><strong>");
+        html.push_str(&escape_html(&artifact.id));
+        html.push_str("</strong> — ");
+        html.push_str(artifact_kind_label(artifact.kind));
+        html.push_str("; état : ");
+        html.push_str(artifact_status_label(artifact.status));
+        html.push_str("; applicabilité : ");
+        html.push_str(applicability_label(artifact.applicability));
+        html.push_str("; source : ");
+        html.push_str(&escape_html(&artifact.source));
+        html.push_str("; contexte : ");
+        html.push_str(&escape_html(&artifact.context));
+        for (label, value) in [
+            ("propriétaire", artifact.owner.as_deref()),
+            ("version", artifact.version.as_deref()),
+            ("observé le", artifact.observed_at.as_deref()),
+        ] {
+            if let Some(value) = value {
+                html.push_str("; ");
+                html.push_str(label);
+                html.push_str(" : ");
+                html.push_str(&escape_html(value));
+            }
+        }
+        html.push_str("; exigences : ");
+        render_values_html(&mut html, &artifact.requirement_ids);
+        html.push_str("; contrôles : ");
+        render_values_html(&mut html, &artifact.control_ids);
+        html.push_str("; preuves : ");
+        render_values_html(&mut html, &artifact.evidence);
+        html.push_str("; limites : ");
+        render_values_html(&mut html, &artifact.limitations);
+        html.push_str(".</li>");
+    }
+    html.push_str("</ul></section><section aria-labelledby=\"public-documents\"><h2 id=\"public-documents\">Documents PDF publics observés</h2>");
     for document in &dossier.document_observations {
         html.push_str(
             "<section><h3>Observation documentaire</h3><p>Empreinte SHA-256 de l’URL source : ",
@@ -819,6 +1072,25 @@ fn eaa_dossier_blocks(profile: &EaaProfile, dossier: &EaaDossier) -> Vec<crate::
             item.source,
             item.recorded_at,
             item.evidence.join(", ")
+        )));
+    }
+    blocks.push(Block::Heading(2, "Inventaire des artefacts".into()));
+    for artifact in &dossier.artifact_inventory.artifacts {
+        blocks.push(Block::Heading(3, artifact.id.clone()));
+        blocks.push(Block::Paragraph(format!(
+            "Type : {}. État : {}. Applicabilité : {}. Source : {}. Contexte : {}. Propriétaire : {}. Version : {}. Observé le : {}. Exigences : {}. Contrôles : {}. Preuves : {}. Limites : {}.",
+            artifact_kind_label(artifact.kind),
+            artifact_status_label(artifact.status),
+            applicability_label(artifact.applicability),
+            artifact.source,
+            artifact.context,
+            artifact.owner.as_deref().unwrap_or("non renseigné"),
+            artifact.version.as_deref().unwrap_or("non renseignée"),
+            artifact.observed_at.as_deref().unwrap_or("non renseignée"),
+            artifact.requirement_ids.join(", "),
+            artifact.control_ids.join(", "),
+            artifact.evidence.join(", "),
+            artifact.limitations.join("; ")
         )));
     }
     blocks.push(Block::Heading(2, "Documents PDF publics observés".into()));
@@ -1140,6 +1412,30 @@ fn coverage_label(status: EaaCoverageStatus) -> &'static str {
     }
 }
 
+fn artifact_kind_label(kind: EaaArtifactKind) -> &'static str {
+    match kind {
+        EaaArtifactKind::WebPage => "page web",
+        EaaArtifactKind::WebView => "WebView",
+        EaaArtifactKind::DigitalDocument => "document numérique",
+        EaaArtifactKind::Software => "logiciel",
+        EaaArtifactKind::IctProduct => "produit TIC",
+        EaaArtifactKind::ProductInformation => "information produit",
+        EaaArtifactKind::Unknown => "type inconnu",
+    }
+}
+
+fn artifact_status_label(status: EaaArtifactStatus) -> &'static str {
+    match status {
+        EaaArtifactStatus::Declared => "déclaré",
+        EaaArtifactStatus::Observed => "observé",
+        EaaArtifactStatus::Inspected => "inspecté",
+        EaaArtifactStatus::Unsupported => "non pris en charge",
+        EaaArtifactStatus::InspectionFailed => "échec d’inspection",
+        EaaArtifactStatus::OutsideEngine => "hors moteur",
+        EaaArtifactStatus::RequiresReview => "revue requise",
+    }
+}
+
 fn has_nonblank(values: &[String]) -> bool {
     !values.is_empty() && values.iter().all(|value| nonempty(value))
 }
@@ -1156,7 +1452,45 @@ fn has_hashed_evidence(values: &[String]) -> bool {
             prefix.len() == 64
                 && prefix.bytes().all(|byte| byte.is_ascii_hexdigit())
                 && nonempty(artifact_id)
+                && !contains_local_filesystem_path(artifact_id)
         })
+}
+
+fn is_local_filesystem_path(value: &str) -> bool {
+    let value = value
+        .trim()
+        .trim_matches(|character| matches!(character, '"' | '\'' | '`' | '(' | '[' | '{' | '<'));
+    let bytes = value.as_bytes();
+    value.starts_with('/')
+        || value.starts_with('\\')
+        || value.starts_with("~/")
+        || value.starts_with("./")
+        || value.starts_with("../")
+        || value
+            .get(..7)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://"))
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\'))
+}
+
+fn contains_local_filesystem_path(value: &str) -> bool {
+    value.split_whitespace().any(|token| {
+        let candidate = token.rsplit_once('=').map_or(token, |(_, value)| value);
+        is_local_filesystem_path(candidate)
+            || candidate.split_once(':').is_some_and(|(prefix, path)| {
+                let is_uri_authority = path.starts_with("//")
+                    && prefix
+                        .as_bytes()
+                        .first()
+                        .is_some_and(u8::is_ascii_alphabetic)
+                    && prefix.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-')
+                    });
+                !is_uri_authority && is_local_filesystem_path(path)
+            })
+    })
 }
 
 #[cfg(test)]
@@ -1242,6 +1576,7 @@ mod tests {
                 },
             ],
             document_observations: vec![],
+            artifact_inventory: EaaArtifactInventory::default(),
             retention_policies: vec![
                 EaaRetentionPolicy {
                     category: EaaRetentionCategory::PublicServiceInformation,
@@ -1275,6 +1610,215 @@ mod tests {
         dossier.conclusion =
             conclusion_du_dossier(profile, &dossier.assessed_at, &dossier.requirements);
         dossier
+    }
+
+    #[test]
+    fn artifact_inventory_validates_ids_links_and_hashed_evidence() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let requirement_id = profile.requirement[0].id.to_string();
+        let artifact = EaaArtifact {
+            id: "storefront".into(),
+            kind: EaaArtifactKind::Software,
+            status: EaaArtifactStatus::Observed,
+            applicability: EaaApplicabilityStatus::Applicable,
+            source: "operator-inventory".into(),
+            context: "checkout flow".into(),
+            owner: None,
+            version: None,
+            observed_at: None,
+            requirement_ids: vec![requirement_id],
+            control_ids: vec![],
+            evidence: vec![hashed_evidence_reference("storefront", b"fixture")],
+            limitations: vec![],
+        };
+        let inventory = EaaArtifactInventory {
+            schema_version: "1".into(),
+            artifacts: vec![artifact],
+        };
+
+        assert_eq!(inventory.validate(&profile), Ok(()));
+        for source in [
+            "/home/operator/private-inventory.pdf",
+            "inventory located at /home/operator/private-inventory.pdf",
+            "source=/home/operator/private-inventory.pdf",
+            "source=`/home/operator/private-inventory.pdf`",
+            "source=</home/operator/private-inventory.pdf>",
+            "C:\\Users\\operator\\private-inventory.pdf",
+            "source=C:\\Users\\operator\\private-inventory.pdf",
+            "source:/home/operator/private-inventory.pdf",
+            "file:///tmp/private-inventory.pdf",
+        ] {
+            assert!(matches!(
+                EaaArtifactInventory {
+                    artifacts: vec![EaaArtifact {
+                        source: source.into(),
+                        ..inventory.artifacts[0].clone()
+                    }],
+                    ..inventory.clone()
+                }
+                .validate(&profile),
+                Err(EaaArtifactInventoryError::LocalPath {
+                    field: "source",
+                    ..
+                })
+            ));
+        }
+        for source in [
+            "https://example.test/catalogue.pdf",
+            "source=https://example.test/catalogue.pdf",
+            "operator-inventory:contract-42",
+        ] {
+            assert!(EaaArtifactInventory {
+                artifacts: vec![EaaArtifact {
+                    source: source.into(),
+                    ..inventory.artifacts[0].clone()
+                }],
+                ..inventory.clone()
+            }
+            .validate(&profile)
+            .is_ok());
+        }
+        assert!(matches!(
+            EaaArtifactInventory {
+                artifacts: vec![EaaArtifact {
+                    evidence: vec![hashed_evidence_reference(
+                        "/home/operator/private-evidence.pdf",
+                        b"private evidence"
+                    )],
+                    ..inventory.artifacts[0].clone()
+                }],
+                ..inventory.clone()
+            }
+            .validate(&profile),
+            Err(EaaArtifactInventoryError::InvalidEvidence { .. })
+        ));
+        let profile = profile_with_complete_mapping_fields();
+        let mut dossier = dossier(&profile);
+        dossier.artifact_inventory.artifacts.push(EaaArtifact {
+            source: "/home/operator/private-inventory.pdf".into(),
+            ..inventory.artifacts[0].clone()
+        });
+        let issues = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(issues
+            .iter()
+            .any(|issue| issue.0.contains("local filesystem path in source")));
+        assert!(render_eaa_dossier_html(&profile, &dossier).is_err());
+        assert!(matches!(
+            EaaArtifactInventory {
+                artifacts: vec![
+                    inventory.artifacts[0].clone(),
+                    inventory.artifacts[0].clone()
+                ],
+                ..inventory.clone()
+            }
+            .validate(&profile),
+            Err(EaaArtifactInventoryError::InvalidId(_))
+        ));
+        assert!(matches!(
+            EaaArtifactInventory {
+                artifacts: vec![EaaArtifact {
+                    evidence: vec!["unhashed".into()],
+                    ..inventory.artifacts[0].clone()
+                }],
+                ..inventory.clone()
+            }
+            .validate(&profile),
+            Err(EaaArtifactInventoryError::InvalidEvidence { .. })
+        ));
+        assert!(matches!(
+            EaaArtifactInventory {
+                artifacts: vec![EaaArtifact {
+                    kind: EaaArtifactKind::Unknown,
+                    status: EaaArtifactStatus::Observed,
+                    ..inventory.artifacts[0].clone()
+                }],
+                ..inventory.clone()
+            }
+            .validate(&profile),
+            Err(EaaArtifactInventoryError::UnknownArtifactNotUnderReview { .. })
+        ));
+        assert!(EaaArtifactInventory {
+            artifacts: vec![EaaArtifact {
+                kind: EaaArtifactKind::Unknown,
+                status: EaaArtifactStatus::RequiresReview,
+                applicability: EaaApplicabilityStatus::Applicable,
+                ..inventory.artifacts[0].clone()
+            }],
+            ..inventory.clone()
+        }
+        .validate(&profile)
+        .is_ok());
+        let mut legacy_artifact = serde_json::to_value(&inventory.artifacts[0]).unwrap();
+        legacy_artifact
+            .as_object_mut()
+            .unwrap()
+            .remove("applicability");
+        assert_eq!(
+            serde_json::from_value::<EaaArtifact>(legacy_artifact)
+                .unwrap()
+                .applicability,
+            EaaApplicabilityStatus::ToEstablish
+        );
+    }
+
+    #[test]
+    fn old_dossier_json_defaults_to_an_empty_artifact_inventory() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let mut json = serde_json::to_value(dossier(&profile)).expect("dossier serializes");
+        json.as_object_mut()
+            .expect("dossier is an object")
+            .remove("artifact_inventory");
+
+        let restored: EaaDossier = serde_json::from_value(json).expect("legacy dossier loads");
+        assert_eq!(restored.artifact_inventory, EaaArtifactInventory::default());
+    }
+
+    #[test]
+    fn artifact_traceability_is_rendered_in_html_and_pdf_blocks() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let control_id = profile
+            .business_controls
+            .first()
+            .expect("profile has business controls")
+            .id
+            .clone();
+        let mut dossier = dossier(&profile);
+        dossier.artifact_inventory.artifacts.push(EaaArtifact {
+            id: "product-1".into(),
+            kind: EaaArtifactKind::IctProduct,
+            status: EaaArtifactStatus::RequiresReview,
+            applicability: EaaApplicabilityStatus::ToEstablish,
+            source: "operator-inventory".into(),
+            context: "payment terminal".into(),
+            owner: Some("Acme & Co".into()),
+            version: Some("2.4".into()),
+            observed_at: Some("2026-12-31".into()),
+            requirement_ids: vec![],
+            control_ids: vec![control_id.clone()],
+            evidence: vec![],
+            limitations: vec!["Vendor <SDK> not inspected".into()],
+        });
+
+        let html = eaa_dossier_html(&profile, &dossier);
+        assert!(html.contains("applicabilité : à établir"));
+        assert!(html.contains("propriétaire : Acme &amp; Co"));
+        assert!(html.contains("version : 2.4"));
+        assert!(html.contains("observé le : 2026-12-31"));
+        assert!(html.contains(&format!("contrôles : {control_id}")));
+        assert!(html.contains("limites : Vendor &lt;SDK&gt; not inspected"));
+        #[cfg(feature = "pdf-native")]
+        assert!(eaa_dossier_blocks(&profile, &dossier)
+            .iter()
+            .any(|block| matches!(
+                block,
+                crate::pdf_native::Block::Paragraph(text)
+                    if text.contains("Applicabilité : à établir")
+                        && text.contains("Acme & Co")
+                        && text.contains("2.4")
+                        && text.contains("2026-12-31")
+                        && text.contains(&control_id)
+                        && text.contains("Vendor <SDK> not inspected")
+            )));
     }
 
     // Completes only the requirement fields used by these focused gate tests;
