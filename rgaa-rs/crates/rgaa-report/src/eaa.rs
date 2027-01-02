@@ -2221,18 +2221,21 @@ mod tests {
         assert!(preview.contains("Version observée le : 2026-12-10."));
 
         #[cfg(feature = "pdf-native")]
-        assert!(
-            eaa_dossier_blocks_with_preview(&profile, &dossier, &[], true)
-                .iter()
-                .any(|block| matches!(
-                    block,
-                    crate::pdf_native::Block::Paragraph(text)
-                        if text.contains("reviewer-1")
-                            && text.contains("2027-01-02")
-                            && text.contains("Version observée le : 2026-12-10.")
-                            && text.contains("version v2")
-                ))
-        );
+        {
+            let blocks = eaa_dossier_blocks_with_preview(&profile, &dossier, &[], true);
+            assert!(blocks.iter().any(|block| matches!(
+                block,
+                crate::pdf_native::Block::Paragraph(text)
+                    if text.contains("reviewer-1")
+                        && text.contains("2027-01-02")
+                        && text.contains("version v2")
+            )));
+            assert!(blocks.iter().any(|block| matches!(
+                block,
+                crate::pdf_native::Block::Paragraph(text)
+                    if text.contains("Version observée le : 2026-12-10.")
+            )));
+        }
     }
 
     // Completes only the requirement fields used by these focused gate tests;
