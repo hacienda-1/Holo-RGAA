@@ -14,8 +14,14 @@ L'avis doit aussi couvrir les textes consolidés au 10 décembre 2026 : le décr
 
 ## Résolution
 
-(À compléter par le juriste avec la date, le périmètre de son avis et les réserves.)
+**Revue interne documentée le 30 décembre 2026.** [Analyse EAA-03 et sources](../research/eaa-03-analyse-juridique-provisoire.md). Elle porte sur le service de commerce électronique en France, la distinction entre constat technique et applicabilité, les obligations du prestataire, l'information de l'annexe V et les conditions d'une éventuelle présomption.
+
+- **Libellés utilisables pour le dossier technique** : observation datée sur un parcours et des contrôles identifiés, preuve ou revue manquante, applicabilité à établir ou décision de l'opérateur documentée. Le dossier peut être construit et remis comme relevé technique sans attendre un juriste.
+- **Libellés exclus de la génération automatique** : « conforme EAA », « certifié accessible », « exemption accordée », « charge disproportionnée démontrée » et « présumé conforme ». Une référence RGAA, WCAG ou EN 301 549 seule ne fonde pas ces conclusions.
+- **À établir pour chaque prestataire avant une information publique** : périmètre et acteurs du service, faits étayant une éventuelle dispense ou dérogation, exactitude des mesures et corrections, informations de l'annexe V et modalités accessibles de consultation. La portée de D. 412-59 pour une spécification technique et certains montages de place de marché reste une question d'interprétation du cas.
+
+Cette revue permet l'avancement technique ; elle ne constitue pas l'avis du juriste demandé pour une conclusion juridique destinée au public. Le ticket reste ouvert pour ce périmètre précis.
 
 ## Avancement technique
 
-Le ticket IMPL-EAA-05 ajoute un modèle de dossier et un gate de complétude technique conservateur. Ce travail ne valide aucun libellé juridique et ne permet pas de présenter une conformité, une certification, une exemption ou une présomption; la revue du juriste demandée ci-dessus reste entièrement ouverte et requise avant toute sortie juridiquement releasable.
+Le ticket IMPL-EAA-05 ajoute un modèle de dossier et un gate de complétude technique conservateur. La revue interne ci-dessus fixe les formulations prudentes du dossier technique ; elle ne permet pas de présenter une conformité, une certification, une exemption ou une présomption. Une sortie portant une telle conclusion reste hors du périmètre validé.
