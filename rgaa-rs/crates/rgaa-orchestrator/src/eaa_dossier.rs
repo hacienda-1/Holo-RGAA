@@ -3,7 +3,7 @@
 //! This adapter preserves caller-entered reviews and measurements. It does not
 //! create them, infer applicability, or make a conformity or legal assessment.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Seek, SeekFrom, Write};
 use std::str::FromStr;
 
@@ -87,6 +87,7 @@ pub fn write_eaa_dossier_archive<W: Write + Seek>(
             EaaDossierArchiveError::NotReady(format!("native mobile observation invalid: {error}"))
         })?;
     }
+    let artifacts = verified_dossier_evidence(dossier, evidence_store)?;
     EaaReadinessGate::check(profile, dossier).map_err(|issues| {
         EaaDossierArchiveError::NotReady(
             issues
@@ -96,7 +97,6 @@ pub fn write_eaa_dossier_archive<W: Write + Seek>(
                 .join("; "),
         )
     })?;
-    let artifacts = verified_dossier_evidence(dossier, evidence_store)?;
     let html = render_eaa_dossier_html(profile, dossier)?;
     let dossier_json = serde_json::to_vec_pretty(dossier)?;
     let crosswalk_json = serde_json::to_vec_pretty(&profile.technical_crosswalk)?;
@@ -224,10 +224,14 @@ where
             .evidence_refs()
             .map(|reference| reference.hashed_reference())
             .collect::<Vec<_>>();
+        let mut requirement_ids = BTreeSet::new();
         for requirement_id in &native.requirement_ids {
             let id = QualifiedId::from_str(requirement_id).map_err(|_| {
                 EaaReviewReadinessError::InvalidNativeRequirement(requirement_id.clone())
             })?;
+            requirement_ids.insert(id);
+        }
+        for id in requirement_ids {
             let entry = observations.entry(id).or_default();
             entry.outcome = Some(rgaa_core::EaaTechnicalOutcome::RequiresReview);
             entry
@@ -501,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn dossier_archive_refuses_an_incomplete_dossier() {
+    fn dossier_archive_verifies_evidence_before_readiness_gate() {
         let profile = EaaProfile::embedded().expect("profil embarqué valide");
         let root =
             std::env::temp_dir().join(format!("eaa-archive-gate-test-{}", std::process::id()));
@@ -516,7 +520,7 @@ mod tests {
 
         let result =
             write_eaa_dossier_archive(&profile, &dossier, &store, std::io::Cursor::new(Vec::new()));
-        assert!(matches!(result, Err(EaaDossierArchiveError::NotReady(_))));
+        assert!(matches!(result, Err(EaaDossierArchiveError::Evidence(_))));
         assert!(
             !root.exists(),
             "blocked export does not read or write evidence"
@@ -786,6 +790,57 @@ mod tests {
             5
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn duplicate_native_requirement_ids_are_merged_before_readiness() {
+        let profile = EaaProfile::embedded().expect("embedded profile loads");
+        let requirement_id = profile.requirement[0].id.to_string();
+        let mut native =
+            rgaa_core::NativeMobileAdapter::collect(&rgaa_core::NativeMobileCollectionRequest {
+                platform: rgaa_core::NativeMobilePlatform::Android,
+                app_id: "com.example.shop".into(),
+                app_version: "fixture".into(),
+                os_version: "14".into(),
+                locale: "fr-FR".into(),
+                assistive_configuration: vec!["talkback:enabled".into()],
+                journey_id: "native-review".into(),
+                journey_state: rgaa_core::NativeJourneyState::Errors,
+                authenticated: false,
+                mandate_id: None,
+                synthetic_data: false,
+            })
+            .expect("adapter returns explicit review status");
+        native.requirement_ids = vec![requirement_id.clone(), requirement_id.clone()];
+        native.mapping_references = vec!["native:fixture".into()];
+
+        let assembly = assemble_eaa_dossier(
+            &profile,
+            EaaDossierContext {
+                native_mobile_observations: vec![native],
+                ..context()
+            },
+            Some(review(EaaApplicabilityStatus::ToEstablish)),
+            std::iter::empty(),
+        )
+        .expect("duplicate native requirement IDs are deduplicated");
+        let record = assembly
+            .dossier
+            .requirements
+            .iter()
+            .find(|record| record.requirement_id == requirement_id)
+            .expect("native requirement reaches dossier");
+        assert_eq!(
+            record
+                .measurement
+                .as_ref()
+                .expect("native measurement is retained")
+                .finding
+                .matches("Native Android observation")
+                .count(),
+            1
+        );
+        assert!(!assembly.readiness.ready_for_human_review);
     }
 
     #[test]
