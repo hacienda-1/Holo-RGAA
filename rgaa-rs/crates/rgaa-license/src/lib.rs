@@ -29,7 +29,7 @@ pub use clock::{Clock, ManualClock, SystemClock};
 pub use error::LicenseError;
 pub use gate::{Admission, Denial, GateConfig, LicenseGate, LicenseSnapshot, LicenseStatus};
 pub use tiers::{Feature, Tier};
-pub use token::{LicenseClaims, LicenseIssuer, LicenseVerifier};
+pub use token::{LicenseClaims, LicenseIssuer, LicenseValidator, LicenseVerifier};
 pub use usage::{
     ConsumeError, NoopSink, RateInfo, ReporterConfig, UsageCounter, UsageEvent, UsageReporter,
     UsageSink,

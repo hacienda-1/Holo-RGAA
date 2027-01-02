@@ -60,6 +60,11 @@ pub struct LicenseVerifier {
     keys: Vec<AsymmetricPublicKey<V4>>,
 }
 
+/// Verifies a licence token and returns its signed claims.
+pub trait LicenseValidator: Send + Sync {
+    fn verify(&self, token: &str) -> Result<LicenseClaims, LicenseError>;
+}
+
 impl LicenseVerifier {
     pub fn new(keys: Vec<AsymmetricPublicKey<V4>>) -> Self {
         Self { keys }
@@ -109,6 +114,12 @@ impl LicenseVerifier {
             .ok_or(LicenseError::InvalidSignature)?;
         serde_json::from_str(trusted.payload())
             .map_err(|e| LicenseError::Malformed(format!("bad claims: {e}")))
+    }
+}
+
+impl LicenseValidator for LicenseVerifier {
+    fn verify(&self, token: &str) -> Result<LicenseClaims, LicenseError> {
+        LicenseVerifier::verify(self, token)
     }
 }
 
@@ -179,7 +190,7 @@ mod tests {
         let token = issuer.sign(&claims(Tier::Team)).unwrap();
         assert!(token.starts_with("v4.public."));
         assert_eq!(
-            issuer.verifier().verify(&token).unwrap(),
+            LicenseValidator::verify(&issuer.verifier(), &token).unwrap(),
             claims(Tier::Team)
         );
     }

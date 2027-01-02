@@ -19,7 +19,7 @@ use crate::cache::{LicenseCache, LicenseFile, LICENSE_FILE, LICENSE_KEY_ENV, USA
 use crate::clock::{Clock, SystemClock};
 use crate::error::LicenseError;
 use crate::tiers::{Feature, Tier};
-use crate::token::{LicenseClaims, LicenseVerifier};
+use crate::token::{LicenseClaims, LicenseValidator, LicenseVerifier};
 use crate::usage::{ConsumeError, RateInfo, UsageCounter, UsageEvent, UsageReporter};
 
 /// Response header names. Servers must list these in CORS `expose_headers`,
@@ -149,7 +149,7 @@ pub struct LicenseSnapshot {
 }
 
 pub struct LicenseGate {
-    verifier: LicenseVerifier,
+    verifier: Arc<dyn LicenseValidator>,
     loaded: RwLock<Loaded>,
     counter: Arc<UsageCounter>,
     clock: Arc<dyn Clock>,
@@ -168,7 +168,7 @@ impl LicenseGate {
         config: GateConfig,
     ) -> Self {
         Self {
-            verifier,
+            verifier: Arc::new(verifier),
             loaded: RwLock::new(Loaded::None),
             counter,
             clock,
