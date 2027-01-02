@@ -265,10 +265,20 @@ impl BatchRecord {
     /// Identifier of this batch's completion delivery, sent in the
     /// `x-rgaa-delivery-id` header and in the signed body. Derived from the
     /// batch id only, so every attempt and every restart carries the same one:
-    /// the receiver deduplicates on it.
+    /// the receiver deduplicates on it. A client-supplied batch id may hold
+    /// bytes a header refuses, so everything outside `[A-Za-z0-9._-]` is
+    /// percent-encoded (injective, so two batches never share an id).
     #[must_use]
     pub fn webhook_delivery_id(&self) -> String {
-        format!("batch.completed:{}", self.batch_id)
+        let mut id = String::from("batch.completed:");
+        for byte in self.batch_id.bytes() {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.') {
+                id.push(char::from(byte));
+            } else {
+                id.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        id
     }
 
     /// Appends pages declared out of scope. They get item ids after the run
@@ -2781,6 +2791,29 @@ mod tests {
             CrawlConfig::default(),
             now,
         )
+    }
+
+    #[test]
+    fn the_delivery_id_is_stable_and_always_a_valid_header_value() {
+        let record = |id: &str| {
+            BatchRecord::new(
+                id.to_string(),
+                Vec::new(),
+                CrawlConfig::default(),
+                Utc::now(),
+            )
+        };
+        assert_eq!(
+            record("b-1.x_y").webhook_delivery_id(),
+            "batch.completed:b-1.x_y"
+        );
+        let odd = record("a\r\nb é:%").webhook_delivery_id();
+        assert_eq!(odd, "batch.completed:a%0D%0Ab%20%C3%A9%3A%25");
+        assert!(reqwest_egress::header::HeaderValue::from_str(&odd).is_ok());
+        assert_ne!(
+            record("a b").webhook_delivery_id(),
+            record("a%20b").webhook_delivery_id()
+        );
     }
 
     #[test]

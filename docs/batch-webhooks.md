@@ -167,7 +167,8 @@ attempts fail the event is not resent, so confirm a missed one with
 ## Deduplication and restarts
 
 Every completion delivery carries one identifier per batch,
-`batch.completed:<batch_id>`, in the `x-rgaa-delivery-id` header and as
+`batch.completed:<batch_id>` (bytes of the batch id outside `A-Za-z0-9._-` are
+percent-encoded, e.g. a space becomes `%20`), in the `x-rgaa-delivery-id` header and as
 `delivery_id` in the signed body. It is the same on both attempts and on any
 later delivery of that batch, so a receiver deduplicates on it: **store the ids
 you have processed and ignore a repeat.** Delivery is at least once, never
