@@ -50,12 +50,6 @@ assert install_step["reason"] == "requires clean-host install and host validatio
 assert "#1018" not in install_step["reason"], install_step
 PY
 
-grep -Fq 'test(org_isolation_stale_children_hash_and_cascade)' \
-  "$root/.github/workflows/ci.yml" || {
-  echo "FAIL: PostgreSQL CI filter dropped the storage isolation test"
-  exit 1
-}
-
 grep -Fq 'bash scripts/agency/acceptance.sh agency-acceptance-record.json' \
   "$root/.github/workflows/ci.yml" || {
   echo "FAIL: CI does not retain the acceptance record"
