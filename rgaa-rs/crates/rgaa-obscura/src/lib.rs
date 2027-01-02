@@ -179,7 +179,9 @@ pub use config::{
     NeedsReviewPolicy, PreScanAction, ScreenshotConfig, ScreenshotFormat, ScreenshotPolicy,
     Viewport, WaitForState, MAX_WAITFOR_TIMEOUT_MS,
 };
-pub use evidence::{EvidenceArtifact, EvidenceRef, EvidenceStore};
+pub use evidence::{
+    verify_native_mobile_observation, EvidenceArtifact, EvidenceRef, EvidenceStore,
+};
 pub use guided::{
     is_stable_accessibility_reference, GuidedAction, GuidedExecutor, GuidedObservation,
     GuidedRunResult, GuidedStep, GuidedTest, StateReplay, StateReplayRequest, StateReplayTarget,

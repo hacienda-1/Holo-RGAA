@@ -534,6 +534,7 @@ mod tests {
             annex_v_information: vec![],
             public_information: vec![],
             document_observations: vec![],
+            native_mobile_observations: vec![],
             artifact_inventory: EaaArtifactInventory {
                 schema_version: "1".into(),
                 artifacts: vec![EaaArtifact {

@@ -5,8 +5,9 @@
 
 use std::collections::BTreeMap;
 use std::io::{Seek, SeekFrom, Write};
+use std::str::FromStr;
 
-use rgaa_core::{EaaProfile, QualifiedId};
+use rgaa_core::{EaaProfile, NativeMobileObservation, QualifiedId};
 use rgaa_obscura::{EvidenceStore, ObscuraError};
 use rgaa_report::eaa::{
     conclusion_du_dossier, render_eaa_dossier_html, AnnexVInformation, EaaApplicabilityDecision,
@@ -38,6 +39,7 @@ pub struct EaaDossierContext {
     pub public_information: Vec<EaaPublicInformation>,
     pub document_observations: Vec<EaaDocumentObservation>,
     pub artifact_inventory: EaaArtifactInventory,
+    pub native_mobile_observations: Vec<NativeMobileObservation>,
     pub sampled_pages: Vec<PageSummary>,
     pub retention_policies: Vec<EaaRetentionPolicy>,
 }
@@ -80,6 +82,11 @@ pub fn write_eaa_dossier_archive<W: Write + Seek>(
     evidence_store: &EvidenceStore,
     writer: W,
 ) -> Result<W, EaaDossierArchiveError> {
+    for observation in &dossier.native_mobile_observations {
+        observation.validate().map_err(|error| {
+            EaaDossierArchiveError::NotReady(format!("native mobile observation invalid: {error}"))
+        })?;
+    }
     EaaReadinessGate::check(profile, dossier).map_err(|issues| {
         EaaDossierArchiveError::NotReady(
             issues
@@ -89,11 +96,10 @@ pub fn write_eaa_dossier_archive<W: Write + Seek>(
                 .join("; "),
         )
     })?;
+    let artifacts = verified_dossier_evidence(dossier, evidence_store)?;
     let html = render_eaa_dossier_html(profile, dossier)?;
     let dossier_json = serde_json::to_vec_pretty(dossier)?;
     let crosswalk_json = serde_json::to_vec_pretty(&profile.technical_crosswalk)?;
-    let artifacts = verified_dossier_evidence(dossier, evidence_store)?;
-
     let mut archive = ZipWriter::new(writer);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     for (name, bytes) in [
@@ -106,7 +112,7 @@ pub fn write_eaa_dossier_archive<W: Write + Seek>(
     }
     for (artifact_id, reference) in artifacts {
         // Read one artifact at a time so peak memory does not grow with the archive.
-        let bytes = evidence_store.read_hashed_reference(reference)?;
+        let bytes = evidence_store.read_hashed_reference(&reference)?;
         archive.start_file(format!("evidence/{artifact_id}"), options)?;
         archive.write_all(&bytes)?;
     }
@@ -117,10 +123,10 @@ pub fn write_eaa_dossier_archive<W: Write + Seek>(
     Ok(writer)
 }
 
-fn verified_dossier_evidence<'a>(
-    dossier: &'a EaaDossier,
+fn verified_dossier_evidence(
+    dossier: &EaaDossier,
     evidence_store: &EvidenceStore,
-) -> Result<BTreeMap<String, &'a str>, EaaDossierArchiveError> {
+) -> Result<BTreeMap<String, String>, EaaDossierArchiveError> {
     let mut artifacts = BTreeMap::new();
     for reference in dossier_evidence(dossier) {
         let artifact_id = reference
@@ -128,19 +134,19 @@ fn verified_dossier_evidence<'a>(
             .nth(2)
             .filter(|name| !name.is_empty() && !name.contains('/') && !name.contains('\\'))
             .ok_or(EaaDossierArchiveError::InvalidEvidenceName)?;
-        drop(evidence_store.read_hashed_reference(reference)?);
+        drop(evidence_store.read_hashed_reference(&reference)?);
         artifacts.entry(artifact_id.to_owned()).or_insert(reference);
     }
     Ok(artifacts)
 }
 
-fn dossier_evidence(dossier: &EaaDossier) -> Vec<&str> {
+fn dossier_evidence(dossier: &EaaDossier) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(ref review) = dossier.applicability_review {
-        out.extend(review.evidence.iter().map(String::as_str));
+        out.extend(review.evidence.iter().cloned());
     }
     for information in &dossier.public_information {
-        out.extend(information.evidence.iter().map(String::as_str));
+        out.extend(information.evidence.iter().cloned());
     }
     for information in &dossier.annex_v_information {
         for part in information.source.split("; ") {
@@ -149,33 +155,40 @@ fn dossier_evidence(dossier: &EaaDossier) -> Vec<&str> {
                 .or_else(|| part.strip_prefix("probe="))
             {
                 if reference.starts_with("sha256:") {
-                    out.push(reference);
+                    out.push(reference.to_owned());
                 }
             }
         }
     }
     for document in &dossier.document_observations {
-        out.push(document.source_page_evidence.as_str());
+        out.push(document.source_page_evidence.clone());
         if let Some(ref ev) = document.document_evidence {
-            out.push(ev.as_str());
+            out.push(ev.clone());
         }
         if let Some(ref ev) = document.probe_evidence {
-            out.push(ev.as_str());
+            out.push(ev.clone());
         }
     }
     for record in &dossier.requirements {
         if let Some(ref applicability) = record.applicability {
-            out.extend(applicability.evidence.iter().map(String::as_str));
+            out.extend(applicability.evidence.iter().cloned());
         }
         if let Some(ref measurement) = record.measurement {
-            out.extend(measurement.evidence.iter().map(String::as_str));
+            out.extend(measurement.evidence.iter().cloned());
         }
         if let Some(ref exception) = record.exception {
-            out.extend(exception.evidence.iter().map(String::as_str));
+            out.extend(exception.evidence.iter().cloned());
         }
     }
     for artifact in &dossier.artifact_inventory.artifacts {
-        out.extend(artifact.evidence.iter().map(String::as_str));
+        out.extend(artifact.evidence.iter().cloned());
+    }
+    for observation in &dossier.native_mobile_observations {
+        out.extend(
+            observation
+                .evidence_refs()
+                .map(|reference| reference.hashed_reference()),
+        );
     }
     out
 }
@@ -193,6 +206,43 @@ pub fn assemble_eaa_dossier<I>(
 where
     I: IntoIterator<Item = (QualifiedId, EaaRequirementObservation)>,
 {
+    let mut supplied_observations = BTreeMap::new();
+    for (id, observation) in observations {
+        if supplied_observations
+            .insert(id.clone(), observation)
+            .is_some()
+        {
+            return Err(EaaReviewReadinessError::DuplicateRequirement(id));
+        }
+    }
+    let mut observations = supplied_observations;
+    for native in &context.native_mobile_observations {
+        native.validate().map_err(|error| {
+            EaaReviewReadinessError::InvalidNativeObservation(error.to_string())
+        })?;
+        let evidence = native
+            .evidence_refs()
+            .map(|reference| reference.hashed_reference())
+            .collect::<Vec<_>>();
+        for requirement_id in &native.requirement_ids {
+            let id = QualifiedId::from_str(requirement_id).map_err(|_| {
+                EaaReviewReadinessError::InvalidNativeRequirement(requirement_id.clone())
+            })?;
+            let entry = observations.entry(id).or_default();
+            entry.outcome = Some(rgaa_core::EaaTechnicalOutcome::RequiresReview);
+            entry
+                .mapping_references
+                .extend(native.mapping_references.iter().cloned());
+            entry.evidence.extend(evidence.iter().cloned());
+            entry.technical_details.push(format!(
+                "Native {:?} observation for {} {} remains human review only ({:?}).",
+                native.platform, native.app_id, native.app_version, native.support
+            ));
+            entry
+                .technical_details
+                .extend(native.limitations.iter().cloned());
+        }
+    }
     let observations: Vec<_> = observations.into_iter().collect();
     let readiness = aggregate_eaa_review_readiness(
         profile,
@@ -268,6 +318,7 @@ where
         public_information: context.public_information,
         document_observations: context.document_observations,
         artifact_inventory: context.artifact_inventory,
+        native_mobile_observations: context.native_mobile_observations,
         retention_policies: context.retention_policies,
     };
 
@@ -327,6 +378,7 @@ mod tests {
             public_information: vec![],
             document_observations: vec![],
             artifact_inventory: EaaArtifactInventory::default(),
+            native_mobile_observations: vec![],
             sampled_pages: vec![],
             retention_policies: vec![],
         }
@@ -402,6 +454,7 @@ mod tests {
             ],
             document_observations: vec![],
             artifact_inventory: EaaArtifactInventory::default(),
+            native_mobile_observations: vec![],
             retention_policies: [
                 (
                     EaaRetentionCategory::PublicServiceInformation,
@@ -518,9 +571,9 @@ mod tests {
             });
 
         let references: Vec<_> = dossier_evidence(&dossier).into_iter().collect();
-        assert!(references.contains(&page.as_str()));
-        assert!(references.contains(&probe.as_str()));
-        assert!(references.contains(&artifact_evidence.as_str()));
+        assert!(references.contains(&page));
+        assert!(references.contains(&probe));
+        assert!(references.contains(&artifact_evidence));
     }
 
     #[test]
@@ -568,6 +621,71 @@ mod tests {
             .requirements
             .iter()
             .any(|item| item.measurement.is_none()));
+    }
+
+    #[test]
+    fn native_observation_reaches_dossier_and_human_review_gate() {
+        let profile = EaaProfile::embedded().expect("profil embarqué valide");
+        let requirement_id = profile.requirement[0].id.to_string();
+        for support in [
+            rgaa_core::NativeMobileSupport::Unsupported,
+            rgaa_core::NativeMobileSupport::Collected,
+        ] {
+            let mut native = rgaa_core::NativeMobileAdapter::collect(
+                &rgaa_core::NativeMobileCollectionRequest {
+                    platform: rgaa_core::NativeMobilePlatform::Android,
+                    app_id: "com.example.shop".into(),
+                    app_version: "fixture".into(),
+                    os_version: "14".into(),
+                    locale: "fr-FR".into(),
+                    assistive_configuration: vec!["talkback:enabled".into()],
+                    journey_id: "native-review".into(),
+                    journey_state: rgaa_core::NativeJourneyState::Errors,
+                    authenticated: false,
+                    mandate_id: None,
+                    synthetic_data: false,
+                },
+            )
+            .expect("adapter returns explicit review status");
+            native.support = support;
+            if support == rgaa_core::NativeMobileSupport::Collected {
+                native.capability.collector = Some("fixture-real-device".into());
+                native.capability.real_device_collection = true;
+            }
+            native.requirement_ids = vec![requirement_id.clone()];
+            native.mapping_references = vec!["native:fixture".into()];
+
+            let assembly = assemble_eaa_dossier(
+                &profile,
+                EaaDossierContext {
+                    native_mobile_observations: vec![native],
+                    ..context()
+                },
+                Some(review(EaaApplicabilityStatus::ToEstablish)),
+                std::iter::empty(),
+            )
+            .expect("native observation maps to the profile");
+
+            assert_eq!(assembly.dossier.native_mobile_observations.len(), 1);
+            let record = assembly
+                .dossier
+                .requirements
+                .iter()
+                .find(|record| record.requirement_id == requirement_id)
+                .expect("native requirement reaches dossier");
+            assert_eq!(
+                record
+                    .measurement
+                    .as_ref()
+                    .map(|measurement| measurement.outcome),
+                Some(EaaTechnicalOutcome::RequiresReview)
+            );
+            assert!(record
+                .mapping_references
+                .iter()
+                .any(|reference| reference == "native:fixture"));
+            assert!(!assembly.readiness.ready_for_human_review);
+        }
     }
 
     #[test]

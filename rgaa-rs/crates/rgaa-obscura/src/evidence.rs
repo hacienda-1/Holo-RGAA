@@ -258,6 +258,23 @@ impl EvidenceStore {
     }
 }
 
+/// Validate native observation evidence against the private local store.
+///
+/// The observation's status and hash spelling are not trusted: every referenced filename is
+/// resolved through [`EvidenceStore::read_hashed_reference`] and its bytes are re-hashed.
+pub fn verify_native_mobile_observation(
+    observation: &rgaa_core::NativeMobileObservation,
+    store: &EvidenceStore,
+) -> Result<(), ObscuraError> {
+    observation
+        .validate()
+        .map_err(|error| ObscuraError::Evidence(error.to_string()))?;
+    for evidence in observation.evidence_refs() {
+        store.read_hashed_reference(&evidence.hashed_reference())?;
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn effective_uid() -> u32 {
     // SAFETY: geteuid has no arguments or memory safety preconditions.
@@ -417,6 +434,53 @@ mod tests {
             .unwrap();
 
         assert_eq!(store.read_verified(&repaired).unwrap(), bytes);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn native_observation_evidence_must_exist_locally_and_match_its_digest() {
+        let root = temp_store("native");
+        let store = EvidenceStore::new(&root);
+        let reference = store
+            .write(EvidenceArtifact::new("tree", b"native tree".to_vec()))
+            .unwrap();
+        let artifact_id = PathBuf::from(&reference.path)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let mut observation = rgaa_core::NativeMobileObservation {
+            schema_version: rgaa_core::NATIVE_MOBILE_OBSERVATION_SCHEMA_VERSION,
+            capability: rgaa_core::NativeMobileAdapter::capability(
+                rgaa_core::NativeMobilePlatform::Android,
+            ),
+            support: rgaa_core::NativeMobileSupport::RequiresReview,
+            platform: rgaa_core::NativeMobilePlatform::Android,
+            app_id: "com.example.shop".into(),
+            app_version: "test".into(),
+            os_version: "14".into(),
+            locale: "fr-FR".into(),
+            assistive_configuration: vec![],
+            journey_id: "native".into(),
+            journey_state: rgaa_core::NativeJourneyState::Startup,
+            screens: vec![],
+            events: vec![],
+            evidence: vec![rgaa_core::NativeEvidenceRef {
+                kind: "tree".into(),
+                sha256: reference.sha256,
+                artifact_id,
+            }],
+            requirement_ids: vec![],
+            mapping_references: vec![],
+            limitations: vec![],
+        };
+        verify_native_mobile_observation(&observation, &store).unwrap();
+        observation.support = rgaa_core::NativeMobileSupport::Collected;
+        observation.capability.collector = Some("fixture-real-device".into());
+        observation.capability.real_device_collection = true;
+        verify_native_mobile_observation(&observation, &store).unwrap();
+        observation.evidence[0].sha256 = "sha256:fake".into();
+        assert!(verify_native_mobile_observation(&observation, &store).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -166,6 +166,7 @@ fn dossier_from_corpus(profile: &EaaProfile, corpus: &Value) -> EaaDossier {
         ],
         document_observations: vec![],
         artifact_inventory,
+        native_mobile_observations: vec![],
         retention_policies: vec![
             EaaRetentionPolicy {
                 category: EaaRetentionCategory::PublicServiceInformation,

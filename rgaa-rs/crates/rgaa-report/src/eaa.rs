@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use rgaa_core::eaa_approbation::{ConclusionProposee, JURIDICTION_V1, MENTION_NON_OPPOSABLE};
 use rgaa_core::{
     EaaApplicabilityStatus, EaaCoverageStatus, EaaProfile, EaaRequirementClassification,
-    EaaTechnicalOutcome,
+    EaaTechnicalOutcome, NativeMobileObservation,
 };
 
 /// Service-level EAA data for a technical report without a legal conclusion.
@@ -41,6 +41,9 @@ pub struct EaaDossier {
     /// Versioned inventory of documents, products and other service artifacts.
     #[serde(default)]
     pub artifact_inventory: EaaArtifactInventory,
+    /// Native Android/iOS observations retained for human review and archive traceability.
+    #[serde(default)]
+    pub native_mobile_observations: Vec<NativeMobileObservation>,
     /// Retention rules by information type, separate from measurement outcomes.
     pub retention_policies: Vec<EaaRetentionPolicy>,
     /// Generated proposal, never opposable; the gate rejects a hand-edited one.
@@ -166,7 +169,10 @@ impl Default for EaaArtifactInventory {
 #[serde(rename_all = "snake_case")]
 pub enum EaaArtifactKind {
     WebPage,
+    Browser,
     WebView,
+    NativeApp,
+    VendorSdk,
     DigitalDocument,
     Software,
     IctProduct,
@@ -400,6 +406,13 @@ impl EaaReadinessGate {
                 issues.push(EaaReadinessIssue(format!(
                     "artifact {} is not ready: {:?}",
                     artifact.id, artifact.status
+                )));
+            }
+        }
+        for observation in &dossier.native_mobile_observations {
+            if let Err(error) = observation.validate() {
+                issues.push(EaaReadinessIssue(format!(
+                    "native mobile observation invalid: {error}"
                 )));
             }
         }
@@ -1399,7 +1412,10 @@ fn coverage_label(status: EaaCoverageStatus) -> &'static str {
 fn artifact_kind_label(kind: EaaArtifactKind) -> &'static str {
     match kind {
         EaaArtifactKind::WebPage => "page web",
+        EaaArtifactKind::Browser => "navigateur",
         EaaArtifactKind::WebView => "WebView",
+        EaaArtifactKind::NativeApp => "application native",
+        EaaArtifactKind::VendorSdk => "SDK fournisseur",
         EaaArtifactKind::DigitalDocument => "document numérique",
         EaaArtifactKind::Software => "logiciel",
         EaaArtifactKind::IctProduct => "produit TIC",
@@ -1523,6 +1539,7 @@ mod tests {
             ],
             document_observations: vec![],
             artifact_inventory: EaaArtifactInventory::default(),
+            native_mobile_observations: vec![],
             retention_policies: vec![
                 EaaRetentionPolicy {
                     category: EaaRetentionCategory::PublicServiceInformation,

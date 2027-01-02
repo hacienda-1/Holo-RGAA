@@ -52,6 +52,8 @@ pub enum EaaServiceDossierError {
     ServiceInfo(#[from] crate::eaa_service_info::EaaServiceInfoError),
     #[error("an evidence store is required to capture PDFs from sampled pages")]
     EvidenceStoreRequired,
+    #[error("native mobile evidence could not be verified: {0}")]
+    NativeEvidence(#[from] rgaa_obscura::ObscuraError),
     #[error("conflicting applicability reviews for requirement {0}")]
     ConflictingApplicabilityReview(QualifiedId),
 }
@@ -104,6 +106,7 @@ pub async fn execute_eaa_service_dossier<E: GuidedExecutor>(
     if journeys.is_empty() {
         return Err(EaaServiceDossierError::NoJourney);
     }
+    verify_native_observations(&context, evidence_store)?;
     capture_sampled_page_documents(&mut context, evidence_store).await?;
 
     let mut observations: BTreeMap<QualifiedId, EaaRequirementObservation> = BTreeMap::new();
@@ -142,6 +145,7 @@ pub async fn execute_eaa_service_dossier_with_bridge(
     if journeys.is_empty() {
         return Err(EaaServiceDossierError::NoJourney);
     }
+    verify_native_observations(&context, Some(evidence_store))?;
     capture_sampled_page_documents(&mut context, Some(evidence_store)).await?;
 
     let mut observations: BTreeMap<QualifiedId, EaaRequirementObservation> = BTreeMap::new();
@@ -165,6 +169,25 @@ pub async fn execute_eaa_service_dossier_with_bridge(
         service_review,
         observations,
     )?)
+}
+
+fn verify_native_observations(
+    context: &EaaDossierContext,
+    evidence_store: Option<&EvidenceStore>,
+) -> Result<(), EaaServiceDossierError> {
+    for observation in &context.native_mobile_observations {
+        if observation.evidence_refs().next().is_some() {
+            let store = evidence_store.ok_or(EaaServiceDossierError::EvidenceStoreRequired)?;
+            rgaa_obscura::verify_native_mobile_observation(observation, store)?;
+        } else {
+            observation.validate().map_err(|error| {
+                EaaServiceDossierError::Dossier(EaaReviewReadinessError::InvalidNativeObservation(
+                    error.to_string(),
+                ))
+            })?;
+        }
+    }
+    Ok(())
 }
 
 async fn append_journey_documents(
@@ -611,6 +634,7 @@ mod tests {
             public_information: vec![],
             document_observations: vec![],
             artifact_inventory: EaaArtifactInventory::default(),
+            native_mobile_observations: vec![],
             sampled_pages: vec![],
             retention_policies: vec![],
         }
