@@ -60,6 +60,14 @@ pub struct Paquet {
     pub accessibilite_ok: bool,
 }
 
+/// Paquet enrichi du rapport PDF natif et balisé.
+#[cfg(feature = "pdf-native")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaquetAvecPdf {
+    pub paquet: Paquet,
+    pub rapport_pdf: Vec<u8>,
+}
+
 impl Paquet {
     /// Contenu du fichier `nom`, s'il fait partie du paquet.
     #[must_use]
@@ -305,6 +313,57 @@ pub fn assembler(entree: &EntreePaquet) -> Result<Paquet, ReportError> {
     Ok(Paquet {
         fichiers: livrables,
         accessibilite_ok: controle.ok(),
+    })
+}
+
+/// Assemble le paquet et ajoute un rapport PDF/UA natif dont l'empreinte figure dans l'index.
+///
+/// # Errors
+///
+/// Retourne une erreur si le rendu PDF ou l'index JSON échoue.
+#[cfg(feature = "pdf-native")]
+pub fn assembler_avec_pdf(entree: &EntreePaquet) -> Result<PaquetAvecPdf, ReportError> {
+    let rapport_pdf = crate::render_report_pdf(entree.bundle, None)?;
+    let empreinte_pdf = sha256_hex(&rapport_pdf);
+    let mut paquet = assembler(entree)?;
+    let checklist = paquet
+        .fichiers
+        .iter_mut()
+        .find(|fichier| fichier.nom == "checklist-publication.md")
+        .expect("la checklist fait partie du paquet");
+    let insertion = "\n## Avant dépôt\n";
+    let ligne_pdf = format!("| rapport.pdf | `{empreinte_pdf}` |\n");
+    let Some(position) = checklist.contenu.find(insertion) else {
+        return Err(ReportError::execution(
+            "section Avant dépôt absente de la checklist".to_string(),
+        ));
+    };
+    checklist.contenu.insert_str(position, &ligne_pdf);
+
+    let empreinte_checklist = sha256_hex(checklist.contenu.as_bytes());
+    let index = paquet
+        .fichiers
+        .iter_mut()
+        .find(|fichier| fichier.nom == "index.json")
+        .expect("l'index fait partie du paquet");
+    let mut document: Value = serde_json::from_str(&index.contenu)
+        .map_err(|erreur| ReportError::execution(erreur.to_string()))?;
+    let livrables = document["livrables"]
+        .as_array_mut()
+        .ok_or_else(|| ReportError::execution("index sans liste de livrables".to_string()))?;
+    if let Some(livrable) = livrables
+        .iter_mut()
+        .find(|livrable| livrable["nom"] == "checklist-publication.md")
+    {
+        livrable["sha256"] = json!(empreinte_checklist);
+    }
+    livrables.push(json!({ "nom": "rapport.pdf", "sha256": empreinte_pdf }));
+    index.contenu = serde_json::to_string_pretty(&document)
+        .map_err(|erreur| ReportError::execution(erreur.to_string()))?;
+
+    Ok(PaquetAvecPdf {
+        paquet,
+        rapport_pdf,
     })
 }
 
@@ -597,5 +656,45 @@ mod tests {
         assert_eq!(index["declaration"]["produite"], false);
         assert_eq!(index["non_verifies"].as_array().map(Vec::len), Some(1));
         assert_eq!(index["non_verifies"][0]["statut"], "needs_review");
+    }
+
+    #[cfg(feature = "pdf-native")]
+    #[test]
+    fn le_pdf_natif_est_livre_et_empreinte_dans_index_et_checklist() {
+        let export = assembler_avec_pdf(&EntreePaquet {
+            bundle: &bundle_complet(),
+            pack: &pack(),
+            service: "Service test",
+            organisme: "Organisme test",
+            technologies: &[],
+            schema_pluriannuel_url: None,
+            plan_action_url: None,
+            brand: None,
+            genere_le: "2026-12-31T10:00:00Z",
+        })
+        .expect("PDF/UA valide");
+        let empreinte = sha256_hex(&export.rapport_pdf);
+        assert!(export.rapport_pdf.starts_with(b"%PDF-"));
+        let livrables = index(&export.paquet)["livrables"].clone();
+        assert!(livrables
+            .as_array()
+            .expect("livrables")
+            .iter()
+            .any(|fichier| fichier["nom"] == "rapport.pdf" && fichier["sha256"] == empreinte));
+        let checklist = export
+            .paquet
+            .fichier("checklist-publication.md")
+            .expect("checklist");
+        assert!(livrables
+            .as_array()
+            .expect("livrables")
+            .iter()
+            .any(|fichier| fichier["nom"] == "checklist-publication.md"
+                && fichier["sha256"] == sha256_hex(checklist.as_bytes())));
+        assert!(export
+            .paquet
+            .fichier("checklist-publication.md")
+            .expect("checklist")
+            .contains(&format!("| rapport.pdf | `{empreinte}` |")));
     }
 }

@@ -69,6 +69,8 @@ pub use methode::lignes_methode;
 pub use packs::{mention_fr, pack, PackPays, Pays};
 pub use paquet::{assembler as assembler_paquet, EntreePaquet, Paquet};
 #[cfg(feature = "pdf-native")]
+pub use paquet::{assembler_avec_pdf as assembler_paquet_avec_pdf, PaquetAvecPdf};
+#[cfg(feature = "pdf-native")]
 pub use report::render_report_pdf;
 pub use report::{render, render_with_brand};
 pub use sources::{format_citation, sourced_criteria, sources_line};
