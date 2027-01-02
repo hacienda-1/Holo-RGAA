@@ -410,7 +410,7 @@ impl EaaReadinessGate {
             }
         }
         for attestation in &dossier.provider_attestations {
-            if let Err(error) = attestation.validate() {
+            if let Err(error) = attestation.validate_at(&dossier.assessed_at) {
                 issues.push(EaaReadinessIssue(format!(
                     "provider attestation invalid: {error}"
                 )));
@@ -1968,6 +1968,29 @@ mod tests {
         assert!(!errors.iter().any(|issue| issue
             .0
             .contains("artifact public-pdf applicability unreviewed")));
+    }
+
+    #[test]
+    fn readiness_gate_rejects_provider_attestation_outside_its_validity_period() {
+        let profile = profile_with_complete_mapping_fields();
+        let mut dossier = dossier(&profile);
+        dossier.provider_attestations.push(EaaProviderAttestation {
+            provider: "synthetic-psp".into(),
+            version: "2026.1".into(),
+            report_reference: "https://psp.test/accessibility-report".into(),
+            provenance: "operator upload".into(),
+            valid_from: "2026-01-01".into(),
+            valid_until: Some("2026-12-09".into()),
+            reviewed_by: "reviewer".into(),
+            reviewed_at: "2026-12-10".into(),
+            evidence: vec![format!("sha256:{}:{}.bin", "a".repeat(64), "a".repeat(64))],
+            limitations: vec!["synthetic fixture".into()],
+        });
+
+        let errors = EaaReadinessGate::check(&profile, &dossier).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|issue| issue.0.contains("not valid at the assessment date")));
     }
 
     #[test]

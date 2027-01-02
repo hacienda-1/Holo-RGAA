@@ -1,6 +1,6 @@
 //! Typed responsibility and provider evidence records for EAA journeys.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -140,6 +140,8 @@ pub enum EaaProviderAttestationError {
     InvalidDate(&'static str),
     #[error("provider attestation validity period is inverted")]
     InvalidValidityPeriod,
+    #[error("provider attestation is not valid at the assessment date")]
+    InvalidAtAssessment,
 }
 
 impl EaaProviderAttestation {
@@ -190,6 +192,35 @@ impl EaaProviderAttestation {
         }
         Ok(())
     }
+
+    /// Validate that this attestation covers the dossier assessment date.
+    ///
+    /// # Errors
+    /// Returns an error when `assessed_at` is invalid or outside the attestation validity period,
+    /// or when the attestation metadata itself is invalid.
+    pub fn validate_at(&self, assessed_at: &str) -> Result<(), EaaProviderAttestationError> {
+        self.validate()?;
+        let assessed_at = parse_attestation_date(assessed_at, "assessed_at")?;
+        let valid_from = parse_attestation_date(&self.valid_from, "valid_from")?;
+        let valid_until = self
+            .valid_until
+            .as_deref()
+            .map(|date| parse_attestation_date(date, "valid_until"))
+            .transpose()?;
+        if assessed_at < valid_from || valid_until.is_some_and(|date| assessed_at > date) {
+            return Err(EaaProviderAttestationError::InvalidAtAssessment);
+        }
+        Ok(())
+    }
+}
+
+fn parse_attestation_date(
+    value: &str,
+    field: &'static str,
+) -> Result<NaiveDate, EaaProviderAttestationError> {
+    NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .or_else(|_| DateTime::parse_from_rfc3339(value).map(|date| date.date_naive()))
+        .map_err(|_| EaaProviderAttestationError::InvalidDate(field))
 }
 
 fn is_hashed_evidence_reference(reference: &str) -> bool {
@@ -243,6 +274,19 @@ mod tests {
         );
         attestation.evidence = vec![format!("sha256:{}:{}.bin", "a".repeat(64), "a".repeat(64))];
         assert!(attestation.validate().is_ok());
+        assert!(attestation.validate_at("2026-12-10T12:00:00Z").is_ok());
+        assert_eq!(
+            attestation.validate_at("2025-12-31"),
+            Err(EaaProviderAttestationError::InvalidAtAssessment)
+        );
+        assert_eq!(
+            attestation.validate_at("2027-01-01"),
+            Err(EaaProviderAttestationError::InvalidAtAssessment)
+        );
+        assert_eq!(
+            attestation.validate_at("not-a-date"),
+            Err(EaaProviderAttestationError::InvalidDate("assessed_at"))
+        );
         attestation.evidence = vec!["sha256:x:report.bin".into()];
         assert_eq!(
             attestation.validate(),
