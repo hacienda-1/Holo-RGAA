@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use rgaa_api::batch::{
-    all_urls_allowed, BatchRecord, BatchState, CreateBatchRequest, CreateBatchResponse, UrlState,
-    BATCH_RUNNER_LEASE,
+    all_urls_allowed, deliver_completion_webhook, is_public_webhook_url, BatchRecord, BatchState,
+    BatchWebhook, CreateBatchRequest, CreateBatchResponse, UrlState, BATCH_RUNNER_LEASE,
 };
 use rgaa_api::campaign::{
     CampaignConfig, ExcludedPage, SamplingDeclaration, CAMPAIGN_CONTRACT_VERSION,
@@ -35,7 +35,8 @@ use crate::tools::analyze::CrawlConfigInput;
 /// peut pas prendre la campagne pour orpheline.
 const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(30);
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+// Pas de `Serialize` : l'entrée porte le secret du webhook, elle ne doit jamais être réécrite.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct BatchRunInput {
     /// Pages à auditer (1 à 1000, sans doublon). Une seule invocation pour toute la campagne.
     pub urls: Vec<String>,
@@ -53,6 +54,25 @@ pub struct BatchRunInput {
     /// Pages volontairement hors périmètre, avec leur raison. Jamais auditées.
     #[serde(default)]
     pub excluded_pages: Vec<ExcludedPage>,
+    /// Webhook de fin de campagne, pour cette campagne seulement : POST signé (HMAC-SHA256, en-tête `x-rgaa-signature`) une fois le lot réglé. Absent = aucun envoi.
+    #[serde(default)]
+    pub webhook: Option<BatchWebhookInput>,
+}
+
+// `Debug` masque tout : l'URL porte souvent un jeton.
+/// Cible et clé de signature du webhook de la campagne.
+#[derive(Clone, Deserialize, JsonSchema)]
+pub struct BatchWebhookInput {
+    /// URL `https://` publique, sans identifiants (2048 octets au plus).
+    pub url: String,
+    /// Secret de signature, 1 à 256 octets. Jamais renvoyé ni journalisé ; effacé après l'envoi.
+    pub secret: String,
+}
+
+impl std::fmt::Debug for BatchWebhookInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BatchWebhookInput(<redacted>)")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -85,9 +105,22 @@ impl BatchRunInput {
             urls: self.urls,
             sampling: self.sampling,
             excluded_pages: self.excluded_pages,
-            webhook: None,
+            webhook: self.webhook.map(|hook| BatchWebhook {
+                url: hook.url,
+                secret: hook.secret,
+            }),
         };
         request.validate().map_err(McpFailure::invalid)?;
+        if request
+            .webhook
+            .as_ref()
+            .is_some_and(|hook| !is_public_webhook_url(&hook.url))
+        {
+            // Même message que `POST /v1/batches` : il ne répète jamais l'URL.
+            return Err(McpFailure::invalid(
+                "webhook url must be a public https url",
+            ));
+        }
         if !all_urls_allowed(&request.urls).await {
             return Err(McpFailure::policy("url is not an allowed audit target"));
         }
@@ -112,6 +145,7 @@ pub(crate) async fn launch(
     let config = request.config.unwrap_or_default();
     let mut record = BatchRecord::new(Uuid::new_v4().to_string(), request.urls, config, now);
     record.compte_id = request.compte_id;
+    record.webhook = request.webhook;
     record.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
     record.campaign = CampaignConfig {
         contract_version: CAMPAIGN_CONTRACT_VERSION,
@@ -221,9 +255,29 @@ async fn run(
     record.runner_lease_until = None;
     for attempt in 1..=3u64 {
         match persist(storage.as_ref(), &record).await {
-            Ok(()) => return,
+            Ok(()) => return notify_completed(storage.as_ref(), record).await,
             Err(e) => {
                 tracing::warn!(batch_id = %record.batch_id, attempt, error = %e, "failed to settle batch");
+                tokio::time::sleep(std::time::Duration::from_millis(100 * attempt)).await;
+            }
+        }
+    }
+}
+
+/// Envoie le webhook du lot réglé, s'il en a un, puis efface son secret du stockage :
+/// une seule tentative de livraison (3 essais), le secret n'a plus d'usage ensuite.
+async fn notify_completed(storage: &dyn AuditStorageService, mut record: BatchRecord) {
+    let Some(hook) = record.webhook.take() else {
+        return;
+    };
+    if let Err(error) = deliver_completion_webhook(&record, &hook).await {
+        tracing::warn!(batch_id = %record.batch_id, %error, "batch completion webhook not delivered");
+    }
+    for attempt in 1..=3u64 {
+        match persist(storage, &record).await {
+            Ok(()) => return,
+            Err(e) => {
+                tracing::warn!(batch_id = %record.batch_id, attempt, error = %e, "batch webhook secret not erased");
                 tokio::time::sleep(std::time::Duration::from_millis(100 * attempt)).await;
             }
         }
@@ -248,8 +302,7 @@ pub(crate) async fn load(
         .await
         .map_err(McpFailure::execution)?
         .ok_or_else(unknown)?;
-    let mut record: BatchRecord = serde_json::from_str(&json)
-        .map_err(|e| McpFailure::execution(format!("stored batch is unreadable: {e}")))?;
+    let mut record = parse_record(&json)?;
     if record.compte_id != scope {
         return Err(unknown());
     }
@@ -257,16 +310,140 @@ pub(crate) async fn load(
     if record.is_expired(now) {
         return Err(unknown());
     }
-    if record.state == BatchState::Running && record.runner_lease_until.is_none_or(|l| l <= now) {
+    if is_orphaned(&record, now) {
+        // Le coureur a pu régler le lot pendant la lecture (pause du processus) :
+        // relire juste avant d'écrire, sinon ce cliché périmé écraserait `Completed`.
+        let fresh = storage
+            .get_batch(&input.batch_id)
+            .await
+            .map_err(McpFailure::execution)?
+            .ok_or_else(unknown)?;
+        let fresh = parse_record(&fresh)?;
+        if !is_orphaned(&fresh, now) {
+            return Ok(fresh);
+        }
+        record = fresh;
         record.fail_pending_as(
             "batch interrupted: the server running it stopped before it finished; \
              resubmit the URLs that were not audited",
             BatchState::Failed,
         );
         record.runner_lease_until = None;
+        // Aucun coureur ne livrera ce webhook : ne jamais le rendre au stockage.
+        record.webhook = None;
         if let Err(e) = persist(storage, &record).await {
             tracing::warn!(batch_id = %record.batch_id, error = %e, "could not persist the interrupted batch");
         }
     }
     Ok(record)
+}
+
+fn parse_record(json: &str) -> Result<BatchRecord, McpFailure> {
+    serde_json::from_str(json)
+        .map_err(|e| McpFailure::execution(format!("stored batch is unreadable: {e}")))
+}
+
+/// « En cours » sans bail vivant : le coureur a disparu.
+fn is_orphaned(record: &BatchRecord, now: chrono::DateTime<Utc>) -> bool {
+    record.state == BatchState::Running && record.runner_lease_until.is_none_or(|l| l <= now)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// Stockage d'un seul lot : `reads` est rendu dans l'ordre, puis le dernier se répète.
+    struct Scripted {
+        reads: Mutex<Vec<String>>,
+        writes: Mutex<Vec<String>>,
+    }
+
+    type Fut<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
+
+    impl AuditStorageService for Scripted {
+        fn save_audit<'a>(&'a self, _: &'a AuditResult) -> Fut<'a, ()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn get_audit(&self, _: &str) -> Fut<'_, Option<AuditResult>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn list_audits(&self, _: usize, _: usize) -> Fut<'_, Vec<rgaa_local_store::AuditSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn save_batch<'a>(&'a self, _: &'a str, record: String, _: i64) -> Fut<'a, ()> {
+            self.writes.lock().expect("writes").push(record);
+            Box::pin(async { Ok(()) })
+        }
+        fn get_batch<'a>(&'a self, _: &'a str) -> Fut<'a, Option<String>> {
+            let mut reads = self.reads.lock().expect("reads");
+            let next = if reads.len() > 1 {
+                reads.remove(0)
+            } else {
+                reads[0].clone()
+            };
+            Box::pin(async { Ok(Some(next)) })
+        }
+    }
+
+    fn record(state: BatchState, lease: Option<chrono::Duration>) -> String {
+        let now = Utc::now();
+        let mut record = BatchRecord::new(
+            "b".into(),
+            vec!["https://93.184.216.34/a".into()],
+            CrawlConfig::default(),
+            now,
+        );
+        record.state = state;
+        record.runner_lease_until = lease.map(|l| now + l);
+        record.webhook = Some(BatchWebhook {
+            url: "https://93.184.216.34/h".into(),
+            secret: "s3cr3t".into(),
+        });
+        serde_json::to_string(&record).expect("json")
+    }
+
+    fn input() -> BatchRefInput {
+        BatchRefInput {
+            batch_id: "b".into(),
+            compte_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_snapshot_never_stores_the_webhook_secret() {
+        let stale = record(BatchState::Running, Some(chrono::Duration::seconds(-1)));
+        let storage = Scripted {
+            reads: Mutex::new(vec![stale]),
+            writes: Mutex::default(),
+        };
+        let loaded = load(&storage, &input()).await.expect("load");
+        assert_eq!(loaded.state, BatchState::Failed);
+        let writes = storage.writes.lock().expect("writes");
+        assert_eq!(writes.len(), 1);
+        assert!(
+            !writes[0].contains("s3cr3t"),
+            "secret stored: {}",
+            writes[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_batch_settled_during_the_read_is_not_overwritten_as_interrupted() {
+        let stale = record(BatchState::Running, Some(chrono::Duration::seconds(-1)));
+        let mut settled: BatchRecord = serde_json::from_str(&stale).expect("parse");
+        settled.state = BatchState::Completed;
+        settled.runner_lease_until = None;
+        settled.webhook = None;
+        let storage = Scripted {
+            reads: Mutex::new(vec![stale, serde_json::to_string(&settled).expect("json")]),
+            writes: Mutex::default(),
+        };
+        let loaded = load(&storage, &input()).await.expect("load");
+        assert_eq!(loaded.state, BatchState::Completed);
+        assert!(storage.writes.lock().expect("writes").is_empty());
+    }
 }

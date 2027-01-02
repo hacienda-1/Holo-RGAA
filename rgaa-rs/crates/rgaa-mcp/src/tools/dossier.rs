@@ -84,7 +84,7 @@ pub struct DossierRefInput {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct DossierEtapeInput {
     pub dossier_id: String,
-    /// Une valeur de l’énumération `EtapeDossier` sérialisée en snake_case.
+    /// Une valeur de l’énumération `EtapeDossier` en snake_case : cadrage, pieces_et_perimetre, echantillon, collecte_automatique, tests_guides, revue_humaine, remediation, re_audit, revue_finale, export, publication.
     pub etape: String,
 }
 
@@ -154,7 +154,11 @@ pub fn changer_etape(input: DossierEtapeInput) -> LocalStoreOp {
             .into_iter()
             .find(|etape| etape.as_str() == input.etape)
             .ok_or_else(|| {
-                StorageError::InvalidDossier(format!("étape inconnue : {}", input.etape))
+                let valeurs = EtapeDossier::ALL.map(EtapeDossier::as_str).join(", ");
+                StorageError::InvalidDossier(format!(
+                    "étape inconnue : {} (valeurs acceptées : {valeurs})",
+                    input.etape
+                ))
             })?;
         Ok(serde_json::to_value(store.set_etape(
             &input.dossier_id,
@@ -162,6 +166,26 @@ pub fn changer_etape(input: DossierEtapeInput) -> LocalStoreOp {
             None,
             None,
         )?)?)
+    })
+}
+
+/// Les pièces fournies au dossier (toutes les versions, sans leur contenu). Aucune n'est comptée
+/// comme vérifiée sans analyse : `nombre_verifiees` le rend lisible.
+pub fn lister_pieces(input: DossierRefInput) -> LocalStoreOp {
+    Box::new(move |store| {
+        if store.get_dossier(&input.dossier_id)?.is_none() {
+            return Err(StorageError::NotFound(input.dossier_id));
+        }
+        let pieces = store.list_pieces(&input.dossier_id)?;
+        let verifiees = pieces
+            .iter()
+            .filter(|piece| piece.statut.compte_comme_verifiee())
+            .count();
+        Ok(json!({
+            "dossier_id": input.dossier_id,
+            "nombre_verifiees": verifiees,
+            "pieces": pieces,
+        }))
     })
 }
 

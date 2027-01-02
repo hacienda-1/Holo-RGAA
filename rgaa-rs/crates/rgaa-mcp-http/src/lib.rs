@@ -899,6 +899,7 @@ async fn jsonrpc(
                     | "rattacher_audit"
                     | "journal"
                     | "changer_etape"
+                    | "lister_pieces"
             ) && authenticated.is_none()
             {
                 return (
@@ -1233,6 +1234,12 @@ async fn call_tool(
             refuser_dossier_sous_controle_de_compte(contexte)?;
             let req: rgaa_mcp::DossierEtapeInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.dossier_changer_etape(Parameters(req)).await?;
+            resp
+        }
+        "lister_pieces" => {
+            refuser_dossier_sous_controle_de_compte(contexte)?;
+            let req: rgaa_mcp::DossierRefInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.dossier_lister_pieces(Parameters(req)).await?;
             resp
         }
         "reaudit" => {

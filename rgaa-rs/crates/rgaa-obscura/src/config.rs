@@ -20,31 +20,9 @@ pub struct Viewport {
     pub height: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum PreScanAction {
-    Click {
-        selector: String,
-    },
-    Fill {
-        selector: String,
-        value: String,
-    },
-    WaitFor {
-        selector: String,
-        state: WaitForState,
-    },
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum WaitForState {
-    #[default]
-    Visible,
-    Attached,
-    Hidden,
-    Detached,
-}
+// One definition, in `rgaa-core`, so `CrawlConfig` can carry the actions the
+// orchestrator hands to the axe phase.
+pub use rgaa_core::{PreScanAction, WaitForState};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CookieReference {
@@ -146,6 +124,36 @@ impl Default for AnalyzeConfig {
     }
 }
 
+/// Bounds the actions run before axe: count, selector and value sizes.
+///
+/// # Errors
+/// Returns [`ObscuraError::Validation`] when an action is out of bounds.
+pub(crate) fn validate_pre_scan_actions(actions: &[PreScanAction]) -> Result<(), ObscuraError> {
+    if actions.len() > MAX_PRE_SCAN_ACTIONS {
+        return Err(ObscuraError::Validation(
+            "pre-scan action count exceeds the limit of 20".into(),
+        ));
+    }
+    for action in actions {
+        let (selector, value) = match action {
+            PreScanAction::Click { selector } => (selector, None),
+            PreScanAction::Fill { selector, value } => (selector, Some(value)),
+            PreScanAction::WaitFor { selector, .. } => (selector, None),
+        };
+        if selector.trim().is_empty() || selector.len() > MAX_SELECTOR_LENGTH {
+            return Err(ObscuraError::Validation(
+                "pre-scan action selector is invalid".into(),
+            ));
+        }
+        if value.is_some_and(|value| value.len() > MAX_SELECTOR_LENGTH) {
+            return Err(ObscuraError::Validation(
+                "pre-scan fill value is too long".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AnalyzeRequest {
     pub url: String,
@@ -177,28 +185,7 @@ impl AnalyzeRequest {
                 ));
             }
         }
-        if self.config.pre_scan_actions.len() > MAX_PRE_SCAN_ACTIONS {
-            return Err(ObscuraError::Validation(
-                "pre-scan action count exceeds the limit of 20".into(),
-            ));
-        }
-        for action in &self.config.pre_scan_actions {
-            let (selector, value) = match action {
-                PreScanAction::Click { selector } => (selector, None),
-                PreScanAction::Fill { selector, value } => (selector, Some(value)),
-                PreScanAction::WaitFor { selector, .. } => (selector, None),
-            };
-            if selector.trim().is_empty() || selector.len() > MAX_SELECTOR_LENGTH {
-                return Err(ObscuraError::Validation(
-                    "pre-scan action selector is invalid".into(),
-                ));
-            }
-            if value.is_some_and(|value| value.len() > MAX_SELECTOR_LENGTH) {
-                return Err(ObscuraError::Validation(
-                    "pre-scan fill value is too long".into(),
-                ));
-            }
-        }
+        validate_pre_scan_actions(&self.config.pre_scan_actions)?;
         if !(MIN_TIMEOUT_MS..=MAX_TIMEOUT_MS).contains(&self.config.timeout_ms) {
             return Err(ObscuraError::Validation(
                 "timeout must be between 100 and 300000 milliseconds".into(),

@@ -299,6 +299,7 @@ description comes from the server, so this table keeps only the first sentence.
 | `dossier.creer` | Create a mission dossier (client, site, authorised scope) at the `cadrage` stage and return it with its `id`: the durable, resumable record that audits and h… |
 | `dossier.journal` | Read a dossier to resume it: the dossier (current stage, versions), its audit snapshots and its full event journal, oldest first (creation, stage changes, sn… |
 | `dossier.lister` | List mission dossiers, most recently updated first (limit clamped to 1..=200), to resume one after a restart. |
+| `dossier.lister_pieces` | List the files provided to a dossier, every version, oldest first, with SHA-256, size, type, processing status and reason, provenance, description and… |
 | `dossier.rattacher_audit` | Attach a stored audit (`audit_id`) to a dossier as a snapshot, so a re-audit is a second snapshot of the same dossier. |
 | `eaa.get_profile` | Read the embedded EAA e-commerce profile and its sources. |
 | `eaa.get_requirement` | Read one requirement, its registered review controls and technical crosswalk entry from the embedded EAA draft profile. |

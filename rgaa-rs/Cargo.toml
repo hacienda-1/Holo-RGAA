@@ -52,7 +52,6 @@ members = [
     "crates/rgaa-audit-obsolescence",
     "crates/rgaa-audit-assistants-ia",
     "crates/rgaa-audit-performance",
-    "crates/rgaa-audit-design-system",
     "crates/rgaa-connecteurs",
     "crates/rgaa-research",
     "crates/rgaa-benchmark",

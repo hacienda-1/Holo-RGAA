@@ -24,6 +24,8 @@ signature is what makes the callback evidence rather than a rumour.
   batch at expiry).
 - Delivery is the same best-effort, three-attempt delivery as the
   organization webhook.
+- The MCP tool `audit.batch_run` takes the same optional `webhook` (`url` + `secret`),
+  with the same checks and the same delivery; its status and result never carry it.
 
 ## The header
 
@@ -152,8 +154,8 @@ settles, the server POSTs, signed as above:
 `state` is `completed` or `failed`; `failed` URLs inside a `completed` batch
 are counted, not hidden. `org_id` is inside the signed bytes: check it equals
 your own organization. HTTPS to a public host only, no redirects, at most
-three attempts (network error, 429 or 5xx), each signed with a fresh
-timestamp. Delivery is best effort with no persistent queue: if all three
+two attempts (network error, 429 or 5xx), each signed with a fresh
+timestamp. Delivery is best effort with no persistent queue: if both
 attempts fail the event is not resent, so confirm a missed one with
 `GET /v1/batches/{id}`.
 
@@ -164,7 +166,7 @@ events: `progress`, `url_completed`, `batch_completed`).
 
 `rgaa_api::alertes::LivraisonAlertes::envoyer` POSTs alerts with the same
 header and signature, so the verifiers above apply unchanged. HTTPS only,
-no redirects, at most three attempts (network error, 429 or 5xx), each
+no redirects, at most two attempts (network error, 429 or 5xx), each
 signed with a fresh timestamp. Nothing calls it on a schedule yet.
 
 ```json

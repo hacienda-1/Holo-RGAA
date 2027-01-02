@@ -29,6 +29,7 @@ pub async fn audit(
         audit_type,
         domains,
         plugins: Vec::new(),
+        pre_scan_actions: Vec::new(),
     };
 
     let orchestrator = rgaa_orchestrator::pipeline::Orchestrator::new();

@@ -2583,6 +2583,18 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
+                    name = "dossier.lister_pieces",
+                    description = "List the files provided to a dossier, every version, oldest first, with SHA-256, size, type, processing status and reason, provenance, description and the piece replaced, never the file content. A piece not analysed is never counted as verified. An unknown dossier is refused. Local storage only for now."
+                )]
+                pub async fn dossier_lister_pieces(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<DossierRefInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("dossier.lister_pieces")?;
+                    dossier_op(self.storage_service.as_ref(), crate::tools::dossier::lister_pieces(request.0)).await
+                }
+
+                #[tool(
                     name = "a11y.reaudit",
                     description = "Compare a stored audit (`audit_id`) with the previous stored audit of the same URL, or with `reference_audit_id` when given. Nothing is re-run: both audits are read from the audit history. Returns each finding as corrigée / toujours présente / régressée / nouvelle, counts per criterion and per page (site-wide elements under `transverses`), the matching rate, both conformity rates, and the reviewer decisions of the initial audit proposed for unchanged criteria (never applied). Fails with a clear message when either audit is not stored or no previous audit of that URL exists."
                 )]
@@ -2623,7 +2635,7 @@ macro_rules! tool_router_impl {
 
                 #[tool(
                     name = "audit.batch_run",
-                    description = "Start a multi-page audit campaign in ONE call and return its stable `batch_id`; do not call `a11y.audit_url` page by page. Pass `urls` (1 to 1000), optionally `compte_id`, `audit_type`, the `sampling` declaration (how the pages were chosen) and `excluded_pages` (each with a reason). The audits run in the background and the campaign is stored, so it survives a restart for 24 hours. Poll `audit.batch_status`, then read `audit.batch_result`. Metered at one unit per URL."
+                    description = "Start a multi-page audit campaign in ONE call and return its stable `batch_id`; do not call `a11y.audit_url` page by page. Pass `urls` (1 to 1000), optionally `compte_id`, `audit_type`, the `sampling` declaration (how the pages were chosen), `excluded_pages` (each with a reason) and a `webhook` (`url` + `secret`) to be notified with a signed POST when the campaign settles (the secret is never returned or logged). The audits run in the background and the campaign is stored, so it survives a restart for 24 hours. Poll `audit.batch_status`, then read `audit.batch_result`. Metered at one unit per URL."
                 )]
                 pub async fn audit_batch_run(
                     &self,

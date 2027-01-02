@@ -24,16 +24,23 @@ pub use trial::{
 pub(crate) mod test_util {
     use std::io::{Read, Write};
     use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     pub(crate) struct MockServer {
         addr: String,
         last_request: Arc<Mutex<String>>,
+        hits: Arc<AtomicUsize>,
     }
 
     impl MockServer {
         pub(crate) fn url(&self) -> String {
             format!("http://{}", self.addr)
+        }
+
+        /// Number of requests received so far.
+        pub(crate) fn hits(&self) -> usize {
+            self.hits.load(Ordering::SeqCst)
         }
 
         /// Raw bytes of the most recent request (headers + body).
@@ -57,17 +64,21 @@ pub(crate) mod test_util {
         let addr = listener.local_addr().unwrap().to_string();
         let last_request = Arc::new(Mutex::new(String::new()));
         let recorder = Arc::clone(&last_request);
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&hits);
         let status_line = status_line_for(status);
 
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut s) = stream else { break };
                 let recorder = Arc::clone(&recorder);
+                let counter = Arc::clone(&counter);
                 let status_line = status_line.clone();
                 std::thread::spawn(move || {
                     let mut buf = vec![0u8; 16 * 1024];
                     let n = s.read(&mut buf).unwrap_or(0);
                     *recorder.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    counter.fetch_add(1, Ordering::SeqCst);
                     let response = format!(
                         "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                         body.len(),
@@ -79,12 +90,17 @@ pub(crate) mod test_util {
             }
         });
 
-        MockServer { addr, last_request }
+        MockServer {
+            addr,
+            last_request,
+            hits,
+        }
     }
 
     fn status_line_for(status: u16) -> String {
         let reason = match status {
             200 => "OK",
+            408 => "Request Timeout",
             429 => "Too Many Requests",
             500 => "Internal Server Error",
             _ => "Error",

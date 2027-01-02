@@ -2856,7 +2856,7 @@
     },
     {
       "name": "audit.batch_run",
-      "description": "Start a multi-page audit campaign in ONE call and return its stable `batch_id`; do not call `a11y.audit_url` page by page. Pass `urls` (1 to 1000), optionally `compte_id`, `audit_type`, the `sampling` declaration (how the pages were chosen) and `excluded_pages` (each with a reason). The audits run in the background and the campaign is stored, so it survives a restart for 24 hours. Poll `audit.batch_status`, then read `audit.batch_result`. Metered at one unit per URL.",
+      "description": "Start a multi-page audit campaign in ONE call and return its stable `batch_id`; do not call `a11y.audit_url` page by page. Pass `urls` (1 to 1000), optionally `compte_id`, `audit_type`, the `sampling` declaration (how the pages were chosen), `excluded_pages` (each with a reason) and a `webhook` (`url` + `secret`) to be notified with a signed POST when the campaign settles (the secret is never returned or logged). The audits run in the background and the campaign is stored, so it survives a restart for 24 hours. Poll `audit.batch_status`, then read `audit.batch_result`. Metered at one unit per URL.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$defs": {
@@ -2984,6 +2984,24 @@
               "url",
               "reason"
             ]
+          },
+          "BatchWebhookInput": {
+            "description": "Cible et clé de signature du webhook de la campagne.",
+            "type": "object",
+            "properties": {
+              "url": {
+                "description": "URL `https://` publique, sans identifiants (2048 octets au plus).",
+                "type": "string"
+              },
+              "secret": {
+                "description": "Secret de signature, 1 à 256 octets. Jamais renvoyé ni journalisé ; effacé après l'envoi.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "url",
+              "secret"
+            ]
           }
         },
         "type": "object",
@@ -3038,6 +3056,17 @@
               "$ref": "#/$defs/ExcludedPage"
             },
             "default": []
+          },
+          "webhook": {
+            "description": "Webhook de fin de campagne, pour cette campagne seulement : POST signé (HMAC-SHA256, en-tête `x-rgaa-signature`) une fois le lot réglé. Absent = aucun envoi.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/BatchWebhookInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -4416,7 +4445,7 @@
             "type": "string"
           },
           "etape": {
-            "description": "Une valeur de l’énumération `EtapeDossier` sérialisée en snake_case.",
+            "description": "Une valeur de l’énumération `EtapeDossier` en snake_case : cadrage, pieces_et_perimetre, echantillon, collecte_automatique, tests_guides, revue_humaine, remediation, re_audit, revue_finale, export, publication.",
             "type": "string"
           }
         },
@@ -4502,6 +4531,22 @@
             "format": "uint32",
             "minimum": 0,
             "default": 50
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "dossier.lister_pieces",
+      "description": "List the files provided to a dossier, every version, oldest first, with SHA-256, size, type, processing status and reason, provenance, description and the piece replaced, never the file content. A piece not analysed is never counted as verified. An unknown dossier is refused. Local storage only for now.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "required": [
+          "dossier_id"
+        ],
+        "properties": {
+          "dossier_id": {
+            "type": "string"
           }
         },
         "type": "object"

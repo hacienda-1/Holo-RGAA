@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use chrono::Utc;
-use rgaa_agent::agent::RgaaAgent;
+use rgaa_agent::agent::{AuditEstimateBudget, RgaaAgent};
 use rgaa_agent::config::AgentConfig;
 use rgaa_cli::commands::report::{run as render_cli_report, ReportArgs};
 use rgaa_cli::commands::review::apply_review;
@@ -346,6 +346,7 @@ fn assert_cli_report_does_not_claim_conformance(audit: &AuditResult) {
         pdf: None,
         aeo_observations: None,
         aeo_marque: None,
+        pdf_natif: false,
     })
     .expect("CLI report renderer should succeed");
     assert_eq!(exit, 0);
@@ -358,18 +359,17 @@ fn assert_cli_report_does_not_claim_conformance(audit: &AuditResult) {
     assert!(!html.contains("status-badge pass\">Conforme</span>"));
 }
 
-/// Holo answers at most 10 completions of 5 criteria per page (#180, enforced
-/// since #503), so one call covers 50 criteria. These tests check every catalog
-/// criterion, so they spend one page budget per 50 — the pipeline itself only
-/// sends Holo-routed criteria and stays within one.
+/// Holo answers a bounded number of completions of 5 criteria per page (#180,
+/// enforced since #503; the cap covers the whole catalog since #1322's tier
+/// split). These tests keep a 45-criteria chunk per call, as #1334 set it — the
+/// pipeline itself only sends Holo-routed criteria and stays within one page.
 async fn estimate_every_criterion(
     agent: &RgaaAgent,
     context: &rgaa_holo::PageContext,
 ) -> std::collections::HashMap<String, rgaa_core::CriterionResult> {
     let mut estimates = std::collections::HashMap::new();
-    // One call gets at most 10 completions (MAX_COMPLETIONS_PER_PAGE) and each
-    // model tier batches apart, so a chunk of N criteria needs up to N/5 + 1
-    // completions: 45 stays within 10, 50 (the old size) could need 11.
+    // Each model tier batches apart, so a chunk of N criteria needs up to
+    // N/5 + 1 completions, well within MAX_COMPLETIONS_PER_PAGE.
     for chunk in RgaaCriteria::all().chunks(45) {
         estimates.extend(agent.run_automatic_estimates(chunk, context, &[]).await);
     }
@@ -449,7 +449,7 @@ async fn four_page_mock_audit_keeps_predictions_evidence_and_human_review_separa
             let original_calibrated_confidence = human_review.confidence;
             human_review
                 .evidence
-                .push(rgaa_core::EvidenceRef::new("dom", "sha256:manual-review"));
+                .push(rgaa_core::EvidenceRef::human("dom", "sha256:manual-review"));
             apply_review(
                 human_review,
                 CriterionStatus::Fail,
@@ -564,6 +564,72 @@ async fn four_page_mock_audit_keeps_predictions_evidence_and_human_review_separa
     assert!(report.contains(&format!("{:.1}%", audit.automatic_verdict_coverage_percent)));
     assert!(report.contains("estimation"));
     assert_cli_report_does_not_claim_conformance(&audit);
+}
+
+#[tokio::test]
+async fn a_page_with_every_catalog_criterion_is_fully_covered_by_the_page_cap() {
+    let provider = MockProvider::start(provider_response(), 200);
+    let agent = RgaaAgent::new(&test_agent(provider.base_url.clone()))
+        .await
+        .expect("agent should use the local mock endpoint");
+
+    let estimates = agent
+        .run_automatic_estimates(
+            RgaaCriteria::all(),
+            &page_context("https://example.test/"),
+            &[],
+        )
+        .await;
+
+    assert_eq!(estimates.len(), 106);
+    for criterion in RgaaCriteria::all() {
+        let estimate = &estimates[criterion.id];
+        assert_ne!(
+            estimate.source, "agent-estimate-skipped",
+            "{}",
+            criterion.id
+        );
+        assert!(estimate.automated_verdict.is_some(), "{}", criterion.id);
+    }
+}
+
+#[tokio::test]
+async fn criteria_left_by_a_reached_page_cap_are_listed_not_dropped() {
+    let provider = MockProvider::start(provider_response(), 200);
+    let agent = RgaaAgent::new(&test_agent(provider.base_url.clone()))
+        .await
+        .expect("agent should use the local mock endpoint");
+    let budget = AuditEstimateBudget::new().page_with_cap(3);
+
+    let estimates = agent
+        .run_automatic_estimates_with_budget(
+            RgaaCriteria::all(),
+            &page_context("https://example.test/"),
+            &[],
+            budget,
+        )
+        .await;
+
+    assert_eq!(estimates.len(), 106, "no criterion may disappear");
+    assert_eq!(
+        provider.request_count(),
+        3,
+        "the cap bounds the completions"
+    );
+    let (skipped, answered): (Vec<_>, Vec<_>) = estimates
+        .values()
+        .partition(|estimate| estimate.source == "agent-estimate-skipped");
+    assert!((3..=15).contains(&answered.len()), "{}", answered.len());
+    assert_eq!(skipped.len() + answered.len(), 106);
+    for estimate in skipped {
+        assert_eq!(estimate.status, CriterionStatus::NeedsReview);
+        assert!(estimate.automated_verdict.is_none());
+        assert!(estimate.review_required);
+        assert!(estimate
+            .justification
+            .as_deref()
+            .is_some_and(|reason| reason.contains("completion cap reached")));
+    }
 }
 
 #[tokio::test]

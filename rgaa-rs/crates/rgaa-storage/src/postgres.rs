@@ -269,6 +269,21 @@ impl Storage for PostgresStorage {
         Ok(id)
     }
 
+    async fn review_decision_by_signature(
+        &self,
+        org_id: Uuid,
+        signature: &str,
+    ) -> Result<Option<ReviewDecision>, StorageError> {
+        let row = sqlx::query_scalar::<_, Value>(
+            "SELECT decision FROM review_decisions WHERE org_id = $1 AND signature = $2 ORDER BY created_at, id LIMIT 1",
+        )
+        .bind(org_id)
+        .bind(signature)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(serde_json::from_value).transpose()?)
+    }
+
     async fn save_page_reviews(
         &self,
         org_id: Uuid,

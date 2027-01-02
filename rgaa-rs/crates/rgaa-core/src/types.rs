@@ -644,6 +644,38 @@ pub struct CrawlConfig {
     /// P-00 analysis plugins to run on every page; empty keeps the audit unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plugins: Vec<String>,
+    /// Actions run on each page before axe (fill a field, click, wait); empty
+    /// keeps the audit unchanged. Same type as `rgaa-obscura`'s `AnalyzeConfig`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pre_scan_actions: Vec<PreScanAction>,
+}
+
+/// An action run on a page before the axe scan.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PreScanAction {
+    Click {
+        selector: String,
+    },
+    Fill {
+        selector: String,
+        value: String,
+    },
+    WaitFor {
+        selector: String,
+        state: WaitForState,
+    },
+}
+
+/// State a [`PreScanAction::WaitFor`] waits for.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitForState {
+    #[default]
+    Visible,
+    Attached,
+    Hidden,
+    Detached,
 }
 
 fn default_audit_domains() -> Vec<AuditDomain> {
@@ -660,6 +692,7 @@ impl Default for CrawlConfig {
             audit_type: AuditType::Complet,
             domains: default_audit_domains(),
             plugins: Vec::new(),
+            pre_scan_actions: Vec::new(),
         }
     }
 }
@@ -667,6 +700,26 @@ impl Default for CrawlConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crawl_config_without_pre_scan_actions_round_trips_unchanged() -> serde_json::Result<()> {
+        let legacy = r#"{"max_pages":1,"max_depth":0,"respect_robots":true,"sample_mode":false}"#;
+        let config: CrawlConfig = serde_json::from_str(legacy)?;
+        assert!(config.pre_scan_actions.is_empty());
+        assert!(!serde_json::to_string(&config)?.contains("pre_scan_actions"));
+        let with_fill: CrawlConfig = serde_json::from_str(
+            r##"{"max_pages":1,"max_depth":0,"respect_robots":true,"sample_mode":false,
+                "pre_scan_actions":[{"kind":"fill","selector":"#nom","value":"Ada"}]}"##,
+        )?;
+        assert_eq!(
+            with_fill.pre_scan_actions,
+            vec![PreScanAction::Fill {
+                selector: "#nom".into(),
+                value: "Ada".into()
+            }]
+        );
+        Ok(())
+    }
 
     const LEGACY_CRITERION_JSON: &str = r#"{"criterion_id":"1.1","title":"images","classification":"Deterministe","status":"pass","violations":[],"confidence":1.0,"justification":"alt present","source":"axe-core","citations":[],"considered_sources":[],"tests":[]}"#;
     const LEGACY_AUDIT_JSON: &str = r#"{"audit_id":"old","url":"https://example.test","pages":[],"total_criteria":0,"passed":0,"failed":0,"na":0,"overall_compliance":0.0,"taux_global":0.0,"coverage_percent":0.0,"etat_conformite":"non conforme","duration_ms":0}"#;
@@ -800,6 +853,7 @@ mod tests {
             kind: "dom_snapshot".into(),
             hash: "sha256:abc".into(),
             location: Some("snapshots/page.html".into()),
+            provenance: None,
         }];
         result.confidence_calibration_version = Some("v1".into());
         result.raw_confidence = Some(0.91);

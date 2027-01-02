@@ -65,6 +65,7 @@ export type RgaaToolName =
   | "dossier.creer"
   | "dossier.journal"
   | "dossier.lister"
+  | "dossier.lister_pieces"
   | "dossier.rattacher_audit"
   | "eaa.get_profile"
   | "eaa.get_requirement"
@@ -458,8 +459,16 @@ export type ExcludedPage = {
   "reason": string;
 };
 
+/** Cible et clé de signature du webhook de la campagne. */
+export type BatchWebhookInput = {
+  /** URL `https://` publique, sans identifiants (2048 octets au plus). */
+  "url": string;
+  /** Secret de signature, 1 à 256 octets. Jamais renvoyé ni journalisé ; effacé après l'envoi. */
+  "secret": string;
+};
+
 /**
- * Start a multi-page audit campaign in ONE call and return its stable `batch_id`; do not call `a11y.audit_url` page by page. Pass `urls` (1 to 1000), optionally `compte_id`, `audit_type`, the `sampling` declaration (how the pages were chosen) and `excluded_pages` (each with a reason). The audits run in the background and the campaign is stored, so it survives a restart for 24 hours. Poll `audit.batch_status`, then read `audit.batch_result`. Metered at one unit per URL.
+ * Start a multi-page audit campaign in ONE call and return its stable `batch_id`; do not call `a11y.audit_url` page by page. Pass `urls` (1 to 1000), optionally `compte_id`, `audit_type`, the `sampling` declaration (how the pages were chosen), `excluded_pages` (each with a reason) and a `webhook` (`url` + `secret`) to be notified with a signed POST when the campaign settles (the secret is never returned or logged). The audits run in the background and the campaign is stored, so it survives a restart for 24 hours. Poll `audit.batch_status`, then read `audit.batch_result`. Metered at one unit per URL.
  */
 export type Audit_BatchRunArguments = {
   /** Pages à auditer (1 à 1000, sans doublon). Une seule invocation pour toute la campagne. */
@@ -473,6 +482,8 @@ export type Audit_BatchRunArguments = {
   "sampling"?: SamplingDeclaration | null;
   /** Pages volontairement hors périmètre, avec leur raison. Jamais auditées. */
   "excluded_pages"?: Array<ExcludedPage>;
+  /** Webhook de fin de campagne, pour cette campagne seulement : POST signé (HMAC-SHA256, en-tête `x-rgaa-signature`) une fois le lot réglé. Absent = aucun envoi. */
+  "webhook"?: BatchWebhookInput | null;
 };
 
 /**
@@ -870,7 +881,7 @@ export type Depot_SourceMapArguments = {
  */
 export type Dossier_ChangerEtapeArguments = {
   "dossier_id": string;
-  /** Une valeur de l’énumération `EtapeDossier` sérialisée en snake_case. */
+  /** Une valeur de l’énumération `EtapeDossier` en snake_case : cadrage, pieces_et_perimetre, echantillon, collecte_automatique, tests_guides, revue_humaine, remediation, re_audit, revue_finale, export, publication. */
   "etape": string;
 };
 
@@ -905,6 +916,13 @@ export type Dossier_JournalArguments = {
 export type Dossier_ListerArguments = {
   /** Borné à 1..=200. Les dossiers modifiés le plus récemment d'abord. */
   "limit"?: number;
+};
+
+/**
+ * List the files provided to a dossier, every version, oldest first, with SHA-256, size, type, processing status and reason, provenance, description and the piece replaced, never the file content. A piece not analysed is never counted as verified. An unknown dossier is refused. Local storage only for now.
+ */
+export type Dossier_ListerPiecesArguments = {
+  "dossier_id": string;
 };
 
 /**
@@ -1135,6 +1153,7 @@ export interface RgaaToolArguments {
   "dossier.creer": Dossier_CreerArguments;
   "dossier.journal": Dossier_JournalArguments;
   "dossier.lister": Dossier_ListerArguments;
+  "dossier.lister_pieces": Dossier_ListerPiecesArguments;
   "dossier.rattacher_audit": Dossier_RattacherAuditArguments;
   "eaa.get_profile": Eaa_GetProfileArguments;
   "eaa.get_requirement": Eaa_GetRequirementArguments;

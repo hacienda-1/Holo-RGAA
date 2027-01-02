@@ -33,6 +33,8 @@ pub struct ReviewSubmission {
     pub control_version: Option<String>,
     pub test_key: Option<String>,
     pub page: Option<String>,
+    /// Signature of the decision this one contests (#447): a second reviewer's challenge.
+    pub contests: Option<String>,
 }
 
 fn default_target_kind() -> String {
@@ -61,6 +63,26 @@ pub(crate) async fn submit(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let event = ReviewEvent {
+        status: decision_status,
+        author: auth.email.clone(),
+        reviewed_at: Utc::now().to_rfc3339(),
+        reason: input.reason,
+        evidence: Vec::new(),
+        qualification: None,
+    };
+    if let Some(signature) = input.contests.as_deref().filter(|v| !v.trim().is_empty()) {
+        let contested = state
+            .storage
+            .review_decision_by_signature(auth.org_id, signature)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .ok_or(StatusCode::NOT_FOUND)?;
+        let contesting = contester(&contested, &auth.email, event)?;
+        let key = review_key(auth.id).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+        let decision = contesting.sign(&key);
+        return save(&state, auth.org_id, decision).await;
+    }
     let target = match input.target_kind.as_str() {
         "rgaa_test" => ReviewTarget::RgaaTest {
             criterion_id: input.target_id.clone(),
@@ -84,10 +106,9 @@ pub(crate) async fn submit(
         return Err(StatusCode::BAD_REQUEST);
     }
     let is_control = matches!(target, ReviewTarget::Control { .. });
-    let account = auth.email.clone();
     let decision = ReviewDecision {
         target,
-        account: Some(account.clone()),
+        account: Some(auth.email.clone()),
         evidence_digest,
         control_version: input.control_version.filter(|v| !v.trim().is_empty()),
         signature: None,
@@ -96,20 +117,36 @@ pub(crate) async fn submit(
         geste: None,
         carried_from: None,
         contests: None,
-        event: ReviewEvent {
-            status: decision_status,
-            author: account,
-            reviewed_at: Utc::now().to_rfc3339(),
-            reason: input.reason,
-            evidence: Vec::new(),
-            qualification: None,
-        },
+        event,
     };
     let key = review_key(auth.id).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
-    let decision = decision.sign(&key);
+    save(&state, auth.org_id, decision.sign(&key)).await
+}
+
+/// A second reviewer's contestation (#447): only a personal account other than the contested
+/// decision's author may contest it, and the contested decision stays in the journal.
+fn contester(
+    contested: &ReviewDecision,
+    account: &str,
+    event: ReviewEvent,
+) -> Result<ReviewDecision, StatusCode> {
+    let same = |other: &str| other.trim().eq_ignore_ascii_case(account.trim());
+    if contested.account.as_deref().is_some_and(same) || same(&contested.event.author) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    contested
+        .contest(event, None)
+        .ok_or(StatusCode::BAD_REQUEST)
+}
+
+async fn save(
+    state: &AppState,
+    org_id: Uuid,
+    decision: ReviewDecision,
+) -> Result<Response, StatusCode> {
     let id = state
         .storage
-        .save_review_decision(auth.org_id, &decision)
+        .save_review_decision(org_id, &decision)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok((
@@ -301,6 +338,58 @@ mod tests {
         assert!(!html.contains("Bearer"));
         assert!(!html.contains("sha256:exemple-a-remplacer"));
         assert!(!html.contains("ApprovalKey") && !html.contains("ReviewSigningKey"));
+    }
+
+    fn decision_de(compte: &str) -> ReviewDecision {
+        let event = |author: &str, reason: &str| ReviewEvent {
+            status: CriterionStatus::Pass,
+            author: author.to_owned(),
+            reviewed_at: "2027-01-01T10:00:00Z".to_owned(),
+            reason: reason.to_owned(),
+            evidence: Vec::new(),
+            qualification: None,
+        };
+        let mut decision = ReviewDecision::from_legacy("1.1", event(compte, "vu"));
+        decision.account = Some(compte.to_owned());
+        decision.signature = Some("sig-1".to_owned());
+        decision
+    }
+
+    #[test]
+    fn only_another_account_can_contest_and_the_first_decision_is_kept() {
+        let first = decision_de("premiere@agence.test");
+        let event = |author: &str, reason: &str| ReviewEvent {
+            status: CriterionStatus::Fail,
+            author: author.to_owned(),
+            reviewed_at: "2027-01-02T10:00:00Z".to_owned(),
+            reason: reason.to_owned(),
+            evidence: Vec::new(),
+            qualification: None,
+        };
+        // Same account, whatever the case: refused.
+        assert_eq!(
+            contester(&first, "Premiere@agence.test", event("x", "motif")).unwrap_err(),
+            StatusCode::FORBIDDEN
+        );
+        // No reason: refused.
+        assert_eq!(
+            contester(
+                &first,
+                "seconde@agence.test",
+                event("seconde@agence.test", " ")
+            )
+            .unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
+        let contesting = contester(
+            &first,
+            "seconde@agence.test",
+            event("seconde@agence.test", "alternative absente"),
+        )
+        .expect("contested");
+        assert_eq!(contesting.contests, first.signature);
+        assert_eq!(contesting.account.as_deref(), Some("seconde@agence.test"));
+        assert_eq!(first.event.author, "premiere@agence.test");
     }
 
     #[test]

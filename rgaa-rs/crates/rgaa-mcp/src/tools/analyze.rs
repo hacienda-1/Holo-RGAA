@@ -68,6 +68,7 @@ impl From<CrawlConfigInput> for CrawlConfig {
             audit_type: input.audit_type,
             domains: input.domains,
             plugins: input.plugins,
+            pre_scan_actions: Vec::new(),
         }
     }
 }

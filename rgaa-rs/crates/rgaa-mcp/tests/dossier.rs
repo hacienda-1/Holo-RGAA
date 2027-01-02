@@ -305,6 +305,10 @@ fn the_dossier_tool_schemas_are_pinned() {
         shape("dossier.changer_etape"),
         (set(&["dossier_id", "etape"]), set(&["dossier_id", "etape"]))
     );
+    assert_eq!(
+        shape("dossier.lister_pieces"),
+        (set(&["dossier_id"]), set(&["dossier_id"]))
+    );
 }
 
 #[tokio::test]
@@ -388,6 +392,33 @@ async fn changing_a_stage_records_the_manual_choice_in_the_journal() {
     assert!(events[1]["reason"].is_null());
 }
 
+#[tokio::test]
+async fn an_unknown_stage_is_refused_and_names_every_accepted_value() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let server = server(Arc::new(LocalAuditStorage::new(
+        directory.path().join("audits.db"),
+    )));
+    let id = server.dossier_creer(Parameters(creer())).await.unwrap().0["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let error = server
+        .dossier_changer_etape(Parameters(DossierEtapeInput {
+            dossier_id: id,
+            etape: "inconnue".into(),
+        }))
+        .await
+        .expect_err("unknown stage");
+    for etape in rgaa_local_store::EtapeDossier::ALL {
+        assert!(
+            error.message.contains(etape.as_str()),
+            "{etape:?} missing from: {}",
+            error.message
+        );
+    }
+}
+
 /// `minimal` stays at its 8-tool target, like `a11y.valider_echantillon`.
 #[test]
 fn the_dossier_tools_are_in_the_a11y_profile_and_not_in_minimal() {
@@ -397,6 +428,7 @@ fn the_dossier_tools_are_in_the_a11y_profile_and_not_in_minimal() {
         "dossier.rattacher_audit",
         "dossier.journal",
         "dossier.changer_etape",
+        "dossier.lister_pieces",
     ] {
         let entry = registry::entry(name).expect("registered");
         assert!(CapabilityProfile::A11y.includes(entry), "{name}");
@@ -406,4 +438,46 @@ fn the_dossier_tools_are_in_the_a11y_profile_and_not_in_minimal() {
             CapabilityProfile::A11y
         );
     }
+}
+
+/// #564 : les pièces d'un dossier sont relues avec leur empreinte et leur statut, jamais comptées
+/// comme vérifiées sans analyse, et un dossier inconnu est refusé.
+#[tokio::test]
+async fn the_pieces_of_a_dossier_are_listed_and_never_counted_as_verified() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let base = directory.path().join("audits.db");
+    let server = server(Arc::new(LocalAuditStorage::new(base.clone())));
+    let id = server.dossier_creer(Parameters(creer())).await.unwrap().0["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let lister = |dossier_id: String| {
+        server.dossier_lister_pieces(Parameters(DossierRefInput { dossier_id }))
+    };
+
+    let vide = lister(id.clone()).await.expect("dossier sans pièce").0;
+    assert_eq!(vide["pieces"], json!([]));
+    assert_eq!(vide["nombre_verifiees"], 0);
+
+    let octets = b"%PDF-1.7\nv1\n%%EOF\n";
+    let admise = rgaa_core::piece::admettre(
+        "declaration.pdf",
+        octets,
+        &rgaa_core::piece::Limites::default(),
+    )
+    .expect("pdf admis");
+    rgaa_local_store::Storage::new(&base)
+        .expect("stockage")
+        .ajouter_piece(&id, &admise, octets, "import_dir:test", Some("déclaration"))
+        .expect("pièce ajoutée");
+
+    let lues = lister(id).await.expect("pièces").0;
+    assert_eq!(lues["nombre_verifiees"], 0);
+    assert_eq!(lues["pieces"].as_array().unwrap().len(), 1);
+    assert_eq!(lues["pieces"][0]["nom"], "declaration.pdf");
+    assert_eq!(lues["pieces"][0]["sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(lues["pieces"][0]["description"], "déclaration");
+    assert!(lues["pieces"][0].get("contenu").is_none());
+
+    assert!(lister("inconnu".to_owned()).await.is_err());
 }

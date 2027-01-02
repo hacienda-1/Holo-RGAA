@@ -185,6 +185,14 @@ const MAX_WEBHOOK_URL_BYTES: usize = 2048;
 /// Longest secret accepted: a signing key, not a document.
 const MAX_WEBHOOK_SECRET_BYTES: usize = 256;
 
+/// Production rule for a webhook target: at most 2048 bytes, `https://`, public
+/// host, no credentials. Shared by `POST /v1/batches` and the MCP `audit.batch_run`.
+pub fn is_public_webhook_url(raw: &str) -> bool {
+    raw.len() <= MAX_WEBHOOK_URL_BYTES
+        && raw.starts_with("https://")
+        && rgaa_spider::public_http_url(raw)
+}
+
 /// What the batch keeps of one successful audit.
 struct Summary {
     cost: Option<rgaa_core::types::UrlCost>,
@@ -1105,10 +1113,7 @@ impl BatchService {
     /// transport, a loopback host is also accepted, since the fake receiver is
     /// local. The message never echoes the URL, which often carries a token.
     fn webhook_url_allowed(&self, raw: &str) -> bool {
-        if raw.len() > MAX_WEBHOOK_URL_BYTES {
-            return false;
-        }
-        if self.webhook_transport.is_some() {
+        if self.webhook_transport.is_some() && raw.len() <= MAX_WEBHOOK_URL_BYTES {
             if let Ok(url) = url::Url::parse(raw) {
                 let loopback = match url.host() {
                     Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
@@ -1121,7 +1126,7 @@ impl BatchService {
                 }
             }
         }
-        raw.starts_with("https://") && rgaa_spider::public_http_url(raw)
+        is_public_webhook_url(raw)
     }
 
     /// Admits a batch of `urls` URLs against the organization's quotas, or
@@ -2088,8 +2093,65 @@ struct BatchWebhookBody<'a> {
     batch: &'a BatchSummary,
 }
 
+/// Sends one signed completion body: through the test transport when there is
+/// one, otherwise only to a public HTTPS target (`alertes::client_pour`).
+async fn post_completion(
+    transport: Option<&WebhookTransport>,
+    config: &WebhookConfig,
+    body: &[u8],
+) -> Result<(), crate::alertes::LivraisonError> {
+    match transport {
+        Some(transport) => {
+            crate::alertes::livrer_corps(
+                &transport.client,
+                &config.url,
+                &config.secret,
+                body,
+                transport.pause,
+            )
+            .await
+        }
+        None => match crate::alertes::client_pour(&config.url) {
+            Ok(client) => {
+                crate::alertes::livrer_corps(
+                    client,
+                    &config.url,
+                    &config.secret,
+                    body,
+                    std::time::Duration::from_secs(1),
+                )
+                .await
+            }
+            Err(error) => Err(error),
+        },
+    }
+}
+
+/// Delivers `record`'s own completion webhook (`hook`) for a batch that does
+/// not run behind [`BatchService`] (the local MCP runner). Same body, signature
+/// and three-attempt rule as the REST path; the error never echoes the URL.
+pub async fn deliver_completion_webhook(
+    record: &BatchRecord,
+    hook: &BatchWebhook,
+) -> Result<(), String> {
+    let summary = record.summary();
+    let body = serde_json::to_vec(&BatchWebhookBody {
+        event: "batch.completed",
+        org_id: record.org_id,
+        batch: &summary,
+    })
+    .map_err(|e| e.to_string())?;
+    let config = WebhookConfig {
+        url: hook.url.clone(),
+        secret: hook.secret.clone().into_bytes(),
+    };
+    post_completion(None, &config, &body)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Posts the signed "batch finished" webhook to the batch owner's registered
-/// URL, if any. Best effort: at most three attempts (see
+/// URL, if any. Best effort: at most two attempts (see
 /// `alertes::livrer_corps`), no persistent queue, and a failure is logged
 /// without the URL, which often carries a token.
 async fn notify_batch_completed(service: &BatchService, org_id: Uuid, batch_id: &str) {
@@ -2131,31 +2193,7 @@ async fn notify_batch_completed(service: &BatchService, org_id: Uuid, batch_id: 
             return;
         }
     };
-    let sent = match &service.webhook_transport {
-        Some(transport) => {
-            crate::alertes::livrer_corps(
-                &transport.client,
-                &config.url,
-                &config.secret,
-                &body,
-                transport.pause,
-            )
-            .await
-        }
-        None => match crate::alertes::client_pour(&config.url) {
-            Ok(client) => {
-                crate::alertes::livrer_corps(
-                    client,
-                    &config.url,
-                    &config.secret,
-                    &body,
-                    std::time::Duration::from_secs(1),
-                )
-                .await
-            }
-            Err(error) => Err(error),
-        },
-    };
+    let sent = post_completion(service.webhook_transport.as_ref(), &config, &body).await;
     if let Err(error) = sent {
         tracing::warn!(batch_id, %error, "batch completion webhook not delivered");
     }
