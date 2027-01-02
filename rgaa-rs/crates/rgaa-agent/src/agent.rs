@@ -255,17 +255,44 @@ const MODEL_TIERS: usize = 2;
 /// completions (22 for 106 criteria). The cap stays, at exactly that bound.
 const MAX_COMPLETIONS_PER_PAGE: usize =
     (CATALOG_CRITERIA + MODEL_TIERS * (BATCH_SIZE - 1)) / BATCH_SIZE;
-const MAX_COMPLETIONS_PER_AUDIT: usize = 70;
 
 /// Shared completion counter for one multi-page audit.
-#[derive(Clone, Default)]
-pub struct AuditEstimateBudget(Arc<Mutex<usize>>);
+///
+/// The audit cap is proportional to the pages audited: `pages *
+/// MAX_COMPLETIONS_PER_PAGE`, so an audit in which every page stays within its
+/// own cap is never cut by the audit cap (a fixed 70 cut a 4th full page).
+#[derive(Clone)]
+pub struct AuditEstimateBudget {
+    calls: Arc<Mutex<usize>>,
+    audit_cap: usize,
+}
+
+impl Default for AuditEstimateBudget {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl AuditEstimateBudget {
-    /// Creates a completion budget for one audit.
+    /// Creates a completion budget for a single-page audit.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        Self::for_pages(1)
+    }
+
+    /// Creates a budget sized for an audit of `pages` pages (at least one).
+    #[must_use]
+    pub fn for_pages(pages: usize) -> Self {
+        Self::with_audit_cap(pages.max(1) * MAX_COMPLETIONS_PER_PAGE)
+    }
+
+    /// As [`Self::for_pages`], with an explicit audit cap — to exercise the cap.
+    #[must_use]
+    pub fn with_audit_cap(audit_cap: usize) -> Self {
+        Self {
+            calls: Arc::default(),
+            audit_cap,
+        }
     }
 
     /// Creates a page counter that also draws from this audit's shared cap.
@@ -274,7 +301,8 @@ impl AuditEstimateBudget {
         PageEstimateBudget {
             page_calls: Arc::new(Mutex::new(0)),
             page_cap: MAX_COMPLETIONS_PER_PAGE,
-            audit_calls: Arc::clone(&self.0),
+            audit_calls: Arc::clone(&self.calls),
+            audit_cap: self.audit_cap,
         }
     }
 
@@ -294,6 +322,7 @@ pub struct PageEstimateBudget {
     page_calls: Arc<Mutex<usize>>,
     page_cap: usize,
     audit_calls: Arc<Mutex<usize>>,
+    audit_cap: usize,
 }
 
 impl PageEstimateBudget {
@@ -303,7 +332,7 @@ impl PageEstimateBudget {
             return false;
         }
         let mut audit_calls = self.audit_calls.lock().unwrap_or_else(|e| e.into_inner());
-        if *audit_calls >= MAX_COMPLETIONS_PER_AUDIT {
+        if *audit_calls >= self.audit_cap {
             return false;
         }
         *page_calls += 1;
@@ -415,8 +444,12 @@ impl RgaaAgent {
                     if !budget.try_reserve_completion() {
                         // Never a silent drop: each criterion comes back as a
                         // skipped needs-review result, and the log names them.
-                        tracing::warn!(criteria = %ids, page_cap = budget.page_cap, audit_cap = MAX_COMPLETIONS_PER_AUDIT, "completion cap reached: criteria not sent to the model");
-                        let results = skipped_automatic_results(&batch, "completion cap reached: criterion not sent to the model");
+                        tracing::warn!(criteria = %ids, page_cap = budget.page_cap, audit_cap = budget.audit_cap, "completion cap reached: criteria not sent to the model");
+                        let reason = format!(
+                            "completion cap reached (page cap {}, audit cap {}): criterion not sent to the model",
+                            budget.page_cap, budget.audit_cap
+                        );
+                        let results = skipped_automatic_results(&batch, &reason);
                         return (results, CallMetrics::default(), true);
                     }
                     let (reply, metrics) = self.prompt_automatic_measured(tier, &prompt, &ids).await;
@@ -1150,7 +1183,7 @@ mod batch_tests {
 
     #[test]
     fn audit_budget_allows_seventy_completions_across_pages() {
-        let audit = AuditEstimateBudget::new();
+        let audit = AuditEstimateBudget::with_audit_cap(70);
         for _ in 0..7 {
             let page = audit.page_with_cap(10);
             for _ in 0..10 {
@@ -1158,6 +1191,21 @@ mod batch_tests {
             }
         }
         assert!(!audit.page().try_reserve_completion());
+    }
+
+    #[test]
+    fn audit_cap_scales_with_pages_so_full_pages_are_all_covered() {
+        // 5 pages each holding the whole catalog: 5 * 22 = 110 > the old 70.
+        let pages = 5;
+        let audit = AuditEstimateBudget::for_pages(pages);
+        for _ in 0..pages {
+            let page = audit.page();
+            for _ in 0..MAX_COMPLETIONS_PER_PAGE {
+                assert!(page.try_reserve_completion());
+            }
+            assert!(!page.try_reserve_completion(), "page cap still applies");
+        }
+        assert!(!audit.page().try_reserve_completion(), "audit cap kept");
     }
 
     #[test]

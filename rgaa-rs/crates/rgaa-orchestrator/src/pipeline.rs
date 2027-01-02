@@ -1860,7 +1860,7 @@ async fn audit_discovered_urls(
             None,
             None,
             Arc::clone(&transverse_exclusions),
-            Some(AuditEstimateBudget::new()),
+            Some(AuditEstimateBudget::for_pages(urls.len())),
         )
         .await?;
     let mut failures = failures
